@@ -1,21 +1,25 @@
 """What the desktop app shows a phone: codes, read back here with the device's own reader (qr/build.sh).
 
   python3 -m unittest tests.test_desktop_phone         the pages too if PySide6 is here
+  DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_desktop_phone    and a phone's secret from a device
 PICTURES=dir saves the pages."""
 
 import base64
 import hashlib
 import json
+import os
 import re
 import struct
+import tempfile
 import unittest
 
 from authority import qr as reader
 from authority import sites as S
-from authority.secret_store import StoreHolder
+from authority.secret_store import FileStore, StoreHolder
 from desktop import computers, qr
 from tests import test_desktop_passwords as P
 from tests import test_desktop_window as W
+from tests.test_device import MNEMONIC, connect
 
 try:
     reader._load()
@@ -63,6 +67,24 @@ class Codes(unittest.TestCase):
             self.assertEqual(reader.decode_gray(*(lambda g, w: (g, w, w))(*gray(qr.picture(text)))), text)
         with self.assertRaises(ValueError):
             qr.code('x' * 1500)
+
+
+@unittest.skipUnless(os.environ.get('DEVICE'), 'DEVICE is not set')
+class OnADevice(unittest.TestCase):
+    def test_what_the_phone_gets_unlocks_it(self):
+        with tempfile.TemporaryDirectory() as home, connect() as dev:
+            dev.call('debug_clean_reset')
+            self.addCleanup(lambda: connect().call('debug_clean_reset'))
+            dev.debug_set_mnemonic(MNEMONIC)
+            here, phone = FileStore(os.path.join(home, 'here')), FileStore(os.path.join(home, 'phone'))
+            dev.auth_user(holder=StoreHolder(here))
+            book = computers.Book(home)
+            d = json.loads(computers.add_phone(dev, 'My phone', here, book))
+            self.assertEqual(book.names, {d['id']: 'My phone'})
+            self.assertEqual(len(dev.list_holders()), 2)
+            StoreHolder(phone).save(bytes.fromhex(d['id']), bytes.fromhex(d['secret']))
+            dev.call('logout')
+            self.assertTrue(dev.auth_user(holder=StoreHolder(phone)))
 
 
 @unittest.skipUnless(READER, 'qr/build.sh has not been run')

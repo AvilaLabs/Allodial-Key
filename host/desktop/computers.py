@@ -106,6 +106,7 @@ class PairingCode(PairingFile):
         self.shown = ''
 
     def save(self, holder_id: bytes, secret: bytes):
+        self._ids.append(holder_id)
         self.shown = self.text(holder_id, secret, separators=(',', ':'))
 
 
