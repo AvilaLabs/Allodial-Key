@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The tests that need no phone.  `test.sh` runs the phone's own code on this computer's Java, against docs/examples.json
+# and the Python code in host/.  `test.sh device PORT` tries it with the software device, which has to be running there:
+#   LD_LIBRARY_PATH=build_linux/libjade build_linux/libjade/libjade_daemon --tcp PORT
+set -euo pipefail
+. "$(dirname "$0")/common.sh"
+OUT="$HERE/build/test"
+rm -rf "$OUT"
+mkdir -p "$OUT/classes" "$OUT/files" "$OUT/device"
+javac --release 17 -Xlint:all,-serial -Werror -d "$OUT/classes" "$HERE"/src/org/avilalabs/allodialkey/core/*.java \
+    "$HERE"/debug/org/avilalabs/allodialkey/TcpLine.java "$HERE"/tests/*.java
+native "${CC:-gcc}" "$OUT/liballodialkey.so" -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux"
+run() { java -Xmx512m "-Djava.library.path=$OUT" -cp "$OUT/classes" "org.avilalabs.allodialkey.core.$1" "${@:2}"; }
+if [ "${1:-}" = device ]; then
+    for seeds in 1 3; do
+        rm -f "$OUT"/device/*
+        python3 "$HERE/tests/python_side.py" computer "$OUT/device" "$2" $seeds
+        run OnDevice "$OUT/device" "$2"
+    done
+    exit
+fi
+# every trouble has its words
+for w in $(sed -n '/enum What/,/}/p' "$HERE/src/org/avilalabs/allodialkey/core/Trouble.java" | grep -oE '\b[A-Z]+(_[A-Z]+)*\b' | tr A-Z a-z); do
+    grep -q "name=\"trouble_$w\"" "$HERE/res/values/strings.xml" || { echo "no words for trouble_$w"; exit 1; }
+done
+python3 "$HERE/tests/python_side.py" make "$OUT/files"
+run Main "$OUT/files" "$HERE/.."
+python3 "$HERE/tests/python_side.py" check "$OUT/files"

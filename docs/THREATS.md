@@ -33,6 +33,18 @@ Each line: what the attacker gets, and whether the signer's bar holds.
   secrets are plain files again (`everyday-N.json`, `holder-secrets.json`),
   readable by anyone who can read the disk.
 
+## 1a. Someone steals the phone
+
+- With the phone locked: nothing.  What the app keeps is sealed by a key that
+  Android gives out only after the lock is opened.
+- With its lock code, or the app open: the everyday key, half of what unlocks the
+  signer, and the list of sites.  So every everyday password, until the key is
+  replaced and they are changed.
+- Does not get: the owner key, the seed, the signer's PIN, or a device-only
+  password.
+- A password filled into a frame from another site goes to that site
+  ([PHONE.md](PHONE.md) section 3).
+
 ## 2. Someone takes the laptop and the signer together
 
 - Gets: everything in 1, and the signer.  To unlock the signer they need the

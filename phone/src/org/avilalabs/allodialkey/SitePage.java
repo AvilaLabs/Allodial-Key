@@ -1,0 +1,175 @@
+package org.avilalabs.allodialkey;
+
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.ViewGroup.LayoutParams;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import org.avilalabs.allodialkey.core.Passwords.Style;
+import org.avilalabs.allodialkey.core.Sites;
+import org.avilalabs.allodialkey.core.Trouble;
+
+/** One site: its password, covered until it is asked for, and what can be done with it. */
+final class SitePage extends Page {
+    private static final int SHOWN_MS = 30_000;
+    private final String id;
+    private final Handler later = new Handler(Looper.getMainLooper());
+    private String open, copied;    // "now" or "before"
+    private String password;
+    private boolean styles, sure;
+
+    SitePage(MainActivity on, String id) {
+        super(on);
+        this.id = id;
+    }
+
+    @Override void draw() {
+        Sites.Entry e = Vault.keep.sites().get(id);
+        if (e == null) return;
+        title(e.site);
+        if (!e.login.isEmpty()) say(e.login, R.color.mid, 6).setTextIsSelectable(true);
+        if (e.now.device) small(on.getText(R.string.device_only_here), R.color.dim, 6);
+        drawNote();
+        if (e.before != null) {
+            say(on.getText(R.string.change_text), R.color.ink, 20);
+            password(e, true, R.string.old_one);
+            password(e, false, R.string.new_one);
+            pill(Look.Pill.FULL, R.string.change_done, 28, () -> act(() -> Vault.keep.sites().done(id)));
+            pill(Look.Pill.PLAIN, R.string.change_undo, 6, () -> act(() -> Vault.keep.sites().undo(id)));
+            return;
+        }
+        if (e.isOld(Vault.keep.generation())) say(on.getText(R.string.old_text), R.color.copper, 20);
+        password(e, false, 0);
+        line(28);
+        if (styles) {
+            say(on.getText(R.string.style_text), R.color.mid, 20);
+            for (Style s : Style.values()) {
+                if (s == e.now.style) continue;
+                int words = s == Style.LONG ? R.string.style_long : s == Style.PLAIN ? R.string.style_plain
+                    : R.string.style_symbol;
+                link(on.getText(words), () -> change(e.now.device, s));
+            }
+            link(on.getText(R.string.cancel), () -> {
+                styles = false;
+                redraw();
+            });
+            return;
+        }
+        link(on.getText(R.string.change), () -> change(e.now.device, e.now.style));
+        link(on.getText(e.now.device ? R.string.make_here : R.string.make_device),
+            () -> change(!e.now.device, e.now.style));
+        link(on.getText(R.string.refused), () -> {
+            styles = true;
+            redraw();
+        });
+        link(on.getText(sure ? R.string.remove_sure : R.string.remove), () -> {
+            if (!sure) {
+                sure = true;
+                redraw();
+                return;
+            }
+            act(() -> Vault.keep.sites().remove(id));
+            on.leave(this, on.getString(R.string.removed, e.site));
+        });
+    }
+
+    private void password(Sites.Entry e, boolean before, int label) {
+        String which = before ? "before" : "now";
+        boolean here = which.equals(open);
+        if (label != 0) small(on.getText(label), R.color.dim, 22);
+        CharSequence words = here ? password : on.getText(which.equals(copied) ? R.string.copied : R.string.covered);
+        TextView t = say(words, here ? R.color.ink : R.color.dim, label != 0 ? 4 : 24);
+        if (here) {
+            t.setTypeface(Typeface.MONOSPACE);
+            t.setTextSize(19);
+            t.setContentDescription(String.join(" ", password.split("")));
+        } else if (!which.equals(copied)) {
+            t.setContentDescription(on.getText(R.string.covered_said));
+        }
+        LinearLayout row = Look.row(on);
+        add(row, 12);
+        Look.add(row, Look.pill(on, Look.Pill.SOFT, on.getText(R.string.copy), () -> get(e, before, p -> {
+            Clip.copy(on, p);
+            copied = which;
+            cover();
+        })), 0, 0, 1);
+        TextView show = Look.add(row, Look.pill(on, Look.Pill.SOFT, on.getText(here ? R.string.hide : R.string.show),
+            () -> {
+            if (here) {
+                cover();
+                return;
+            }
+            get(e, before, p -> {
+                password = p;
+                open = which;
+                copied = null;
+                later.removeCallbacksAndMessages(null);
+                later.postDelayed(this::cover, SHOWN_MS);
+                redraw();
+            });
+        }), 0, 0, 1);
+        ((LinearLayout.LayoutParams) show.getLayoutParams()).setMarginStart(Look.dp(on, 8));
+    }
+
+    private void cover() {
+        later.removeCallbacksAndMessages(null);
+        if (open == null && copied != null) later.postDelayed(() -> {
+            copied = null;
+            redraw();
+        }, Clip.SECONDS * 1000);
+        open = password = null;
+        redraw();
+    }
+
+    @Override void gone() {
+        later.removeCallbacksAndMessages(null);
+        open = password = null;
+    }
+
+    private interface Use { void of(String password); }
+
+    /** Make the password here, or have the device make it. */
+    private void get(Sites.Entry e, boolean before, Use use) {
+        if ((before ? e.before : e.now).device) {
+            String[] made = {null};
+            on.go(new Cable(on, R.string.password_why, (k, d) -> made[0] = k.devicePassword(d, e, before),
+                () -> use.of(made[0])));
+            return;
+        }
+        try {
+            use.of(Vault.keep.password(e, before));
+        } catch (Trouble.NeedsKey k) {
+            on.go(new Cable(on, R.string.key_for_password, k.generation, () -> get(e, before, use)));
+        } catch (Trouble t) {
+            trouble(t);
+        }
+    }
+
+    private void change(boolean device, Style style) {
+        styles = false;
+        act(() -> Vault.keep.sites().change(id, Vault.keep.generation(), device, style));
+    }
+
+    private interface Act { void run() throws Trouble; }
+
+    private void act(Act a) {
+        open = password = copied = null;
+        sure = false;
+        try {
+            a.run();
+            Vault.saveList(on);
+            redraw();
+        } catch (Trouble t) {
+            trouble(t);
+        }
+    }
+
+    @Override boolean back() {
+        if (!styles && !sure) return false;
+        styles = sure = false;
+        redraw();
+        return true;
+    }
+}

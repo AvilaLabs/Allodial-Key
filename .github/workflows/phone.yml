@@ -1,0 +1,25 @@
+name: Android app
+on:
+  push:
+    branches: [main]
+    paths: ['phone/**', 'host/**', 'docs/examples.json', 'components/k_quirc/**', '.github/workflows/phone.yml']
+permissions:
+  contents: read
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - name: Checkout repo
+      uses: actions/checkout@v5
+      with:
+        submodules: 'recursive'
+    - name: where the tools are
+      run: |
+        echo "ANDROID_SDK=$ANDROID_HOME" >> "$GITHUB_ENV"
+        echo "ANDROID_NDK=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+        echo "JDK=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+        ls "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platforms"
+    - run: ./host/curve/build.sh
+    - run: ./phone/test.sh
+    - run: ./phone/build.sh

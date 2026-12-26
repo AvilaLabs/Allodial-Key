@@ -1,0 +1,213 @@
+package org.avilalabs.allodialkey;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.security.keystore.UserNotAuthenticatedException;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.FrameLayout;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayDeque;
+import java.util.Deque;
+
+import org.avilalabs.allodialkey.core.Sites;
+import org.avilalabs.allodialkey.core.Trouble;
+import org.avilalabs.allodialkey.core.Trouble.What;
+
+/** The app's window: a stack of pages, and what they share. */
+public final class MainActivity extends Activity {
+    private static final int SAVE = 1, OPEN = 2, CAMERA = 3;
+    private final Deque<Page> pages = new ArrayDeque<>();
+    private final Runnable start = this::start;
+    private FrameLayout root;
+    private byte[] copy;            // to be written where the person says: sealed, so it may outlast a lock
+    private Runnable afterUnlock;
+    private boolean seen;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Extra.hear(getIntent());
+        root = new FrameLayout(this);
+        Look.window(this, root);
+        Vault.locked = start;
+        start();
+    }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        Extra.hear(i);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        seen = true;
+        Vault.enter();
+        if (pages.peek() instanceof Pages.Unlock) pages.peek().shown();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        seen = false;
+        Vault.leave();
+    }
+
+    @Override protected void onDestroy() {
+        clear();
+        if (Vault.locked == start) Vault.locked = () -> { };
+        super.onDestroy();
+    }
+
+    boolean isSeen() { return seen; }
+
+    // -- pages
+
+    private void clear() {
+        for (Page p : pages) p.gone();
+        pages.clear();
+    }
+
+    /** From the beginning: what there is to do depends on what the phone has. */
+    void start() {
+        clear();
+        root.removeAllViews();
+        Page first = !Vault.exists(this) ? new Pages.Start(this) : Vault.keep == null ? new Pages.Unlock(this)
+            : !Vault.keep.hasKey() ? new Pages.FirstKey(this) : Vault.keep.sites() == null ? new Pages.FirstList(this)
+                : new ListPage(this);
+        go(first);
+        if (Vault.keep != null && Vault.keep.sites() != null && afterUnlock != null) {
+            Runnable next = afterUnlock;
+            afterUnlock = null;
+            next.run();
+        }
+    }
+
+    void go(Page p) {
+        pages.push(p);
+        redraw(p);
+        p.shown();
+    }
+
+    /** Leave a page that is done. */
+    void leave(Page p) {
+        if (!pages.remove(p)) return;
+        p.gone();
+        if (pages.isEmpty()) start();
+        else redraw(pages.peek());
+    }
+
+    /** Leave a page and say on the one below it how it went. */
+    void leave(Page p, CharSequence note) {
+        leave(p);
+        pages.peek().note(note);
+    }
+
+    void leave(Page p, Trouble t) {
+        leave(p);
+        pages.peek().trouble(t);
+    }
+
+    Page top() { return pages.peek(); }
+
+    void redraw(Page p) {
+        if (p != pages.peek()) return;
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
+        root.removeAllViews();
+        root.addView(p.view());
+    }
+
+    @Override public void onBackPressed() {
+        Page p = pages.peek();
+        if (p != null && p.back()) return;
+        if (pages.size() > 1) leave(p);
+        else super.onBackPressed();
+    }
+
+    // -- what pages share
+
+    CharSequence words(Trouble t) {
+        int id = getResources().getIdentifier("trouble_" + t.what.name().toLowerCase(java.util.Locale.ROOT), "string",
+            getPackageName());
+        return t.what == What.INSIDE || t.what == What.REFUSED || t.what == What.NOT_KEPT
+            ? getString(id, t.getMessage()) : getText(id);
+    }
+
+    /** Keep everything on the phone, asking who is there if that was longer ago than a minute. */
+    void save(Page p, Runnable then) {
+        try {
+            Vault.save(this);
+        } catch (UserNotAuthenticatedException e) {
+            Unlock.ask(this, R.string.unlock_keep, () -> save(p, then), () -> {
+                p.trouble(new Trouble(What.NOT_KEPT, getString(R.string.not_unlocked)));
+            });
+            return;
+        } catch (Trouble t) {
+            p.trouble(t);
+            return;
+        }
+        then.run();
+    }
+
+    boolean camera(Page p) {
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) return true;
+        requestPermissions(new String[] {android.Manifest.permission.CAMERA}, CAMERA);
+        return false;
+    }
+
+    @Override public void onRequestPermissionsResult(int what, String[] names, int[] given) {
+        Page p = pages.peek();
+        if (what != CAMERA || !(p instanceof Scan) || given.length == 0) return;
+        if (given[0] == PackageManager.PERMISSION_GRANTED) p.shown();
+        else p.trouble(new Trouble(What.CAMERA));
+    }
+
+    // -- copies of the list
+
+    void saveCopy() {
+        copy = Vault.keep.sealedList();
+        pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).putExtra(Intent.EXTRA_TITLE, "sites.sealed"), SAVE);
+    }
+
+    void openCopy() { pick(new Intent(Intent.ACTION_OPEN_DOCUMENT), OPEN); }
+
+    private void pick(Intent i, int what) {
+        try {
+            startActivityForResult(i.setType(what == SAVE ? "application/octet-stream"
+                : "*/*").addCategory(Intent.CATEGORY_OPENABLE), what);
+        } catch (android.content.ActivityNotFoundException e) {
+            pages.peek().trouble(new Trouble(What.FILE));
+        }
+    }
+
+    @Override protected void onActivityResult(int what, int how, Intent data) {
+        if (how != RESULT_OK || data == null || data.getData() == null) return;
+        Uri at = data.getData();
+        try {
+            if (what == SAVE && copy != null) {
+                try (OutputStream out = getContentResolver().openOutputStream(at, "wt")) { out.write(copy); }
+                copy = null;
+                pages.peek().note(getText(R.string.copy_saved));
+            } else if (what == OPEN) {
+                byte[] raw = read(at);
+                Runnable take = () -> Take.list(this, pages.peek(), raw);
+                if (Vault.keep != null) take.run();
+                else afterUnlock = take;
+            }
+        } catch (IOException | RuntimeException e) {
+            pages.peek().trouble(new Trouble(What.FILE));
+        }
+    }
+
+    private byte[] read(Uri at) throws IOException {
+        try (InputStream in = getContentResolver().openInputStream(at)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] b = new byte[65536];
+            for (int n; (n = in.read(b)) > 0 && out.size() <= Sites.SIZE_MAX; ) out.write(b, 0, n);
+            return out.toByteArray();
+        }
+    }
+}

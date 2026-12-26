@@ -82,7 +82,9 @@ key opens the file.  The file's size is rounded up, so that it says little.
 
 A saved copy is the same file.  On another computer it opens once that one has
 the everyday key; for an earlier generation the app asks the device.  Two lists
-merge, the later change of a site winning.
+merge, the later change of a site winning.  Which device-only passwords come from a
+replaced seed follows from their generation, so a list that has not heard of the
+replacement is put right when it is merged.
 
 **Without the list**, add the same sites again.  The first password of each
 comes back at once, and one that was changed since after as many steps.
@@ -148,6 +150,9 @@ Chrome, Chromium, Brave, Edge and Vivaldi then take the folder
 add-on that is gone after a restart, until Mozilla has signed it.  Tried in Brave
 149, Chrome for Testing 151 and Firefox 162 on Linux, against pages made to cheat
 it, and not yet at real sites.
+
+On Android an app does this, with one gap the extension does not have
+([PHONE.md](PHONE.md) section 3).
 
 
 ## 7. What it does not do

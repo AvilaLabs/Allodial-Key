@@ -1,0 +1,36 @@
+package org.avilalabs.allodialkey.core;
+
+/** Something the person has to hear about.  The words are in res/values/strings.xml, as trouble_ and the name. */
+public class Trouble extends Exception {
+    public enum What {
+        // names and the list
+        NOT_A_SITE, LOGIN_LONG, IN_LIST, LIST_FULL, TOO_MANY, CHANGING, GONE,
+        NOT_A_LIST, SEALED_OTHERWISE, NEWER_LIST, OTHER_IDENTITY, KEY_GONE,
+        // codes from the computer
+        NOT_A_PAIRING, LIST_NOT_PAIRING, PAIRING_NOT_LIST,
+        // the device
+        DAMAGED, BAD_ANSWER, REFUSED, STOPPED, LOCKED_ITSELF, NO_SECRET, NOT_UNLOCKED, NOT_SET_UP, SILENT, UNPLUGGED,
+        CANCELLED, SEVERAL, USB_REFUSED, USB_STRANGE, SEED_REPLACED, OTHER_SEED, HAVE_KEY,
+        // the phone
+        NO_SCREEN_LOCK, KEY_LOST, NOT_KEPT, FILE, CAMERA, INSIDE
+    }
+
+    public final What what;
+
+    public Trouble(What what) { this(what, null); }
+
+    public Trouble(What what, String more) {
+        super(more == null ? what.name() : more);
+        this.what = what;
+    }
+
+    /** An everyday key that is not here, which the device can give. */
+    public static final class NeedsKey extends Trouble {
+        public final int generation;
+
+        public NeedsKey(int generation) {
+            super(What.KEY_GONE, "generation " + generation);
+            this.generation = generation;
+        }
+    }
+}

@@ -1,0 +1,212 @@
+"""The Python half of the tests: `make DIR` writes what the phone's code has to read, `check DIR` reads what it wrote, and
+`computer DIR PORT SEEDS` is a computer that connects a phone to the software device at that port."""
+
+import json
+import os
+import random
+import struct
+import sys
+import tempfile
+
+HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'host')
+sys.path.insert(0, HOST)
+
+from authority import cbor, device, keys as K, passwords as W, sites as S     # noqa: E402
+from browser import address     # noqa: E402
+from authority.secret_store import FileStore, StoreHolder     # noqa: E402
+from desktop import computers, qr      # noqa: E402
+
+WORDS = ['abandon ' * 11 + 'about', 'legal winner thank year wave sausage worth useful legal winner thank yellow',
+         'zoo ' * 11 + 'wrong']
+SEEDS = [K.bip39_seed(m) for m in WORDS]
+LOGINS = ['me@mail.example', '', 'J\u00fcrgen \u5c71\u7530', '\U0001f511 key "x" \\ /', 'a\u0301']
+TYPED = '''https://www.Shop.example/login?x=1#a|shop.example| Shop.Example. |http://me:pw@shop.example:8443/|www.com|localhost:3000
+https://b\u00fccher.example|xn--bcher-kva.example|10.0.0.7||   |my bank|https://|/|a..b|.|a/../b c|http://[::1|\u2603.\x00|shop!.example|me@
+a%41.example|x..|\uff33\uff28\uff2f\uff30.example|sho\u00adp.example|a\u2100b.example|\u00df.example|\u0130.example|a\u3002b|b\u00fccher\u3002|www.a.b.
+www.shop.example.|-a.example|a_b.c|1e5|http:///x|//shop.example|ftp://a.b|http://a.b:abc|a.b:1:2|me@x@shop.example|shop.example\\x
+\x01http://a.b|ht!tp://a.b|://a.b|http:a.b|foo:bar|www.|www..a|WWW.WWW.example|a\u200db.example|\u0645\u062b\u0627\u0644.example|\u0430pple.example
+\u00a0shop.example\u2003|shop\u00a0x.example|user@www.shop.example|https://shop.example@evil.example/|https://evil.example\\@shop.example/
+xn--.example|\u212a.example|a.example:443|HTTPS://A.EXAMPLE|https:/a.example|a;b.example|a.example.|\x85a.example|a\x1fb.example'''
+
+
+def branches(generation, seeds):
+    return [K.everyday_branch(s, 0, generation) for s in seeds]
+
+
+def pack(bs) -> str:
+    return ' '.join(c.hex() + k.hex() for c, k in bs)
+
+
+def a_list(rng, n: int, clock=1_800_000_000) -> S.Sites:
+    s = S.Sites(since=1)
+    S.time.time = lambda: clock
+    for i in range(n):
+        s.add(f's{i % 7}.example', i % 3, f'{rng.choice(LOGINS)} {i}', rng.choice([S.EVERYDAY, S.DEVICE]), rng.choice(list(W.STYLES)))
+    for e in s.shown()[::3]:
+        s.change(e['id'], 2)
+    s.remove(s.shown()[0]['id'])
+    return s
+
+
+def gray(rows, scale: int = 4) -> bytes:
+    size = len(rows) + 8
+    out = bytearray(b'\xff' * (size * size * scale * scale))
+    for y, row in enumerate(rows):
+        line = b'\xff' * 4 * scale + b''.join((b'\0' if d else b'\xff') * scale for d in row) + b'\xff' * 4 * scale
+        for k in range(scale):
+            at = ((y + 4) * scale + k) * size * scale
+            out[at:at + size * scale] = line
+    return struct.pack('>I', size * scale) + bytes(out)
+
+
+def make(d: str):
+    rng = random.Random(1)
+
+    def write(name, data):
+        with open(os.path.join(d, name), 'wb') as f:
+            f.write(data if isinstance(data, bytes) else data.encode())
+    lines = []
+    texts = [t for line in TYPED.split('\n') for t in line.split('|')] + ['x' * 64, 'x' * 65, '\u00fc' * 70]
+    parts = ['shop', 'www.', '.', '..', 'example', '@', ':', '/', '://', 'http', '#', '?', '%', '\u00fc', '\u3002', 'XN--', '-', '_', ' ',
+             '\t', '\x00', '\uff0f', '\u2024', '9', 'a', '\\', '\ufeff', '\u1e9e', '\u03c2', '[', '\U0001f511', '\u0378']
+    texts += [''.join(rng.choice(parts) for _ in range(rng.randrange(1, 8))) for _ in range(20000)]
+    for t in texts:
+        if '[' in t or '%' in t:        # an IPv6 address or a zone is not looked into on the phone
+            continue
+        try:
+            site = W.site_name(t)
+        except ValueError:
+            site = ''
+        lines.append(t.encode('utf-16-be').hex() + ' ' + site)
+    write('names.txt', '\n'.join(lines))
+
+    lines = []
+    for n in (1, 3):
+        for _ in range(12):
+            site, number, g = rng.choice(['a.example', 'xn--bcher-kva.example', 'x' * 64]), rng.randrange(1024), rng.randrange(3)
+            bs = branches(g, SEEDS[:n])
+            for style in W.STYLES:
+                lines.append('|'.join([pack(bs), site, str(number), style, W.write(W.everyday_key(bs, site, number), style),
+                                       W.device_key(SEEDS[:n], 0, site, number).hex(),
+                                       W.write(W.device_key(SEEDS[:n], 0, site, number), style)]))
+    write('passwords.txt', '\n'.join(lines))
+
+    for n in (1, 3):
+        s = a_list(rng, 60)
+        write(f'list{n}.sealed', s.seal(branches(2, SEEDS[:n]), 0, 2))
+        write(f'list{n}.keys', '\n'.join(pack(branches(g, SEEDS[:n])) for g in range(4)))
+        write(f'list{n}.json', json.dumps({'since': s.since, 'sites': list(s.entries.values())}, separators=(',', ':')))
+    write('empty.sealed', S.Sites().seal(branches(2, SEEDS[:1]), 0, 2))
+    write('identity.sealed', S.Sites().seal(branches(2, SEEDS[:1]), 5, 2))
+
+    # one list, then changed apart in two places
+    one = a_list(rng, 20)
+    write('merge0.sealed', one.seal(branches(2, SEEDS[:1]), 0, 2))
+    two = S.Sites(list(one.entries.values()), one.since)
+    S.time.time = lambda: 1_800_000_100
+    ids = [e['id'] for e in one.shown() if not e['before']]
+    two.change(ids[0], 2)
+    two.remove(ids[1])
+    two.add('new.example', 2)
+    write('merge1.sealed', two.seal(branches(2, SEEDS[:1]), 0, 2))
+    S.time.time = lambda: 1_800_000_050
+    one.change(ids[0], 2, style=W.SYMBOL)
+    one.rename(ids[2], 'other')
+    one.add('new.example', 2)
+    write('merge2.sealed', one.seal(branches(2, SEEDS[:1]), 0, 2))
+    n = one.merge(two)
+    write('merged.json', f'{n}\n' + json.dumps([e for e in sorted(one.entries.values(), key=lambda e: e['id'])], separators=(',', ':')))
+
+    # whatever the wire carries
+    lines = []
+
+    def thing(depth=0):
+        k = rng.randrange(8 if depth < 3 else 6)
+        if k == 6:
+            return [thing(depth + 1) for _ in range(rng.randrange(30))]
+        if k == 7:
+            return {rng.choice('abcdefgh') * rng.randrange(1, 30): thing(depth + 1) for _ in range(rng.randrange(5))}
+        return [None, True, False, rng.choice([0, 23, 24, 255, 256, 65535, 65536, 2**32, 2**53, -1, -25, -2**40]),
+                rng.randbytes(rng.choice([0, 1, 23, 24, 300])), rng.choice(LOGINS)][k]
+    for _ in range(300):
+        m = {'id': str(rng.randrange(1000)), 'method': 'x', 'params': thing()}
+        lines.append(cbor.encode(m).hex() + ' ' + device.framed(m).hex())
+    write('cbor.txt', '\n'.join(lines))
+
+    # which entry of a list an address belongs to
+    sites = ['shop.example', 'login.shop.example', 'github.io', 'me.github.io', 'co.uk', 'shop.co.uk', '10.0.0.7', 'localhost',
+             'www.com', 'ck', 'www.ck', 'foo.ck', 'kawasaki.jp', 'city.kawasaki.jp', 'xn--bcher-kva.example', 'blogspot.com', 'example']
+    hosts = ['shop.example', 'www.shop.example', 'a.login.shop.example', 'evilshop.example', 'shop.example.evil.example', 'x.github.io',
+             'me.github.io', 'a.me.github.io', 'shop.co.uk', 'www.shop.co.uk', 'a.shop.co.uk', 'x.co.uk', '1.10.0.0.7', '10.0.0.7', 'a.localhost',
+             'www.www.com', 'a.www.com', 'b.www.ck', 'a.foo.ck', 'a.b.foo.ck', 'a.city.kawasaki.jp', 'a.b.kawasaki.jp', 'xn--bcher-kva.example',
+             'a.blogspot.com', 'www.github.io', 'shop.example.', 'SHOP.example', 'shop.example:8443', 'a..b', '']
+    lines = []
+    for h in hosts:
+        try:
+            host = address.host('https://' + h)
+        except address.NoAddress:
+            host = ''
+        found = {e['site'] for e in address.closest([{'site': s} for s in sites], host)} if host else set()
+        lines.append(f'{h}|{host if ":" not in h else ""}|{",".join(sorted(found)) if ":" not in h else ""}')
+    write('addresses.txt', ' '.join(sites) + '\n' + '\n'.join(lines))
+
+    with open(os.path.join(d, 'list1.sealed')) as f:
+        raw = f.read()
+    os.makedirs(os.path.join(d, 'codes'), exist_ok=True)
+    for i, p in enumerate(qr.pieces(raw)):
+        write(f'codes/{i:03}.gray', gray(qr.code(p)))
+    write('codes.txt', '\n'.join(p.encode().hex() for p in qr.pieces(raw)))
+
+
+def check(d: str):
+    for n in (1, 3):
+        with open(os.path.join(d, f'java{n}.sealed'), 'rb') as f:
+            raw = f.read()
+        s = S.Sites.open(raw, branches(2, SEEDS[:n]), 0, 2)
+        with open(os.path.join(d, f'java{n}.json')) as f:
+            assert json.load(f) == {'since': s.since, 'sites': list(s.entries.values())}, n
+        assert len(s.shown()) > 10
+        # the same nonce gives the same file, byte for byte
+        nonce = bytes.fromhex(json.loads(raw)['nonce'])
+        real, os.urandom = os.urandom, lambda n: nonce
+        try:
+            assert s.seal(branches(2, SEEDS[:n]), 0, 2) == raw
+        finally:
+            os.urandom = real
+    print('python reads what the phone wrote')
+
+
+def computer(d: str, port: str, seeds: str):
+    """Leaves the device locked, and in DIR the codes the app would show: the phone's own secret, and the list."""
+    n = int(seeds)
+    with device.Device.tcp('127.0.0.1', int(port)) as dev, tempfile.TemporaryDirectory() as home:
+        dev.call('debug_clean_reset')
+        dev.debug_set_mnemonic(WORDS[0], mnemonics=WORDS[1:n], threshold=(n + 1) // 2)
+        store, book = FileStore(home), computers.Book(home)
+        assert dev.auth_user(holder=StoreHolder(store))      # sets the PIN
+        dev.call('logout')
+        assert dev.auth_user(holder=StoreHolder(store))
+        book.generation = 1
+        text = computers.add_phone(dev, 'My phone', store, book)
+        dev.call('logout')
+    s = S.Sites()
+    for site, login, kind in (('shop.example', 'me@mail.example', S.EVERYDAY), ('bank.example', '', S.DEVICE),
+                              ('forum.example', 'somebody', S.EVERYDAY), ('mail.example', 'me', S.EVERYDAY)):
+        s.add(site, 1, login, kind)
+    s.change(next(e['id'] for e in s.shown() if e['site'] == 'forum.example'), 1)
+    raw = json.dumps(json.loads(s.seal(branches(1, SEEDS[:n]), 0, 1)), separators=(',', ':'))
+    for name, whole in (('pairing', text), ('list', raw)):
+        with open(os.path.join(d, name + '.txt'), 'w') as f:
+            f.write(whole)
+        for i, p in enumerate(qr.pieces(whole)):
+            with open(os.path.join(d, f'{name}-{i:03}.gray'), 'wb') as f:
+                f.write(gray(qr.code(p)))
+    want = {e['site'] + ' ' + which: W.write((W.everyday_key(branches(1, SEEDS[:n]), e['site'], e[which]['number'])
+            if e[which]['kind'] == S.EVERYDAY else W.device_key(SEEDS[:n], 0, e['site'], e[which]['number'])), e[which]['style'])
+            for e in s.shown() for which in ('now', 'before') if e[which]}
+    with open(os.path.join(d, 'want.txt'), 'w') as f:
+        f.write('\n'.join(f'{k} {v}' for k, v in want.items()))
+
+
+if __name__ == '__main__':
+    {'make': make, 'check': check, 'computer': computer}[sys.argv[1]](*sys.argv[2:])

@@ -1,0 +1,6 @@
+Allodial Key for Android contains the following.  The texts of the licenses are beside this file.
+
+libsecp256k1, https://github.com/bitcoin-core/secp256k1, MIT license
+k_quirc, a QR code reader, MIT license (first quirc by Daniel Beer)
+Inter, a typeface by The Inter Project Authors, SIL Open Font License 1.1
+The public suffix list, https://publicsuffix.org/list/, Mozilla Public License 2.0

@@ -524,17 +524,10 @@ Each with why it is open and the next step:
   are curve-only by design.  After a recognizer's cutoff, only owner
   signatures count for it.  Next step: decide whether everyday keys get a
   hash-based form, once real use shows how often they sign.
-- **Phone app.**  To come after the desktop app: Android only, as an APK from
-  the releases page, signed with a key of ours that must be backed up, and
-  without permission to use the network.  It makes and fills the everyday
-  passwords by itself, so it needs the everyday key and the list of sites
-  (PASSWORDS.md).  The key comes from the device over a USB cable, approved on
-  its screen, and never through a code on a computer's screen, which a camera
-  could copy.  The list is sealed with that key, so it can come as QR codes.  A
-  lost phone means a new everyday key.  To try first: whether a phone powers the
-  T-Display through a USB-C to USB-C cable.  Blockstream's app
-  (`green_android`, GPL-3.0) has a `jade/` module (about 3.4k lines: USB,
-  Bluetooth, CBOR RPC) worth lifting.
+- **Phone app.**  Built for Android ([PHONE.md](PHONE.md)), and open until it has
+  run on a real phone with a real device on the cable.  To try first: whether a
+  phone powers the T-Display through a USB-C to USB-C cable, and filling in with a
+  current Chrome.  Then a signing key for releases, with a backup.
 - **Locking a board to approved software.**  As it is, anyone who holds the device
   for a few minutes can put other firmware on it, made to record the PIN and the
   seed the next time it is used.  And whoever has both the device and the

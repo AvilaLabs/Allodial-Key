@@ -1,0 +1,66 @@
+// What Java has no good way to do: adding to a secret key in constant time (libsecp256k1), and reading QR codes (the
+// device's own reader, components/k_quirc).
+#include <jni.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <k_quirc.h>
+#include <secp256k1.h>
+
+#define JAVA(type, name) JNIEXPORT type JNICALL Java_org_avilalabs_allodialkey_core_Native_##name
+
+static void wipe(void* p, size_t n)
+{
+    memset(p, 0, n);
+    __asm__ __volatile__("" : : "r"(p) : "memory");     // so that the compiler keeps it
+}
+
+JAVA(jboolean, tweakAdd)(JNIEnv* env, jclass c, jbyteArray key, jbyteArray tweak)
+{
+    unsigned char k[32], t[32];
+    if (!key || !tweak || (*env)->GetArrayLength(env, key) != 32 || (*env)->GetArrayLength(env, tweak) != 32) {
+        return JNI_FALSE;
+    }
+    (*env)->GetByteArrayRegion(env, key, 0, 32, (jbyte*)k);
+    (*env)->GetByteArrayRegion(env, tweak, 0, 32, (jbyte*)t);
+    const int ok = secp256k1_ec_seckey_tweak_add(secp256k1_context_static, k, t);
+    if (!ok) {
+        wipe(k, sizeof(k));
+    }
+    (*env)->SetByteArrayRegion(env, key, 0, 32, (const jbyte*)k);
+    wipe(k, sizeof(k));
+    wipe(t, sizeof(t));
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// The reader is kept from one picture to the next, as it learns how dark the codes are; without a picture it is put away
+JAVA(jbyteArray, readCode)(JNIEnv* env, jclass c, jbyteArray gray, jint width, jint height)
+{
+    static k_quirc_t* q = NULL;
+    if (!gray) {
+        k_quirc_destroy(q);
+        q = NULL;
+        return NULL;
+    }
+    if (width < 21 || height < 21 || width > 1280 || height > 1280
+        || (*env)->GetArrayLength(env, gray) < width * height || (!q && !(q = k_quirc_new()))
+        || k_quirc_resize(q, width, height) != 0) {
+        return NULL;
+    }
+    k_quirc_result_t* r = malloc(sizeof(*r));
+    if (!r) {
+        return NULL;
+    }
+    (*env)->GetByteArrayRegion(env, gray, 0, width * height, (jbyte*)k_quirc_begin(q, NULL, NULL));
+    k_quirc_end(q, false);
+    jbyteArray out = NULL;
+    for (int i = 0, n = k_quirc_count(q); i < n && !out; ++i) {
+        if (k_quirc_decode(q, i, r) == K_QUIRC_SUCCESS && r->data.payload_len > 0
+            && (out = (*env)->NewByteArray(env, r->data.payload_len))) {
+            (*env)->SetByteArrayRegion(env, out, 0, r->data.payload_len, (const jbyte*)r->data.payload);
+        }
+    }
+    wipe(r, sizeof(*r));
+    free(r);
+    return out;
+}

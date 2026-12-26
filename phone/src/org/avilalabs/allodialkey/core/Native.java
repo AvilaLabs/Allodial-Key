@@ -1,0 +1,17 @@
+package org.avilalabs.allodialkey.core;
+
+/** native/native.c: libsecp256k1 and the device's own QR reader, from this repository's sources. */
+public final class Native {
+    static { System.loadLibrary("allodialkey"); }
+
+    private Native() { }
+
+    /** key = key + tweak, modulo the curve's order.  False, and the key wiped, if either is out of range or the sum 0.
+     * */
+    static native boolean tweakAdd(byte[] key, byte[] tweak);
+
+    /** What the first readable QR code in a picture says, or null.  One byte for each pixel, at most 1280 a side.  For
+     * one
+     * thread at a time, which ends with no picture (null, 0, 0): then the last one is wiped. */
+    public static native byte[] readCode(byte[] gray, int width, int height);
+}

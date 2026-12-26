@@ -37,6 +37,13 @@ only the key opens is in the works. It has no password, and mail is sealed to th
 key as it arrives. It's optional, and the key doesn't depend on it.
 
 
+## The phone
+
+An Android app fills in the same passwords, and has no permission to use the
+internet. It gets its key from the device over a cable. So far it has only run on an
+emulator, so there's nothing to install yet.
+
+
 ## Devices
 
 Only the LilyGO T-Display has been tested by hand. The others carry over from Jade
@@ -85,7 +92,7 @@ that matters.
 - [Threats](docs/THREATS.md), who can do what
 - [The inbox](docs/INBOX.md)
 - [An inbox without a name](docs/ANONYMOUS.md)
-- [Passwords from the seed](docs/PASSWORDS.md)
+- [Passwords from the seed](docs/PASSWORDS.md), and [on a phone](docs/PHONE.md)
 - [Building and flashing](docs/BUILDING.md)
 - [The computer's side](host/README.md)
 

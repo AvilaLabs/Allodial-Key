@@ -1,0 +1,187 @@
+package org.avilalabs.allodialkey;
+
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
+import android.security.keystore.KeyProperties;
+import android.security.keystore.StrongBoxUnavailableException;
+import android.security.keystore.UserNotAuthenticatedException;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.security.GeneralSecurityException;
+import java.security.Key;
+import java.security.KeyStore;
+import java.util.Arrays;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.spec.GCMParameterSpec;
+
+import org.avilalabs.allodialkey.core.Bytes;
+import org.avilalabs.allodialkey.core.Keep;
+import org.avilalabs.allodialkey.core.Trouble;
+import org.avilalabs.allodialkey.core.Trouble.What;
+
+/** What the app keeps, open or sealed.  Two files: `secrets`, sealed by a key that Android holds and lets this app use
+ * for a minute after the person unlocked it, and `list`, sealed by the everyday key as on a computer.  Main thread
+ * only. */
+final class Vault {
+    static final int SECONDS = 60;
+    private static final String ALIAS = "secrets", STORE = "AndroidKeyStore";
+    private static final byte[] AAD = Bytes.ascii("allodial-key phone 1");
+
+    static Keep keep;       // null while locked
+    static Runnable locked = () -> { };
+    private static final Handler LATER = new Handler(Looper.getMainLooper());
+    private static final Runnable LOCK = Vault::lock;
+    private static int open;        // how many of our windows can be seen
+    private static long left;
+
+    private Vault() { }
+
+    // -- locking
+
+    static void enter() {
+        LATER.removeCallbacks(LOCK);
+        if (open++ == 0 && keep != null && SystemClock.elapsedRealtime() - left > SECONDS * 1000) lock();
+    }
+
+    /** The clock may stand still while the phone sleeps, so enter() looks at the time too. */
+    static void leave() {
+        if (--open > 0) return;
+        left = SystemClock.elapsedRealtime();
+        LATER.postDelayed(LOCK, SECONDS * 1000);
+    }
+
+    static void lock() {
+        if (keep != null) keep.wipe();
+        keep = null;
+        locked.run();
+    }
+
+    // -- the files
+
+    private static File file(Context c, String name) { return new File(c.getNoBackupFilesDir(), name); }
+
+    static boolean exists(Context c) { return file(c, "secrets").exists(); }
+
+    static boolean hasScreenLock(Context c) { return c.getSystemService(KeyguardManager.class).isDeviceSecure(); }
+
+    private static void write(File f, byte[] data) throws IOException {
+        File next = new File(f.getPath() + ".next");
+        try (FileOutputStream out = new FileOutputStream(next)) {
+            out.write(data);
+            out.getFD().sync();
+        }
+        if (!next.renameTo(f)) throw new IOException("rename");
+    }
+
+    /** Open it, which needs the person to have unlocked it just now. */
+    static void open(Context c) throws Trouble, UserNotAuthenticatedException {
+        byte[] plain = null;
+        try {
+            byte[] raw = Files.readAllBytes(file(c, "secrets").toPath());
+            Cipher g = Cipher.getInstance("AES/GCM/NoPadding");
+            g.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, raw, 0, 12));
+            g.updateAAD(AAD);
+            plain = g.doFinal(raw, 12, raw.length - 12);
+            Keep k = Keep.read(plain);
+            if (file(c, "list").exists()) k.load(list(c, k));
+            keep = k;
+        } catch (UserNotAuthenticatedException e) {
+            throw e;
+        } catch (KeyPermanentlyInvalidatedException e) {
+            throw new Trouble(What.KEY_LOST);
+        } catch (GeneralSecurityException | IOException | RuntimeException e) {
+            throw new Trouble(What.INSIDE, e.toString());
+        } finally {
+            Bytes.wipe(plain);
+        }
+    }
+
+    /** The list; or, if the app was stopped between its two files, the one that was about to take its place. */
+    private static byte[] list(Context c, Keep k) throws IOException {
+        byte[] now = Files.readAllBytes(file(c, "list").toPath());
+        File due = file(c, "list.due");
+        if (due.exists() && !k.opens(now)) {
+            byte[] later = Files.readAllBytes(due.toPath());
+            if (k.opens(later)) return later;
+        }
+        return now;
+    }
+
+    private static Key key() throws GeneralSecurityException, IOException {
+        KeyStore s = KeyStore.getInstance(STORE);
+        s.load(null);
+        Key k = s.getKey(ALIAS, null);
+        return k != null ? k : make(true);
+    }
+
+    private static Key make(boolean strong) throws GeneralSecurityException {
+        KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE);
+        g.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setUserAuthenticationRequired(true)
+            .setUserAuthenticationParameters(SECONDS,
+                KeyProperties.AUTH_DEVICE_CREDENTIAL | KeyProperties.AUTH_BIOMETRIC_STRONG)
+            .setIsStrongBoxBacked(strong).build());
+        try {
+            return g.generateKey();
+        } catch (StrongBoxUnavailableException e) {
+            if (strong) return make(false);
+            throw e;
+        }
+    }
+
+    /** Keep both files.  The person has to have unlocked the app in the last minute, or has to do so again. */
+    static void save(Context c) throws Trouble, UserNotAuthenticatedException {
+        byte[] plain = keep.secrets();
+        try {
+            Cipher g = Cipher.getInstance("AES/GCM/NoPadding");
+            g.init(Cipher.ENCRYPT_MODE, key());
+            g.updateAAD(AAD);
+            byte[] sealed = Bytes.join(g.getIV(), g.doFinal(plain));
+            byte[] list = keep.sites() == null ? null : keep.sealedList();
+            if (list != null) write(file(c, "list.due"), list);
+            write(file(c, "secrets"), sealed);
+            if (list != null && !file(c, "list.due").renameTo(file(c, "list"))) throw new IOException("rename");
+        } catch (UserNotAuthenticatedException e) {
+            throw e;
+        } catch (KeyPermanentlyInvalidatedException e) {
+            throw new Trouble(What.KEY_LOST);
+        } catch (GeneralSecurityException | IOException | RuntimeException e) {
+            throw new Trouble(What.NOT_KEPT, e.toString());
+        } finally {
+            Bytes.wipe(plain);
+        }
+    }
+
+    /** Keep a change to the list. */
+    static void saveList(Context c) throws Trouble {
+        try {
+            write(file(c, "list"), keep.sealedList());
+        } catch (IOException e) {
+            throw new Trouble(What.NOT_KEPT, e.toString());
+        }
+    }
+
+    /** Forget everything on this phone.  Without the key what was in the files is gone, whatever the storage does. */
+    static void forget(Context c) throws Trouble {
+        try {
+            KeyStore s = KeyStore.getInstance(STORE);
+            s.load(null);
+            s.deleteEntry(ALIAS);
+        } catch (GeneralSecurityException | IOException e) {
+            throw new Trouble(What.INSIDE, e.toString());
+        }
+        for (String name : Arrays.asList("secrets", "secrets.next", "list", "list.next", "list.due", "list.due.next"))
+            file(c, name).delete();
+        lock();
+    }
+}
