@@ -50,12 +50,14 @@ class Making(unittest.TestCase):
     def test_the_text(self):
         for i in range(400):
             key = i.to_bytes(32, 'big')
-            a, b = W.write(key), W.write(key, W.PLAIN)
+            a, b, c = W.write(key), W.write(key, W.PLAIN), W.write(key, W.SYMBOL)
             self.assertRegex(a, f'^[{W.LETTERS}]{{6}}(-[{W.LETTERS}]{{6}}){{2}}$')
             self.assertRegex(b, f'^[{W.LETTERS}]{{16}}$')
-            for t in (a, b):
-                self.assertTrue(all(re.search(c, t) for c in ('[A-Z]', '[a-z]', '[0-9]')), t)
+            self.assertRegex(c, f'^[{W.LETTERS}]{{15}}!$')
+            for t in (a, b, c):
+                self.assertTrue(all(re.search(r, t) for r in ('[A-Z]', '[a-z]', '[0-9]')), t)
             self.assertNotIn(b[:6], a)
+            self.assertNotIn(c[:6], a + b)
 
     def test_digits_by_hand(self):
         """The first attempt written out another way: base 58, the last 18 digits."""

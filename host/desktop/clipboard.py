@@ -53,8 +53,9 @@ class Clipboard(QObject):
     def forget(self):
         self._timer.stop()
         if self._offer:
-            self._offer.text, self._offer = '', None
+            offer, self._offer = self._offer, None
+            offer.text = ''
             clipboard = QGuiApplication.clipboard()
-            if clipboard.ownsClipboard():       # not if something else was copied since
-                clipboard.setMimeData(Offer(''))
+            if clipboard.ownsClipboard() or clipboard.mimeData() is offer:      # not if something else was copied since
+                clipboard.setText('')       # Qt's own object: an Offer left there would crash at the end, after Python
             self._gone()

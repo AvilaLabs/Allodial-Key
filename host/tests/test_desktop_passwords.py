@@ -79,6 +79,7 @@ class Page(D.Page):
             put_everyday(self.store, 0, everyday_record(0, generation, [K.everyday_branch(SEED, 0, generation)]))
         self.show(dev or FakeDevice([D.A]))
         self.page = self.passwords
+        self.addCleanup(self.page._clipboard.forget)      # as at the end of the app
         self.click('Passwords')
         self.ready()
 
@@ -144,11 +145,14 @@ class Page(D.Page):
         self.assertEqual(self.text_copied(), everyday('shop.example', 1))
         self.click('The site has the new one')
         self.ready()
-        self.click('Letters and digits only')
+        self.click('The site refuses it')
+        V.QTest.qWait(80)
+        self.picture('passwords-styles')
+        self.click('16 with a symbol')
         self.ready()
         self.page.copy(e['id'], 'now')
         self.ready()
-        self.assertEqual(self.text_copied(), everyday('shop.example', 2, style=W.PLAIN))
+        self.assertEqual(self.text_copied(), everyday('shop.example', 2, style=W.SYMBOL))
         self.click('Keep the old one')
         self.ready()
         self.click('Remove')
@@ -294,6 +298,7 @@ class Page(D.Page):
         self.found = ['/dev/ttyACM0']
         self.open(open_device=lambda p: connect())
         self.page = self.passwords
+        self.addCleanup(self.page._clipboard.forget)
         self.key.show()
         self.settle('locked', 30)
         self.win.setProperty('tab', 'passwords')

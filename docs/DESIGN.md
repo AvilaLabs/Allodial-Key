@@ -465,10 +465,15 @@ Each with why it is open and the next step:
   are curve-only by design.  After a recognizer's cutoff, only owner
   signatures count for it.  Next step: decide whether everyday keys get a
   hash-based form, once real use shows how often they sign.
-- **Companion app.**  Desktop first, on the Python library (`host/`).
-  Blockstream's app (`green_android`, GPL-3.0) runs nearly everything through
-  its Bitcoin library; only its `jade/` module (about 3.4k lines: USB,
-  Bluetooth, CBOR RPC) is worth lifting, for a phone later.
+- **Phone app.**  To come after the desktop app, Android first.  It makes and
+  fills the everyday passwords by itself, so it needs the everyday key and the
+  list of sites (PASSWORDS.md).  The key comes from the device over Bluetooth,
+  approved on its screen, and never through a code on a computer's screen,
+  which a camera could copy.  The list is sealed with that key, so it can come
+  as QR codes.  A lost phone means a new everyday key.  To settle first:
+  Bluetooth is on whenever the device is, and should be turned on from its menu
+  instead.  Blockstream's app (`green_android`, GPL-3.0) has a `jade/` module
+  (about 3.4k lines: USB, Bluetooth, CBOR RPC) worth lifting.
 - **A hang on the LilyGO.**  First seen on 18 December 2026, when a run of the
   device tests over USB serial stopped waiting for replies that never came.
   Caught twice on 26 December.  The second time the board printed what it had

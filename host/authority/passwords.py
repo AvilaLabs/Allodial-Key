@@ -23,8 +23,10 @@ LIST_TAG = 'authority/v0/password/list'
 BRANCH = 3
 NUMBER_MAX = 1023
 LETTERS = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'     # base58: nothing looks like another
-LONG, PLAIN = 'long', 'plain'       # Xk3mPq-9vRt2b-HnW8cd, or 16 letters and digits for a site that takes no more
-STYLES = {LONG: (0, 18), PLAIN: (1, 16)}
+# Xk3mPq-9vRt2b-HnW8cd; for a site that takes no more than 16 characters, Xk3mPq9vRt2bHnW8, or Xk3mPq9vRt2bHnW! if it
+# wants a symbol too.  A style never changes once it is in use: every password made with it would change.
+LONG, PLAIN, SYMBOL = 'long', 'plain', 'symbol'
+STYLES = {LONG: (0, 18), PLAIN: (1, 16), SYMBOL: (2, 15)}
 
 
 def site_name(text: str) -> str:
@@ -98,5 +100,5 @@ def write(key: bytes, style: str = LONG) -> str:
             v, d = divmod(v, 58)
             out = LETTERS[d] + out
         if all(re.search(c, out) for c in ('[A-Z]', '[a-z]', '[0-9]')):
-            return out if style == PLAIN else '-'.join(out[i:i + 6] for i in range(0, length, 6))
+            return {LONG: '-'.join(out[i:i + 6] for i in range(0, length, 6)), PLAIN: out, SYMBOL: out + '!'}[style]
     raise ValueError('bad key')     # never: the chance is far below 2^-900

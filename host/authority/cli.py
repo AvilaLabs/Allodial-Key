@@ -32,7 +32,7 @@ are printed here too, for a device whose screen you cannot read):
 No device needed:
   address CONTEXT                       owner key (from the watch-only key) and everyday key for CONTEXT
   sign-everyday CONTEXT MESSAGE         sign with the kept everyday branch
-  password SITE [--number N] [--plain]  the site's password, made from the everyday branch (docs/PASSWORDS.md); with
+  password SITE [--number N] [--style S] the site's password, made from the everyday branch (docs/PASSWORDS.md); with
                                         --device-only the one the device makes, which it asks about first
   verify PUBKEY CONTEXT MESSAGE SIG     check a signature
   verify-replace OWNER CONTEXT GENERATION NEWKEY SIG
@@ -467,7 +467,8 @@ def main(argv=None):
     s.add_argument('site')
     s.add_argument('--number', type=int, default=0, help='one more for each time it was changed (default 0)')
     s.add_argument('--device-only', action='store_true', help='the one only the device can make')
-    s.add_argument('--plain', action='store_true', help='16 letters and digits, for a site that takes no more')
+    s.add_argument('--style', choices=tuple(passwords.STYLES), default=passwords.LONG,
+                   help='for a site that takes at most 16 characters: plain has letters and digits, symbol a ! too')
     s = sub.add_parser('sign-everyday')
     s.add_argument('context')
     s.add_argument('message')
@@ -530,7 +531,7 @@ def main(argv=None):
         if a.cmd == 'password' and not a.device_only:
             g, branches = everyday_all(store(), w)
             key = passwords.everyday_key(branches, passwords.site_name(a.site), a.number)
-            print(passwords.write(key, passwords.PLAIN if a.plain else passwords.LONG))
+            print(passwords.write(key, a.style))
             return 0
         if a.cmd == 'sign-everyday':
             g, bcc, bk = everyday(store(), w)
@@ -601,7 +602,7 @@ def main(argv=None):
                 site = passwords.site_name(a.site)
                 print('Approve on the device: the password for ' + site, file=sys.stderr)
                 key = dev.get_password_key(site, a.number, w)
-                print(passwords.write(key, passwords.PLAIN if a.plain else passwords.LONG))
+                print(passwords.write(key, a.style))
             elif a.cmd == 'pubkey':
                 n, m = dev.key_set_info()[:2]
                 show(screen.pages(screen.SHARE_KEY, wallet=w, context=a.context, slots=n, slot=a.slot))

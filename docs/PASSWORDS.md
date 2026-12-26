@@ -46,9 +46,14 @@ m / P' / w' ├── 1' / g' / s0' / s1' / s2' / s3' / n'     everyday
 |---|---|---|
 | 0, long | `YnHgHq-QgeQHi-m7Y1aY`, 18 digits in three groups | 105 bits |
 | 1, plain | `o4EdszPBwfnjiXjF`, 16 digits | 93 bits |
+| 2, symbol | `pFkRkM7pgYtNZU6!`, 15 digits and a `!` | 88 bits |
 
-Plain is for a site that takes no dashes or at most 16 characters.  A site that
-insists on something neither has cannot be served.
+Plain is for a site that takes no dashes, and symbol for one that takes at most
+16 characters and wants a symbol among them.  A site with rules none of them
+meets, fewer than 16 characters say, cannot be served.
+
+The styles are settled.  Nothing is stored, so changing one would change every
+password made with it.  Another can be added.
 
 A site's name is its address without a leading `www.`, in small letters, by the
 rules for a context.  Letters outside ASCII are written as DNS writes them

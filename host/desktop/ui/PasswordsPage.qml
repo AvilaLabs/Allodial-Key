@@ -214,7 +214,10 @@ Item {
                         Pill { plain: true; text: 'Keep the old one'; enabled: !page.working; onClicked: page.list.undo(row.modelData.id) }
                     }
                     Flow {
-                        visible: !row.changing
+                        id: actions
+                        property bool styles: false
+                        visible: !row.changing && !styles
+                        onVisibleChanged: if (!row.chosen) styles = false
                         Layout.fillWidth: true
                         Layout.leftMargin: -18
                         spacing: 0
@@ -227,9 +230,9 @@ Item {
                         }
                         Pill {
                             plain: true
-                            text: row.modelData.style === 'plain' ? 'Longer, with dashes' : 'Letters and digits only'
+                            text: 'The site refuses it'
                             enabled: !page.working
-                            onClicked: page.list.setPlain(row.modelData.id, row.modelData.style !== 'plain')
+                            onClicked: actions.styles = true
                         }
                         Pill {
                             property bool sure: false
@@ -239,6 +242,29 @@ Item {
                             onVisibleChanged: sure = false
                             onClicked: { if (sure) page.list.remove(row.modelData.id); else sure = true }
                         }
+                    }
+                    Text {
+                        visible: !row.changing && actions.styles
+                        text: 'Some sites have rules of their own. Pick a kind that this one takes:'
+                        color: Theme.dim; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
+                    }
+                    Flow {
+                        visible: !row.changing && actions.styles
+                        Layout.fillWidth: true
+                        Layout.leftMargin: -18
+                        spacing: 0
+                        Repeater {
+                            model: [{ style: 'long', says: '20 characters, with dashes' }, { style: 'plain', says: '16 letters and digits' },
+                                    { style: 'symbol', says: '16 with a symbol' }].filter(s => s.style !== row.modelData.style)
+                            Pill {
+                                required property var modelData
+                                plain: true
+                                text: modelData.says
+                                enabled: !page.working
+                                onClicked: { actions.styles = false; page.list.setStyle(row.modelData.id, modelData.style) }
+                            }
+                        }
+                        Pill { plain: true; text: 'Cancel'; onClicked: actions.styles = false }
                     }
                 }
             }

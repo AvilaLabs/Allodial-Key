@@ -73,7 +73,9 @@ def password(words: list, identity: int, generation: int, site: str, number: int
     return {
         'words': words, 'identity': identity, 'generation': generation, 'site': site, 'number': number,
         'everyday_key': everyday.hex(), 'everyday': W.write(everyday), 'everyday_plain': W.write(everyday, W.PLAIN),
+        'everyday_symbol': W.write(everyday, W.SYMBOL),
         'device_key': device.hex(), 'device': W.write(device), 'device_plain': W.write(device, W.PLAIN),
+        'device_symbol': W.write(device, W.SYMBOL),
     }
 
 

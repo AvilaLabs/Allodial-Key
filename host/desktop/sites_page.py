@@ -114,9 +114,9 @@ class Passwords(QObject, Worker):
     def setDeviceOnly(self, entry_id: str, on: bool):
         self._do(lambda sites, generation: sites.change(entry_id, generation, kind=S.DEVICE if on else S.EVERYDAY))
 
-    @Slot(str, bool)
-    def setPlain(self, entry_id: str, on: bool):
-        self._do(lambda sites, generation: sites.change(entry_id, generation, style=W.PLAIN if on else W.LONG))
+    @Slot(str, str)
+    def setStyle(self, entry_id: str, style: str):
+        self._do(lambda sites, generation: sites.change(entry_id, generation, style=style))
 
     @Slot(str)
     def done(self, entry_id: str):
