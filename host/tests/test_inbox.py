@@ -22,6 +22,7 @@ import time
 import unittest
 from email.message import EmailMessage
 
+from authority import browser
 from authority import keys as K
 from authority import protocol as P
 from authority.holder import DeviceHolder, HolderError, SoftwareHolder
@@ -1002,11 +1003,11 @@ class InTheBrowser(Running):
 
     def test_the_link_is_not_in_the_browsers_arguments(self):
         seen = []
-        old, app.webbrowser.open = app.webbrowser.open, seen.append
+        old, browser.webbrowser.open = browser.webbrowser.open, seen.append
         try:
-            app.open_browser(self.link, self.tmp.name)
+            browser.open_browser(self.link, self.tmp.name, 'open.html')
         finally:
-            app.webbrowser.open = old
+            browser.webbrowser.open = old
         self.assertNotIn('key', seen[0])
         path = seen[0].removeprefix('file://')
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)

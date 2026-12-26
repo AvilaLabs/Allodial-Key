@@ -60,17 +60,28 @@ $C replace shop.example 1          # "the computer leaked": move to generation 1
 
 A device with a camera can be used with no cable and no radio: the same messages, as animated QR codes
 (BC-UR type `authority-rpc`), shown to the device's camera and read back off its screen.  The design is in
-[../docs/DESIGN.md](../docs/DESIGN.md) ("The air-gap QR transport").  Here there is no webcam: `authority/qr.py`
-is the computer's side against the libjade emulator built with a camera, a `Device` transport like serial and
-Bluetooth, so `Device(QrTransport(control))` runs every call of this library over QR (an owner signature then
-returns the whole hash signature in one reply).  `qr/build.sh` builds `build/libqrhost.so` from the firmware's own
-QR, BC-UR and k_quirc sources, which `qr.py` loads with ctypes; no packages are needed.
+[../docs/DESIGN.md](../docs/DESIGN.md) ("The air-gap QR transport").
+
+```
+qr/build.sh                                           # once: needs gcc
+python3 -m authority.cli --device qr unlock           # and every other command; also authority.app and inbox.app
+```
+
+`--device qr` opens a page in the browser (`authority/webcam.py`, served to this computer only).  It shows the
+request to the device's camera and reads the answer off the device's screen with the webcam.  On the device, open
+"Air gap (QR)" first, and press its top left button each time the page says so.  An owner signature is 73 codes or
+more, so it takes the better part of a minute.  It has worked with the page in a real browser, but with the
+emulator's screen in place of the webcam's picture: nobody has tried it with a real webcam and a board.
+
+`qr/build.sh` builds `build/libqrhost.so` from the firmware's own QR, BC-UR and k_quirc sources, which `qr.py`
+loads with ctypes; no packages are needed.  For the tests, `authority/qr.py` is also a transport straight to the
+emulator's camera and screen, with no browser.
 
 ```
 libjade/make_libjade.sh --camera                      # in the firmware directory; or cmake -DCAMERA=CAMERA
 build_linux/libjade/libjade_daemon --tcp 30135 &
 cd host && qr/build.sh
-DEVICE=tcp:127.0.0.1:30135 python3 -m unittest tests.test_qr_airgap      # about 5 minutes
+DEVICE=tcp:127.0.0.1:30135 python3 -m unittest tests.test_qr_airgap tests.test_webcam     # about 8 minutes
 ```
 
 The tests start the loop with the debug-build request `debug_airgap_start` (refused over QR like every `debug_*` method) rather than by navigating the menu.  They need the unattended CI build with a camera and wipe the device's stored wallet; they skip otherwise.

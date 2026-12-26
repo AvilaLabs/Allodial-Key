@@ -43,9 +43,9 @@ Only the LilyGO T-Display has been tested by hand. The others carry over from Ja
 and their firmware builds, but nobody has tried this version on one yet. Prices are
 rough, from the makers' own shops in December 2026.
 
-**With a camera.** These are meant to work with no cable and no Bluetooth, passing QR
-codes back and forth with the computer. The device's side is built and the
-computer's webcam side isn't yet, so for now they connect like the rest.
+**With a camera.** These can work with no cable and no Bluetooth, passing QR codes
+back and forth with the computer's webcam. Both sides are built, and so far that has
+only been tried on the emulator.
 
 - LilyGO T-Display S3 Pro, with the GC0308 camera ($47)
 - M5Stack CoreS3, not the SE, which has no camera ($49)

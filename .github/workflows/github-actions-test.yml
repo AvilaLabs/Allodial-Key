@@ -40,4 +40,5 @@ jobs:
       working-directory: host
       run: |
         ./tests/c/build.sh
+        ./qr/build.sh
         python3 -m unittest discover -s tests -t .

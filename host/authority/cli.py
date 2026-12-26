@@ -1,6 +1,6 @@
 """Command line for Allodial Key: the computer's side of the key tree.
 
-  python3 -m authority.cli [--device serial:/dev/ttyACM0 | tcp:localhost:30121 | ble:AA:BB:CC:DD:EE:FF[/random]] [--home DIR] [--store keyring|files] <command> ...
+  python3 -m authority.cli [--device serial:/dev/ttyACM0 | tcp:localhost:30121 | ble:AA:BB:CC:DD:EE:FF[/random] | qr] [--home DIR] [--store keyring|files] <command> ...
 
 The device holds the seed.  This computer keeps only what the device gives it: a wallet's
 watch-only key and, if you allow it, one everyday branch, plus the holder secrets that unlock the
@@ -92,8 +92,14 @@ from .server import Client
 TEST_MNEMONIC = 'abandon ' * 11 + 'about'
 
 
-def connect(spec: str) -> Device:
+def connect(spec: str, home: str = 'authority-home') -> Device:
     kind, _, rest = spec.partition(':')
+    if spec == 'qr':
+        from .webcam import Page, WebcamTransport
+        try:
+            return Device(WebcamTransport(Page.open(home).exchange))
+        except OSError as e:
+            raise SystemExit(f'the page for the device\'s codes would not start: {e}')
     if kind == 'serial':
         return Device.serial(rest, on_log=lambda m: print(f'  device: {m}', file=sys.stderr))
     if kind == 'tcp':
@@ -262,7 +268,7 @@ def open_holder(a, home: Home, store):
         state = home.load_optional(name)
         g, branches = everyday_all(store(), w)
         wo = home.watchonly(w) if os.path.exists(home._file(f'watchonly-{w}.json')) else None
-        holder, stored = DeviceHolder(lambda: connect(a.device), g, branches, w, wo), [g]
+        holder, stored = DeviceHolder(lambda: connect(a.device, a.home), g, branches, w, wo), [g]
         # the branches kept for the generations the recognizers are at (a replaced seed leaves them)
         for kg in state.get('kept_generations', []):
             d = get_everyday(store(), f'{w}-{kg}')
@@ -533,7 +539,7 @@ def main(argv=None):
             (FileStore(a.holder_home) if a.cmd == 'add-holder' and a.holder_home else store()).names('holder')
         elif a.cmd == 'everyday':
             store().names('everyday')   # fail before the device asks for an approval, not after
-        with connect(a.device) as dev:
+        with connect(a.device, a.home) as dev:
             if a.cmd == 'info':
                 for k, v in sorted(dev.version_info().items()):
                     print(f'{k:24} {v}')

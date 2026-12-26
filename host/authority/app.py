@@ -317,7 +317,7 @@ def device_app(spec: str, home: str, wallet: int = 0, store=None) -> HolderApp:
     def make():
         g, branches = everyday_all(store, wallet)
         wo = h.watchonly(wallet) if os.path.exists(h._file(f'watchonly-{wallet}.json')) else None
-        holder = DeviceHolder(lambda: connect(spec), g, branches, wallet, wo)
+        holder = DeviceHolder(lambda: connect(spec, home), g, branches, wallet, wo)
         holder.known = h.load_optional(name).get('recognizers', {})
 
         def close():
@@ -335,7 +335,7 @@ def main(argv=None):
     p.add_argument('--software-seed', metavar='MNEMONIC', action='append',
                    help='sign in software from this mnemonic (tests only); once per seed, up to 15')
     p.add_argument('--threshold', type=int, help='with several seeds, how many sign an owner action (default: a majority)')
-    p.add_argument('--device', help='serial:/dev/ttyACM0, tcp:host:port or ble:ADDR (see authority.cli)')
+    p.add_argument('--device', help='serial:/dev/ttyACM0, tcp:host:port, ble:ADDR or qr (see authority.cli)')
     p.add_argument('--home', default=os.environ.get('AUTHORITY_HOME', 'authority-home'))
     p.add_argument('--store', choices=('keyring', 'files'), default=os.environ.get('AUTHORITY_STORE', 'keyring'),
                    help='where the everyday key is kept: the OS login keyring (default) or everyday-N.json '

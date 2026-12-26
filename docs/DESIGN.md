@@ -382,7 +382,11 @@ no cable and no radio.  Choose "Air gap (QR)" on the device's home screen.
   fast, takes about 12 s; on the device's screen at the normal rate
   (about 0.45 s a code) a full pass takes about 45 s, and the computer may
   need more than one pass.
-- **Not covered.**  The holder app's own screen and webcam capture.  A half-read request (the computer
+- **The computer's side** is a page in the browser (`host/authority/webcam.py`):
+  it shows the request and reads the answer with the webcam, through the
+  firmware's own decoder.  Tried with the emulator's screen as the webcam's
+  picture, not yet with a real webcam and board.
+- **Not covered.**  A half-read request (the computer
   stopped showing it part way) is dropped by leaving the loop and entering it again: the scanner keeps waiting
   for the rest of the message it started.
 - **A note on `authority_get_everyday`.**  It returns the everyday private key, which over this transport is shown
@@ -464,16 +468,16 @@ Each with why it is open and the next step:
   Blockstream's app (`green_android`, GPL-3.0) runs nearly everything through
   its Bitcoin library; only its `jade/` module (about 3.4k lines: USB,
   Bluetooth, CBOR RPC) is worth lifting, for a phone later.
-- **A hang seen once on the LilyGO.**  On 18 December 2026 one run of the
-  device tests over USB serial had three groups (2 of 3, 3 of 5, and 2 of 3
-  with old seeds) fail and then wait for replies that never came.  The same
-  firmware then passed each of those groups at least four more times, and
-  after a wipe the full set, with the serial line recorded in all but one of
-  these runs.  The hang did not come back.  A
-  reply lost on the serial line fits the timing, but the failed run kept no
-  recording, so the firmware is not ruled out.  Next step: record the serial
-  line on every board run until it is caught; no real seed on a board before
-  it is explained.
+- **A hang on the LilyGO.**  First seen on 18 December 2026, when a run of the
+  device tests over USB serial stopped waiting for replies that never came.
+  Caught on 26 December with every byte recorded.  The computer had sent one
+  whole request of 130 bytes; the board held 130 bytes and took them for a
+  message still incomplete, so each waited for the other.  The board itself
+  was well and answered the next request.  The same bytes sent 300 times more
+  were read correctly every time, so at least one byte was changed on that
+  occasion.  Not known: whether that was on the serial line, which carries no
+  checksum, or in the board's memory.  Next step: catch it again with a build
+  that prints what it received; no real seed on a board before then.
 
 
 ## 10. Related work

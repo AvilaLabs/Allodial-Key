@@ -10,7 +10,6 @@ fetched, so opening one tells its sender nothing.  Owner actions wait for the de
 """
 
 import argparse
-import contextlib
 import hashlib
 import hmac
 import http.cookies
@@ -20,10 +19,10 @@ import sys
 import threading
 import time
 import urllib.parse
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from authority import cli
+from authority.browser import MOVE_ON, open_browser
 from authority.device import DeviceError
 from authority.holder import HolderError
 from authority.secret_store import SecretStoreError
@@ -44,7 +43,6 @@ PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; font-src '
 # the message's own layout: an origin of its own, no scripts, no forms, and not one request to anywhere
 MESSAGE_CSP = ("sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; "
                "frame-ancestors 'self'; base-uri 'none'")
-MOVE_ON = b'<!doctype html><title>Inbox</title><meta http-equiv="refresh" content="0;url=%s">'
 ERRORS = (InboxError, HolderError, DeviceError, SecretStoreError, ValueError, OSError)
 
 
@@ -301,16 +299,6 @@ def make_server(app: App, port: int = 0):
     return srv, f'http://127.0.0.1:{srv.server_address[1]}/?key={key}'
 
 
-def open_browser(link: str, folder: str):
-    """Through a file only this user can read: a program's arguments are there for every user to see."""
-    path = os.path.join(folder, 'inbox-open.html')
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(path)
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as f:
-        f.write(MOVE_ON % link.encode())
-    webbrowser.open('file://' + urllib.parse.quote(os.path.abspath(path)))
-
-
 def parser():
     p = argparse.ArgumentParser(prog='inbox.app', description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -331,7 +319,7 @@ def main(argv=None):
     print(f'{app.account.domain}: {link}', flush=True)
     threading.Thread(target=app.background, daemon=True).start()
     if not a.no_browser:
-        open_browser(link, a.home)
+        open_browser(link, a.home, 'inbox-open.html')
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

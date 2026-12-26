@@ -120,6 +120,9 @@ Each line: what the attacker gets, and whether the signer's bar holds.
   the authority messages; leaving air-gap mode locks it again.
 - The everyday key, when given over QR, is shown on screen as a code: a
   camera in the room could copy it.
+- The computer reads the codes in its browser.  The page is served to that
+  computer only, needs the link it was opened with, keeps no picture, and
+  turns the camera off when the program ends.
 - Bar: same as section 3, including its gap.
 
 ## 7. Forgotten PIN, lost signer, lost seed
