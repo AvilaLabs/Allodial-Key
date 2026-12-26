@@ -1,0 +1,270 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: win
+    required property var model
+    property int point: 0       // which of the step's points the drawing shows
+    visible: true
+    width: 920; height: 620
+    minimumWidth: 860; minimumHeight: 560
+    title: 'Allodial Key'
+    color: Theme.main
+    font.pixelSize: 14
+
+    onClosing: (close) => {
+        if (win.model.busy && win.model.name === 'install') {
+            close.accepted = false
+            wait.visible = true
+        }
+    }
+    Connections {
+        target: win.model
+        property string last: ''
+        function onChanged() {
+            if (win.model.name !== last) { last = win.model.name; win.point = 0; help.close(); wait.visible = false; erase.checked = false }
+            if (win.model.phase === 'pin') win.point = 3
+        }
+    }
+
+    // -- the top line
+    RowLayout {
+        id: top
+        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 32; rightMargin: 24; topMargin: 20 }
+        spacing: 10
+        Image { source: 'logo.svg'; sourceSize: Qt.size(22, 22); Accessible.ignored: true }
+        Text { text: 'Allodial Key'; color: Theme.ink; font.pixelSize: 14; font.weight: 500 }
+        Item { Layout.fillWidth: true }
+        AbstractButton {
+            id: ask
+            implicitWidth: 32; implicitHeight: 32
+            Accessible.name: 'Help with this step'
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
+            onClicked: help.opened ? help.close() : help.open()
+            contentItem: Text {
+                text: '?'
+                font.pixelSize: 16; font.weight: 500
+                color: help.opened ? Theme.main : Theme.ink
+                horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
+                radius: 16
+                color: help.opened ? Theme.ink : ask.hovered ? Theme.on : 'transparent'
+                border.width: ask.visualFocus ? 2 : 1
+                border.color: ask.visualFocus ? Theme.ink : Theme.dim
+            }
+            Popup {
+                id: help
+                x: ask.width - width
+                y: ask.height + 10
+                width: 372
+                height: Math.min(implicitHeight, win.height - 90)
+                padding: 22
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                background: Rectangle { color: Theme.main; radius: 14; border.color: Theme.line }
+                contentItem: Flickable {
+                    implicitHeight: answers.implicitHeight
+                    contentHeight: answers.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    ColumnLayout {
+                        id: answers
+                        width: parent.width
+                        spacing: 4
+                        Repeater {
+                            model: win.model.help
+                            ColumnLayout {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: true
+                                Layout.topMargin: index ? 14 : 0
+                                spacing: 3
+                                Text { text: modelData.ask; color: Theme.ink; font.pixelSize: 14; font.weight: 500; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                Text { text: modelData.answer; color: Theme.mid; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // -- the step
+    RowLayout {
+        anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: foot.top; leftMargin: 64; rightMargin: 64 }
+        spacing: 56
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.maximumWidth: 480
+            Layout.alignment: Qt.AlignVCenter
+            spacing: 0
+            Text {
+                text: win.model.title
+                color: Theme.ink
+                font.pixelSize: 28; font.letterSpacing: -0.5
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                Accessible.role: Accessible.Heading
+            }
+            Words { words: win.model.text; Layout.fillWidth: true; Layout.topMargin: 10 }
+
+            // its points: on the device's step they are numbered, and each shows its screen
+            ColumnLayout {
+                visible: win.model.points.length > 0
+                Layout.fillWidth: true
+                Layout.topMargin: 22
+                spacing: 2
+                Repeater {
+                    model: win.model.points
+                    Item {
+                        id: row
+                        required property var modelData
+                        required property int index
+                        readonly property bool steps: win.model.name === 'seed'
+                        readonly property bool now: steps && win.point === index
+                        Layout.fillWidth: true
+                        implicitHeight: line.implicitHeight + 18
+                        Rectangle { anchors.fill: parent; anchors.leftMargin: -12; radius: 10; color: Theme.on; visible: row.now }
+                        TapHandler { enabled: row.steps; onTapped: win.point = row.index }
+                        HoverHandler { enabled: row.steps; cursorShape: Qt.PointingHandCursor }
+                        Text {
+                            y: 9
+                            text: row.steps ? row.index + 1 : '\u2013'
+                            color: row.now ? Theme.ink : Theme.dim
+                            font.pixelSize: 15; lineHeight: 1.2
+                        }
+                        Words { id: line; x: 24; y: 9; width: parent.width - 32; words: row.modelData; color: Theme.ink }
+                    }
+                }
+            }
+
+            // the board and its port
+            ColumnLayout {
+                visible: win.model.name === 'board'
+                Layout.fillWidth: true
+                Layout.topMargin: 24
+                spacing: 8
+                Repeater {
+                    model: win.model.boards
+                    RowLayout {
+                        required property string modelData
+                        spacing: 10
+                        Rectangle {
+                            implicitWidth: 16; implicitHeight: 16; radius: 8
+                            color: 'transparent'; border.color: Theme.ink; border.width: 1.4
+                            Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: Theme.ink }
+                        }
+                        Text { text: modelData; color: Theme.ink; font.pixelSize: 15 }
+                    }
+                }
+                Text {
+                    Layout.topMargin: 14
+                    text: win.model.ports.length === 0 ? 'Waiting for it to be plugged in'
+                        : win.model.ports.length === 1 ? 'Found, at ' + win.model.port : 'More than one is plugged in. Which one?'
+                    color: win.model.ports.length === 1 ? Theme.ink : Theme.dim
+                    font.pixelSize: 15
+                }
+                Repeater {
+                    model: win.model.ports.length > 1 ? win.model.ports : []
+                    RadioButton {
+                        required property string modelData
+                        text: modelData
+                        checked: win.model.port === modelData
+                        onClicked: win.model.choose(modelData)
+                        palette.windowText: Theme.ink
+                    }
+                }
+            }
+
+            // installing
+            ColumnLayout {
+                visible: win.model.name === 'install' && win.model.busy
+                Layout.fillWidth: true
+                Layout.topMargin: 28
+                spacing: 10
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 6; radius: 3
+                    color: Theme.on
+                    Rectangle {
+                        height: 6; radius: 3; color: Theme.copper
+                        width: Math.max(6, parent.width * win.model.share)
+                        Behavior on width { NumberAnimation { duration: 120 } }
+                    }
+                }
+                Text { text: win.model.phaseText + (win.model.phase === 'write' ? ', ' + Math.floor(win.model.share * 100) + '%' : ''); color: Theme.mid; font.pixelSize: 14 }
+            }
+            Text {
+                id: wait
+                visible: false
+                text: 'The window can be closed once the installation is finished.'
+                color: Theme.red; font.pixelSize: 14; wrapMode: Text.Wrap
+                Layout.fillWidth: true; Layout.topMargin: 10
+            }
+            Text {
+                visible: win.model.testSoftware && (win.model.name === 'install' || win.model.name === 'seed') && !win.model.busy
+                text: 'This is test software. A connected computer can change the seed on it, so never keep a real one there.'
+                color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
+                Layout.fillWidth: true; Layout.topMargin: 18
+            }
+            Text {
+                visible: win.model.error !== ''
+                text: win.model.error
+                color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
+                Layout.fillWidth: true; Layout.topMargin: 18
+                Accessible.role: Accessible.AlertMessage
+            }
+            CheckBox {
+                id: erase
+                visible: win.model.hasKey
+                onVisibleChanged: checked = false       // asked anew each time: it may be another board
+                text: 'Erase the key on this device'
+                font.pixelSize: 15
+                palette.windowText: Theme.ink
+                Layout.topMargin: 8
+                Layout.leftMargin: -6
+            }
+        }
+        Board {
+            screen: win.model.screens.length ? win.model.screens[Math.min(win.point, win.model.screens.length - 1)] : ''
+            Layout.alignment: Qt.AlignVCenter
+        }
+    }
+
+    // -- the bottom line
+    RowLayout {
+        id: foot
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
+        spacing: 8
+        Text { text: 'Step ' + win.model.number + ' of ' + win.model.count; color: Theme.dim; font.pixelSize: 14 }
+        Item { Layout.fillWidth: true }
+        Pill {
+            plain: true
+            text: 'Back'
+            visible: win.model.name === 'board' || win.model.name === 'install'
+            enabled: !win.model.busy
+            onClicked: win.model.back()
+        }
+        Text {
+            visible: win.model.name === 'seed' && win.model.busy
+            text: 'Waiting for the device'
+            color: Theme.dim; font.pixelSize: 14
+        }
+        Pill {
+            visible: !(win.model.name === 'seed' && win.model.busy)
+            enabled: !win.model.busy && !(win.model.name === 'board' && !win.model.port) && !(win.model.hasKey && !erase.checked)
+            text: ({ welcome: 'Start', board: 'Continue', install: win.model.hasKey ? 'Erase and install' : win.model.error ? 'Try again' : 'Install',
+                     seed: 'Try again', done: 'Close' })[win.model.name]
+            onClicked: {
+                switch (win.model.name) {
+                case 'install': win.model.install(win.model.hasKey && erase.checked); break
+                case 'seed': win.model.onTheDevice(); break
+                case 'done': win.close(); break
+                default: win.model.next()
+                }
+            }
+        }
+    }
+}

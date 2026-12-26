@@ -1,0 +1,201 @@
+"""The desktop app's window, with nobody looking: the pages, the definitions, the question mark, and a whole setup.
+
+  python3 -m unittest tests.test_desktop_window                               needs PySide6-Essentials, else skips
+  DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_desktop_window    and the seed and PIN on an emulator that
+                                                                              approves by itself
+PICTURES=dir saves each page, light and dark."""
+
+import os
+import tempfile
+import time
+import unittest
+
+from authority.holder_store import HolderFile
+from desktop import setup, words
+from desktop.bundle import Bundle
+from tests.test_device import connect
+
+try:
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    os.environ.setdefault('QT_QUICK_BACKEND', 'software')
+    from PySide6.QtCore import QPoint, QPointF, Qt, QUrl, qInstallMessageHandler
+    from PySide6.QtQml import QQmlComponent
+    from PySide6.QtTest import QTest
+
+    from desktop import window
+except ImportError:
+    window = None
+
+
+def items(item):
+    yield item
+    for child in item.childItems():
+        yield from items(child)
+
+
+@unittest.skipUnless(window, 'PySide6-Essentials is not installed')
+class Window(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = window.make_app()
+
+    def setUp(self):
+        self.said = []
+        before = qInstallMessageHandler(lambda kind, where, text: self.said.append(text))
+        self.addCleanup(lambda: qInstallMessageHandler(before))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = os.path.join(tmp.name, 'home')
+        self.fw = os.path.join(tmp.name, 'fw.zip')
+        Bundle('tdisplay', 'esp32', '1.2.3', False, 1 << 20, [(0x1000, b'x')]).write(self.fw)
+        self.found, self.installs, self.install_error = [], [], None
+
+    def open(self, **kw):
+        self.model = window.Setup(self.fw, self.home, 'files', ports=lambda: list(self.found), install=self.install,
+                                  **kw)
+        self.engine = window.open_window(self.model)
+        self.win = self.engine.rootObjects()[0]
+        self.addCleanup(self.close)
+
+    def close(self):
+        self.win.close()
+        QTest.qWait(50)
+        self.win = None
+        self.engine.deleteLater()
+        self.engine = None
+        QTest.qWait(50)
+        self.assertEqual([t for t in self.said if 'qml' in t.lower()], [])
+
+    def install(self, port, bundle, say, erase_key):
+        self.installs.append((port, bundle.version, erase_key))
+        for phase, share in (('connect', 0), ('erase', 0), ('write', 0.5), ('write', 1), ('check', 1), ('start', 1)):
+            say(phase, share)
+            time.sleep(0.02)
+        if self.install_error:
+            error, self.install_error = self.install_error, None
+            raise error
+
+    def shown(self, prop, value=None):
+        return [i for i in items(self.win.contentItem()) if i.isVisible() and i.property(prop)
+                and (value is None or i.property(prop) == value)]
+
+    def click(self, text):
+        (button,) = [b for b in self.shown('text', text) if b.property('plain') is not None]
+        self.assertTrue(button.isEnabled(), text)
+        QTest.mouseClick(self.win, Qt.LeftButton, Qt.NoModifier, self.middle(button))
+
+    def middle(self, item):
+        return item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+
+    def until(self, check, seconds=5):
+        end = time.monotonic() + seconds
+        while not check():
+            self.assertLess(time.monotonic(), end, (self.model.name, self.model.phase, self.model.error))
+            QTest.qWait(20)
+
+    def picture(self, name):
+        if os.environ.get('PICTURES'):
+            QTest.qWait(200)
+            os.makedirs(os.environ['PICTURES'], exist_ok=True)
+            self.win.grabWindow().save(os.path.join(os.environ['PICTURES'], name + '.png'))
+
+    def test_every_definition_opens_above_its_word(self):
+        self.open()
+        self.model.onTheDevice = lambda: None
+        for i, name in enumerate(words.STEPS):
+            self.model._go(i)
+            QTest.qWait(60)
+            marked = self.shown('meaning')
+            self.assertEqual({t.property('meaning') for t in marked},
+                             {m for t in (words.STEPS[name][1], *words.STEPS[name][2])
+                              for _, m in words.pieces(t) if m})
+            for term in marked:
+                QTest.mouseMove(self.win, self.middle(term))
+                self.until(lambda t=term: t.property('shown'))
+                QTest.qWait(120)
+                (text,) = [x for x in items(self.win.contentItem().parentItem() or self.win.contentItem())
+                           if x.property('text') == term.property('meaning') and x.isVisible()]
+                bottom = text.mapToScene(QPointF(0, text.height())).y()
+                self.assertLessEqual(bottom, term.mapToScene(QPointF(0, 0)).y())
+                self.assertGreaterEqual(text.mapToScene(QPointF(0, 0)).x(), 0)
+                QTest.mouseMove(self.win, QPoint(400, 40))
+                self.until(lambda t=term: not t.property('shown'))
+                # and without a mouse
+                term.forceActiveFocus()
+                self.assertTrue(term.property('shown'))
+                QTest.keyClick(self.win, Qt.Key_Escape)
+                self.assertFalse(term.property('shown'))
+
+    def test_the_question_mark(self):
+        self.open()
+        QTest.mouseClick(self.win, Qt.LeftButton, Qt.NoModifier, QPoint(self.win.width() - 40, 36))
+        QTest.qWait(100)
+        overlay = list(items(self.win.contentItem().parentItem() or self.win.contentItem()))
+        texts = {x.property('text') for x in overlay if x.isVisible()}
+        for ask, answer in words.HELP['welcome']:
+            self.assertLessEqual({ask, answer}, texts)
+
+    def test_a_whole_setup(self):
+        emulator = os.environ.get('DEVICE', '').startswith('tcp:')
+        if emulator:
+            with connect() as dev:
+                dev.call('debug_clean_reset')
+        else:
+            real, setup.first_unlock = setup.first_unlock, self.pretend_unlock
+            self.addCleanup(lambda: setattr(setup, 'first_unlock', real))
+        self.open(open_device=(lambda p: connect()) if emulator else (lambda p: tempfile.TemporaryDirectory()))
+        self.picture('welcome')
+        self.click('Start')
+        self.until(lambda: self.model.name == 'board')
+        self.assertFalse(self.shown('text', 'Continue')[0].isEnabled())
+        self.found = ['/dev/ttyACM0']
+        self.until(lambda: self.model.port)
+        self.picture('board')
+        self.click('Continue')
+        self.until(lambda: self.model.name == 'install')
+        # a device with a key: nothing until the box is ticked
+        self.install_error = setup.HasKey('It holds a key.')
+        self.click('Install')
+        self.until(lambda: self.model.hasKey and not self.model.busy)
+        self.picture('install-has-key')
+        self.assertFalse(self.shown('text', 'Erase and install')[0].isEnabled())
+        self.model.install(False)
+        self.assertEqual(self.installs, [('/dev/ttyACM0', '1.2.3', False)])
+        box = self.shown('text', 'Erase the key on this device')[0]
+        QTest.mouseClick(self.win, Qt.LeftButton, Qt.NoModifier, self.middle(box))
+        self.install_error = setup.SetupError('The board was unplugged.')
+        self.click('Erase and install')
+        self.until(lambda: self.model.error == 'The board was unplugged.')
+        self.click('Try again')
+        self.until(lambda: self.model.name == 'done', 60)
+        self.assertEqual(self.installs[1:], [('/dev/ttyACM0', '1.2.3', True), ('/dev/ttyACM0', '1.2.3', False)])
+        self.picture('done')
+        if emulator:
+            holder = HolderFile(os.path.join(self.home, 'holder-secrets.json'))
+            with connect() as dev:
+                dev.call('logout')
+                dev.auth_user(holder=holder)
+                self.assertEqual(dev.list_holders(), holder.ids())
+                dev.call('debug_clean_reset')
+
+    def pretend_unlock(self, dev, holder, say):
+        for phase in ('seed', 'pin', 'link'):
+            say(phase)
+            time.sleep(0.05)
+
+    def test_pictures_in_the_dark(self):
+        self.open()
+        self.model.onTheDevice = lambda: None
+        dark = QQmlComponent(self.engine)
+        dark.setData(b'import QtQuick\nimport "."\nItem { Component.onCompleted: Theme.dark = true }',
+                     QUrl.fromLocalFile(os.path.join(window.UI, 'x.qml')))
+        self.assertIsNotNone(dark.create(), dark.errorString())
+        QTest.qWait(50)
+        self.assertEqual(self.win.property('color').name(), '#171717')
+        for i, name in enumerate(words.STEPS):
+            self.model._go(i)
+            self.picture('dark-' + name)
+
+
+if __name__ == '__main__':
+    unittest.main()

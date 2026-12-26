@@ -228,7 +228,7 @@ class Installing(unittest.TestCase):
                              open_device=lambda p: Device(talkers.pop(0)), **kw)
 
     def test_a_device_with_a_key_is_refused_unless_told(self):
-        with self.assertRaisesRegex(setup.SetupError, 'already holds a key'):
+        with self.assertRaisesRegex(setup.HasKey, 'already holds a key'):
             self.run_it(Talker(True), Talker(False))
         self.assertFalse(self.chip.closed)      # never opened
         self.assertEqual(self.run_it(None, Talker(False), erase_key=True)['JADE_STATE'], 'UNINIT')
@@ -266,6 +266,20 @@ class Words(unittest.TestCase):
         self.assertEqual(words.pieces('A [[seed]], and [[words|seed words]].'),
                          [('A ', None), ('seed', words.TERMS['seed']), (', and ', None),
                           ('words', words.TERMS['seed words']), ('.', None)])
+
+    def test_tokens(self):
+        t = [''.join(p for p, _ in word) for word in words.tokens('See the [[seed words]], or [[PIN]].  (A [[seed]])')]
+        self.assertEqual(t, ['See', 'the', 'seed words,', 'or', 'PIN.', '(A', 'seed)'])
+        for title, text, points in words.STEPS.values():
+            for x in (text, *points):
+                self.assertEqual(' '.join(''.join(p for p, _ in w) for w in words.tokens(x)),
+                                 ''.join(p for p, _ in words.pieces(x)))
+
+    def test_every_step_has_its_screens(self):
+        self.assertEqual(set(words.SCREENS), set(words.STEPS))
+        self.assertEqual(len(words.SCREENS['seed']), len(words.STEPS['seed'][2]))
+        folder = os.path.join(os.path.dirname(words.__file__), 'ui', 'screens')
+        self.assertEqual({n + '.png' for s in words.SCREENS.values() for n in s}, set(os.listdir(folder)))
 
 
 @unittest.skipUnless(os.environ.get('DEVICE', '').startswith('tcp:'), 'needs an unattended emulator')

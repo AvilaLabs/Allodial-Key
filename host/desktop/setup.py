@@ -17,6 +17,10 @@ class SetupError(Exception):
     """Said to the person as it is."""
 
 
+class HasKey(SetupError):
+    """The board already holds somebody's key."""
+
+
 def ports(sys_tty: str = '/sys/class/tty') -> list:
     """The serial ports whose USB chip is one of those."""
     found = []
@@ -54,7 +58,7 @@ def install(path: str, bundle, say=lambda phase, share: None, erase_key: bool = 
             with open_device(path) as dev:
                 info = look(dev, 2)
             if info and info.get('JADE_HAS_PIN'):
-                raise SetupError('This device already holds a key. Installing again erases it, and only its seed words '
+                raise HasKey('This device already holds a key. Installing again erases it, and only its seed words '
                                  'bring it back.')
         port = open_port(path)
         try:

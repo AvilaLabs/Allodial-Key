@@ -1,0 +1,35 @@
+import QtQuick
+import QtQuick.Controls
+
+// A button: filled for the way forward, plain for the rest
+AbstractButton {
+    id: self
+    property bool plain: false
+    padding: 9
+    leftPadding: 18
+    rightPadding: 18
+    font.pixelSize: 14
+    font.weight: plain ? 400 : 500
+    opacity: enabled ? 1 : 0.35
+    HoverHandler { cursorShape: Qt.PointingHandCursor }
+    contentItem: Text {
+        text: self.text
+        font: self.font
+        color: self.plain ? Theme.mid : Theme.main
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+    }
+    background: Rectangle {
+        radius: height / 2
+        color: !self.plain ? Theme.ink : self.hovered || self.down ? Theme.on : 'transparent'
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: height / 2
+            color: 'transparent'
+            border.width: 2
+            border.color: Theme.dim
+            visible: self.visualFocus
+        }
+    }
+}

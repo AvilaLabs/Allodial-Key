@@ -90,11 +90,19 @@ screen) over the connection the test also uses for everything else.
 
 ## The desktop app (being built)
 
-`desktop/` is the start of an app that sets up a blank board: `flash.py` writes the firmware through the program in
-the ESP32's ROM, with no other tool, and refuses a chip that is locked; `bundle.py` makes and reads the one file a
-board's firmware comes in; `setup.py` finds the board, installs, and takes the first unlock; `words.py` has every
-text, with the definitions of its words.  It has no window yet.  The flasher has been tried on a made-up chip and
-not yet on a board.
+`desktop/` is an app that sets up a blank board, for now the LilyGO T-Display on Linux only.
+
+```
+pip install PySide6-Essentials                             # the window; everything else needs no packages
+python3 -m desktop.bundle ../build tdisplay fw.zip         # a firmware build as one file
+python3 -m desktop --firmware fw.zip
+```
+
+`flash.py` writes the firmware through the program in the ESP32's ROM, with no other tool, and refuses a chip that
+is locked.  `setup.py` finds the board, installs, and takes the first unlock; the seed words and the PIN stay on the
+device.  `words.py` has every text, with the definitions of its words and the answers behind the question mark, and
+`window.py` and `ui/` show them.  The whole setup has been run against the emulator with the flashing left out, and
+the flasher against a made-up chip; neither has been tried on a board yet.
 
 ## Protocol
 
@@ -163,6 +171,7 @@ python3 -m unittest tests.test_hashsig    # the firmware's hash signature matche
 python3 -m unittest tests.test_protocol   # the protocol: software holder, HTTP, persistence; with DEVICE set, a device too
 python3 -m unittest tests.test_inbox      # the inbox: sealing, SMTP, attacks, a proxy; with DEVICE set, a device too
 python3 -m unittest tests.test_desktop    # the desktop app: flashing a made-up chip, the firmware file, the texts
+python3 -m unittest tests.test_desktop_window  # its window; with DEVICE set, the seed and PIN on an emulator too
 python3 -m unittest tests.test_crypto     # BIP340, BIP32, BIP39, anti-exfil vectors; the tree
 python3 -m unittest tests.test_message    # C and Python agree on rules and every page
 ./build/fuzz_message 1000000 1            # random requests through the page layout

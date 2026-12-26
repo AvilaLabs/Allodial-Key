@@ -46,8 +46,10 @@ HELP = {
     ],
     'seed': [
         ('One seed or 2 of 3?', 'One seed kept safely on paper suits most people. 2 of 3 suits anyone who can keep '
-                                'three papers in different places. It can be changed later by starting over.'),
-        ('12 or 24 words?', 'Twelve are already beyond guessing. Twenty-four are more to write and to copy wrongly.'),
+                                'three papers in different places.'),
+        ('Why does it say wallet?', 'The device\'s software grew out of a Bitcoin wallet\'s, and some of its screens keep the '
+                                    'word. No coins are involved.'),
+        ('Are twelve words enough?', 'Yes, they are beyond guessing. Twenty-four are offered under Advanced Setup.'),
         ('Why can\'t I type or print the words here?', 'A computer that has seen the words can lose them. They belong '
                                                        'on the device and on paper only.'),
         ('I already have words', 'Choose Restore Wallet on the device and enter them there.'),
@@ -63,8 +65,8 @@ HELP = {
 
 STEPS = {
     'welcome': ('Set up an Allodial Key',
-                'It holds an identity the way a Bitcoin wallet holds coins. Every key comes from one [[seed]], and only '
-                'its owner has it.',
+                'It holds an identity the way a Bitcoin wallet holds coins. Every key comes from one [[seed]], held '
+                'only by its owner.',
                 ['A supported [[board]] and its USB cable', 'A pen and paper', 'Somewhere private, with no camera on '
                                                                                'the paper']),
     'board': ('Connect the board', 'Choose the [[board]], then plug it into this computer.', []),
@@ -72,7 +74,7 @@ STEPS = {
     'seed': ('Continue on the device',
              'The rest happens on its own screen, so this computer never sees the [[seed words]] or the [[PIN]]. '
              'On the T-Display the two buttons move, and both together select.',
-             ['Choose One seed, or [[2 of 3]]', 'Choose Begin Setup, Create New Wallet, then 12 Words',
+             ['Choose One seed, or [[2 of 3]]', 'Choose Begin Setup, then Create New Wallet',
               'Write the words down in order, then pick the ones it asks for', 'Choose a [[PIN]] and enter it twice']),
     'done': ('The key is ready',
              'This computer now holds an [[unlock secret]] for the device, in its [[keyring]].',
@@ -81,6 +83,11 @@ STEPS = {
 }
 
 MARK = re.compile(r'\[\[([^\]|]+)(?:\|([^\]]+))?\]\]')
+
+
+SCREENS = {     # which of ui/screens to show with each step, and with each of its points
+    'welcome': ['welcome'], 'board': [], 'install': [], 'seed': ['seeds', 'method', 'words', 'pin'], 'done': [],
+}
 
 
 def pieces(text: str) -> list:
@@ -92,3 +99,18 @@ def pieces(text: str) -> list:
         out.append((m[1], TERMS[m[2] or m[1]]))
         at = m.end()
     return out + ([(text[at:], None)] if at < len(text) else [])
+
+
+def tokens(text: str) -> list:
+    """The same, cut where a line may break: a list of words, each a list of pieces that stay together (a marked word
+    is one piece however many words it has, and keeps the comma behind it)."""
+    out, joined = [], False
+    for shown, meaning in pieces(text):
+        for i, part in enumerate([shown] if meaning else re.split(' +', shown)):
+            if part:
+                if joined and i == 0:
+                    out[-1].append((part, meaning))
+                else:
+                    out.append([(part, meaning)])
+            joined = bool(part)
+    return out
