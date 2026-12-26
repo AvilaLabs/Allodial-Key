@@ -29,9 +29,9 @@
 ESP_EVENT_DEFINE_BASE(GUI_BUTTON_EVENT);
 ESP_EVENT_DEFINE_BASE(GUI_EVENT);
 
-const color_t GUI_BLOCKSTREAM_JADE_GREEN = 0x4C04;
+const color_t GUI_COPPER = 0xA5B2; // bytes swapped, as all of these: 0xB2A5, about #B45529
 const color_t GUI_BLOCKSTREAM_BUTTONBORDER_GREY = 0x0421;
-const color_t GUI_BLOCKSTREAM_HIGHTLIGHT_DEFAULT = GUI_BLOCKSTREAM_JADE_GREEN;
+const color_t GUI_BLOCKSTREAM_HIGHTLIGHT_DEFAULT = GUI_COPPER;
 const color_t GUI_BLOCKSTREAM_HIGHTLIGHT_ORANGE = 0xE0D3;
 const color_t GUI_BLOCKSTREAM_HIGHTLIGHT_BLUE = 0xD318;
 const color_t GUI_BLOCKSTREAM_HIGHTLIGHT_DARKGREY = 0xA210;
@@ -208,7 +208,7 @@ void gui_set_highlight_color(const uint8_t theme)
         gui_highlight_color = GUI_BLOCKSTREAM_HIGHTLIGHT_LIGHTGREY;
         break;
     default:
-        gui_highlight_color = GUI_BLOCKSTREAM_HIGHTLIGHT_DEFAULT; // jade green
+        gui_highlight_color = GUI_BLOCKSTREAM_HIGHTLIGHT_DEFAULT; // copper
         break;
     }
 }

@@ -13,6 +13,7 @@ from authority.device import Device
 
 
 NVS_MAGIC = b'JADE_NVS'
+HIGHLIGHT = (22, 21, 5)  # the default theme's colour (GUI_COPPER in main/gui.c), as red, green, blue
 
 
 def nvs_parse(data: bytes):
@@ -93,12 +94,11 @@ class Screens:
 
     def rgb(self, raw: bytes, x: int, y: int):
         i = 2 * (y * self.w + x)
-        v = raw[i] | (raw[i + 1] << 8)
+        v = (raw[i] << 8) | raw[i + 1]  # high byte first, the order the screen takes them in
         return (v >> 11) & 31, (v >> 5) & 63, v & 31
 
-    def is_green(self, raw: bytes, x: int, y: int) -> bool:
-        r, g, b = self.rgb(raw, x, y)
-        return g > 30 and r < 20 and b < 16 and g > 2 * r
+    def is_highlighted(self, raw: bytes, x: int, y: int) -> bool:
+        return self.rgb(raw, x, y) == HIGHLIGHT
 
     def shot(self, name: str):
         """Save the screen as a PNG under 'shots' (if the directory was given)."""
@@ -135,13 +135,13 @@ class Screens:
         cols = {}
         for y in range(self.h):
             for x in range(self.w):
-                if self.is_green(raw, x, y):
+                if self.is_highlighted(raw, x, y):
                     cols[x] = cols.get(x, 0) + 1
         xs = sorted(x for x, c in cols.items() if c > 25)
         if not xs:
             return None
         x0, x1 = xs[0], xs[-1]
-        ys = [y for y in range(self.h) if self.is_green(raw, x0, y) or self.is_green(raw, x1, y)]
+        ys = [y for y in range(self.h) if self.is_highlighted(raw, x0, y) or self.is_highlighted(raw, x1, y)]
         return b''.join(raw[2 * (y * self.w + x0): 2 * (y * self.w + x1 + 1)] for y in range(ys[0], ys[-1] + 1))
 
     def pin(self, digits=None):
@@ -173,7 +173,7 @@ class Screens:
             except TimeoutError:
                 pass
             raw = self.pixels()
-            if sum(self.is_green(raw, x, y) for x in range(0, 40) for y in range(0, 34)) > 300:
+            if sum(self.is_highlighted(raw, x, y) for x in range(0, 40) for y in range(0, 34)) > 300:
                 self.press('right')
             self.press()
         raise TimeoutError('request not finished')

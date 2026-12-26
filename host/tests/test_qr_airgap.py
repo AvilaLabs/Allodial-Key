@@ -29,6 +29,7 @@ from authority.message import message_hash, verify_owner_message, verify_owner_r
 from authority.recognizer import Recognizer
 from authority.secp import ae_host_commit, ae_host_verify
 from tests.test_device import BAD_PARAMETERS, MNEMONIC, PROTOCOL_ERROR, SEED, connect
+from tests.ui_driver import HIGHLIGHT
 
 CTX = 'bank.example'
 UNKNOWN_METHOD = -32601
@@ -37,13 +38,12 @@ OWNER_HASH_PUBKEY = K.owner_hash_key(SEED, 0, CTX).public
 ACCOUNT = K.key_set([(OWNER_PUBKEY, OWNER_HASH_PUBKEY)], 1).hex()
 
 
-def top_left_is_green(screen: bytes) -> bool:
-    """Whether the top left of the screen is the green button the scan and code screens have there (the home
-    screen has its logo)."""
+def top_left_is_highlighted(screen: bytes) -> bool:
+    """Whether the top left of the screen is the highlighted button the scan and code screens have there (the
+    home screen has its logo)."""
     i = (8 * qr.DISPLAY_WIDTH + 8) * 2
-    v = screen[i] | (screen[i + 1] << 8)
-    r, g, b = ((v >> 11) & 31) * 8, ((v >> 5) & 63) * 4, (v & 31) * 8
-    return g > r + 30 and g > b + 30
+    v = (screen[i] << 8) | screen[i + 1]
+    return (v >> 11, (v >> 5) & 63, v & 31) == HIGHLIGHT
 
 
 class QrBase(unittest.TestCase):
@@ -134,7 +134,7 @@ class QrBase(unittest.TestCase):
             return
         for _ in range(12):
             time.sleep(0.7)
-            if not top_left_is_green(self.link.screen()):
+            if not top_left_is_highlighted(self.link.screen()):
                 break
             self.link.press('click')
         else:
