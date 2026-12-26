@@ -56,6 +56,8 @@
 
   // -- the list ------------------------------------------------------------------------
   const sender = (from) => from.replace(/\s*<[^<>]*>\s*$/, '').replace(/^"(.*)"$/, '$1') || from || '(no sender)';
+  // of a long domain the end is kept, which says whose it is
+  const tail = (d) => (d.length > 24 ? '…' + d.slice(-23) : d);
   const day = (when) => {
     const [y, m, d] = when.slice(0, 10).split('-').map(Number), date = new Date(y, m - 1, d), now = new Date();
     const ago = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - date) / 864e5);
@@ -69,7 +71,8 @@
       if (m.trash !== trash || !`${m.from} ${m.subject} ${m.to}`.toLowerCase().includes(words)) continue;
       if (day(m.when) !== last) out.push(el('h2', { className: 'day', textContent: last = day(m.when) }));
       const a = el('a', { className: 'mail' + (m.unread ? ' unread' : ''), href: '#/m/' + m.id },
-        el('span', { className: 'who', textContent: sender(m.from), title: m.from }),
+        el('span', { className: 'who', title: m.from }, el('span', { textContent: sender(m.from) }),
+          el('small', { textContent: m.proven ? tail(m.proven) : 'not proven', title: m.proven ? 'Really from ' + m.proven : 'Not proven: ' + m.why })),
         el('span', { className: 'what', textContent: m.subject || '(no subject)' }));
       if (at === '/m/' + m.id) a.setAttribute('aria-current', 'page');
       out.push(a);
@@ -79,6 +82,7 @@
   const back = (to = '#/') => el('a', { className: 'plain back', href: to, textContent: 'Back' });
   const page = (title, ...rest) => el('div', { className: 'page' }, back(), el('h1', { textContent: title }), ...rest);
 
+  const due = () => state.warnings.map(([, text]) => el('p', { className: 'bad', textContent: text }));
   const home = () => {
     const n = state.held.length, unread = state.messages.filter((m) => m.unread && !m.trash).length;
     if (!Object.values(state.addresses).some((p) => p !== 'off')) {
@@ -87,10 +91,10 @@
     }
     return el('div', { className: 'home' },
       el('h1', { textContent: n ? `${n} held for the device` : unread ? `${unread} unread` : 'Nothing new' }),
-      n ? el('p', { textContent: 'Where they come from is what the sender claims.' }) : null,
+      n ? el('p', { textContent: 'Where a message comes from is only a claim, unless it is proven.' }) : null,
       n ? el('div', { className: 'waiting' }, ...state.held.map((m) => el('div', { className: 'held' },
         el('div', {}, m.from, el('small', { textContent: `${day(m.when)}, ${m.when.slice(11)}` })),
-        el('button', { className: 'main', textContent: 'Release', onclick: () => asOwner('release', { ids: [m.id] }) })))) : null);
+        el('button', { className: 'main', textContent: 'Release', onclick: () => asOwner('release', { ids: [m.id] }) })))) : null, ...due());
   };
 
   // -- one message -----------------------------------------------------------------------
@@ -123,8 +127,9 @@
     act.onclick = async () => { if (await run(here.trash ? 'restore' : 'delete', { id }, act)) location.hash = from; };
     return el('article', {}, el('div', { className: 'tools' }, back(from), act, flip || null),
       el('h1', { textContent: head.Subject || '(no subject)' }),
-      el('div', { className: 'from' }, head.From || 'No sender', el('small', { textContent:
-        `To ${(head['Delivered-To'] || head.To).replace(/[<>]/g, '')}. ${day(here.when)}, ${here.when.slice(11)}. Sender not verified.` })),
+      el('div', { className: 'from' }, head.From || 'No sender',
+        el('small', { textContent: here.proven ? `Really from ${here.proven}` : `Not proven: ${here.why}` }), el('small', { textContent:
+        `To ${(head['Delivered-To'] || head.To).replace(/[<>]/g, '')}. ${day(here.when)}, ${here.when.slice(11)}` })),
       body,
       m.attachments.length ? el('div', { className: 'files' }, ...m.attachments.map((a, n) => el('a',
         { href: `/attachment?id=${id}&n=${n}`, download: a.name }, a.name, el('small', { textContent: size(a.size) })))) : null);
@@ -164,14 +169,16 @@
       unasked: 'The domain could not be checked.' }[w.state];
     const lines = changed || w.state === 'unasked' ? w.changes.map((t) => el('p', { textContent: t }))
       : [el('dl', {}, ...Object.entries(w.records || {}).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: [].concat(v).join(', ') || 'none' })]))];
-    return page(changed ? 'The domain has changed' : 'Domain', el('p', { textContent: words, className: changed ? 'bad' : '' }), ...lines,
-      unset || changed ? keep : null, el('p', { textContent: `${size(state.used)} of ${size(state.quota)} used on the server.` }));
+    return page(changed ? 'The domain has changed' : 'Domain', ...due(), el('p', { textContent: words, className: changed ? 'bad' : '' }), ...lines,
+      unset || changed ? keep : null,
+      ...state.notes.map((textContent) => el('p', { textContent })), el('p', { textContent: `${size(state.used)} of ${size(state.quota)} used on the server.` }));
   };
 
   // -- the page -----------------------------------------------------------------------------
   const draw = async (force) => {
     if (!state) return;
     const at = location.hash.slice(1) || '/', reading = at.startsWith('/m/'), changed = state.watch.state === 'changed';
+    const ends = state.warnings[0]?.[0], trouble = changed || ends;
     const waits = state.held.length, unread = state.messages.filter((m) => m.unread && !m.trash).length + waits;
     document.body.dataset.at = at;
     document.body.classList.toggle('waits', waits > 0 || !state.messages.length);
@@ -179,13 +186,13 @@
     document.title = (unread ? `(${unread}) ` : '') + state.domain;
     $('nav').replaceChildren(...[['/', waits ? `Held (${waits})` : 'Held', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z'],
       ['/addresses', 'Addresses', 'M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm3.5-7V13c0 3 4.5 2.5 4.5-1a8 8 0 1 0-3.2 6.4'],
-      ['/domain', changed ? 'Domain has changed' : 'Domain', 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM4 12h16M12 4c5 5 5 11 0 16-5-5-5-11 0-16z'],
+      ['/domain', changed ? 'Domain has changed' : ends ? (ends === 'domain' ? 'Renew the domain' : 'Renew the certificate') : 'Domain', 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM4 12h16M12 4c5 5 5 11 0 16-5-5-5-11 0-16z'],
       ['/deleted', 'Deleted', 'M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7']].map(([to, name, d]) => {
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       svg.setAttribute('viewBox', '0 0 24 24');
       path.setAttribute('d', d);
       svg.append(path);
-      const a = el('a', { href: '#' + to, className: to === '/domain' && changed ? 'bad' : '' }, svg, name);
+      const a = el('a', { href: '#' + to, className: to === '/domain' && trouble ? 'bad' : '' }, svg, name);
       if (to === at) a.setAttribute('aria-current', 'page');
       return a;
     }));

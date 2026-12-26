@@ -2,6 +2,7 @@
 
   open/ID.sealed           the everyday key may fetch it
   held/ID.DOMAIN.sealed    waits for an owner signature; DOMAIN is where it says it came from
+  held/ID.DOMAIN+.sealed   the same, and the sender's signature proves it
   deleted/ID.sealed        deleted by the everyday key, kept for KEEP_DELETED seconds, then erased
 
 A state change is one rename, so a crash leaves a message in one state or the other.  Nothing here ever sees
@@ -18,6 +19,7 @@ DOMAIN_RE = re.compile(r'[a-z0-9](?:[a-z0-9.-]{0,58}[a-z0-9])?')
 KEEP_DELETED = 7 * 86400
 STATES = ('open', 'held', 'deleted')
 UNKNOWN = 'unknown'
+NOT_PROVEN = ' (not proven)'
 
 
 class Full(Exception):
@@ -28,6 +30,12 @@ def clean_domain(domain) -> str:
     """A sender's domain fit for a file name and the device's screen, or 'unknown'."""
     d = domain.lower().rstrip('.') if isinstance(domain, str) else ''
     return d if DOMAIN_RE.fullmatch(d) and '..' not in d else UNKNOWN
+
+
+def origin(domain, proven: bool) -> str:
+    """How a held message's sender is written on the device's screen: github.com, or github.com (not proven)."""
+    d = clean_domain(domain)
+    return d if proven and d != UNKNOWN else d + NOT_PROVEN
 
 
 def _sync(path: str):
@@ -46,27 +54,32 @@ class MailStore:
             os.makedirs(self._dir(d), mode=0o700, exist_ok=True)
         for name in os.listdir(self._dir('tmp')):       # left by a crash, never acknowledged
             os.unlink(os.path.join(self._dir('tmp'), name))
-        self.files = {}         # id -> (state, domain or None, size)
+        self.files = {}         # id -> (state, origin() or None, size)
         for state in STATES:
             for name in os.listdir(self._dir(state)):
                 mid, _, rest = name.partition('.')
                 if ID_RE.fullmatch(mid) and name.endswith('.sealed'):
-                    self.files[mid] = (state, rest[:-len('.sealed')] if state == 'held' else None,
+                    rest = rest.removesuffix('sealed').removesuffix('.')
+                    self.files[mid] = (state, origin(rest.removesuffix('+'), rest.endswith('+')) if state == 'held' else None,
                                        os.path.getsize(os.path.join(self._dir(state), name)))
 
     def _dir(self, state: str) -> str:
         return os.path.join(self.path, state)
 
     def _file(self, mid: str) -> str:
-        state, domain, _ = self.files[mid]
-        return os.path.join(self._dir(state), f'{mid}.{domain}.sealed' if state == 'held' else f'{mid}.sealed')
+        state, sender, _ = self.files[mid]
+        if state != 'held':
+            return os.path.join(self._dir(state), f'{mid}.sealed')
+        name = sender.removesuffix(NOT_PROVEN) if sender.endswith(NOT_PROVEN) else sender + '+'
+        return os.path.join(self._dir(state), f'{mid}.{name}.sealed')
 
     def used(self) -> int:
         with self.lock:
             return sum(size for _, _, size in self.files.values())
 
-    def add(self, sealed: bytes, held_from: str = None) -> str:
-        """Keep a sealed message; it is on the disk when this returns.  Full if there is no room."""
+    def add(self, sealed: bytes, held_from: str = None, proven: bool = False) -> str:
+        """Keep a sealed message, held if it says whom from; it is on the disk when this returns.  Full if there is no
+        room."""
         with self.lock:
             self.purge()
             if self.used() + len(sealed) > self.quota:
@@ -82,7 +95,7 @@ class MailStore:
                     f.write(sealed)
                     f.flush()
                     os.fsync(f.fileno())
-                self.files[mid] = ('held', clean_domain(held_from), len(sealed)) if held_from is not None \
+                self.files[mid] = ('held', origin(held_from, proven), len(sealed)) if held_from is not None \
                     else ('open', None, len(sealed))
                 os.rename(tmp, self._file(mid))
             except OSError:
@@ -95,8 +108,8 @@ class MailStore:
 
     def list(self) -> list:
         with self.lock:
-            return [{'id': mid, 'state': state, 'size': size} | ({'from': domain} if state == 'held' else {})
-                    for mid, (state, domain, size) in sorted(self.files.items())]
+            return [{'id': mid, 'state': state, 'size': size} | ({'from': sender} if state == 'held' else {})
+                    for mid, (state, sender, size) in sorted(self.files.items())]
 
     def state(self, mid) -> str:
         """open, held, deleted, or None if there is no such message."""

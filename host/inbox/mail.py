@@ -6,6 +6,8 @@ import unicodedata
 from email import message_from_bytes, policy
 from email.utils import parsedate_to_datetime
 
+from . import dkim
+
 _SKIP = {'script', 'style', 'head', 'title', 'template'}
 _BREAK = {'p', 'div', 'br', 'tr', 'li', 'h1', 'h2', 'h3', 'h4', 'table', 'blockquote'}
 
@@ -78,8 +80,14 @@ def summary(raw: bytes) -> dict:
         date = parsedate_to_datetime(str(msg['Date'])).strftime('%Y-%m-%d %H:%M')
     except Exception:
         date = ''
+    proven, why = dkim.check(raw)
     return {'from': _header(msg, 'From'), 'to': _header(msg, 'Delivered-To'), 'subject': _header(msg, 'Subject'),
-            'date': date}
+            'date': date, 'proven': proven, 'why': line(why)}
+
+
+def origin(s: dict) -> str:
+    """What is known about who sent a message, from its summary: the one thing in it the sender did not write"""
+    return f'really from {s["proven"]}' if s['proven'] else f'not proven: {s["why"]}'
 
 
 def _content(part) -> str:
@@ -141,5 +149,5 @@ def text(raw: bytes) -> str:
     """The message as the terminal should show it."""
     head = [f'{n}: {v}' for n, v in headers(raw)]
     files = [f'[attachment: {n}, {t}, {len(d)} bytes]' for n, t, d in attachments(raw)]
-    return safe('\n'.join(head) + '\n(nobody has checked that the sender is who it says)\n\n'
+    return safe('\n'.join(head) + f'\n({origin(summary(raw))})\n\n'
                 + (body(raw) or '(no text)') + ('\n\n' + '\n'.join(files) if files else '')) + '\n'

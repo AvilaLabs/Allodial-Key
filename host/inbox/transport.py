@@ -6,6 +6,7 @@ machine or to an onion service.  Proxy settings in the environment are ignored, 
 followed.
 """
 
+import contextlib
 import http.client
 import ipaddress
 import socket
@@ -66,6 +67,15 @@ def socks_connect(proxy, host: str, port: int, timeout: float, purpose: str = ''
     except BaseException:
         sock.close()
         raise
+
+
+@contextlib.contextmanager
+def whole():
+    """An answer that broke off half way is an OSError, like any other trouble on the way."""
+    try:
+        yield
+    except http.client.HTTPException:
+        raise OSError('the connection broke off before the answer was complete')
 
 
 def _is_loopback(host: str) -> bool:

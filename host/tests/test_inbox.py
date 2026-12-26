@@ -148,7 +148,7 @@ class Store(unittest.TestCase):
         s = self.again()
         self.assertEqual(s.list(), self.store.list())
         self.assertEqual([s.state(i) for i in (a, b, c)], ['open', 'held', 'deleted'])
-        self.assertEqual((s.sender(b), s.read(b), s.used()), ('github.com', b'bb', 4))
+        self.assertEqual((s.sender(b), s.read(b), s.used()), ('github.com (not proven)', b'bb', 4))
         s.move(b, 'open')
         self.assertEqual((self.again().state(b), s.read(b)), ('open', b'bb'))
 
@@ -189,7 +189,7 @@ class Rules(unittest.TestCase):
             self.assertFalse(P.statement_start(s))
 
     def test_the_longest_release_fits(self):
-        rules.release_statement([(f'{i:016x}', 'x' * 60) for i in range(rules.RELEASE_MAX)])
+        rules.release_statement([(f'{i:016x}', 'x' * 60 + ' (not proven)') for i in range(rules.RELEASE_MAX)])
 
     def test_bad_statements(self):
         for name, policy, seq in (('', 'open', 1), ('a b', 'open', 1), ('a+b', 'open', 1), ('A', 'open', 1),
@@ -307,7 +307,7 @@ class Holding(Running):
         self.claimed(keys='held')
         self.send('keys', 'reset here', 'noreply@github.com')
         new, held = client.fetch(self.conn, self.local)
-        self.assertEqual((new, [m['from'] for m in held]), ([], ['github.com']))
+        self.assertEqual((new, [m['from'] for m in held]), ([], ['github.com (not proven)']))
         with self.assertRaisesRegex(client.InboxError, 'the message is held'):
             self.conn.call('get', id=held[0]['id'])
         for name in ('delete', 'restore'):          # nor may it be moved out of the way, or around the wait
@@ -364,7 +364,7 @@ class Attacks(Running):
 
     def test_owner_actions_need_the_owner(self):
         self.refused('release', 'bad owner signature', ids=[self.mid],
-                     **self.everyday_only(rules.release_statement([(self.mid, 'github.com')])))
+                     **self.everyday_only(rules.release_statement([(self.mid, 'github.com (not proven)')])))
         self.refused('address', 'bad owner signature', name='keys', policy='open', sequence=3,
                      **self.everyday_only(rules.address_statement('keys', 'open', 3)))
 
@@ -374,10 +374,10 @@ class Attacks(Running):
         self.send('keys', sender='noreply@bank.example')
         other = [m['id'] for m in self.conn.call('list')['messages'] if m['id'] != self.mid][0]
         # another message, another sender's name, both
-        self.refused('release', 'bad owner', ids=[other], **signed(rules.release_statement([(self.mid, 'github.com')])))
+        self.refused('release', 'bad owner', ids=[other], **signed(rules.release_statement([(self.mid, 'github.com (not proven)')])))
         self.refused('release', 'bad owner', ids=[self.mid], **signed(rules.release_statement([(self.mid, 'bank.example')])))
         self.refused('release', 'bad owner', ids=[self.mid, other],
-                     **signed(rules.release_statement([(self.mid, 'github.com')])))
+                     **signed(rules.release_statement([(self.mid, 'github.com (not proven)')])))
         self.refused('address', 'bad owner', name='me', policy='open', sequence=3,
                      **signed(rules.address_statement('keys', 'open', 3)))
         self.assertEqual({m['state'] for m in self.conn.call('list')['messages']}, {'held'})
@@ -417,7 +417,7 @@ class Attacks(Running):
         self.assertEqual([s['subject'] for s in self.local.index().values()], ['hi', 'hi'])
 
     def test_sessions(self):
-        for name in ('list', 'get', 'delete', 'restore'):
+        for name in ('list', 'get', 'delete', 'restore', 'copy'):
             for session in (None, '', 'ab' * 32, 7):
                 self.refused(name, 'sign in first', session=session, id=self.mid)
         self.conn.call('list')
@@ -799,7 +799,7 @@ class CommandLine(Running):
         self.send('keys', 'the reset link', 'noreply@github.com', 'reset')
         out = self.cli('fetch')
         self.assertIn('lunch', out)
-        self.assertIn('held, says it is from github.com', out)
+        self.assertIn('held, from github.com', out)
         self.assertIn('1 new, 1 held', out)
         held = self.conn_list('held')[0]
         self.assertIn('reset', self.cli('release', held))
@@ -888,7 +888,7 @@ class InTheBrowser(Running):
         self.send('keys', 'the reset link', 'noreply@github.com', 'reset')
         s = self.post('fetch')
         self.assertEqual([(m['subject'], m['unread'], m['trash']) for m in s['messages']], [('lunch', True, False)])
-        self.assertEqual([m['from'] for m in s['held']], ['github.com'])
+        self.assertEqual([m['from'] for m in s['held']], ['github.com (not proven)'])
         mid, held = s['messages'][0]['id'], s['held'][0]['id']
         self.assertIn('the words', self.post('open', id=mid)['text'])
         self.assertFalse(self.post('state')['messages'][0]['unread'])
@@ -921,7 +921,7 @@ class InTheBrowser(Running):
         t = threading.Thread(target=self.post, args=('release',), kwargs={'ids': [held]})
         t.start()
         self.assertTrue(asked.wait(20))
-        self.assertEqual(self.post('state')['showing'], f'inbox release {held} from github.com')
+        self.assertEqual(self.post('state')['showing'], f'inbox release {held} from github.com (not proven)')
         self.assertEqual(self.post('state')['showing'], self.signed)
         self.assertIn('busy', self.post('address', ok=False, name='bank', policy='held')['error'])
         answer.set()

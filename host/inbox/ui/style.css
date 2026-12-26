@@ -36,7 +36,8 @@ nav [aria-current], .mail[aria-current] { background: var(--on); }
 .day { padding: 22px 10px 5px; font-size: 12px; line-height: 16px; color: var(--dim); }
 .mail { display: block; padding: 7px 10px; border-radius: 12px; text-decoration: none; }
 .mail span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mail .who { font-size: 12px; line-height: 17px; color: var(--dim); }
+.mail .who { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; line-height: 17px; color: var(--dim); }
+.who small { flex: none; font-size: 11px; font-weight: 400; color: var(--dim); }
 .unread .what { font-weight: 600; }
 .unread .who { color: var(--ink); }
 aside .none { padding: 22px 10px; color: var(--dim); }
@@ -47,6 +48,7 @@ main > * { max-width: 720px; margin-inline: auto; }
 .home h1, .page h1 { font-size: 28px; line-height: 36px; font-weight: 400; letter-spacing: -.02em; }
 .home h1 { text-align: center; }
 .home > p { text-align: center; color: var(--dim); margin-top: 6px; }
+.home > p.bad { color: var(--red); max-width: 560px; margin: 26px auto 0; }
 .waiting { margin-top: 34px; }
 .held, .set { display: flex; align-items: center; gap: 14px; padding: 13px 0; border-top: 1px solid var(--line); }
 .held:first-child, .set:first-of-type { border-top: 0; }

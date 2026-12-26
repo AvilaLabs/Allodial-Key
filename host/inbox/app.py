@@ -27,7 +27,7 @@ from authority.device import DeviceError
 from authority.holder import HolderError
 from authority.secret_store import SecretStoreError
 
-from . import mail, rules, watch
+from . import mail, rules, upkeep, watch
 from .client import Account, InboxError, fetch, when
 
 PORT = 47111
@@ -77,10 +77,10 @@ class App:
         """What the server has now; signs in again if the session ran out."""
         conn = self.account.conn
         try:
-            self.server = conn.call('list')
+            self.server = conn.look()
         except InboxError:
             conn.session = None
-            self.server = conn.call('list')
+            self.server = conn.look()
 
     # -- requests ----------------------------------------------------------------------
 
@@ -92,6 +92,8 @@ class App:
                 'showing': getattr(self.asking, 'showing', None),       # on the device now
                 'watch': self.watching, 'addresses': self.server['addresses'],
                 'used': self.server['used'], 'quota': self.server['quota'],
+                'warnings': upkeep.warnings(self.server.get('upkeep'), time.time()),
+                'notes': upkeep.notes(self.server.get('upkeep')) if self.fetched else [],
                 'messages': [dict(s, id=mid, when=when(mid), unread=mid not in self.read, trash=mid in self.trash,
                                   server=there.get(mid) == 'open')
                              for mid, s in reversed(self.account.local.index().items())],

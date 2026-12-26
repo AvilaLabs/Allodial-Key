@@ -8,6 +8,8 @@ HTTPS (RFC 8484), more than one, so that no single answer is believed: each must
 import struct
 import urllib.request
 
+from .transport import whole
+
 RESOLVERS = ('https://cloudflare-dns.com/dns-query', 'https://dns.google/dns-query')
 A, NS, MX, AAAA = 1, 2, 15, 28
 
@@ -83,7 +85,7 @@ def ask(opener, resolver: str, name: str, rtype: int) -> list:
     q = query(name, rtype)
     req = urllib.request.Request(resolver, q, {'Content-Type': 'application/dns-message',
                                                'Accept': 'application/dns-message', 'User-Agent': 'inbox'})
-    with opener.open(req, timeout=30) as r:
+    with whole(), opener.open(req, timeout=30) as r:
         return answers(r.read(65536), rtype)
 
 

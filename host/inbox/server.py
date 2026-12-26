@@ -24,14 +24,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from authority import protocol as P
 from authority.recognizer import Recognizer, Refuse
 
-from . import rules, seal
+from . import dkim, rules, seal, transport
+from .lookup import Resolver
 from .smtp import SmtpServer, TryLater
-from .store import Full, MailStore, clean_domain
+from .store import MailStore
+from .upkeep import Upkeep
 
 SESSION_TTL = 900
 SESSIONS_MAX = 100
 BODY_MAX = 1 << 20
+CHUNK = 1 << 16
 HTTP_THREADS = 32
+KEYS_WAIT = 5                   # seconds a message may wait for its sender's key to be looked up
 ALWAYS_TAKEN = ('postmaster', 'abuse')      # a mail domain must have the first (RFC 5321 section 4.5.1)
 
 
@@ -53,8 +57,9 @@ def write_json(path: str, data):
 class Inbox(Recognizer):
     """A recognizer with one account, its holder's, and the mail that waits for it."""
 
-    def __init__(self, path: str, quota: int = 2 << 30, now=time.time):
-        self.path = path
+    def __init__(self, path: str, quota: int = 2 << 30, now=time.time, resolver=None):
+        self.path, self.resolver = path, resolver or Resolver()
+        self.upkeep = None      # an upkeep.Upkeep, when there is one to ask
         with open(os.path.join(path, 'inbox.json')) as f:
             self.config = json.load(f)
         super().__init__(self.config['domain'], os.path.join(path, 'accounts.json'), now=now)
@@ -72,7 +77,7 @@ class Inbox(Recognizer):
             raise ValueError(f'there is already an inbox in {path}')
         code = os.urandom(16).hex()
         write_json(file, {'domain': domain, 'claim': hashlib.sha256(code.encode()).hexdigest(),
-                          'addresses': {}, 'sequence': 0})
+                          'addresses': {}, 'sequence': 0, 'approvals': {}})
         return code
 
     def _save_config(self, **change):
@@ -122,7 +127,7 @@ class Inbox(Recognizer):
     def request(self, name: str, body):
         """The reply as a dict, or a sealed message as bytes."""
         fn = {'list': self._list, 'get': self._get, 'delete': self._delete, 'restore': self._restore,
-              'address': self._address, 'release': self._release}.get(name)
+              'address': self._address, 'release': self._release, 'copy': self._copy}.get(name)
         return self._run(name, fn, body) if fn else {'ok': False, 'error': 'unknown request'}
 
     def _mail(self, body, *states) -> str:
@@ -138,7 +143,15 @@ class Inbox(Recognizer):
         self._signed_in(body)
         self.store.purge()
         return {'ok': True, 'messages': self.store.list(), 'addresses': self.config['addresses'],
-                'sequence': self.config['sequence'], 'used': self.store.used(), 'quota': self.store.quota}
+                'sequence': self.config['sequence'], 'used': self.store.used(), 'quota': self.store.quota,
+                'upkeep': self.upkeep.seen() if self.upkeep else None}
+
+    def _copy(self, body):
+        """What another server would need to take this one's place and the mail does not give: the addresses, and the
+        owner's last signed word on each, which that server can check for itself."""
+        self._signed_in(body)
+        return {'ok': True, 'addresses': self.config['addresses'], 'sequence': self.config['sequence'],
+                'approvals': self.config.get('approvals', {})}
 
     def _get(self, body):
         self._signed_in(body)
@@ -161,11 +174,14 @@ class Inbox(Recognizer):
         sequence = P.int_field(body.get('sequence'), 1, P.DEVICE_SEQUENCE_MAX, 'sequence')
         if not self.config['sequence'] < sequence <= self.config['sequence'] + P.COUNTER_STEP:
             raise Refuse(f'the sequence must be above {self.config["sequence"]}, by at most {P.COUNTER_STEP}')
-        self._owner_message(acct, body, rules.address_statement(name, policy, sequence))
+        sigs = self._owner_message(acct, body, rules.address_statement(name, policy, sequence))
         addresses = {k: v for k, v in self.config['addresses'].items() if k != name}
         if policy != rules.OFF or name in ALWAYS_TAKEN:
             addresses[name] = policy
-        self._save_config(addresses=addresses, sequence=sequence)
+        approval = {'policy': policy, 'sequence': sequence,
+                    'sigs': [{'slot': n, 'sig': s.hex(), 'hash_sig': h.hex()} for n, s, h in sigs]}
+        self._save_config(addresses=addresses, sequence=sequence,
+                          approvals={**self.config.get('approvals', {}), name: approval})
         return {'ok': True}
 
     def _release(self, body):
@@ -193,13 +209,30 @@ class Inbox(Recognizer):
                 raise TryLater('no holder yet')         # nobody to seal it to
             return self._policy(local) != rules.OFF
 
+    def _keys(self, message: bytes) -> dict:
+        """The DNS records with the keys that could prove who sent it (dkim.py), looked up now because senders
+        replace them.  It ends in time and never fails: mail matters more than its signature."""
+        until, out = time.monotonic() + KEYS_WAIT, {}
+        try:
+            for name in dkim.lookups(message):
+                try:
+                    out[name] = dkim.pick(self.resolver.txt(name, until))
+                except (OSError, ValueError):
+                    out[name] = None
+        except Exception:
+            pass
+        return out
+
     def deliver(self, sender: str, recipients, message: bytes):
-        """Seal a message and keep it.  Sent to several addresses, it is held if any of them is."""
-        with self.lock:
+        """Seal a message and keep it.  Sent to several addresses, it is held if any of them is, or was when the
+        sender was let in and has been closed since."""
+        message = dkim.stamp(self.now(), self._keys(message)) + message
+        with self.lock:                 # after the wait above, so that a key replaced meanwhile gets nothing
             holder = self.holder
-            held = any(self._policy(r) == rules.HELD for r in recipients)
+            held = any(self._policy(r) != rules.OPEN for r in recipients)
         sealed = seal.seal(seal.mail_pubkey(bytes.fromhex(holder['everyday'])), holder['generation'], message)
-        self.store.add(sealed, clean_domain(sender.rpartition('@')[2]) if held else None)
+        proven = dkim.check(message)[0] if held else ''
+        self.store.add(sealed, (proven or sender.rpartition('@')[2]) if held else None, bool(proven))
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -215,7 +248,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(raw)))
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
-        self.wfile.write(raw)
+        for i in range(0, len(raw), CHUNK):     # `timeout` is for each: a big message may take minutes through Tor
+            self.wfile.write(raw[i:i + CHUNK])
 
     def do_GET(self):
         if self.path == P.PATH + 'info':
@@ -310,6 +344,8 @@ def main(argv=None):
         raise SystemExit(f'refused: {e}')
     print(f'{inbox.context}: mail on {smtp.address[0]}:{smtp.address[1]}{"" if tls else " (no TLS)"}, holder on '
           f'http://{http.server_address[0]}:{http.server_address[1]}', file=sys.stderr, flush=True)
+    inbox.upkeep = Upkeep(inbox.context, os.path.join(a.dir, 'upkeep.json'), transport.opener(), a.cert)
+    threading.Thread(target=inbox.upkeep.run, daemon=True).start()
     threading.Thread(target=smtp.serve_forever, daemon=True).start()
     try:
         http.serve_forever()

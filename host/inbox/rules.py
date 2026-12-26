@@ -35,8 +35,8 @@ def address_statement(name: str, policy: str, sequence: int) -> str:
 
 
 def release_statement(messages) -> str:
-    """The everyday key may read these held messages: [(id, the sender's domain as the server recorded it)].
-    It needs no challenge: an id is never used twice, and a message is released once."""
+    """The everyday key may read these held messages: [(id, the sender's domain as the server recorded it,
+    with whether it is proven: store.origin)].  It needs no challenge: an id is never used twice, and a message is released once."""
     if not 1 <= len(messages) <= RELEASE_MAX or len({m for m, _ in messages}) != len(messages):
         raise P.ProtocolError(f'1 to {RELEASE_MAX} different messages')
     s = 'inbox release ' + ', '.join(f'{m} from {d}' for m, d in messages)
