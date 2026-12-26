@@ -26,7 +26,7 @@ from . import hashsig
 from . import keys as K
 from . import protocol as P
 from .device import KeyMismatch
-from .message import context_valid, message_hash
+from .message import MessageError, check, context_valid, message_hash
 from .secp import schnorr_sign, xonly_pubkey
 
 
@@ -119,6 +119,10 @@ class Holder:
     def _contact_signed(self, context: str, address: str, sequence: int, slots):
         """[(slot, sig, hash_sig)]"""
         return self._owner_sign(context, slots, P.contact_statement(address, sequence))
+
+    def _text_signed(self, context: str, message: str, slots):
+        """[(slot, sig, hash_sig)] over a message that is not one of the protocol's"""
+        return self._owner_sign(context, slots, message)
 
     def _swap_signed(self, context: str, slot: int, curve: bytes, hash_pk: bytes, sequence: int, slots):
         """[(slot, sig, hash_sig)]"""
@@ -233,6 +237,26 @@ class Holder:
         sigs = self._contact_signed(context, address, sequence, self._signers(context))
         return {'account': self._account_id(context), 'address': address, 'sequence': sequence,
                 'sigs': self._sigs(sigs)}
+
+    def approve(self, info, expect: str, message: str) -> dict:
+        """The owner's signatures on a message of the recognizer's own, which the device shows as it is (an
+        inbox has some, docs/INBOX.md).  The protocol's statements have requests of their own and are refused
+        here, as on the device."""
+        context = self._check_context(info, expect)
+        if P.statement_start(message):
+            raise HolderError('this is a protocol statement: it has a request of its own')
+        try:
+            check(context, message)
+        except MessageError as e:
+            raise HolderError(str(e))
+        return {'account': self._account_id(context),
+                'sigs': self._sigs(self._text_signed(context, message, self._signers(context)))}
+
+    def everyday_seckey(self, context: str, generation: int = None) -> bytes:
+        """The everyday private key for a context, of the generation this recognizer is at or of another one
+        (which a device holder then asks the device for, if it is not kept)."""
+        return K.everyday_seckey_from_branches(
+            self._everyday_branches(self._gen(context) if generation is None else generation), context)
 
     def register_chain(self, info, expect: str, series: int, length: int) -> dict:
         context = self._check_context(info, expect)
@@ -649,6 +673,12 @@ class DeviceHolder(Holder):
         def call(sl, ec, eh, old):
             return self._each(sl, self.device.contact(context, address, sequence, self.wallet, expect_pubkey=ec,
                                                       expect_hash_pubkey=eh, slots=sl, old=old))
+        return self._on(context, slots, call)
+
+    def _text_signed(self, context, message, slots):
+        def call(sl, ec, eh, old):
+            return self._each(sl, self.device.sign(context, message, self.wallet, expect_pubkey=ec,
+                                                   expect_hash_pubkey=eh, slots=sl, old=old))
         return self._on(context, slots, call)
 
     def _owner_replace(self, context, generation, slots):

@@ -21,6 +21,20 @@ Python 3.10+, standard library only.  The design is in
 | `authority/bip39-english.txt` | the BIP39 English word list (same bytes as libwally's, hash checked on load) |
 | `authority/cli.py` | command line (`python3 -m authority.cli --help`) |
 
+`inbox/` is the email inbox, experimental and separate ([../docs/INBOX.md](../docs/INBOX.md)):
+
+| Module | What |
+|---|---|
+| `inbox/server.py` | the server: a recognizer with one account, its addresses and its mail |
+| `inbox/smtp.py` | the SMTP receiver, which relays nothing |
+| `inbox/seal.py`, `inbox/aead.py` | sealing a message to the holder's key; ChaCha20-Poly1305, from OpenSSL or in Python |
+| `inbox/store.py` | sealed messages on disk: open, held or deleted |
+| `inbox/rules.py` | the statements the owner signs for it |
+| `inbox/client.py` | the holder's side (`python3 -m inbox.client --help`) |
+| `inbox/mail.py` | a message as plain text that cannot steer the terminal |
+| `inbox/transport.py` | HTTP directly or through Tor, and never both |
+| `inbox/watch.py` | where the domain points, asked of two resolvers |
+
 A walk through the tree with a device on USB, test seed loaded:
 
 ```
@@ -127,13 +141,15 @@ device fails with an "insufficient encryption/authentication" error.
 ./tests/c/build.sh                       # C drivers for the message rules, pages and hash signature, ASan + UBSan
 python3 -m unittest tests.test_hashsig    # the firmware's hash signature matches the reference byte for byte
 python3 -m unittest tests.test_protocol   # the protocol: software holder, HTTP, persistence; with DEVICE set, a device too
+python3 -m unittest tests.test_inbox      # the inbox: sealing, SMTP, attacks, a proxy; with DEVICE set, a device too
 python3 -m unittest tests.test_crypto     # BIP340, BIP32, BIP39, anti-exfil vectors; the tree
 python3 -m unittest tests.test_message    # C and Python agree on rules and every page
 ./build/fuzz_message 1000000 1            # random requests through the page layout
-DEVICE=tcp:localhost:30121 python3 -m unittest tests.test_device   # end to end: libjade, QEMU or hardware
+DEVICE=tcp:localhost:30121 python3 -m unittest tests.test_device   # end to end: the emulator or a board
 DEVICE=tcp:localhost:30121 python3 -m unittest tests.test_device_statements   # the device builds sign-up, chain and contact statements; free text is refused
 ```
 
+`tests.test_device_wire` covers broken, late, joined and oversized messages, bad parameters and typed-in words.
 `tests.test_device_keyset` covers sets of seeds on any debug build, a board included.  `tests.test_device_setup_ui` drives
 the device's own setup, restore and replace screens, on an emulator built with `libjade/make_libjade.sh Debug --camera
 --no-ci --display v1`; how to run it is at the top of the file.  `tests.test_device_storage` (emulator only) loads a

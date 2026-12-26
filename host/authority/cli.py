@@ -232,82 +232,96 @@ def print_swap_summary(holder, slot: int, lacking: dict):
               'recognizer is not in this list: it is not checked here.')
 
 
+def open_holder(a, home: Home, store):
+    """(holder, save) for the options in `a`: the seeds given with --software-seed, or the device with what this
+    computer keeps of it.  save() writes the holder's state back, a new everyday key included."""
+    w = a.wallet
+    if a.software_seed:
+        if not 1 <= len(a.software_seed) <= K.SLOTS_MAX:
+            raise SystemExit(f'give --software-seed 1 to {K.SLOTS_MAX} times')
+        if not all(K.mnemonic_valid(m) for m in a.software_seed):
+            raise SystemExit('a mnemonic is not valid (words or checksum)')
+        seeds = [K.bip39_seed(m) for m in a.software_seed]
+        name, label = software_state(a, seeds)
+        state = home.load_optional(name)
+        holder = SoftwareHolder(seeds, w, state.get('generation', 0), a.threshold)
+        # the everyday branches kept for the generations in use: a replaced seed leaves them as they were
+        for g in state.get('kept_generations', []):
+            d = get_everyday(store(), f'{w}-{g}')
+            if d is None or d.get('holder') != label:
+                raise SystemExit(f'the kept everyday branches of generation {g} are missing from '
+                                 f'{store().describe()} or belong to another holder')
+            holder.kept[g] = record_branches(d)
+        for item in a.old_seed or []:
+            slot, _, m = item.partition('=')
+            if not slot.isdigit() or not K.mnemonic_valid(m):
+                raise SystemExit('--old-seed is SLOT=MNEMONIC')
+            holder.retired[int(slot)] = K.bip39_seed(m)
+    else:
+        name = f'protocol-{w}.json'
+        state = home.load_optional(name)
+        g, branches = everyday_all(store(), w)
+        wo = home.watchonly(w) if os.path.exists(home._file(f'watchonly-{w}.json')) else None
+        holder, stored = DeviceHolder(lambda: connect(a.device), g, branches, w, wo), [g]
+        # the branches kept for the generations the recognizers are at (a replaced seed leaves them)
+        for kg in state.get('kept_generations', []):
+            d = get_everyday(store(), f'{w}-{kg}')
+            if d is not None:
+                holder.kept[kg] = record_branches(d)
+    holder.chains = state.get('chains', {})
+    holder.known = state.get('recognizers', {})
+
+    def save():
+        out = {'chains': holder.chains, 'recognizers': holder.known}
+        if a.software_seed:
+            out['generation'] = holder.generation
+            for g, branches in holder.kept.items():
+                rec = dict(secret_everyday_record(w, g, branches), holder=label)
+                if get_everyday(store(), f'{w}-{g}') != rec:
+                    put_everyday(store(), f'{w}-{g}', rec)
+            for g in set(state.get('kept_generations', [])) - set(holder.kept):
+                store().delete('everyday', f'{w}-{g}')       # no recognizer is at it any more
+            out['kept_generations'] = sorted(holder.kept)
+        else:
+            if holder.generation != stored[0]:
+                put_everyday(store(), w, secret_everyday_record(w, holder.generation, holder.kept[holder.generation]))
+                stored[0] = holder.generation
+            # the other generations in use, as for a software holder
+            others = {g: b for g, b in holder.kept.items() if g != holder.generation}
+            for g, branches in others.items():
+                rec = secret_everyday_record(w, g, branches)
+                if get_everyday(store(), f'{w}-{g}') != rec:
+                    put_everyday(store(), f'{w}-{g}', rec)
+            for g in set(state.get('kept_generations', [])) - set(others):
+                store().delete('everyday', f'{w}-{g}')
+            if others or state.get('kept_generations'):
+                out['kept_generations'] = sorted(others)
+        home.save(name, out)
+        state['kept_generations'] = out.get('kept_generations', [])
+    return holder, save
+
+
+def software_state(a, seeds) -> tuple:
+    """(name of the state file, its label) of a software holder."""
+    label = a.name or hashlib.sha256(b''.join(seeds)).hexdigest()[:8]
+    return f'protocol-software-{a.wallet}-{label}.json', label
+
+
 def run_protocol(a, home: Home, store) -> int:
     if not a.url and a.cmd not in LOCAL_COMMANDS:
         raise SystemExit('this command needs --url')
     w = a.wallet
+    name = software_state(a, [K.bip39_seed(m) for m in a.software_seed])[0] if a.software_seed else f'protocol-{w}.json'
+    if a.cmd == 'recognizers':
+        for context, rec in sorted(home.load_optional(name).get('recognizers', {}).items()):
+            print(f'{context}  account {rec["account"][:16]}...  swap sequence {rec["swap_sequence"]}'
+                  f'  {rec.get("url", "(no url)")}')
+        return 0
     holder = None
     try:
-        if a.software_seed:
-            if not 1 <= len(a.software_seed) <= K.SLOTS_MAX:
-                raise SystemExit(f'give --software-seed 1 to {K.SLOTS_MAX} times')
-            if not all(K.mnemonic_valid(m) for m in a.software_seed):
-                raise SystemExit('a mnemonic is not valid (words or checksum)')
-            seeds = [K.bip39_seed(m) for m in a.software_seed]
-            label = a.name or hashlib.sha256(b''.join(seeds)).hexdigest()[:8]
-            name = f'protocol-software-{w}-{label}.json'
-            state = home.load_optional(name)
-            if a.cmd != 'recognizers':
-                holder = SoftwareHolder(seeds, w, state.get('generation', 0), a.threshold)
-                # the everyday branches kept for the generations in use: a replaced seed leaves them as they were
-                for g in state.get('kept_generations', []):
-                    d = get_everyday(store(), f'{w}-{g}')
-                    if d is None or d.get('holder') != label:
-                        raise SystemExit(f'the kept everyday branches of generation {g} are missing from '
-                                         f'{store().describe()} or belong to another holder')
-                    holder.kept[g] = record_branches(d)
-                for item in a.old_seed or []:
-                    slot, _, m = item.partition('=')
-                    if not slot.isdigit() or not K.mnemonic_valid(m):
-                        raise SystemExit('--old-seed is SLOT=MNEMONIC')
-                    holder.retired[int(slot)] = K.bip39_seed(m)
-        else:
-            name = f'protocol-{w}.json'
-            state = home.load_optional(name)
-            if a.cmd != 'recognizers':
-                g, branches = everyday_all(store(), w)
-                wo = home.watchonly(w) if os.path.exists(home._file(f'watchonly-{w}.json')) else None
-                holder = DeviceHolder(lambda: connect(a.device), g, branches, w, wo)
-                # the branches kept for the generations the recognizers are at (a replaced seed leaves them)
-                for kg in state.get('kept_generations', []):
-                    d = get_everyday(store(), f'{w}-{kg}')
-                    if d is not None:
-                        holder.kept[kg] = record_branches(d)
-                if a.cmd not in ('signin', 'signin-chain'):
-                    print('Approve on the device each page it shows.')
-        if a.cmd == 'recognizers':
-            for context, rec in sorted(state.get('recognizers', {}).items()):
-                print(f'{context}  account {rec["account"][:16]}...  swap sequence {rec["swap_sequence"]}'
-                      f'  {rec.get("url", "(no url)")}')
-            return 0
-        holder.chains = state.get('chains', {})
-        holder.known = state.get('recognizers', {})
-
-        def save():
-            out = {'chains': holder.chains, 'recognizers': holder.known}
-            if a.software_seed:
-                out['generation'] = holder.generation
-                for g, branches in holder.kept.items():
-                    rec = dict(secret_everyday_record(w, g, branches), holder=label)
-                    if get_everyday(store(), f'{w}-{g}') != rec:
-                        put_everyday(store(), f'{w}-{g}', rec)
-                for g in set(state.get('kept_generations', [])) - set(holder.kept):
-                    store().delete('everyday', f'{w}-{g}')       # no recognizer is at it any more
-                out['kept_generations'] = sorted(holder.kept)
-            else:
-                if a.cmd == 'replace':
-                    put_everyday(store(), w, secret_everyday_record(w, holder.generation, holder.kept[holder.generation]))
-                # the other generations in use, as for a software holder
-                others = {g: b for g, b in holder.kept.items() if g != holder.generation}
-                for g, branches in others.items():
-                    rec = secret_everyday_record(w, g, branches)
-                    if get_everyday(store(), f'{w}-{g}') != rec:
-                        put_everyday(store(), f'{w}-{g}', rec)
-                for g in set(state.get('kept_generations', [])) - set(others):
-                    store().delete('everyday', f'{w}-{g}')
-                if others or state.get('kept_generations'):
-                    out['kept_generations'] = sorted(others)
-            home.save(name, out)
+        holder, save = open_holder(a, home, store)
+        if not a.software_seed and a.cmd not in ('signin', 'signin-chain'):
+            print('Approve on the device each page it shows.')
 
         if a.cmd in ('swap', 'swap-all'):
             slot = a.slot
@@ -376,16 +390,14 @@ def run_protocol(a, home: Home, store) -> int:
             getattr(holder, 'close', lambda: None)()
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(prog='authority', description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+def holder_options(p):
+    """The options open_holder reads."""
     p.add_argument('--device', default=os.environ.get('DEVICE', 'serial:/dev/ttyACM0'))
     p.add_argument('--home', default=os.environ.get('AUTHORITY_HOME', 'authority-home'))
     p.add_argument('--store', choices=('keyring', 'files'), default=os.environ.get('AUTHORITY_STORE', 'keyring'),
                    help='where the everyday key and holder secrets are kept: the OS login keyring (default) or '
                         'files in --home (env AUTHORITY_STORE)')
     p.add_argument('--wallet', type=int, default=0)
-    p.add_argument('--url', help='recognizer server for the protocol commands, e.g. http://127.0.0.1:8080')
     p.add_argument('--software-seed', metavar='MNEMONIC', action='append',
                    help='protocol commands in software, from this mnemonic (tests only); once per seed, '
                         'in slot order')
@@ -394,6 +406,13 @@ def main(argv=None):
                    help='swap: the seed being replaced in SLOT, if still held, which may sign the swap')
     p.add_argument('--name', help='with --software-seed, the label of the state file in --home (default: a hash of '
                                   'the seeds; give it after a seed is replaced, since the hash then changes)')
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog='authority', description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    holder_options(p)
+    p.add_argument('--url', help='recognizer server for the protocol commands, e.g. http://127.0.0.1:8080')
     sub = p.add_subparsers(dest='cmd', required=True)
     sub.add_parser('info')
     sub.add_parser('unlock').add_argument('--network', default='mainnet')

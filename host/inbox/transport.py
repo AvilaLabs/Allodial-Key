@@ -1,0 +1,116 @@
+"""The laptop's way out: HTTP directly, or through a SOCKS5 proxy such as Tor's.
+
+With a proxy, everything goes through it, names included: nothing is looked up or sent any other way, and if
+the proxy is down the request fails.  Plain http is allowed only where the way is private already, to this
+machine or to an onion service.  Proxy settings in the environment are ignored, and redirects are not
+followed.
+"""
+
+import http.client
+import ipaddress
+import socket
+import ssl
+import struct
+import urllib.parse
+import urllib.request
+
+TOR = 'socks5://127.0.0.1:9050'
+_SOCKS_ERRORS = {1: 'failed', 2: 'not allowed', 3: 'network unreachable', 4: 'host unreachable', 5: 'refused',
+                 6: 'timed out', 7: 'not supported', 8: 'address type not supported'}
+
+
+def parse_proxy(proxy):
+    """'tor', 'socks5://HOST:PORT' or None -> (host, port) or None."""
+    if not proxy:
+        return None
+    u = urllib.parse.urlsplit(TOR if proxy == 'tor' else proxy)
+    if u.scheme not in ('socks5', 'socks5h') or not u.hostname or not u.port:
+        raise ValueError('a proxy is "tor" or socks5://HOST:PORT')
+    return u.hostname, u.port
+
+
+def _exactly(sock, n: int) -> bytes:
+    out = b''
+    while len(out) < n:
+        part = sock.recv(n - len(out))
+        if not part:
+            raise OSError('the proxy closed the connection')
+        out += part
+    return out
+
+
+def socks_connect(proxy, host: str, port: int, timeout: float, purpose: str = '') -> socket.socket:
+    """A TCP connection to host:port through the proxy, which looks the name up (RFC 1928).  `purpose` is given
+    as a user name when the proxy asks for one: Tor puts different ones on different circuits."""
+    sock = socket.create_connection(proxy, timeout)
+    try:
+        name = host.encode('idna') if not host.isascii() else host.encode()
+        if not 1 <= len(name) <= 255:
+            raise OSError('bad host name')
+        user = purpose.encode()[:255]
+        sock.sendall(b'\x05\x02\x00\x02' if user else b'\x05\x01\x00')
+        version, method = _exactly(sock, 2)
+        if version != 5 or method not in (0, 2) or (method == 2 and not user):
+            raise OSError('the proxy does not speak SOCKS5 without a password')
+        if method == 2:
+            sock.sendall(b'\x01' + bytes([len(user)]) + user + b'\x01x')
+            if _exactly(sock, 2)[1] != 0:
+                raise OSError('the proxy refused the login')
+        sock.sendall(b'\x05\x01\x00\x03' + bytes([len(name)]) + name + struct.pack('>H', port))
+        _, status, _, kind = _exactly(sock, 4)
+        if status:
+            raise OSError(f'through the proxy: {_SOCKS_ERRORS.get(status, f"error {status}")}')
+        size = {1: 4, 4: 16}.get(kind)
+        _exactly(sock, (size if size else _exactly(sock, 1)[0]) + 2)
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
+def _is_loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == 'localhost'
+
+
+def check_url(url: str, proxy):
+    u = urllib.parse.urlsplit(url)
+    host = (u.hostname or '').lower()
+    if u.scheme not in ('http', 'https') or not host:
+        raise ValueError(f'not a web address: {url}')
+    if host.endswith('.onion'):
+        if not proxy:
+            raise ValueError('an onion address needs Tor: --proxy tor')
+    elif u.scheme == 'http' and not _is_loopback(host):
+        raise ValueError('http is for this machine and onion addresses only; use https')
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **kw):
+        return None
+
+
+def opener(proxy=None, purpose: str = 'inbox') -> urllib.request.OpenerDirector:
+    """What to open requests with; proxy as parse_proxy gives it."""
+    handlers = [urllib.request.ProxyHandler({}), _NoRedirect()]
+    if proxy:
+        class Http(http.client.HTTPConnection):
+            def connect(self):
+                self.sock = socks_connect(proxy, self.host, self.port, self.timeout, purpose)
+
+        class Https(http.client.HTTPSConnection):
+            def connect(self):
+                self.sock = ssl.create_default_context().wrap_socket(
+                    socks_connect(proxy, self.host, self.port, self.timeout, purpose), server_hostname=self.host)
+
+        class HttpHandler(urllib.request.HTTPHandler):
+            def http_open(self, req):
+                return self.do_open(Http, req)
+
+        class HttpsHandler(urllib.request.HTTPSHandler):
+            def https_open(self, req):
+                return self.do_open(Https, req)
+        handlers += [HttpHandler(), HttpsHandler()]
+    return urllib.request.build_opener(*handlers)

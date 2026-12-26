@@ -1,0 +1,137 @@
+"""Sealed messages on disk.  One file each, and the folder it is in says what state it has:
+
+  open/ID.sealed           the everyday key may fetch it
+  held/ID.DOMAIN.sealed    waits for an owner signature; DOMAIN is where it says it came from
+  deleted/ID.sealed        deleted by the everyday key, kept for KEEP_DELETED seconds, then erased
+
+A state change is one rename, so a crash leaves a message in one state or the other.  Nothing here ever sees
+an unsealed message.
+"""
+
+import os
+import re
+import threading
+import time
+
+ID_RE = re.compile(r'[0-9a-f]{16}')
+DOMAIN_RE = re.compile(r'[a-z0-9](?:[a-z0-9.-]{0,58}[a-z0-9])?')
+KEEP_DELETED = 7 * 86400
+STATES = ('open', 'held', 'deleted')
+UNKNOWN = 'unknown'
+
+
+class Full(Exception):
+    pass
+
+
+def clean_domain(domain) -> str:
+    """A sender's domain fit for a file name and the device's screen, or 'unknown'."""
+    d = domain.lower().rstrip('.') if isinstance(domain, str) else ''
+    return d if DOMAIN_RE.fullmatch(d) and '..' not in d else UNKNOWN
+
+
+def _sync(path: str):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+class MailStore:
+    def __init__(self, path: str, quota: int, now=time.time):
+        self.path, self.quota, self.now = path, quota, now
+        self.lock = threading.RLock()
+        for d in (*STATES, 'tmp'):
+            os.makedirs(self._dir(d), mode=0o700, exist_ok=True)
+        for name in os.listdir(self._dir('tmp')):       # left by a crash, never acknowledged
+            os.unlink(os.path.join(self._dir('tmp'), name))
+        self.files = {}         # id -> (state, domain or None, size)
+        for state in STATES:
+            for name in os.listdir(self._dir(state)):
+                mid, _, rest = name.partition('.')
+                if ID_RE.fullmatch(mid) and name.endswith('.sealed'):
+                    self.files[mid] = (state, rest[:-len('.sealed')] if state == 'held' else None,
+                                       os.path.getsize(os.path.join(self._dir(state), name)))
+
+    def _dir(self, state: str) -> str:
+        return os.path.join(self.path, state)
+
+    def _file(self, mid: str) -> str:
+        state, domain, _ = self.files[mid]
+        return os.path.join(self._dir(state), f'{mid}.{domain}.sealed' if state == 'held' else f'{mid}.sealed')
+
+    def used(self) -> int:
+        with self.lock:
+            return sum(size for _, _, size in self.files.values())
+
+    def add(self, sealed: bytes, held_from: str = None) -> str:
+        """Keep a sealed message; it is on the disk when this returns.  Full if there is no room."""
+        with self.lock:
+            self.purge()
+            if self.used() + len(sealed) > self.quota:
+                raise Full('no room')
+            while True:         # ids sort by arrival
+                mid = f'{int(self.now() * 1000) & (2**48 - 1):012x}{os.urandom(2).hex()}'
+                if mid not in self.files:
+                    break
+            tmp = os.path.join(self._dir('tmp'), mid)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                with os.fdopen(fd, 'wb') as f:
+                    f.write(sealed)
+                    f.flush()
+                    os.fsync(f.fileno())
+                self.files[mid] = ('held', clean_domain(held_from), len(sealed)) if held_from is not None \
+                    else ('open', None, len(sealed))
+                os.rename(tmp, self._file(mid))
+            except OSError:
+                self.files.pop(mid, None)
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+                raise
+            _sync(self._dir(self.files[mid][0]))
+            return mid
+
+    def list(self) -> list:
+        with self.lock:
+            return [{'id': mid, 'state': state, 'size': size} | ({'from': domain} if state == 'held' else {})
+                    for mid, (state, domain, size) in sorted(self.files.items())]
+
+    def state(self, mid) -> str:
+        """open, held, deleted, or None if there is no such message."""
+        with self.lock:
+            return self.files[mid][0] if isinstance(mid, str) and mid in self.files else None
+
+    def sender(self, mid: str) -> str:
+        with self.lock:
+            return self.files[mid][1]
+
+    def read(self, mid: str) -> bytes:
+        with self.lock:
+            with open(self._file(mid), 'rb') as f:
+                return f.read()
+
+    def move(self, mid: str, state: str):
+        """held to open, open to deleted, deleted to open."""
+        with self.lock:
+            old, was = self._file(mid), self.files[mid]
+            self.files[mid] = (state, None, was[2])
+            try:
+                os.rename(old, self._file(mid))
+            except OSError:
+                self.files[mid] = was
+                raise
+            if state == 'deleted':
+                os.utime(self._file(mid), (self.now(), self.now()))     # when it was deleted
+            _sync(self._dir(was[0]))
+            _sync(self._dir(state))
+
+    def purge(self):
+        """Erase what was deleted long enough ago."""
+        with self.lock:
+            for mid in [m for m, (s, _, _) in self.files.items() if s == 'deleted']:
+                path = self._file(mid)
+                if self.now() - os.path.getmtime(path) > KEEP_DELETED:
+                    os.unlink(path)
+                    del self.files[mid]

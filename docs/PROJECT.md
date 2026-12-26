@@ -43,6 +43,33 @@ today.  No third party can cut you off from every site at once, because
 nothing sits underneath them all.
 
 
+### Beside the others
+
+The pieces all exist. Nobody has put them together yet.
+
+**YubiKey** has strong hardware, but the firmware is closed and can never be
+updated. The EUCLEAK flaw found in 2024 was only fixed in keys made after it.
+Lose the key and it's back to the site's email recovery.
+
+**Passkeys** are easy, but synced ones live inside an Apple, Google or
+password manager account. Getting them back means getting that account back.
+
+**Trezor's FIDO2 support** is open source and restorable from the seed. It's
+still FIDO though. The device is needed for every sign-in, and the site's
+email recovery stays in place underneath.
+
+**SQRL** is the closest design, with a seed-derived identity per site and a
+rescue code. It's software only, and few sites ever picked it up.
+
+**LNURL-auth, BitID, Nostr and SeedKey** come from the Bitcoin world.
+LNURL-auth lives mostly in hot wallets. BitID can't replace a leaked key, and
+Nostr hasn't settled how to. SeedKey is a browser extension, software only.
+
+Allodial Key combines them. The root is held the way a Bitcoin hardware wallet
+holds it, the whole stack is open source, and everyday sign-ins don't need the
+device at all.
+
+
 ## 3. Decided
 
 From conversations with Connor, 15 December 2026.
@@ -51,6 +78,9 @@ From conversations with Connor, 15 December 2026.
   good enough for me."  secp256k1 (BIP32, BIP340), SHA-256, HMAC-SHA512, the
   BIP39 seed; whatever else Bitcoin uses passes too.  No P-256: its
   unexplained NSA seeds are reason enough, whatever their recent explanation.
+  (25 December: one exception may be made, for passkeys, because existing sites
+  accept nothing else.  It would have a hardened branch of its own and touch
+  nothing here.  Not built.)
 - **No reset.**  The key is the thing.  Stronger holder setups (2-of-3 and
   the like) come later.
 - **Nobody runs anything for anyone else.**  Each recognizer (a site, a
@@ -64,7 +94,8 @@ From conversations with Connor, 15 December 2026.
   also a stateless hash-based signature on SHA-256 alone; recognizers require
   both, and each stops trusting the curve on its own date (DESIGN.md
   section 8).  Everyday keys stay curve-only for now (section 6 here).
-- **Signing only** in the foundation.
+- **Signing only** in the foundation.  The inbox (section 7) encrypts, and is
+  kept apart from it.
 - **No secure element, no PIN server.**  The device's PIN works together with
   a key held by your own computer (section 5), not a company's server.
 - **Built for this use, not bent around existing sites.**  Working with sites
@@ -77,8 +108,7 @@ From conversations with Connor, 15 December 2026.
 
 ## 4. Built
 
-Branch `key-tree`, tested on the LilyGO T-Display (ESP32), the libjade
-emulator and QEMU.
+Tested on the LilyGO T-Display (ESP32) and the libjade emulator.
 
 - The key tree: wallets, owner keys, the watch-only key, everyday branches,
   replacing a leaked everyday key (DESIGN.md sections 3 to 7).
@@ -97,6 +127,7 @@ emulator and QEMU.
 - Fuzz harnesses for the host code, the verifiers (C and Python checked
   against each other) and the device's own messages.
 - A command-line tool that walks all of it.
+- The inbox, on one machine with test keys so far (INBOX.md).
 
 
 ## 5. Unlocking the device (built)
@@ -153,9 +184,18 @@ Possible carriers: our own messages, or the passkey standard with secp256k1
 (ES256K) at sites that accept it.
 
 
-## 7. Existing sites (later)
+## 7. Existing sites
 
-For sites that will not adopt the protocol, the device can derive per-site
+**The inbox** ([INBOX.md](INBOX.md), experimental, begun 26 December).  Sites that
+will not adopt the protocol still reset accounts by email, so the mailbox is
+what has to answer to the key.  It is a small server program anyone can run on
+a domain of their own: no password, mail sealed to the key as it arrives, and
+the device needed for whatever must not happen without its owner.  It is a
+part of this repository that the key does not depend on.  The domain above it
+stays a weak point, which is why this is a side door and the protocol is still
+the aim.
+
+**Per-site secrets (parked).**  The device can also derive per-site
 secrets from the seed with hashing alone: passwords by BIP85 (a Bitcoin
 standard), and authenticator-code secrets (HMAC-SHA1; Bitcoin's script has
 SHA-1).  Restorable from the words, no curve involved.  A seed-derived
@@ -200,8 +240,8 @@ seed in software.  The reasons are costs sites carry today:
   allowed by the rules, but it is close to building a chain; only if a real
   need appears.
 - **Encryption.**  Data locked to your keys is the closest thing to "the
-  keys are the wallet" without any record at all.  Outside the foundation
-  for now.
+  keys are the wallet" without any record at all.  Outside the foundation;
+  the inbox is its first use (INBOX.md section 3).
 - **Fake accounts.**  How a site weighs accounts is its own policy; the
   protocol does not promise one key per person and sites should not count
   keys as people.  Research (15 Dec): email checks cost bots under a cent

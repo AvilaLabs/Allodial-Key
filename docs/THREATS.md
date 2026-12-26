@@ -1,6 +1,6 @@
 # Who can do what: a walk-through
 
-Checked against the code on branch `key-tree` (16 Dec), then against an
+Checked against the code (16 Dec), then against an
 independent review of the same code; the fixes are in 0dea3d7e and 3f1932a2.  The bar is a Bitcoin
 hardware wallet's, measured on the signer: the computer may be hostile, and
 still it must not get the owner key, nor an owner signature on anything the
@@ -155,6 +155,28 @@ Each line: what the attacker gets, and whether the signer's bar holds.
 - The signer holds the whole set behind one PIN.  Whoever breaks the signer
   open gets every seed, old ones included, except those whose passphrase it
   asks for at every unlock.
+
+## 7b. Privacy
+
+The keys are about control, not about hiding.  What they give away:
+
+- Each site gets a key of its own, and nothing in two of them shows that they
+  belong together.  Everything else about a visit still can: the network
+  address, the browser, an email address used twice.
+- A site sees how many seeds an account has and how many must sign.  An unusual
+  arrangement stands out.
+- Swapping a seed at every site in one evening makes the same thing happen
+  everywhere at the same time, which sites that compare notes could match.
+- The watch-only key gives the owner's public key at every site.  It is a plain
+  file on the computer.
+- While the holder's app runs, a web page may be able to tell that something
+  listens on its port on this computer.
+
+## 7c. The inbox
+
+It has its own list, in [INBOX.md](INBOX.md) section 4.  In short: the domain
+sits above the key, the server sees mail as it arrives, and a login to the
+server goes around everything else.  None of it reaches the owner key.
 
 ## 8. Builds
 

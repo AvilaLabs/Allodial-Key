@@ -64,12 +64,14 @@ def make_server(recognizer: Recognizer, port: int = 0) -> ThreadingHTTPServer:
 
 
 class Client:
-    def __init__(self, url: str):
+    def __init__(self, url: str, opener=None):
+        """`opener` is a urllib OpenerDirector to reach the site with, through a proxy say."""
         self.url = url.rstrip('/') + P.PATH
+        self.open = opener.open if opener else urllib.request.urlopen
 
     def _call(self, req: urllib.request.Request) -> dict:
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with self.open(req, timeout=30) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
             try:
