@@ -8,7 +8,7 @@ import sys
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     data = os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
-    p = argparse.ArgumentParser(prog='python3 -m desktop', description='Set up an Allodial Key.')
+    p = argparse.ArgumentParser(prog='python3 -m desktop', description='Set up and look after an Allodial Key.')
     p.add_argument('--firmware', default=os.path.join(here, 'firmware', 'tdisplay.zip'),
                    help='the software for the board (desktop/bundle.py makes one)')
     p.add_argument('--home', default=os.path.join(data, 'allodial-key'), help='for --store files')
@@ -21,9 +21,12 @@ def main():
         sys.exit(f'The window needs PySide6-Essentials (pip install PySide6-Essentials): {e}')
     app = window.make_app(sys.argv[:1])
     model = window.Setup(a.firmware, a.home, a.store)
-    engine = window.open_window(model)
+    key = window.Key(a.home, a.store)
+    if key.connected_before():
+        key.show()
+    engine = window.open_window(model, key)
     code = app.exec()
-    del engine      # before the model it shows
+    del engine      # before the models it shows
     sys.exit(code)
 
 

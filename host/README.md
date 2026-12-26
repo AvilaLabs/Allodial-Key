@@ -90,7 +90,8 @@ screen) over the connection the test also uses for everything else.
 
 ## The desktop app (being built)
 
-`desktop/` is an app that sets up a blank board, for now the LilyGO T-Display on Linux only.
+`desktop/` is an app that sets up a blank board and looks after a device that has a key, for now the LilyGO T-Display
+on Linux only.
 
 ```
 pip install PySide6-Essentials                             # the window; everything else needs no packages
@@ -101,8 +102,17 @@ python3 -m desktop --firmware fw.zip
 `flash.py` writes the firmware through the program in the ESP32's ROM, with no other tool, and refuses a chip that
 is locked.  `setup.py` finds the board, installs, and takes the first unlock; the seed words and the PIN stay on the
 device.  `words.py` has every text, with the definitions of its words and the answers behind the question mark, and
-`window.py` and `ui/` show them.  The whole setup has been run against the emulator with the flashing left out, and
-the flasher against a made-up chip; neither has been tried on a board yet.
+`window.py` and `ui/` show them.
+
+The device's page unlocks and locks it, puts the everyday key on this computer, and adds and removes computers.
+Moving the cable locks the device, so a second computer cannot be added over it: the first one writes the new
+computer's unlock secret to a pairing file (`computers.py`), which the second one takes in and erases.  The file opens
+nothing without the device and the PIN.  Removing a computer does not stop its everyday key, which has to be replaced.
+The page looks at the device when a cable is moved, when the window is returned to and after each action, never on a
+clock, because any message counts as use and would keep the device from locking itself.
+
+The whole setup, with the flashing left out, and two computers sharing one device have been run against the emulator,
+and the flasher against a made-up chip.  None of it has been tried on a board yet.
 
 ## Protocol
 
@@ -172,6 +182,7 @@ python3 -m unittest tests.test_protocol   # the protocol: software holder, HTTP,
 python3 -m unittest tests.test_inbox      # the inbox: sealing, SMTP, attacks, a proxy; with DEVICE set, a device too
 python3 -m unittest tests.test_desktop    # the desktop app: flashing a made-up chip, the firmware file, the texts
 python3 -m unittest tests.test_desktop_window  # its window; with DEVICE set, the seed and PIN on an emulator too
+python3 -m unittest tests.test_desktop_key  # its page for a device with a key; with DEVICE set, two computers on an emulator
 python3 -m unittest tests.test_examples   # docs/examples.json, for other people's versions; with DEVICE set, the firmware too
 python3 -m unittest tests.test_crypto     # BIP340, BIP32, BIP39, anti-exfil vectors; the tree
 python3 -m unittest tests.test_message    # C and Python agree on rules and every page

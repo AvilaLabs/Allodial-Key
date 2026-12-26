@@ -53,7 +53,8 @@ class Window(unittest.TestCase):
     def open(self, **kw):
         self.model = window.Setup(self.fw, self.home, 'files', ports=lambda: list(self.found), install=self.install,
                                   **kw)
-        self.engine = window.open_window(self.model)
+        self.key = window.Key(self.home, 'files', ports=lambda: list(self.found), **kw)
+        self.engine = window.open_window(self.model, self.key)
         self.win = self.engine.rootObjects()[0]
         self.addCleanup(self.close)
 
@@ -170,6 +171,8 @@ class Window(unittest.TestCase):
         self.until(lambda: self.model.name == 'done', 60)
         self.assertEqual(self.installs[1:], [('/dev/ttyACM0', '1.2.3', True), ('/dev/ttyACM0', '1.2.3', False)])
         self.picture('done')
+        self.click('Continue')
+        self.until(lambda: self.key.shown and not self.key.busy and self.key.state != 'looking')
         if emulator:
             holder = HolderFile(os.path.join(self.home, 'holder-secrets.json'))
             with connect() as dev:

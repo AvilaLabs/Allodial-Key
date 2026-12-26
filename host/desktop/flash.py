@@ -15,6 +15,8 @@ import select
 import struct
 import time
 
+from authority.device import claim_port
+
 BLOCK = 0x400               # what the ROM takes at a time
 SECTOR = 0x1000
 SLOW, FAST = 115200, 460800
@@ -46,6 +48,7 @@ class Port:
         self._ioctl, self._t = fcntl.ioctl, termios
         self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         try:
+            claim_port(self.fd)
             fcntl.ioctl(self.fd, termios.TIOCEXCL)
             tty.setraw(self.fd)
             self.speed(SLOW)

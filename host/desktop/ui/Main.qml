@@ -5,6 +5,8 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: win
     required property var model
+    required property var key
+    readonly property bool setup: !key.shown
     property int point: 0       // which of the step's points the drawing shows
     visible: true
     width: 920; height: 620
@@ -13,6 +15,7 @@ ApplicationWindow {
     color: Theme.main
     font.pixelSize: 14
 
+    onActiveChanged: if (active) win.key.look()
     onClosing: (close) => {
         if (win.model.busy && win.model.name === 'install') {
             close.accepted = false
@@ -39,7 +42,7 @@ ApplicationWindow {
         AbstractButton {
             id: ask
             implicitWidth: 32; implicitHeight: 32
-            Accessible.name: 'Help with this step'
+            Accessible.name: 'Help with this page'
             HoverHandler { cursorShape: Qt.PointingHandCursor }
             onClicked: help.opened ? help.close() : help.open()
             contentItem: Text {
@@ -74,7 +77,7 @@ ApplicationWindow {
                         width: parent.width
                         spacing: 4
                         Repeater {
-                            model: win.model.help
+                            model: win.setup ? win.model.help : win.key.help
                             ColumnLayout {
                                 required property var modelData
                                 required property int index
@@ -91,8 +94,16 @@ ApplicationWindow {
         }
     }
 
+    DevicePage {
+        key: win.key
+        visible: !win.setup
+        anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
+        onSetUp: { help.close(); win.model.restart(); win.key.hide() }
+    }
+
     // -- the step
     RowLayout {
+        visible: win.setup
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: foot.top; leftMargin: 64; rightMargin: 64 }
         spacing: 56
         ColumnLayout {
@@ -236,10 +247,17 @@ ApplicationWindow {
     // -- the bottom line
     RowLayout {
         id: foot
+        visible: win.setup
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
         spacing: 8
         Text { text: 'Step ' + win.model.number + ' of ' + win.model.count; color: Theme.dim; font.pixelSize: 14 }
         Item { Layout.fillWidth: true }
+        Pill {
+            plain: true
+            text: 'I already have one'
+            visible: win.model.name === 'welcome'
+            onClicked: { help.close(); win.key.show() }
+        }
         Pill {
             plain: true
             text: 'Back'
@@ -256,12 +274,12 @@ ApplicationWindow {
             visible: !(win.model.name === 'seed' && win.model.busy)
             enabled: !win.model.busy && !(win.model.name === 'board' && !win.model.port) && !(win.model.hasKey && !erase.checked)
             text: ({ welcome: 'Start', board: 'Continue', install: win.model.hasKey ? 'Erase and install' : win.model.error ? 'Try again' : 'Install',
-                     seed: 'Try again', done: 'Close' })[win.model.name]
+                     seed: 'Try again', done: 'Continue' })[win.model.name]
             onClicked: {
                 switch (win.model.name) {
                 case 'install': win.model.install(win.model.hasKey && erase.checked); break
                 case 'seed': win.model.onTheDevice(); break
-                case 'done': win.close(); break
+                case 'done': help.close(); win.key.show(); break
                 default: win.model.next()
                 }
             }

@@ -1,10 +1,11 @@
 import QtQuick
 import QtQuick.Controls
 
-// A button: filled for the way forward, plain for the rest
+// A button: filled for the way forward, soft for something a page also offers, plain for the rest
 AbstractButton {
     id: self
     property bool plain: false
+    property bool soft: false
     padding: 9
     leftPadding: 18
     rightPadding: 18
@@ -15,13 +16,13 @@ AbstractButton {
     contentItem: Text {
         text: self.text
         font: self.font
-        color: self.plain ? Theme.mid : Theme.main
+        color: self.plain ? Theme.mid : self.soft ? Theme.ink : Theme.main
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }
     background: Rectangle {
         radius: height / 2
-        color: !self.plain ? Theme.ink : self.hovered || self.down ? Theme.on : 'transparent'
+        color: self.soft ? (self.hovered || self.down ? Theme.line : Theme.on) : !self.plain ? Theme.ink : self.hovered || self.down ? Theme.on : 'transparent'
         Rectangle {
             anchors.fill: parent
             anchors.margins: -3

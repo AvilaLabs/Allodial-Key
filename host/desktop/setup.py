@@ -5,7 +5,7 @@ import os
 import time
 
 from authority import cbor
-from authority.device import Device, DeviceError
+from authority.device import Device, DeviceBusy, DeviceError
 
 from . import flash
 
@@ -70,6 +70,8 @@ def install(path: str, bundle, say=lambda phase, share: None, erase_key: bool = 
             info = look(dev, 12)
     except PermissionError:
         raise SetupError('This user may not use the port. The question mark says how to allow it.') from None
+    except DeviceBusy:
+        raise SetupError('Another program is using the board. Close it and try again.') from None
     except flash.FlashError as e:
         raise SetupError(str(e)) from None
     except OSError:

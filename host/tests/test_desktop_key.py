@@ -1,0 +1,323 @@
+"""The desktop app's page for a device that has a key, and the file that connects a second computer.
+
+  python3 -m unittest tests.test_desktop_key                               the files; the page too if PySide6 is here
+  DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_desktop_key    and two computers with one emulator that
+                                                                           approves by itself
+PICTURES=dir saves the pages."""
+
+import json
+import os
+import pty
+import tempfile
+import time
+import unittest
+
+from authority.device import Device, DeviceBusy, DeviceError
+from authority.secret_store import FileStore, StoreHolder, get_everyday
+from desktop import computers, setup, words
+from tests import test_desktop_window as W
+from tests.test_device import MNEMONIC, connect
+
+A, B, C = '0a' * 16, '0b' * 16, '0c' * 16
+
+
+class FakeDevice:
+    """Unlocked, or locked, with some computers.  Counts every message."""
+    def __init__(self, ids, state='READY'):
+        self.ids, self.state, self.calls, self.fail = [bytes.fromhex(i) for i in ids], state, [], None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def call(self, method, params=None, timeout=0):
+        self.calls.append(method)
+        if method == 'logout':
+            self.state = 'LOCKED'
+            return True
+        return {'JADE_STATE': self.state, 'JADE_VERSION': '1.2.3', 'JADE_HAS_PIN': self.state != 'UNINIT'}
+
+    def list_holders(self):
+        self.calls.append('list')
+        return list(self.ids)
+
+    def key_set_info(self):
+        return 1, 1, [], []
+
+    def auth_user(self, holder=None):
+        self.calls.append('auth_user')
+        self.state = 'READY'
+        return True
+
+    def add_holder(self, holder):
+        self.calls.append('add')
+        holder.save(bytes.fromhex(C), b's' * 32)
+        if self.fail:
+            raise self.fail
+        self.ids.append(bytes.fromhex(C))
+        return bytes.fromhex(C)
+
+    def remove_holder(self, i):
+        self.calls.append('remove')
+        self.ids.remove(i)
+
+    def get_everyday_branches(self, generation, wallet):
+        self.calls.append(('everyday', generation))
+        return [(b'c' * 32, b'k' * 32)]
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp, self.path = tmp.name, os.path.join(tmp.name, 'x.pairing')
+        self.homes = [os.path.join(tmp.name, n) for n in 'ab']
+        self.stores = [FileStore(h) for h in self.homes]
+        StoreHolder(self.stores[0]).save(bytes.fromhex(A), b'a' * 32)
+
+    def add(self, dev, name='Laptop'):
+        return computers.add(dev, self.path, name, self.stores[0], computers.Book(self.homes[0]))
+
+    def test_from_one_computer_to_another(self):
+        book = computers.Book(self.homes[0])
+        book.names, book.generation = {B: 'Desk'}, 3
+        book.save()
+        dev = FakeDevice([A, B])
+        self.assertEqual(self.add(dev, '  My   laptop '), C)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        self.assertEqual(StoreHolder(self.stores[0]).ids(), [bytes.fromhex(A)])     # it keeps nothing of the other's
+        self.assertTrue(computers.accept(self.path, self.stores[1], computers.Book(self.homes[1])))
+        self.assertFalse(os.path.exists(self.path))
+        self.assertEqual(StoreHolder(self.stores[1]).get(bytes.fromhex(C)), b's' * 32)
+        self.assertEqual(computers.Book(self.homes[1]).generation, 3)
+        names = [[c['name'] for c in computers.listed(dev.ids, s, computers.Book(h))]
+                 for s, h in zip(self.stores, self.homes)]
+        self.assertEqual(names, [['This computer', 'Desk', 'My laptop'], ['This computer', computers.FIRST, 'Desk']])
+
+    def test_nothing_is_left_when_the_device_does_not_take_it(self):
+        dev = FakeDevice([A])
+        dev.fail = DeviceError(-1, 'no')
+        with self.assertRaises(DeviceError):
+            self.add(dev)
+        self.assertFalse(os.path.exists(self.path))
+        self.assertEqual(computers.Book(self.homes[0]).names, {})
+
+    def test_never_over_another_file_and_asks_for_a_name_first(self):
+        dev = FakeDevice([A])
+        for name in ('', '   ', 'x' * 41, 'a\x07b'):
+            with self.assertRaises(setup.SetupError):
+                self.add(dev, name)
+        with open(self.path, 'w') as f:
+            f.write('mine')
+        with self.assertRaisesRegex(setup.SetupError, 'already'):
+            self.add(dev)
+        with open(self.path) as f:
+            self.assertEqual(f.read(), 'mine')
+        self.assertEqual(dev.calls, [])
+
+    def test_other_and_damaged_files_are_refused_and_kept(self):
+        self.add(FakeDevice([A]))
+        with open(self.path) as f:
+            good = json.load(f)
+        bad = [b'', b'[]', b'null', b'\xff\xfe', b'[' * 9000, b'{"kind": 1}' + b' ' * 20000]
+        for k, v in (('kind', 'x'), ('id', 'zz'), ('id', '0a'), ('secret', '00' * 31), ('secret', None), ('names', []),
+                     ('names', {'x': 'y'}), ('names', {A: 'a\nb'}), ('names', {A: 5}), ('generation', -1),
+                     ('generation', True), ('generation', 1024)):
+            bad.append(json.dumps(dict(good, **{k: v})).encode())
+        bad += [json.dumps({k: v for k, v in good.items() if k != gone}).encode() for gone in good]
+        for raw in bad:
+            with open(self.path, 'wb') as f:
+                f.write(raw)
+            with self.assertRaisesRegex(setup.SetupError, 'not a pairing file'):
+                computers.accept(self.path, self.stores[1], computers.Book(self.homes[1]))
+            self.assertTrue(os.path.exists(self.path))
+        self.assertEqual(StoreHolder(self.stores[1]).ids(), [])
+
+    def test_a_damaged_name_book_is_an_empty_one(self):
+        os.makedirs(self.homes[1])
+        for raw in ('', '{}', '[]', '{"names": {"x": "y"}, "generation": 0}'):
+            with open(os.path.join(self.homes[1], computers.NAME), 'w') as f:
+                f.write(raw)
+            self.assertEqual(computers.Book(self.homes[1]).names, {})
+
+
+class PortLock(unittest.TestCase):
+    def test_a_second_program_is_told(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        path = os.ttyname(slave)
+        with Device.serial(path):
+            start = time.monotonic()
+            with self.assertRaises(DeviceBusy):
+                Device.serial(path)
+            self.assertGreater(time.monotonic() - start, 2)
+        Device.serial(path).close()     # free again
+
+
+@unittest.skipUnless(W.window, 'PySide6-Essentials is not installed')
+class Page(W.Window):
+    # the setup's own tests run in their own file
+    test_every_definition_opens_above_its_word = test_the_question_mark = None
+    test_a_whole_setup = test_pictures_in_the_dark = None
+
+    def show(self, dev, ids=(A,)):
+        self.dev = dev
+        for i in ids:
+            StoreHolder(FileStore(self.home)).save(bytes.fromhex(i), b'a' * 32)
+        self.found = ['/dev/ttyACM0']
+        self.open(open_device=lambda path: dev)
+        self.key.show()
+        self.settle()
+
+    def settle(self, state=None, seconds=10):
+        end = time.monotonic() + seconds
+        W.QTest.qWait(50)
+        while self.key.busy or (state and self.key.state != state):
+            self.assertLess(time.monotonic(), end, (self.key.state, self.key.phase, self.key.error))
+            W.QTest.qWait(20)
+        W.QTest.qWait(80)
+
+    def url(self, path):
+        return W.QUrl.fromLocalFile(path)
+
+    def test_nothing_is_sent_while_nobody_does_anything(self):
+        self.show(FakeDevice([A]))
+        self.assertEqual(self.key.state, 'unlocked')
+        before = list(self.dev.calls)
+        W.QTest.qWait(2500)
+        self.assertEqual(self.dev.calls, before)
+
+    def test_states(self):
+        self.show(FakeDevice([A], 'LOCKED'))
+        self.assertEqual(self.key.state, 'locked')
+        self.picture('key-locked')
+        self.click('Unlock')
+        self.settle('unlocked')
+        self.click('Lock')
+        self.settle('locked')
+        self.assertEqual(self.key._note, '')
+        self.dev.state = 'UNINIT'
+        self.key.look()
+        self.settle('blank')
+        self.click('Set it up')
+        self.assertFalse(self.key.shown)
+        self.found = []
+        self.key.show()
+        self.assertEqual(self.key.state, 'none')
+        self.picture('key-none')
+        self.found = ['/dev/ttyACM0', '/dev/ttyACM1']
+        self.until(lambda: self.key.state == 'choose')
+        self.key.choose('/dev/ttyACM1')
+        self.settle('blank')
+
+    def test_a_computer_that_is_not_connected(self):
+        self.show(FakeDevice([A], 'LOCKED'), ids=())
+        self.assertEqual(self.key.state, 'strange')
+        self.picture('key-strange')
+        self.key.unlock()
+        self.settle('strange')
+        self.assertNotIn('auth_user', self.dev.calls)       # nobody is asked for a PIN in vain
+
+    def test_errors_in_words(self):
+        self.show(FakeDevice([A]))
+        for error, said in ((DeviceError(-32000, 'x'), 'Stopped on the device'),
+                            (DeviceError(-32002, 'x'), 'locked itself'), (DeviceError(-1, 'Wrong PIN'), 'Wrong PIN.'),
+                            (TimeoutError(), 'unplugged'), (PermissionError(), 'dialout')):
+            self.dev.fail = error
+            self.key.add('Laptop', self.url(os.path.join(self.home, 'x.pairing')))
+            self.settle()
+            self.assertIn(said, self.key.error)
+
+    def test_add_remove_and_the_everyday_key(self):
+        self.show(FakeDevice([A, B]))
+        self.click('Add a computer')
+        W.QTest.qWait(80)
+        (field,) = self.shown('placeholderText')
+        self.assertFalse(self.shown('text', 'Choose where')[0].isEnabled())
+        field.setProperty('text', 'Laptop')
+        self.assertTrue(self.shown('text', 'Choose where')[0].isEnabled())
+        self.picture('key-adding')
+        path = os.path.join(self.home, 'Laptop.pairing')
+        self.key.look()         # the window is looked at again as the file dialog closes: the request must not be lost
+        self.key.add('Laptop', self.url(path))
+        self.until(lambda: self.key.note)
+        self.settle()
+        self.assertTrue(os.path.exists(path))
+        self.assertEqual([c['name'] for c in self.key.computers],
+                         ['This computer', 'A computer without a name here', 'Laptop'])
+        self.assertFalse(self.shown('placeholderText'))
+        self.picture('key-unlocked')
+        self.key.remove(C)
+        self.settle()
+        self.assertEqual(len(self.key.computers), 2)
+        self.assertIn('everyday key works until', self.key.note)
+        self.assertFalse(self.key.everyday)
+        self.key.addEveryday()
+        self.settle()
+        self.assertTrue(self.key.everyday)
+        self.assertIn(('everyday', 0), self.dev.calls)
+
+    @unittest.skipUnless(os.environ.get('DEVICE', '').startswith('tcp:'), 'needs an emulator')
+    def test_two_computers_on_the_emulator(self):
+        first = os.path.join(self.home, 'first')
+        with connect() as dev:
+            dev.call('debug_clean_reset')
+            dev.debug_set_mnemonic(MNEMONIC)
+            dev.auth_user(holder=StoreHolder(FileStore(first)))
+            dev.call('logout')
+        path = os.path.join(self.home, 'stick.pairing')
+        self.found = ['/dev/ttyACM0']
+        self.open(open_device=lambda p: connect())
+        one = self.key
+        one._home = first
+        one.show()
+        self.settle('locked', 30)
+        one.unlock()
+        self.settle('unlocked', 60)
+        one.add('Laptop', self.url(path))
+        self.settle(seconds=60)
+        self.assertEqual(one.error, '')
+        self.assertEqual([c['name'] for c in one.computers], ['This computer', 'Laptop'])
+        one.addEveryday()
+        self.settle(seconds=60)
+        one.lock()
+        self.settle('locked')
+
+        second = os.path.join(self.home, 'second')
+        self.key = two = W.window.Key(second, 'files', open_device=lambda p: connect(), ports=lambda: ['/dev/ttyACM0'])
+        self.assertFalse(two.connected_before())
+        two.show()
+        self.settle('strange', 30)
+        two.openPairing(self.url(path))
+        self.settle('unlocked', 60)
+        self.assertEqual((two.error, os.path.exists(path)), ('', False))
+        self.assertEqual([c['name'] for c in two.computers], ['This computer', computers.FIRST])
+        two.addEveryday()
+        self.settle(seconds=60)
+        self.assertEqual(get_everyday(FileStore(first), 0), get_everyday(FileStore(second), 0))
+        two.remove(two.computers[1]['id'])      # the first is lost
+        self.settle(seconds=60)
+        self.assertEqual(len(two.computers), 1)
+        two.lock()
+        self.settle('locked')
+        two.hide()
+
+        self.key = one
+        one.look()
+        self.settle('locked')
+        one.unlock()
+        self.settle('strange', 60)
+        with connect() as dev:
+            dev.call('debug_clean_reset')
+
+    def test_page_words(self):
+        self.show(FakeDevice([A], 'LOCKED'))
+        marked = {t.property('meaning') for t in self.shown('meaning')}
+        self.assertEqual(marked, {m for _, m in words.pieces(words.DEVICE['locked'][1]) if m})
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -96,11 +96,36 @@ def signing_slots(slots) -> tuple:
     return tuple(slots)
 
 
+class DeviceBusy(DeviceError):
+    """Another program has the port open."""
+
+
+def claim_port(fd: int, wait: float = 3):
+    """Hold a port against our other programs until it is closed: two readers would take each other's replies."""
+    import fcntl
+    end = time.monotonic() + wait
+    while True:
+        try:
+            return fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                raise DeviceBusy(0, 'another program is using the device') from None
+            time.sleep(0.05)
+
+
 class _Serial:
     def __init__(self, path: str, baud: int = 115200):
+        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            claim_port(self.fd)
+            self._set_up(baud)
+        except BaseException:
+            os.close(self.fd)
+            raise
+
+    def _set_up(self, baud: int):
         import termios
         import tty
-        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         tty.setraw(self.fd)
         attrs = termios.tcgetattr(self.fd)
         speed = getattr(termios, f'B{baud}')

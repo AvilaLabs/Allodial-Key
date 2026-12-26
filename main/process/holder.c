@@ -384,7 +384,7 @@ void authority_remove_holder_process(void* process_ptr)
     }
     if (records.n == 1) {
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Cannot remove the last holder");
-        await_error_2("Cannot remove", "the last holder");
+        await_error_2("Cannot remove", "the last computer");
         goto cleanup;
     }
 
@@ -392,8 +392,8 @@ void authority_remove_holder_process(void* process_ptr)
     for (size_t i = 0; i < 4; ++i) {
         snprintf(idhex + 2 * i, 3, "%02x", id[i]);
     }
-    const char* question[] = { "Remove this holder?", idhex };
-    if (!await_yesno_activity("Remove holder", question, 2, true)) {
+    const char* question[] = { "Remove computer?", idhex };
+    if (!await_yesno_activity("Remove Computer", question, 2, true)) {
         jade_process_reject_message(process, CBOR_RPC_USER_CANCELLED, "User declined to remove the holder");
         goto cleanup;
     }

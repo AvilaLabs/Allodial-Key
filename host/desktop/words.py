@@ -20,10 +20,27 @@ TERMS = {
     'everyday key': 'A key this computer keeps for ordinary sign-ins, so the device can stay in a drawer. It can be '
                     'replaced at any time with the device.',
     'keyring': "The computer's own locked store for passwords. It opens when you log in.",
+    'pairing file': 'A small file with the unlock secret made for the other computer. It works once, and is erased when '
+                    'the other computer opens it.',
     'emergency copy': 'The same words on a second sheet, kept in another place, in case the first one burns or is lost.',
 }
 
 HELP = {
+    'device': [
+        ('When does the device have to be plugged in?', 'To connect a computer, to sign up somewhere new, '
+                                                        'and to approve anything serious, such as a new everyday '
+                                                        'key. Ordinary sign-ins need only this computer.'),
+        ('Can the pairing file be stolen?', 'It opens nothing without the device and the PIN. But whoever copied it '
+                                            'and then stole the device could start on the PIN, so carry it on a USB '
+                                            'stick and do not send it by email.'),
+        ('A computer was lost or stolen', 'Remove it here, so that it can no longer unlock the device. Its everyday '
+                                          'key goes on working until that key is replaced, which this app cannot do '
+                                          'yet and the command line can.'),
+        ('This computer lost its secret', 'Connect it again from another connected computer. If there is none, set '
+                                          'the device up again from its seed words.'),
+        ('I changed the PIN', 'Changing it on the device disconnects every computer but the one it was unlocked '
+                              'with. Add the others again.'),
+    ],
     'welcome': [
         ('What is this for?', 'Signing in and proving who you are, without a password and without a company in '
                               'between. The inbox uses it now, and websites can add it.'),
@@ -79,6 +96,29 @@ STEPS = {
              ['Put the paper somewhere safe, and think about an [[emergency copy]]',
               'Unplug the device whenever it is not needed']),
 }
+
+DEVICE = {      # the device's page, by what it finds
+    'none': ('Plug in the device', 'Connect the Allodial Key to this computer with its USB cable.'),
+    'choose': ('Which device?', 'More than one is plugged in.'),
+    'looking': ('Looking at the device', ''),
+    'used': ('Another program is using the device', 'Finish there first, then try again.'),
+    'denied': ('This user may not use the port',
+               'On Linux the port belongs to a group, often called dialout. Add this user to it, then log out and in '
+               'again.'),
+    'silent': ('The device does not answer', 'It may not be an Allodial Key yet, or it may need to be unplugged and '
+                                             'plugged in again.'),
+    'blank': ('This device has no key yet', 'Set it up to make a [[seed]], or to restore one from its '
+                                            '[[seed words]].'),
+    'strange': ('This computer is not connected to the device',
+                'A connected computer can add this one. It makes a [[pairing file]] to bring here.'),
+    'locked': ('The device is locked', 'It opens with the [[PIN]], entered on the device, and this computer\'s '
+                                       '[[unlock secret]].'),
+    'unlocked': ('The device is unlocked', 'It locks again by itself when it is left alone, or when it is unplugged.'),
+}
+EVERYDAY = 'The [[everyday key]] lets this computer sign in without the device.'
+ADD = ('Connect another computer',
+       'The device asks for the PIN, then this computer writes a [[pairing file]]. Take it to the other computer, open '
+       'this app there with the device plugged in, and choose Open pairing file.')
 
 MARK = re.compile(r'\[\[([^\]|]+)(?:\|([^\]]+))?\]\]')
 

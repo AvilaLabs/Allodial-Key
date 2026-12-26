@@ -353,7 +353,7 @@ static bool get_pin_load_keys(jade_process_t* process, const bool suppress_pin_c
         if (suppress_pin_change_confirmation || await_yesno_activity("Change PIN", question, 2, true)) {
             // The other holders' secrets are not known here, so they cannot be re-wrapped under
             // the new PIN: only the holder that unlocked this time is kept
-            const char* warning[] = { "Other holders will", "be removed" };
+            const char* warning[] = { "Other computers will", "be disconnected" };
             if (holder_count() > 1 && !await_yesno_activity("Change PIN", warning, 2, true)) {
                 JADE_LOGW("Abandoned change-PIN");
                 await_error("Change-PIN abandoned");
@@ -503,15 +503,15 @@ void authority_add_holder_process(void* process_ptr)
     const size_t n = holder_count();
     if (n == 0 || n >= HOLDERS_MAX) {
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "No more holders can be added");
-        await_error_2("No more holders", "can be added");
+        await_error_2("No more computers", "can be added");
         goto cleanup;
     }
 
     char count_msg[24]; // sufficient
-    const int ret = snprintf(count_msg, sizeof(count_msg), "Holder %u of %u", (unsigned)(n + 1), HOLDERS_MAX);
+    const int ret = snprintf(count_msg, sizeof(count_msg), "Computer %u of %u", (unsigned)(n + 1), HOLDERS_MAX);
     JADE_ASSERT(ret > 0 && (size_t)ret < sizeof(count_msg));
-    const char* question[] = { "Add a holder?", count_msg };
-    if (!await_yesno_activity("Add holder", question, 2, true)) {
+    const char* question[] = { "Add a computer?", count_msg };
+    if (!await_yesno_activity("Add Computer", question, 2, true)) {
         jade_process_reject_message(process, CBOR_RPC_USER_CANCELLED, "User declined to add a holder");
         goto cleanup;
     }

@@ -1,0 +1,161 @@
+"""The computers that can unlock a device: their names, and the file that connects another one.
+
+The device knows each computer only by a random id.  The names, and the generation of the everyday key to ask for, are
+kept in computers.json: nothing in it is secret.  A second computer cannot be connected over the cable, because moving
+the cable locks the device.  So the first one writes that computer's own unlock secret to a file to carry over, and
+the second erases the file once it has the secret."""
+
+import json
+import os
+import re
+
+from authority import protocol as P
+from authority.secret_store import StoreHolder
+
+from .setup import SetupError
+
+KIND = 'allodial-key pairing 1'
+NAME = 'computers.json'
+FIRST = 'The computer that added this one'
+SIZE_MAX = 10_000
+
+
+def clean_name(name: str) -> str:
+    """A name to show, or SetupError: 1 to 40 characters that print, single spaces."""
+    name = ' '.join(str(name).split())
+    if not 1 <= len(name) <= 40 or not name.isprintable():
+        raise SetupError('Give the other computer a name of up to 40 characters.')
+    return name
+
+
+def _names(d) -> dict:
+    if not isinstance(d, dict) or len(d) > 100:
+        raise ValueError('names')
+    for k, v in d.items():
+        if not re.fullmatch('[0-9a-f]{32}', k) or not isinstance(v, str) or clean_name(v) != v:
+            raise ValueError('names')
+    return d
+
+
+def _generation(g) -> int:
+    if not isinstance(g, int) or isinstance(g, bool) or not 0 <= g <= P.GENERATION_MAX:
+        raise ValueError('generation')
+    return g
+
+
+class Book:
+    """computers.json.  A damaged one is as good as none: it holds only names."""
+
+    def __init__(self, home: str):
+        self.path = os.path.join(home, NAME)
+        self.names, self.generation = {}, 0
+        try:
+            with open(self.path) as f:
+                d = json.load(f)
+            self.names, self.generation = _names(d['names']), _generation(d['generation'])
+        except (OSError, ValueError, KeyError, TypeError, SetupError):
+            pass
+
+    def save(self):
+        os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
+        tmp = self.path + '.new'
+        with open(tmp, 'w') as f:
+            json.dump({'names': self.names, 'generation': self.generation}, f, indent=1)
+        os.replace(tmp, self.path)
+
+
+class PairingFile:
+    """Where Device.add_holder puts the other computer's secret: written before the device is told it is kept."""
+
+    def __init__(self, path: str, names: dict, generation: int):
+        self.path, self.names, self.generation, self._ids = path, names, generation, []
+
+    def ids(self) -> list:
+        return list(self._ids)
+
+    def get(self, holder_id: bytes):
+        return None
+
+    def save(self, holder_id: bytes, secret: bytes):
+        data = json.dumps({'kind': KIND, 'id': holder_id.hex(), 'secret': secret.hex(), 'names': self.names,
+                           'generation': self.generation}, indent=1).encode()
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        self._ids.append(holder_id)
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())    # it may be on a stick about to be pulled out
+
+
+def erase(path: str):
+    """Overwrite and delete.  On a USB stick the overwriting may leave the old bytes in the memory chip."""
+    with open(path, 'r+b') as f:
+        f.write(b'\0' * os.fstat(f.fileno()).st_size)
+        f.flush()
+        os.fsync(f.fileno())
+    os.unlink(path)
+
+
+def add(dev, path: str, name: str, store, book: Book) -> str:
+    """Connect another computer: approved on the device, with the PIN.  Returns its id."""
+    name = clean_name(name)
+    if os.path.lexists(path):
+        raise SetupError('There is a file with that name already. Choose another name.')
+    mine = {i.hex() for i in StoreHolder(store).ids()}
+    # the other computer hears what this one calls the rest, and this one by what it did
+    told = {k: v for k, v in book.names.items() if k not in mine}
+    told.update({i: FIRST for i in mine & {h.hex() for h in dev.list_holders()}})
+    file = PairingFile(path, told, book.generation)
+    try:
+        new = dev.add_holder(file).hex()
+    except BaseException:
+        if file.ids():      # the device did not take it: the secret opens nothing
+            try:
+                erase(path)
+            except OSError:
+                pass
+        raise
+    book.names[new] = name
+    book.save()
+    return new
+
+
+def accept(path: str, store, book: Book) -> bool:
+    """Take the secret in a pairing file into this computer's store, then erase the file.  False if it could not be
+    erased, and the person has to."""
+    try:
+        with open(path, 'rb') as f:
+            raw = f.read(SIZE_MAX + 1)
+    except OSError:
+        raise SetupError('That file could not be read.') from None
+    try:
+        d = json.loads(raw) if len(raw) <= SIZE_MAX else None
+        if d['kind'] != KIND:
+            raise ValueError('kind')
+        holder_id, secret = bytes.fromhex(d['id']), bytes.fromhex(d['secret'])
+        names, generation = _names(d['names']), _generation(d['generation'])
+        if len(holder_id) != 16 or len(secret) != 32:
+            raise ValueError('lengths')
+    except (ValueError, KeyError, TypeError, RecursionError, SetupError):
+        raise SetupError('That is not a pairing file, or it is damaged.') from None
+    holder = StoreHolder(store)
+    holder.save(holder_id, secret)
+    if holder.get(holder_id) != secret:
+        raise SetupError('The secret could not be kept on this computer. The file is unchanged.')
+    book.names.update(names)
+    book.generation = max(book.generation, generation)
+    book.save()
+    try:
+        erase(path)
+    except OSError:
+        return False
+    return True
+
+
+def listed(ids: list, store, book: Book) -> list:
+    """[{id, code, name, mine}]: this computer first.  `code` is what the device shows when one is removed."""
+    mine = {i.hex() for i in StoreHolder(store).ids()}
+    out = [{'id': h, 'code': h[:8], 'mine': h in mine,
+            'name': 'This computer' if h in mine else book.names.get(h, 'A computer without a name here')}
+           for h in (i.hex() for i in ids)]
+    return sorted(out, key=lambda c: not c['mine'])
