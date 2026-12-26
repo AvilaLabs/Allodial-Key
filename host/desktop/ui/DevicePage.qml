@@ -13,6 +13,7 @@ Item {
     required property var inbox
     signal addInbox()
     property bool adding: false
+    property bool phone: false          // what is being added
     property bool replacing: false
     property var removing: null         // the computer being removed
     readonly property bool unlocked: key.state === 'unlocked'
@@ -204,20 +205,22 @@ Item {
                         text: page.removing ? 'Approve it on the device, if the device shows ' + page.removing.code + '.' : ''
                         color: Theme.ink; Layout.topMargin: 8
                     }
-                    Pill {
+                    RowLayout {
                         visible: !page.adding && !page.key.full
                         enabled: !page.working
-                        soft: true
-                        text: 'Add a computer'
                         Layout.topMargin: 12
-                        onClicked: { name.text = ''; page.adding = true; name.forceActiveFocus() }
+                        spacing: 8
+                        function open(phone) { name.text = ''; page.phone = phone; page.adding = true; name.forceActiveFocus() }
+                        id: more
+                        Pill { soft: true; text: 'Add a computer'; onClicked: more.open(false) }
+                        Pill { soft: true; text: 'Add a phone'; onClicked: more.open(true) }
                     }
                     ColumnLayout {
                         visible: page.adding
                         Layout.fillWidth: true
                         Layout.topMargin: 12
                         spacing: 0
-                        Words { words: page.key.addText; Layout.fillWidth: true }
+                        Words { words: page.phone ? page.key.phoneText : page.key.addText; Layout.fillWidth: true }
                         RowLayout {
                             Layout.fillWidth: true
                             Layout.topMargin: 14
@@ -227,16 +230,16 @@ Item {
                                 Layout.fillWidth: true
                                 enabled: !page.working
                                 maximumLength: 40
-                                placeholderText: 'A name for it, such as Laptop'
-                                Accessible.name: 'A name for the other computer'
+                                placeholderText: 'A name for it, such as ' + (page.phone ? 'My phone' : 'Laptop')
+                                Accessible.name: 'A name for the other ' + (page.phone ? 'phone' : 'computer')
                                 onAccepted: if (next.enabled) next.clicked()
                             }
                             Pill { plain: true; text: 'Cancel'; enabled: !page.working; onClicked: page.adding = false }
                             Pill {
                                 id: next
-                                text: 'Choose where'
+                                text: page.phone ? 'Continue' : 'Choose where'
                                 enabled: !page.working && name.text.trim() !== ''
-                                onClicked: save.open()
+                                onClicked: if (page.phone) page.key.addPhone(name.text); else save.open()
                             }
                         }
                         Said {
@@ -410,5 +413,13 @@ Item {
         }
         Item { Layout.fillWidth: true }
         Pill { text: 'Lock'; plain: true; visible: page.unlocked; enabled: !page.working; onClicked: page.key.lock() }
+    }
+
+    Codes {
+        anchors.fill: parent
+        codes: page.key.codes
+        title: 'Connect the phone'
+        text: page.key.phoneNext
+        onClosed: { page.adding = false; page.key.closeCodes() }
     }
 }

@@ -12,7 +12,7 @@ from authority import passwords as W
 from authority import sites as S
 from authority.secret_store import everyday_record, get_everyday, make_store, put_everyday, record_branches
 
-from . import replace, words
+from . import qr, replace, words
 from .clipboard import SECONDS, Clipboard
 from .page import Worker, shown
 
@@ -30,6 +30,7 @@ class Passwords(QObject, Worker):
     changed = Signal()
     heard = Signal(str, float)
     finished = Signal(str, str)
+    coded = Signal(str)         # JSON: pictures of the codes that carry the list
     seen = Signal(str)          # JSON: what the page shows
     made = Signal(str, str, str, str)       # a password: of which entry, now or before, copy or show, the text
     wanted = Signal(int, str)   # a generation only the device can give, and what to do then
@@ -43,9 +44,10 @@ class Passwords(QObject, Worker):
         self._home, self._store_kind, self._key = home, store, key
         self._state, self._list, self._chosen, self._note = 'looking', [], '', ''
         self._copied, self._revealed = ('', ''), ('', '', '')
-        self._again = {}
+        self._again, self._codes = {}, []
         self._clipboard = Clipboard(self, self._forgotten)
         self._hide = QTimer(self, singleShot=True, interval=SECONDS * 1000, timeout=self.hide)
+        self.coded.connect(self._on_coded, Qt.QueuedConnection)
         self.seen.connect(self._on_seen, Qt.QueuedConnection)
         self.made.connect(self._on_made, Qt.QueuedConnection)
         self.wanted.connect(self._on_wanted, Qt.QueuedConnection)
@@ -149,6 +151,25 @@ class Passwords(QObject, Worker):
         path = file.toLocalFile()
         if path:
             self._open_copy(path)
+
+    codes = Property('QVariantList', lambda self: self._codes, notify=changed)
+    codesText = Property('QVariantList', lambda self: shown(words.LIST_CODES), constant=True)
+
+    @Slot()
+    def showCodes(self):
+        """The sealed list as codes, for a phone."""
+        def work(sites, generation):
+            self.coded.emit(json.dumps(qr.pictures(json.dumps(json.loads(S.read(self._home)), separators=(',', ':')))))
+        self._do(work, save=False)
+
+    @Slot(str)
+    def _on_coded(self, text: str):
+        self._codes = json.loads(text)
+        self.changed.emit()
+
+    @Slot()
+    def closeCodes(self):
+        self._on_coded('[]')
 
     # -- underneath
 

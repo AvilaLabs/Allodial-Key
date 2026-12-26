@@ -11,6 +11,7 @@ import re
 
 from authority import protocol as P
 from authority.secret_store import StoreHolder
+from authority.system import replace
 
 from .setup import SetupError
 
@@ -68,7 +69,7 @@ class Book:
         tmp = self.path + '.new'
         with open(tmp, 'w') as f:
             json.dump({'names': self.names, 'generation': self.generation, 'seeds': self.seeds}, f, indent=1)
-        os.replace(tmp, self.path)
+        replace(tmp, self.path)
 
 
 class PairingFile:
@@ -83,15 +84,29 @@ class PairingFile:
     def get(self, holder_id: bytes):
         return None
 
+    def text(self, holder_id: bytes, secret: bytes, **how) -> str:
+        return json.dumps({'kind': KIND, 'id': holder_id.hex(), 'secret': secret.hex(), 'names': self.names,
+                           'generation': self.generation}, **how)
+
     def save(self, holder_id: bytes, secret: bytes):
-        data = json.dumps({'kind': KIND, 'id': holder_id.hex(), 'secret': secret.hex(), 'names': self.names,
-                           'generation': self.generation}, indent=1).encode()
+        data = self.text(holder_id, secret, indent=1).encode()
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         self._ids.append(holder_id)
         with os.fdopen(fd, 'wb') as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())    # it may be on a stick about to be pulled out
+
+
+class PairingCode(PairingFile):
+    """The same for a phone, which reads it off this computer's screen."""
+
+    def __init__(self, names: dict, generation: int):
+        super().__init__('', names, generation)
+        self.shown = ''
+
+    def save(self, holder_id: bytes, secret: bytes):
+        self.shown = self.text(holder_id, secret, separators=(',', ':'))
 
 
 def erase(path: str):
@@ -103,16 +118,28 @@ def erase(path: str):
     os.unlink(path)
 
 
+def _told(dev, store, book: Book) -> dict:
+    """The other computer hears what this one calls the rest, and this one by what it did."""
+    mine = {i.hex() for i in StoreHolder(store).ids()}
+    return {**{k: v for k, v in book.names.items() if k not in mine},
+            **{i: FIRST for i in mine & {h.hex() for h in dev.list_holders()}}}
+
+
+def add_phone(dev, name: str, store, book: Book) -> str:
+    """Connect a phone: approved on the device, with the PIN.  Returns what to show it."""
+    name = clean_name(name)
+    code = PairingCode(_told(dev, store, book), book.generation)
+    book.names[dev.add_holder(code).hex()] = name
+    book.save()
+    return code.shown
+
+
 def add(dev, path: str, name: str, store, book: Book) -> str:
     """Connect another computer: approved on the device, with the PIN.  Returns its id."""
     name = clean_name(name)
     if os.path.lexists(path):
         raise SetupError('There is a file with that name already. Choose another name.')
-    mine = {i.hex() for i in StoreHolder(store).ids()}
-    # the other computer hears what this one calls the rest, and this one by what it did
-    told = {k: v for k, v in book.names.items() if k not in mine}
-    told.update({i: FIRST for i in mine & {h.hex() for h in dev.list_holders()}})
-    file = PairingFile(path, told, book.generation)
+    file = PairingFile(path, _told(dev, store, book), book.generation)
     try:
         new = dev.add_holder(file).hex()
     except BaseException:

@@ -14,7 +14,7 @@ from authority.device import Device, DeviceBusy
 from authority.holder_store import HolderFileError
 from authority.secret_store import SecretStoreError, StoreHolder, get_everyday, make_store
 
-from . import computers, release, replace, setup, words
+from . import computers, qr, release, replace, setup, words
 from .approvals import Approvals
 from .bundle import Bundle, BundleError
 from .inbox_page import Inbox
@@ -155,6 +155,7 @@ class Key(QObject, Worker):
     The device is looked at only when a cable is moved, when the window is returned to, and after something was done.
     Never on a clock: any message counts as use, and would keep it from locking itself."""
     changed = Signal()
+    coded = Signal(str)         # JSON: pictures of the codes that connect a phone
     offered = Signal(str)       # JSON: a newer version found online, or ''
     seen = Signal(str)          # JSON: Qt cannot carry a dict with a bool in it between threads
     heard = Signal(str, float)
@@ -175,9 +176,11 @@ class Key(QObject, Worker):
         self._shown = False
         self._ports, self._port = [], ''
         self._state, self._info, self._note = 'none', {}, ''
+        self._codes = []
         self.inbox = None       # its page, which reaches an inbox for this one
         self._next = None       # asked for while the device was being looked at
         self.seen.connect(self._on_seen, Qt.QueuedConnection)
+        self.coded.connect(self._on_coded, Qt.QueuedConnection)
         self.offered.connect(self._on_offered, Qt.QueuedConnection)
         self._timer = QTimer(self, interval=700, timeout=self._cable)     # the list of ports, not the device
 
@@ -213,6 +216,9 @@ class Key(QObject, Worker):
     seedText = Property('QVariantList', lambda self: shown(words.OTHER_SEED if self._info.get('other') else
                                                            words.SEED_REPLACED), notify=changed)
     everydayText = Property('QVariantList', lambda self: shown(words.EVERYDAY), constant=True)
+    codes = Property('QVariantList', lambda self: self._codes, notify=changed)
+    phoneText = Property('QVariantList', lambda self: shown(words.PHONE), constant=True)
+    phoneNext = Property('QVariantList', lambda self: shown(words.PHONE_NEXT), constant=True)
     addTitle = Property(str, lambda self: words.ADD[0], constant=True)
     addText = Property('QVariantList', lambda self: shown(words.ADD[1]), constant=True)
 
@@ -301,6 +307,22 @@ class Key(QObject, Worker):
             return f'The pairing file is ready: {path}'
         if path:
             self._do('add', work)
+
+    @Slot(str)
+    def addPhone(self, name: str):
+        def work(dev):
+            self.coded.emit(json.dumps(qr.pictures(
+                computers.add_phone(dev, name, self._store(), computers.Book(self._home)))))
+        self._do('add', work)
+
+    @Slot(str)
+    def _on_coded(self, text: str):
+        self._codes = json.loads(text)
+        self.changed.emit()
+
+    @Slot()
+    def closeCodes(self):
+        self._on_coded('[]')
 
     @Slot(QUrl)
     def openPairing(self, file: QUrl):

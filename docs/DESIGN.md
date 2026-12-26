@@ -535,6 +535,31 @@ Each with why it is open and the next step:
   T-Display through a USB-C to USB-C cable.  Blockstream's app
   (`green_android`, GPL-3.0) has a `jade/` module (about 3.4k lines: USB,
   Bluetooth, CBOR RPC) worth lifting.
+- **Locking a board to approved software.**  As it is, anyone who holds the device
+  for a few minutes can put other firmware on it, made to record the PIN and the
+  seed the next time it is used.  And whoever has both the device and the
+  computer's secret can read the flash chip and try PINs elsewhere (THREATS.md
+  section 2).  The chips have an answer to each: secure boot runs only firmware
+  signed with a chosen key, and flash encryption makes the chip unreadable.
+  Both write fuses that cannot be undone.  Three ways to go:
+  1. *Leave boards open.*  Anyone can load anything, their own changes
+     included.  The device must then be kept as carefully as the seed words.
+  2. *Lock to the project's key.*  Simple for the owner.  But then no one can run
+     firmware of their own on that board, whoever holds the key decides what
+     every board runs, and if the key is lost no board can be updated again.
+  3. *Lock to the owner's key as well.*  The ESP32-S3 has room for three keys, the
+     ESP32 for one, so an S3 board can take the project's releases and what the
+     owner has signed.
+
+  Proposed: boards stay open unless the owner chooses otherwise, and the setup
+  offers the third way on S3 boards, with a page that says what cannot be undone.
+  Not on the LilyGO T-Display and other boards with the older ESP32.  Its
+  protections have been
+  [broken](https://documentation.espressif.com/AR2023-005%20Security%20Advisory%20Concerning%20Bypassing%20Secure%20Boot%20and%20Flash%20Encryption%20Using%20EMFI%20EN.html)
+  with an electromagnetic pulse, and Espressif has fixed that only in later chips.
+  The S3's encryption may still be open to measuring its power use, which takes a
+  laboratory.  Next step: the owner of this project decides, then a release key, and
+  a first try on an S3 board that may be lost.
 - **Bluetooth** is on whenever the device is.  It should be turned on from the
   menu, or left out of the firmware altogether; the chip's noise source must not
   depend on it then.

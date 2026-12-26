@@ -279,6 +279,15 @@ Item {
         visible: page.ready
         Pill { plain: true; text: 'Save a copy of the list'; Layout.leftMargin: -18; enabled: !page.working && page.list.sites.length > 0; onClicked: save.open() }
         Pill { plain: true; text: 'Open a saved copy'; enabled: !page.working; onClicked: open.open() }
+        Pill { plain: true; text: 'Show it to a phone'; enabled: !page.working && page.list.sites.length > 0; onClicked: page.list.showCodes() }
         Item { Layout.fillWidth: true }
+    }
+
+    Codes {
+        anchors.fill: parent
+        codes: page.list.codes
+        title: 'The list for a phone'
+        text: page.list.codesText
+        onClosed: page.list.closeCodes()
     }
 }
