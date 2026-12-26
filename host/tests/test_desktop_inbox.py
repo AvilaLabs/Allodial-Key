@@ -129,6 +129,8 @@ class Program(I.Running):
         self.assertEqual(yours['keys'], {0: K.everyday_seckey_from_branches([K.everyday_branch(R.SEEDS[0], 0, 0)], I.DOMAIN).hex()})
         for cc, k in replace.earlier(self.store, 0):
             self.assertNotIn(k.hex(), json.dumps(sent))
+        if not os.path.exists('/proc'):         # only Linux shows a program's surroundings
+            return
         with open(f'/proc/{p._p.pid}/environ', 'rb') as f:
             self.assertNotIn(b'DBUS', f.read())
         with open(f'/proc/{p._p.pid}/cmdline', 'rb') as f:
@@ -377,18 +379,24 @@ class OnADevice(Program):
         replace.move(self.dev, self.home, self.store)
         replace.tell(self.dev, self.home, self.store, I.DOMAIN, place=p)
         p.yours(self.home, self.store)
-        (account,) = self.inbox.recognizer.accounts.values()
+        (account,) = self.inbox.accounts.values()
         self.assertEqual((account['generation'], account['swap_sequence']), (1, 1))
         state = self.page(link, 'fetch')
         state = self.page(link, 'release', ids=[m['id'] for m in state['held']])
         self.assertEqual([m['subject'] for m in state['messages']], ['held'])
+        self.page(link, 'address', name='you', policy='open')
+        self.send(subject='after', to='you')
         p.close()
         self.home = os.path.join(self.tmp.name, 'other')
         self.store = FileStore(self.home)
         replace.move(self.dev, self.home, self.store, generation=1)
         p = self.run_it()
         inbox.take(self.dev, self.home, self.store, p, '')
-        self.assertEqual(self.subjects(p.yours(self.home, self.store)), ['held'])
+        # the first one came under a key from the old seed, which no device can make again: it is on the first computer
+        self.assertEqual(self.subjects(p.yours(self.home, self.store)), ['after'])
+        self.assertIn({'missing': 0}, self.said)
+        inbox.key_from_device(self.dev, self.home, self.store, p, 0)
+        self.assertEqual(self.subjects(p.yours(self.home, self.store)), ['after'])
 
 
 if __name__ == '__main__':
