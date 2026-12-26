@@ -79,6 +79,11 @@ Each line: what the attacker gets, and whether the signer's bar holds.
   another (USB) was accepted.  Now it is refused and the exchange carries on.
 - **Fixed: adding a computer checked the PIN without counting.**  Now a wrong
   PIN there costs an attempt, as at unlock.
+- **Fixed: the everyday key was used in plain Python.**  Its running time says
+  something about the key, to someone who can measure many signatures closely.
+  Now libsecp256k1 does it, the library Bitcoin Core and the device use, whose
+  time does not depend on the key (`host/curve`).  The desktop app does not start
+  without it.
 - Bar: holds, with the fixes above.  Tested on the emulator and on the
   LilyGO.
 
@@ -110,6 +115,8 @@ Each line: what the attacker gets, and whether the signer's bar holds.
 - **Fixed: a session outlived a replacement.**  The session remembers the key
   generation it was made with and ends when the key is replaced; PROTOCOL.md
   now says a site must do this.
+- A program of another user of the same computer cannot ask the holder app for a
+  signature: on Linux the app looks up whose connection it is and refuses.
 - Not fixed, documented: whatever listens on the holder app's fixed local
   port receives the request.  On a shared computer another user's program
   could answer in its place.

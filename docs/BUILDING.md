@@ -69,6 +69,25 @@ opened, the user is not in the group that owns it (`ls -l /dev/ttyACM0`, often
 isn't found at the default speed may need `-b 115200`.
 
 
+## A release
+
+A tag like `1.1.0` has GitHub build the firmware file for each board.  The app
+accepts one only from a list signed by the release key, an owner key at the name
+`allodial-key.release`:
+
+```
+cd host
+python3 -m desktop.release make DIR                        # DIR has the files from the GitHub run
+python3 -m desktop.release sign DIR --device serial:/dev/ttyACM0
+python3 -m desktop.release check DIR
+```
+
+The files and `firmware.json` then go on the releases page.  The public half of
+the key is `KEY` in `host/desktop/release.py`.  It is not set yet, so for now the
+app offers only firmware given to it with `--firmware`.  Builds are reproducible,
+so anyone can build the same tag and compare what they get.
+
+
 ## The emulator
 
 `libjade` is the same firmware compiled for the desktop, with stand-ins for the
@@ -89,6 +108,7 @@ This build presses its own buttons.  `--no-ci` waits for input instead.
 ```
 cd host
 tests/c/build.sh                                       # the firmware's C, compiled for the host
+curve/build.sh                                         # Bitcoin's signing library, which the app needs
 python3 -m unittest discover -s tests -t .             # no device needed; the device tests skip
 DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_device      # the emulator
 DEVICE=serial:/dev/ttyACM0 INTERACTIVE=1 python3 -m unittest tests.test_device    # a board, debug build

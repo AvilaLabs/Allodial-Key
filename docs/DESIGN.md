@@ -155,6 +155,20 @@ The replacement: `TH("authority/v0/replace", len(context) || context ||
 be32(g) || new everyday key)`, signed by the owner key.  The device derives
 the new everyday key itself, so a host cannot slip in a key of its own.
 
+**In the desktop app** the everyday key is replaced on the Device page.  The
+computer keeps the old one only as long as a password in its list was made with
+it.  Below it stand the places that take the key itself, each with a button that
+gives it the new one, and the number of passwords still to be changed.  Another
+computer with the old key gets the new one by its number, which the first shows.
+
+The app also notices when a seed has changed.  The device names each seed by a
+mark, the first 8 bytes of a public key that no site uses
+(`authority_get_keyset`), and the app compares the marks with those it saw last.
+A replaced seed starts the same steps, and the old seed is needed on the device
+until they are done.  Marks that fit nothing known mean other words, or a
+mistyped passphrase, and the app says so before it makes a password from them.
+
+
 ### Every Bitcoin arrangement
 
 Bitcoin has no fix once a lone seed leaks: whoever moves the coins first
@@ -272,7 +286,7 @@ hash-based keys have no public derivation.
 
 | Request | Shows | Returns |
 |---|---|---|
-| `authority_get_keyset {}` | nothing; it needs an unlocked device and uses no key | number of seeds, threshold, which are on the device only, which slots have an old seed |
+| `authority_get_keyset {}` | nothing; it needs an unlocked device and gives no whole key | number of seeds, threshold, which are on the device only, which slots have an old seed, and a mark for each seed and old seed (section 6) |
 | `authority_get_watchonly {wallet, slot}` | "Share the watch-only key of identity #w?" | chain code and public key of `m/P'/w'/0'` from that seed |
 | `authority_get_everyday {wallet, generation}` | "Give this computer the everyday key...", "It can sign as you until the key is replaced." | chain code and private key of `m/P'/w'/1'/g'`, one for each seed |
 | `authority_get_pubkey {wallet, context, slot, old}` | the context, and "old seed" if it is one | that seed's owner key pair |
@@ -333,6 +347,51 @@ the messages are as in the table.
   last wrong one erases the device.
 - `wallet` is optional (default 0).  Malformed input is refused, never
   crashes the device.
+
+### Making a seed
+
+A seed is only as good as the randomness it is made from.  In 2026 a wrong build
+setting left Coldcard wallets with a software generator in place of the chip's,
+and coins were stolen by guessing the seeds.  So the randomness here is mixed
+from several places, and checked at three points.
+
+- **What goes in.**  The chip's noise source, read at every start before
+  anything else uses it, then timings, sensor readings and what the computer
+  sends, all hashed together (`main/random.c`, Jade's design).  One good source
+  is enough, and a bad one cannot spoil the others.
+- **Before every new seed** the device reads 4 KB of fresh noise and checks that
+  it looks like noise: every bit set about half the time, and hardly a word the
+  same as the one before (`main/noise_check.c`).  A source that is stuck or
+  repeats is refused, and no seed is made.  The check cannot tell real noise
+  from a good imitation, which is what the next one is for.
+- **At every build** `tools/check_randomness.py` reads the finished firmware and
+  follows the calls from the making of a seed down to the noise register of that
+  chip.  A build where they end anywhere else fails, and so does a release with
+  a debug setting left on.
+- **Dice.**  Whoever wants to depend on none of it can roll a die 50 times for 12
+  words or 100 times for 24, under Advanced Setup.  The rolls are mixed into
+  the rest and are enough by themselves.
+
+
+### The serial line
+
+A UART has no checksum of its own, and one has been seen to change a byte
+(section 9).  A wrong byte in a site's name or in a key would make a wrong
+password, so messages carry a checksum both ways (`main/wire.c`,
+`host/authority/device.py`).
+
+- **`sum`** is the first entry of a message's map: the text `sum`, then the
+  first 4 bytes of the double SHA-256 of the message as it would be without
+  that entry.  Bitcoin's own network messages carry the same checksum.  A
+  request without one is still taken; one that does not match is rejected as
+  unreadable, and the computer sends it again.
+- **`repeat {id}`** asks for the reply to that request once more.  The computer
+  sends it when something arrives that is not a whole message.  The device keeps
+  its last reply for 10 seconds, no longer because it may hold a secret, and
+  answers `false` if it has none.  So nothing is ever done twice, and nobody is
+  asked twice on the screen.
+- It guards against accidents, not against somebody on the cable.  Bluetooth and
+  the QR codes check what they carry themselves.
 
 ### The air-gap QR transport
 
@@ -465,15 +524,20 @@ Each with why it is open and the next step:
   are curve-only by design.  After a recognizer's cutoff, only owner
   signatures count for it.  Next step: decide whether everyday keys get a
   hash-based form, once real use shows how often they sign.
-- **Phone app.**  To come after the desktop app, Android first.  It makes and
-  fills the everyday passwords by itself, so it needs the everyday key and the
-  list of sites (PASSWORDS.md).  The key comes from the device over Bluetooth,
-  approved on its screen, and never through a code on a computer's screen,
-  which a camera could copy.  The list is sealed with that key, so it can come
-  as QR codes.  A lost phone means a new everyday key.  To settle first:
-  Bluetooth is on whenever the device is, and should be turned on from its menu
-  instead.  Blockstream's app (`green_android`, GPL-3.0) has a `jade/` module
-  (about 3.4k lines: USB, Bluetooth, CBOR RPC) worth lifting.
+- **Phone app.**  To come after the desktop app: Android only, as an APK from
+  the releases page, signed with a key of ours that must be backed up, and
+  without permission to use the network.  It makes and fills the everyday
+  passwords by itself, so it needs the everyday key and the list of sites
+  (PASSWORDS.md).  The key comes from the device over a USB cable, approved on
+  its screen, and never through a code on a computer's screen, which a camera
+  could copy.  The list is sealed with that key, so it can come as QR codes.  A
+  lost phone means a new everyday key.  To try first: whether a phone powers the
+  T-Display through a USB-C to USB-C cable.  Blockstream's app
+  (`green_android`, GPL-3.0) has a `jade/` module (about 3.4k lines: USB,
+  Bluetooth, CBOR RPC) worth lifting.
+- **Bluetooth** is on whenever the device is.  It should be turned on from the
+  menu, or left out of the firmware altogether; the chip's noise source must not
+  depend on it then.
 - **A hang on the LilyGO.**  First seen on 18 December 2026, when a run of the
   device tests over USB serial stopped waiting for replies that never came.
   Caught twice on 26 December.  The second time the board printed what it had
@@ -488,12 +552,10 @@ Each with why it is open and the next step:
   if the rejected bytes are exactly as many as it sent
   (`discard_stale_data`, `main/wire.c`; `Device.call`,
   `host/authority/device.py`).  Tried on the board by damaging a request on
-  purpose.  Not covered: a reply damaged on its way to the computer still
-  leaves it waiting, and a byte changed inside a value is not noticed on the
-  line (a signature over it fails the computer's check).  The long device
-  tests have since run three times over on the board, 87 minutes in all,
-  without a hang.  The damage did not happen in them either, so the only
-  repairs seen so far are of damage done on purpose.
+  purpose.  The long device tests have since run three times over on the
+  board, 87 minutes in all, without a hang.  The damage did not happen in them
+  either, so the only repairs seen so far are of damage done on purpose.  Both
+  directions now carry a checksum (section 7, "The serial line").
 
 
 ## 10. Related work

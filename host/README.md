@@ -36,6 +36,9 @@ Python 3.10+, standard library only.  The design is in
 | `inbox/mail.py` | a message as plain text that cannot steer the terminal |
 | `inbox/transport.py` | HTTP directly or through Tor, and never both |
 | `inbox/watch.py` | where the domain points, asked of two resolvers |
+| `inbox/dkim.py`, `inbox/lookup.py` | whether a message is really from the domain it says, and the DNS question for the key |
+| `inbox/hosted.py` | the inbox as a program that the desktop app starts, with the key of its own domain and no more |
+| `inbox/upkeep.py` | when the domain's registration and the certificate run out |
 
 A walk through the tree with a device on USB, test seed loaded:
 
@@ -56,6 +59,10 @@ $C replace shop.example 1          # "the computer leaked": move to generation 1
 ## Unlocking
 
 `unlock` asks the device to load the wallet: you type the PIN on the device, and the computer supplies the second factor, a 32-byte secret the device made when the PIN was set and handed over once, over the same cable or Bluetooth link.  It is kept in the OS login keyring (`--store keyring`, the default; with `--store files`, in `holder-secrets.json` in `--home`), and read back from the keyring before the device is told it is stored.  The everyday key is kept the same way.  `move-to-keyring` moves existing files from `--home` into the keyring and erases them only once every secret reads back.  The device keeps only a tag to recognise the secret, so it cannot unlock without this computer, and a wrong secret is refused before it costs a PIN attempt.  If it is lost, restore the device from its seed words.  Up to four holders can unlock the same device, for instance a computer and a phone: `add-holder` (you confirm on the device and enter the PIN there) keeps the new holder's secret in `--holder-home` (default `--home`), `holders` lists their ids and `remove-holder ID_HEX` removes one, though never the last.  Changing the PIN keeps only the holder you unlocked with.
+
+## The signing library
+
+`curve/build.sh` builds `build/libcurve.so` once, with gcc.  It is libsecp256k1, the library Bitcoin Core signs with, from the same sources as the device's.  Everything here that uses a secret key goes through it, because the plain Python would take a slightly different time for each key.  With a real key the programs stop and say so if it is missing.  The tests run without it too, and compare the two when it is there.
 
 ## Air gap (QR)
 
@@ -112,8 +119,20 @@ nothing without the device and the PIN.  Removing a computer does not stop its e
 The page looks at the device when a cable is moved, when the window is returned to and after each action, never on a
 clock, because any message counts as use and would keep the device from locking itself.
 
+Newer firmware goes on over the old one and leaves the device's storage alone (`flash.install(keep=True)`), and only
+where the storage is laid out the same.  `release.py` makes, signs and checks the list of a release; the app asks
+GitHub for it only when told to, and never goes back to an older version.
+
 The passwords page (`sites_page.py`) makes a password when it is asked for and keeps only the sealed list of sites.
 `clipboard.py` takes a copied one back after 30 seconds, also from GNOME, which keeps a copy of its own.
+
+The inbox page (`inbox_page.py`) is there once an inbox is added.  `inbox.py` starts `inbox/hosted.py`, gives it the
+everyday key for its domain, and makes the owner's signatures it asks for, always under that domain.
+
+`browser/` is the extension that fills passwords in (Chromium browsers and Firefox) and the helper it talks to: which
+site an address belongs to is `address.py`, the list and the device `vault.py`, the messages `helper.py`.
+`python3 -m browser install` tells the browsers where the helper is, and has to be run again if this folder moves.
+[PASSWORDS.md](../docs/PASSWORDS.md) section 6 has the rules it follows.
 
 The parts, the passwords page aside, have each been run on a T-Display with a test build that approves by itself: installing (48 seconds), the
 first seed and PIN, and two computers sharing the device.  Nobody has yet gone through the whole of it by hand.
@@ -184,9 +203,15 @@ device fails with an "insufficient encryption/authentication" error.
 python3 -m unittest tests.test_hashsig    # the firmware's hash signature matches the reference byte for byte
 python3 -m unittest tests.test_protocol   # the protocol: software holder, HTTP, persistence; with DEVICE set, a device too
 python3 -m unittest tests.test_inbox      # the inbox: sealing, SMTP, attacks, a proxy; with DEVICE set, a device too
+python3 -m unittest tests.test_inbox_sender tests.test_inbox_upkeep   # who a message is from; what runs out, and copies
+TOR=/path/to/tor python3 -m unittest tests.test_inbox_tor             # everything through a real Tor
 python3 -m unittest tests.test_desktop    # the desktop app: flashing a made-up chip, the firmware file, the texts
 python3 -m unittest tests.test_desktop_window  # its window; with DEVICE set, the seed and PIN on an emulator too
 python3 -m unittest tests.test_passwords tests.test_desktop_passwords  # passwords, the list, and their page
+python3 -m unittest tests.test_desktop_replace tests.test_desktop_approvals tests.test_desktop_update  # replacing a key, sign-ins, newer firmware
+python3 -m unittest tests.test_desktop_inbox  # an inbox in the app; with DEVICE set, claimed and moved to a new seed on a device
+python3 -m unittest tests.test_browser                                    # the extension's helper, with no browser
+BROWSERS=brave,chromium,firefox python3 -m unittest tests.test_browser_real   # the extension in them, against pages that cheat
 python3 -m unittest tests.test_desktop_key  # its page for a device with a key; with DEVICE set, two computers on an emulator
 python3 -m unittest tests.test_examples   # docs/examples.json, for other people's versions; with DEVICE set, the firmware too
 python3 -m unittest tests.test_crypto     # BIP340, BIP32, BIP39, anti-exfil vectors; the tree

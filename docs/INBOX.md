@@ -130,7 +130,44 @@ sender's servers in the open anyway.
 - **A server can withhold mail**, or a false one can pretend to be it: whoever
   takes the domain can get a certificate for it and pass the sign-in along.  They
   then see sealed messages and can delete them, and can't open one.
-- There is no spam filter, and nothing checks that a sender is who it says.
+- **A held message is only on the server** until it is released, and is lost with
+  it.  Copying it to the computer would undo what holding is for.
+- There is no spam filter.
+
+
+### Who a message is from
+
+Anybody can write any sender's name on a message.  Most real ones also carry a
+signature of the sender's domain (DKIM), and the inbox checks it: `Really from
+github.com`, or `Not proven` and why.  The name shown is the domain that signed,
+never one the sender chose.
+
+The keys for it are in the DNS and change often, so the server looks them up as a
+message arrives and seals what it found with it.  The signature itself is checked
+on the holder's computer.  A failed lookup never costs a message, it only stays
+unproven.  For a held message the server checks too, and the device shows `from
+github.com` or `from github.com (not proven)` before it is released.
+
+- It is strict.  A signature that leaves out the sender or the subject, covers
+  only part of the text, or has run out doesn't count, and neither does a message
+  with two senders in it.
+- These signatures use RSA, which nothing else here does.  They are only ever
+  checked, never made, and no key of ours rests on them.
+- The server is believed about the DNS answer, so one that has been broken into
+  can make a false sender look proven.
+- A real message can be sent on by somebody else and is still proven.
+- Other headers may be unsigned.  Where the kind of text is, a changed message can
+  show up empty and still be proven.
+
+
+### What runs out
+
+A domain that lapses goes to whoever registers it next, and the mail with it.  The
+server asks the domain's registry once a day when the registration ends, and reads
+the end of its own certificate.  The inbox warns 45 days ahead for the domain and
+10 for the certificate, and at once if the registry says the domain is on its way
+out.  Some registries, `.io` and `.de` among them, answer nobody, and then it says
+that it could not check.  The registrar's transfer lock is not checked.
 
 
 ## 5. The requests
@@ -148,6 +185,7 @@ Under `/inbox/v0/`, all POST with a JSON body:
 | `list` | `session` | everyday key |
 | `get` | `session`, `id`; the reply is the sealed message | everyday key; not for held messages |
 | `delete`, `restore` | `session`, `id` | everyday key; not for held messages |
+| `copy` | `session`; the reply has the addresses and the owner's last approval of each | everyday key |
 | `address` | `account`, `name`, `policy`, `sequence`, `sigs` | owner |
 | `release` | `account`, `ids` (up to 4), `sigs` | owner |
 
@@ -155,7 +193,7 @@ The owner signs text, which the device shows as it is:
 
 ```
 inbox address NAME open|held|off sequence N
-inbox release ID from DOMAIN, ID from DOMAIN
+inbox release ID from DOMAIN, ID from DOMAIN (not proven)
 ```
 
 The server writes the same text from its own records and checks both owner
@@ -220,6 +258,31 @@ The program prints a link with a key in it, and answers nobody who hasn't opened
 that link.  Another program running as the same user can read the mail anyway, as
 it can read the everyday key.
 
+### In the desktop app
+
+The app can have an inbox too.  It is left out until someone adds it, at the bottom of
+the Device page, with the domain and the claim code.  An inbox that is theirs
+already needs no code, only the device.
+
+It still is a program of its own (`host/inbox/hosted.py`).  The app starts it, and
+it ends with the app.
+
+- **What it is given** is its folder, where the server is, and the everyday key for
+  the inbox's own domain.  It gets no way to the keyring, and does not learn the
+  key that the other sites' keys come from.
+- **What needs the owner** it sends to the app as text.  The app asks the device for
+  the signature, always under the inbox's domain, so it cannot ask in the
+  name of another site.
+- **A new everyday key** is handed out from the Device page like any other place's.  The
+  mail here is then sealed anew.  Keys from before are kept with it, sealed, for
+  mail that is still at the server.
+- **The way out** is the inbox's alone.  With Go through Tor the app itself makes no
+  connection to the server.
+
+This limits what a fault in the part that reads strangers' mail can do.  It is not a
+wall.  A program that has taken over the user's account can read the everyday key
+from the keyring by itself.
+
 
 ## 7. On a server
 
@@ -233,12 +296,17 @@ matters depends on it, a domain and a small server of its own.
 - **The holder's side** (`--http`) stays on 127.0.0.1, behind a TLS front or a
   Tor onion service.  An onion service needs no certificate, and nobody can take
   its name.
-- **`--cert`** lets senders encrypt the way in.  It is read again when it is
-  renewed.
+- **`--cert`** lets senders encrypt the way in.
 - `host/inbox/inbox.service` runs it under systemd as a user of its own, with
   nothing but its folder to write to.
-- **Backups:** the folder holds sealed messages and public keys, so a plain copy
-  kept anywhere is safe to keep.  The seed words open it.
+- **Backups:** each `fetch` also keeps a sealed copy of the server's settings on
+  the computer, next to the mail.  If the server is lost, `restore-server` claims
+  a new one and gives it the addresses again.  The owner's old approvals are used
+  where they still count, and the device is asked for the rest.  The server's
+  folder holds only sealed messages and public keys, so a plain copy of it is safe
+  to keep anywhere too.
+- A renewed certificate needs a restart under `inbox.service`, which hands it
+  over at the start.
 
 Then, on the computer, `domain --accept` keeps the records as they are, and `run`
 fetches mail and checks them from then on.
@@ -254,11 +322,18 @@ carry a name.  What the design does is leave the way open.
   then doesn't learn where the laptop is.
 - The server writes no log of who connects, holder or sender.
 - Signing in needs no browser.
+- The server's resolver learns the domains
+  that senders sign with, and the registry sees one question a day.
+
+It was tried with a real Tor and the server behind an onion service: claiming took
+6 seconds, fetching 6, releasing 9, and a message of 8.6 MB 74.  Every connection
+went to Tor and no name was looked up outside it.  With Tor stopped, everything
+failed and nothing went around.
 
 An anonymous inbox is mostly how it is bought and set up, and any one slip ties
 it to a name: a domain and a server paid for without one, from two companies,
 reached only through Tor, with an SSH key used for nothing else.  Nobody has
-tried this here.  It needs a guide of its own.
+tried this here.  [ANONYMOUS.md](ANONYMOUS.md) is the plan for it.
 
 The server can also be a machine at home, with a rented one passing the
 connections through, so that the hosting company sees less.  Mail is then
@@ -267,22 +342,25 @@ decrypted at home.  This is a later option.
 
 ## 9. State
 
-Built and tested on one machine, with software keys:
+Built and tested on one machine:
 
 - the server: receiving, sealing, addresses, holding, sessions, STARTTLS
 - the client: claiming, fetching, reading as plain text, releasing, replacing a
   lost computer, SOCKS proxy, domain watch
-- the window in the browser
+- the window in the browser, and the inbox in the desktop app
+- senders' signatures, checked against 80 real messages and the examples of the
+  standard, and against another program on 26,000 damaged ones, twice
+- warnings before the domain or the certificate runs out, and copies of the
+  server's settings
+- all of it through a real Tor
 - both encryption paths checked against each other and against RFC 8439
 
 Not built, in the order it matters:
 
-1. A test on a real server with a real domain, and with a real Tor.
-2. Checking senders' signatures (DKIM), so the domain the device shows for a held
-   message is one the sender could prove.
-3. Watching the domain's registration too: expiry, transfer lock.
-4. Automatic off-site copies.
-5. The anonymous setup guide, and the pass-through to a home machine.
-6. Sending, now and then, through a service.
+1. Real mail.  A server with a domain has been running since 26 December 2026, and
+   takes mail from outside, but no message from a real provider has been
+   through it yet.
+2. The pass-through to a home machine.
+3. Sending, now and then, through a service.
 
 Nobody outside the project has reviewed any of it.

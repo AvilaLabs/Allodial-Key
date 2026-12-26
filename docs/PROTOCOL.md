@@ -11,8 +11,8 @@ freely until something real depends on it.
 DESIGN.md gives the same keys from the same seed words, and so opens the same
 accounts.  [examples.json](examples.json) has seeds with the keys, statements
 and signatures they must give, to check against; the firmware and the code in
-`host/` are both tested against it.  The hash-based signature's byte layout is
-given only by its code, `host/authority/hashsig.py`, not yet in words.
+`host/` are both tested against it.  The hash-based signature is described byte
+for byte in section 11.
 
 
 ## 1. Rules
@@ -318,11 +318,20 @@ pre-sign-in cookies).  Over a loopback `http` address, for local demos only,
 the plain names are used and `Secure` is left off, because a browser does not
 accept `__Host-` cookies there.
 
+An app with a window of its own asks there instead, and the browser's page only
+waits and then carries the answer (`host/desktop/approvals.py`).  Both show the
+same two digits, so that a question somebody else started is not taken for one's
+own.  The question goes away when its page is closed.
+
 The local app must refuse to be driven by other sites: it signs only on a
 POST from its own approval page carrying a single-use nonce that page was
 given, checks the Host header (DNS rebinding) and the Origin and
 Sec-Fetch-Site headers, and forbids framing.  The context is the site's host
 as the browser sees it, and a site serves over https.
+
+**Replacing a key.**  A site also answers `GET info`, `POST replace` and `POST
+swap` of section 8 directly, so that the holder's program can give it a new key
+with no browser.  Each carries the owner's signatures and needs nothing else.
 
 **The fixed local port.**  The app listens on a fixed port, `127.0.0.1:47110`,
 which is what stands in for the person's own program when a site links to it.
@@ -345,3 +354,132 @@ A key is not a person.  Keys are free to make, like Bitcoin addresses, and
 nothing here limits how many anyone holds.  How a site weighs a new account
 (votes, reviews, who may message whom) is its own policy; it should not
 count keys as people.
+
+
+## 11. The hash-based signature, byte by byte
+
+It is built from SHA-256 alone.  A key signs with a very large number of one-time
+keys, each used at most a few times, and the public key is the top of a tree over
+all of them.  Which ones a signature uses follows from the message.  A key must
+not make more than 2^20 signatures, about a million.
+
+`TH(tag, x)` is the tagged hash of BIP340, `SHA256(SHA256(tag) || SHA256(tag) ||
+x)`.  `[:16]` is the first 16 bytes.  Every value in the trees is 16 bytes long,
+and all numbers are written big-endian.
+
+### Sizes
+
+| | |
+|---|---|
+| public key | 32 bytes: `pk_seed` (16), `root` (16) |
+| message | 32 bytes, the hash of the statement (section 2) |
+| signature | 9,536 bytes |
+
+| Bytes of the signature | What |
+|---|---|
+| 0 to 15 | the randomizer `R` |
+| 16 to 4,047 | 36 openings, one from each of 36 small trees, 112 bytes each |
+| 4,048 to 9,535 | 7 layers, 784 bytes each, the lowest first |
+
+An opening is a secret (16 bytes) and the 6 neighbours on the way up its tree
+(96 bytes), the lowest first.  A layer is 46 chain values (736 bytes) and the 3
+neighbours on the way up that layer's tree (48 bytes), the lowest first.
+
+### The one hash
+
+Everything in the trees is hashed with
+
+`T(address, x) = SHA256(pk_seed || "authority/v0/hashsig" || 28 zero bytes ||
+address || x)[:16]`
+
+The part before the address is 64 bytes, one whole block, and the same for all of
+a key's hashes.  The address says where in the structure the value stands, so that
+no hash can serve in two places.  It is 22 bytes:
+
+| Field | Bytes |
+|---|---|
+| layer, 0 to 6 | 1 |
+| tree within the layer | 8 |
+| kind | 1 |
+| key pair within the tree, 0 to 7 | 4 |
+| chain, or height | 4 |
+| step, or index | 4 |
+
+| Kind | Used for |
+|---|---|
+| 0 | a step of a chain |
+| 1 | the 46 ends of the chains together |
+| 2 | a node of a layer's tree |
+| 3 | a node of a small tree |
+| 4 | the 36 tops of the small trees together |
+| 5 | making the start of a chain |
+| 6 | making a secret of a small tree |
+
+Fields that are not named below are 0.
+
+### What the message selects
+
+`d = TH("authority/v0/hashsig/msg", R || public key || message)`, 32 bytes.
+
+- The first 27 bytes, as 216 bits, are 36 numbers of 6 bits, the first one in the
+  highest bits.  Number `t` says which of the 64 secrets of small tree `t` is
+  opened.
+- The next 3 bytes are one number `v`.  `leaf` is its lowest 3 bits, and `tree`
+  the 18 bits above those.  The 3 highest bits, and the last 2 bytes of `d`, are not
+  used.
+
+### Checking a signature
+
+1. **Refuse** any signature that is not 9,536 bytes long, and any public key that
+   is not 32.
+2. **The small trees.**  All addresses here have layer 0, `tree`, and key pair
+   `leaf`.  For each `t` from 0 to 35, with `c` its number from the message, let
+   `i = 64 t + c`.  Start with `T(kind 3, height 0, index i; secret)`.  Then for `h`
+   from 1 to 6, join the value with the next neighbour, the value on the left if bit
+   `h - 1` of `i` is 0 and on the right if it is 1, and hash the 32 bytes with `T(kind
+   3, height h, index i >> h)`.  This gives the top of tree `t`.
+3. **Join the 36 tops** in order and hash them with `T(kind 4)`, at the same layer 0,
+   `tree` and key pair `leaf`.  The result is the
+   value `m` that the lowest layer signs.
+4. **Each layer,** from 0 to 6, with its number, `tree` and `leaf` in the addresses:
+   1. Write `m` as 43 digits of 3 bits, the first from the highest bits, after
+      adding one 0 bit at the end to make 129.  Add up `7 - digit` over the 43, and
+      write the sum as 3 more digits, the highest first.  That makes 46 digits.
+   2. For each chain `c` from 0 to 45, start with its value in the signature and,
+      for `s` from its digit to 6, hash it with `T(kind 0, key pair leaf, chain c,
+      step s)`.  A digit of 7 needs no hash.
+   3. Join the 46 ends in order and hash them with `T(kind 1, key pair leaf)`.
+   4. Go up the layer's tree.  For `h` from 1 to 3, join the value with the next
+      neighbour, on the left if bit `h - 1` of `leaf` is 0 and on the right if it is
+      1, and hash with `T(kind 2, key pair 0, height h, index leaf >> h)`.
+   5. The result is the new `m`.  The new `leaf` is the lowest 3 bits of `tree`, and
+      the new `tree` is `tree >> 3`.
+5. **Accept** if the last `m` equals `root`.
+
+### Making a key and a signature
+
+The key starts from 32 secret bytes, whose place in the seed's tree is in
+[DESIGN.md](DESIGN.md).
+
+- `sk_seed = TH("authority/v0/hashsig/sk", secret)[:16]`
+- `sk_prf = TH("authority/v0/hashsig/prf", secret)[:16]`
+- `pk_seed = TH("authority/v0/hashsig/pkseed", secret)[:16]`
+- Secret `i` of the small trees under `tree` and `leaf`, with `i = 64 t + c` as in step
+  2, from 0 to 2,303, is `T(kind 6, layer 0, tree,
+  key pair leaf, index i; sk_seed)`.
+- Chain `c` of a one-time key starts at `T(kind 5, layer, tree, key pair, chain c;
+  sk_seed)`, and its value for a digit is that many steps further on, from step 0.
+- `root` is the top of the one tree in layer 6.  Its 8 leaves are the one-time keys
+  0 to 7 there, each made as in step 4.3 from the full 7 steps of its chains.
+
+With those, a signature is made by filling in what the check above reads.  Once `R`
+is chosen nothing in it is free, so a second computer with the same key, message
+and `R` makes the same 9,536 bytes.
+
+The device and the computer choose `R` together, so that neither can steer it.  The
+computer first sends a commitment to 32 random bytes of its own.  The device
+answers with `rdev = TH("authority/v0/hashsig/rdev", sk_prf || commitment ||
+message)[:16]`, the computer then sends its random bytes, and `R =
+TH("authority/v0/hashsig/r", rdev || random bytes)[:16]`.  A program that signs by
+itself can use 16 random bytes.  Whoever checks a signature does not need to know how `R`
+was made.

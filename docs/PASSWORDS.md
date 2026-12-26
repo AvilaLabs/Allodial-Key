@@ -94,9 +94,9 @@ The app makes the next number's password and keeps the old one at hand until the
 site has the new one.  A number is never used twice at a site, even if the site
 was taken off the list and added again.
 
-When the everyday key is replaced, every everyday password is due for a change:
-whoever had the old key can still make the old ones.  The list shows which sites
-still have one.  Device-only passwords stay as they are.
+When the everyday key is replaced, on the app's Device page, every everyday
+password is due for a change: whoever had the old key can still make the old
+ones.  The list shows which sites still have one.  Device-only passwords stay as they are.
 
 When a seed is replaced, both kinds change.  The device goes on giving the
 earlier device-only ones while it holds the old seed (`old` in the request, and
@@ -114,11 +114,47 @@ out, the app closing, another window in front, and the app killed.  Windows, Mac
 and other clipboard histories have not been tried.
 
 
-## 6. What it does not do
+## 6. In the browser
 
-- **A false site** gets the password pasted into it.  It is worth something at
-  one site only, but that one is lost until it is changed.  A browser extension
-  that fills only at the right address is planned.
+An extension fills the password in at the right address and nowhere else, so a
+false site gets nothing.  It runs only after a click on its button (or
+Ctrl+Shift+L), and may then see that one tab.  It has no access to other pages,
+no part that runs by itself, and may not use the network.
+
+The extension holds no key and no list.  It gives the address, as the browser
+has it, to a helper on the computer, and the helper answers for that address
+only: which accounts there are, then one password, after an approval on the
+device if it is a device-only one.
+
+- A site in the list covers the names below it: `shop.example` is filled at
+  `login.shop.example`.  Where anybody can have a name below, as under
+  `github.io` or `co.uk`, it covers only itself.  Those names are known from a
+  short list of our own and the public one that most Linux systems carry.
+- Only https counts, except on this computer itself.
+- Fields are filled in the page itself, never in a frame inside it, never in a
+  hidden field, and never in a page that moved elsewhere meanwhile.  Nothing is
+  submitted.
+- A site added from the browser gets the name in the address bar, which cannot
+  be edited there.  Otherwise a false site could talk somebody into typing the
+  true name.
+
+What gets past it: a certificate warning that somebody clicks away, a site that
+lets strangers run pages below its name and is on neither list, and a program
+running as the same user, which can read the everyday key anyway.
+
+`python3 -m browser install`, in `host/`, connects it to the browsers it finds.
+Chrome, Chromium, Brave, Edge and Vivaldi then take the folder
+`host/browser/extension` through Load unpacked.  Firefox takes it as a temporary
+add-on that is gone after a restart, until Mozilla has signed it.  Tried in Brave
+149, Chrome for Testing 151 and Firefox 162 on Linux, against pages made to cheat
+it, and not yet at real sites.
+
+
+## 7. What it does not do
+
+- **A false site** gets a password that is pasted into it.  It is worth something
+  at one site only, but that one is lost until it is changed.  The extension
+  does not fill in there (section 6).
 - **A stolen everyday key** makes every everyday password, those of sites added
   later too, until it is replaced and the passwords changed.  A password vault
   open on the same computer would be no better.
