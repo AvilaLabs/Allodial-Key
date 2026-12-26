@@ -1,4 +1,9 @@
-# Allodial Key
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/allodial-key-name-dark.svg">
+    <img src="docs/logo/allodial-key-name.svg" alt="Allodial Key" height="72">
+  </picture>
+</h1>
 
 Allodial Key brings Bitcoin's way of holding a secret to online accounts.
 
