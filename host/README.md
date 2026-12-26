@@ -88,6 +88,14 @@ The tests start the loop with the debug-build request `debug_airgap_start` (refu
 The emulator accepts one connection, so the transport sends its own requests (camera frames, button presses, the
 screen) over the connection the test also uses for everything else.
 
+## The desktop app (being built)
+
+`desktop/` is the start of an app that sets up a blank board: `flash.py` writes the firmware through the program in
+the ESP32's ROM, with no other tool, and refuses a chip that is locked; `bundle.py` makes and reads the one file a
+board's firmware comes in; `setup.py` finds the board, installs, and takes the first unlock; `words.py` has every
+text, with the definitions of its words.  It has no window yet.  The flasher has been tried on a made-up chip and
+not yet on a board.
+
 ## Protocol
 
 Version 0 of the recognizer protocol, [../docs/PROTOCOL.md](../docs/PROTOCOL.md).  Run a site, then use
@@ -154,6 +162,7 @@ device fails with an "insufficient encryption/authentication" error.
 python3 -m unittest tests.test_hashsig    # the firmware's hash signature matches the reference byte for byte
 python3 -m unittest tests.test_protocol   # the protocol: software holder, HTTP, persistence; with DEVICE set, a device too
 python3 -m unittest tests.test_inbox      # the inbox: sealing, SMTP, attacks, a proxy; with DEVICE set, a device too
+python3 -m unittest tests.test_desktop    # the desktop app: flashing a made-up chip, the firmware file, the texts
 python3 -m unittest tests.test_crypto     # BIP340, BIP32, BIP39, anti-exfil vectors; the tree
 python3 -m unittest tests.test_message    # C and Python agree on rules and every page
 ./build/fuzz_message 1000000 1            # random requests through the page layout

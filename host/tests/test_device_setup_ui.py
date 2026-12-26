@@ -164,6 +164,7 @@ class SetupUi(unittest.TestCase):
 
     def test_new_two_of_three_with_a_device_only_seed(self):
         self.begin()
+        self.assertEqual(self.ui.call('get_version_info', {'nonblocking': True})['JADE_STATE'], 'UNINIT')
         self.choose_two_of_three()
         self.step(name='05-seed1-how')                      # seed 1: write the words down
         self.step('right', name='06-seed2-device-only')
@@ -172,6 +173,8 @@ class SetupUi(unittest.TestCase):
         for k in range(6):             # seed 1 words and passphrase, seed 2 note, seed 3 words and passphrase, summary
             self.ui.shot(f'08-summary-{k}')
             self.step()
+        # how the desktop app knows that the words are done (desktop/setup.py)
+        self.assertEqual(self.ui.call('get_version_info', {'nonblocking': True})['JADE_STATE'], 'UNSAVED')
         self.set_pin()
         self.assertEqual(self.keyset(), (3, 2, [2], []))
         self.assertEqual(self.slot_key(1), owner_key(0))

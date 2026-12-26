@@ -1,0 +1,94 @@
+"""What the setup says.  In a text, [[shown|term]] or [[term]] is a word with a definition: the window underlines it with
+dots and shows the definition above it.  HELP is what the question mark opens at each step."""
+
+import re
+
+TERMS = {
+    'board': 'A small, cheap circuit board with a screen and buttons, sold for hobby projects. It becomes an Allodial '
+             'Key once this software is on it.',
+    'firmware': 'The software that runs on the device itself. Installing it replaces whatever was on the board.',
+    'seed': 'One very large random number that every key is made from. Whoever has it is the owner, and nobody can '
+            'reset or reissue it.',
+    'seed words': 'The seed written as 12 or 24 ordinary words. They rebuild every key on a new device.',
+    'passphrase': 'An extra secret of your own on top of the words. The words alone then open nothing, and a forgotten '
+                  'passphrase cannot be recovered.',
+    '2 of 3': 'Three seeds, any two of which act for you. One lost or stolen seed is then neither a loss nor a theft.',
+    'PIN': 'Six digits entered on the device itself, never on the computer. Three wrong tries erase the device; the '
+           'seed words bring it back.',
+    'unlock secret': 'A random secret the device gives this computer. The device needs it and the PIN together, so a '
+                     'thief with the device alone cannot try PINs.',
+    'everyday key': 'A key this computer keeps for ordinary sign-ins, so the device can stay in a drawer. It can be '
+                    'replaced at any time with the device.',
+    'keyring': "The computer's own locked store for passwords. It opens when you log in.",
+    'emergency copy': 'The same words on a second sheet, kept in another place, in case the first one burns or is lost.',
+}
+
+HELP = {
+    'welcome': [
+        ('What is this for?', 'Signing in and proving who you are, without a password and without a company in '
+                              'between. The inbox uses it now, and websites can add it.'),
+        ('Is it a Bitcoin wallet?', 'No. It works like one, and holds an identity instead of coins. Use separate seed '
+                                    'words for the two.'),
+        ('What does it cost?', 'The board, from about 8 dollars. The software is free, and there is no account.'),
+    ],
+    'board': [
+        ('My board is not listed', 'It cannot be set up from here yet. The list of boards the software was written '
+                                   'for is in the project\'s README.'),
+        ('It is plugged in but not found', 'Many USB cables only charge. Try another one, and plug it straight into '
+                                           'the computer.'),
+        ('The computer says no permission', 'On Linux the port belongs to a group, often called dialout. Add your '
+                                            'user to it, then log out and in again.'),
+    ],
+    'install': [
+        ('Can this break the board?', 'If it stops half way, start it again. A board that belongs to a locked product, '
+                                      'such as an official Jade, is refused and left unchanged.'),
+        ('What is erased?', 'Everything on the board. Nothing on this computer.'),
+    ],
+    'seed': [
+        ('One seed or 2 of 3?', 'One seed kept safely on paper suits most people. 2 of 3 suits anyone who can keep '
+                                'three papers in different places. It can be changed later by starting over.'),
+        ('12 or 24 words?', 'Twelve are already beyond guessing. Twenty-four are more to write and to copy wrongly.'),
+        ('Why can\'t I type or print the words here?', 'A computer that has seen the words can lose them. They belong '
+                                                       'on the device and on paper only.'),
+        ('I already have words', 'Choose Restore Wallet on the device and enter them there.'),
+    ],
+    'done': [
+        ('What if the device breaks?', 'Set up another one with the same seed words. Every key comes back.'),
+        ('What if this computer is lost?', 'Restore the seed words on a device, connect it to a new computer, and '
+                                           'replace the everyday key.'),
+        ('What if I lose the words?', 'While the device works, it can move everything to a new seed. With both gone, '
+                                      'nothing brings the keys back.'),
+    ],
+}
+
+STEPS = {
+    'welcome': ('Set up an Allodial Key',
+                'It holds an identity the way a Bitcoin wallet holds coins. Every key comes from one [[seed]], and only '
+                'its owner has it.',
+                ['A supported [[board]] and its USB cable', 'A pen and paper', 'Somewhere private, with no camera on '
+                                                                               'the paper']),
+    'board': ('Connect the board', 'Choose the [[board]], then plug it into this computer.', []),
+    'install': ('Install the software', 'This puts the [[firmware]] on the board and erases everything else on it.', []),
+    'seed': ('Continue on the device',
+             'The rest happens on its own screen, so this computer never sees the [[seed words]] or the [[PIN]]. '
+             'On the T-Display the two buttons move, and both together select.',
+             ['Choose One seed, or [[2 of 3]]', 'Choose Begin Setup, Create New Wallet, then 12 Words',
+              'Write the words down in order, then pick the ones it asks for', 'Choose a [[PIN]] and enter it twice']),
+    'done': ('The key is ready',
+             'This computer now holds an [[unlock secret]] for the device, in its [[keyring]].',
+             ['Put the paper somewhere safe, and think about an [[emergency copy]]',
+              'Unplug the device whenever it is not needed']),
+}
+
+MARK = re.compile(r'\[\[([^\]|]+)(?:\|([^\]]+))?\]\]')
+
+
+def pieces(text: str) -> list:
+    """The text as [(words, definition or None)]."""
+    out, at = [], 0
+    for m in MARK.finditer(text):
+        if m.start() > at:
+            out.append((text[at:m.start()], None))
+        out.append((m[1], TERMS[m[2] or m[1]]))
+        at = m.end()
+    return out + ([(text[at:], None)] if at < len(text) else [])
