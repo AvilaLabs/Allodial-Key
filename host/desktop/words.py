@@ -206,9 +206,9 @@ ADD = ('Connect another computer',
        'this app there with the device plugged in, and choose Open pairing file.')
 PHONE = ('The device asks for the PIN, then a code appears here for the phone to read. The code holds the phone\'s own '
          '[[unlock secret]], which opens nothing without the device and its PIN.')
-PHONE_NEXT = ('In Allodial Key on the phone, choose Connect and point the camera here. Then plug the device into the phone, '
-              'which gets the [[everyday key]] from it.')
-LIST_CODES = ('In Allodial Key on the phone, choose Scan the list and point the camera here. The list is [[sealed]], so a '
+PHONE_NEXT = ('On the phone, open the Allodial Key app, choose Connect there and hold it to this code. The phone\'s own camera '
+              'app cannot use it. Then plug the device into the phone, which gets the [[everyday key]] from it.')
+LIST_CODES = ('On the phone, open the Allodial Key app, choose Scan the list and hold it to these codes. The list is [[sealed]], so a '
               'picture of these codes says nothing about it.')
 
 MARK = re.compile(r'\[\[([^\]|]+)(?:\|([^\]]+))?\]\]')

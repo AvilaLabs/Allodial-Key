@@ -80,14 +80,14 @@ Item {
             Layout.fillWidth: true
             Layout.maximumWidth: 520
             Layout.fillHeight: true
-            contentHeight: column.height
+            contentHeight: column.y + column.height
             boundsBehavior: Flickable.StopAtBounds
             clip: contentHeight > height
-            ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+            ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
             ColumnLayout {
                 id: column
                 width: scroll.width - 12
-                y: Math.max(0, page.unlocked ? 30 : (scroll.height - height) / 2)
+                y: page.unlocked ? 30 : Math.max(0, (scroll.height - height) / 2)
                 spacing: 0
 
                 Text {

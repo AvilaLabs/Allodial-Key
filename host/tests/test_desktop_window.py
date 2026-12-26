@@ -111,7 +111,30 @@ class Window(unittest.TestCase):
             self.assertLess(time.monotonic(), end, (self.model.name, self.model.phase, self.model.error))
             QTest.qWait(20)
 
+    def reachable(self):
+        """Every word on the page can be seen, by scrolling where the page scrolls."""
+        for i in self.shown('text'):
+            if not i.property('text') or not i.height():
+                continue
+            up = i.parentItem()
+            while up and up.property('contentY') is None:
+                up = up.parentItem()
+            if up:
+                end = i.mapToItem(up, QPointF(0, i.height())).y() + up.property('contentY')
+                room = max(up.property('contentHeight'), up.height())
+            else:
+                end, room = i.mapToScene(QPointF(0, i.height())).y(), self.win.height()
+            self.assertLessEqual(end, room + 1, i.property('text'))
+
     def picture(self, name):
+        size = self.win.height()
+        for h in (size, self.win.minimumHeight()):
+            self.win.setProperty('height', h)
+            QTest.qWait(60)
+            with self.subTest(picture=name, height=h):
+                self.reachable()
+        self.win.setProperty('height', size)
+        QTest.qWait(60)
         if os.environ.get('PICTURES'):
             QTest.qWait(200)
             os.makedirs(os.environ['PICTURES'], exist_ok=True)
