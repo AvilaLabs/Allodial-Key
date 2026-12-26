@@ -7,6 +7,8 @@ ApplicationWindow {
     required property var model
     required property var key
     required property var passwords
+    required property var approvals
+    required property var inbox
     property string tab: 'device'
     readonly property bool setup: !key.shown
     property int point: 0       // which of the step's points the drawing shows
@@ -18,9 +20,9 @@ ApplicationWindow {
     font.pixelSize: 14
 
     onActiveChanged: if (active) win.key.look()
-    onTabChanged: { help.close(); if (tab === 'passwords') win.passwords.look(); else win.passwords.hide() }
+    onTabChanged: { help.close(); if (tab === 'passwords') win.passwords.look(); else { win.passwords.hide(); win.key.look() } }
     onClosing: (close) => {
-        if (win.model.busy && win.model.name === 'install') {
+        if ((win.model.busy && win.model.name === 'install') || (win.key.updating)) {
             close.accepted = false
             wait.visible = true
         }
@@ -43,7 +45,7 @@ ApplicationWindow {
         Text { text: 'Allodial Key'; color: Theme.ink; font.pixelSize: 14; font.weight: 500 }
         Item { implicitWidth: 14 }
         Repeater {
-            model: win.setup ? [] : [['device', 'Device'], ['passwords', 'Passwords']]
+            model: win.setup ? [] : [['device', 'Device'], ['passwords', 'Passwords'], ...(win.inbox.added || win.tab === 'inbox' ? [['inbox', 'Inbox']] : [])]
             AbstractButton {
                 id: tabButton
                 required property var modelData
@@ -102,7 +104,7 @@ ApplicationWindow {
                         width: parent.width
                         spacing: 4
                         Repeater {
-                            model: win.setup ? win.model.help : win.tab === 'passwords' ? win.passwords.help : win.key.help
+                            model: win.setup ? win.model.help : win.tab === 'passwords' ? win.passwords.help : win.tab === 'inbox' ? win.inbox.help : win.key.help
                             ColumnLayout {
                                 required property var modelData
                                 required property int index
@@ -121,9 +123,21 @@ ApplicationWindow {
 
     DevicePage {
         key: win.key
+        listening: win.approvals.listening
         visible: !win.setup && win.tab === 'device'
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
         onSetUp: { help.close(); win.model.restart(); win.key.hide() }
+        onPasswords: win.tab = 'passwords'
+        inbox: win.inbox
+        onAddInbox: win.tab = 'inbox'
+    }
+
+    InboxPage {
+        key: win.key
+        inbox: win.inbox
+        visible: !win.setup && win.tab === 'inbox'
+        anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
+        onLeave: win.tab = 'device'
     }
 
     PasswordsPage {
@@ -132,6 +146,12 @@ ApplicationWindow {
         visible: !win.setup && win.tab === 'passwords'
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
     }
+
+    Connections {
+        target: win.approvals
+        function onArrived() { help.close(); win.alert(0); win.raise(); win.requestActivate() }
+    }
+    Approve { asked: win.approvals; key: win.key; anchors.fill: parent; z: 2 }
 
     // -- the step
     RowLayout {

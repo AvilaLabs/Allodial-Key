@@ -7,8 +7,13 @@ import QtQuick.Layouts
 Item {
     id: page
     required property var key
+    required property bool listening      // whether sites can reach this app
     signal setUp()
+    signal passwords()
+    required property var inbox
+    signal addInbox()
     property bool adding: false
+    property bool replacing: false
     property var removing: null         // the computer being removed
     readonly property bool unlocked: key.state === 'unlocked'
     readonly property bool working: key.working
@@ -16,9 +21,28 @@ Item {
     Connections {
         target: page.key
         function onChanged() {
-            if (!page.unlocked || page.key.note !== '') page.adding = false
+            if (!page.unlocked || page.key.note !== '') page.adding = page.replacing = false
+            if (page.key.note !== '' || page.key.error !== '') scroll.contentY = 0
             if (!page.unlocked || (page.removing && !page.key.computers.some(c => c.id === page.removing.id))) page.removing = null
         }
+    }
+
+    Connections {
+        target: page.key
+        property int had: 0
+        function onChanged() {      // a new everyday key: on to what it leaves to do
+            if (page.key.everydayNumber === had) return
+            page.replacing = false
+            if (had && page.key.everydayNumber) reveal.of(sign)
+            had = page.key.everydayNumber
+        }
+    }
+    Timer {     // once the page is laid out with it
+        id: reveal
+        property Item what
+        function of(item) { what = item; start() }
+        interval: 40
+        onTriggered: scroll.contentY = Math.max(0, Math.min(what.mapToItem(scroll.contentItem, 0, 0).y - 12, scroll.contentHeight - scroll.height))
     }
 
     FileDialog {
@@ -38,6 +62,13 @@ Item {
 
     component Head: Text { color: Theme.ink; font.pixelSize: 15; font.weight: 500; Layout.fillWidth: true; Accessible.role: Accessible.Heading }
     component Line: Rectangle { color: Theme.line; Layout.fillWidth: true; implicitHeight: 1; Layout.topMargin: 18; Layout.bottomMargin: 18 }
+    component Field: TextField {
+        id: field
+        color: Theme.ink; placeholderTextColor: Theme.dim
+        font.pixelSize: 15
+        leftPadding: 14; rightPadding: 14; topPadding: 9; bottomPadding: 9
+        background: Rectangle { radius: height / 2; color: 'transparent'; border.color: field.activeFocus ? Theme.dim : Theme.line }
+    }
     component Said: Text { font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap; Layout.fillWidth: true }
 
     RowLayout {
@@ -100,8 +131,23 @@ Item {
                         }
                     }
                 }
+                // -- new software going on
+                ColumnLayout {
+                    visible: page.key.updating
+                    Layout.fillWidth: true
+                    Layout.topMargin: 28
+                    spacing: 10
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 6; radius: 3
+                        color: Theme.on
+                        Rectangle { height: 6; radius: 3; color: Theme.copper; width: Math.max(6, parent.width * page.key.share) }
+                    }
+                    Text { text: page.key.phaseText + (page.key.phase === 'write' ? ', ' + Math.floor(page.key.share * 100) + '%' : ''); color: Theme.mid; font.pixelSize: 14 }
+                    Said { text: 'Leave it plugged in, and this window open.'; color: Theme.ink }
+                }
                 Said {
-                    visible: page.working && !page.unlocked
+                    visible: page.working && !page.unlocked && !page.key.updating
                     text: page.key.phase === 'unlock' || page.key.phase === 'open' ? 'Enter the PIN on the device.' : 'Waiting for the device.'
                     color: Theme.dim; Layout.topMargin: 24
                 }
@@ -112,6 +158,25 @@ Item {
                     Layout.fillWidth: true
                     spacing: 0
                     Line {}
+                    ColumnLayout {
+                        visible: page.key.seedReplaced
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Head { text: 'Another seed' }
+                        Words { words: page.key.seedText; color: Theme.ink; Layout.fillWidth: true; Layout.topMargin: 6 }
+                        Pill {
+                            text: 'Continue with the new seed'
+                            enabled: !page.working
+                            Layout.topMargin: 14
+                            onClicked: page.key.replaceEveryday()
+                        }
+                        Said {
+                            visible: page.working && page.key.phase === 'everyday'
+                            text: 'Approve it on the device.'
+                            color: Theme.ink; Layout.topMargin: 10
+                        }
+                        Line {}
+                    }
                     Head { text: 'Computers that can unlock it'; Layout.bottomMargin: 6 }
                     Repeater {
                         model: page.key.computers
@@ -157,17 +222,13 @@ Item {
                             Layout.fillWidth: true
                             Layout.topMargin: 14
                             spacing: 8
-                            TextField {
+                            Field {
                                 id: name
                                 Layout.fillWidth: true
                                 enabled: !page.working
                                 maximumLength: 40
                                 placeholderText: 'A name for it, such as Laptop'
                                 Accessible.name: 'A name for the other computer'
-                                color: Theme.ink; placeholderTextColor: Theme.dim
-                                font.pixelSize: 15
-                                leftPadding: 14; rightPadding: 14; topPadding: 9; bottomPadding: 9
-                                background: Rectangle { radius: height / 2; color: 'transparent'; border.color: name.activeFocus ? Theme.dim : Theme.line }
                                 onAccepted: if (next.enabled) next.clicked()
                             }
                             Pill { plain: true; text: 'Cancel'; enabled: !page.working; onClicked: page.adding = false }
@@ -185,9 +246,15 @@ Item {
                         }
                     }
                     Line {}
-                    Head { text: 'Everyday sign-ins' }
+                    Head { id: sign; text: 'Everyday sign-ins' }
                     Words { words: page.key.everydayText; Layout.fillWidth: true; Layout.topMargin: 6 }
-                    Said { visible: page.key.everyday; text: 'It is on this computer.'; color: Theme.ink; Layout.topMargin: 8 }
+                    Said {
+                        visible: page.key.everyday
+                        text: page.listening ? 'A site can ask for a sign-in while this app is open.'
+                            : 'Sites cannot ask for a sign-in here, because another program has taken the place where they look for this app. It may be a second copy of it.'
+                        color: page.listening ? Theme.mid : Theme.red; Layout.topMargin: 8
+                    }
+                    Said { visible: page.key.everyday; text: 'Number ' + page.key.everydayNumber + ' is on this computer.'; color: Theme.ink; Layout.topMargin: 8 }
                     Pill {
                         visible: !page.key.everyday
                         enabled: !page.working
@@ -196,13 +263,127 @@ Item {
                         Layout.topMargin: 12
                         onClicked: page.key.addEveryday()
                     }
+                    Pill {
+                        visible: page.key.everyday && !page.replacing && !page.key.seedReplaced
+                        enabled: !page.working
+                        soft: true
+                        text: 'Replace it'
+                        Layout.topMargin: 12
+                        onClicked: { number.text = ''; page.replacing = true; reveal.of(sign) }
+                    }
+                    ColumnLayout {
+                        visible: page.replacing
+                        Layout.fillWidth: true
+                        Layout.topMargin: 12
+                        spacing: 0
+                        Words { words: page.key.replaceText; Layout.fillWidth: true }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 14
+                            spacing: 8
+                            Pill { text: 'Make a new one'; enabled: !page.working; onClicked: page.key.replaceEveryday() }
+                            Pill { plain: true; text: 'Cancel'; enabled: !page.working; onClicked: page.replacing = false }
+                        }
+                        Said { text: 'If another computer has a newer one already, enter the number shown there.'; color: Theme.mid; Layout.topMargin: 16 }
+                        RowLayout {
+                            Layout.topMargin: 8
+                            spacing: 8
+                            Field {
+                                id: number
+                                Layout.preferredWidth: 90
+                                enabled: !page.working
+                                placeholderText: 'Number'
+                                Accessible.name: 'The number of the newer everyday key'
+                                validator: IntValidator { bottom: page.key.everydayNumber + 1; top: 1024 }
+                                onAccepted: get.clicked()
+                            }
+                            Pill { id: get; soft: true; text: 'Get that one'; enabled: !page.working && number.acceptableInput; onClicked: page.key.getEveryday(parseInt(number.text)) }
+                        }
+                    }
                     Said {
-                        visible: page.working && page.key.phase === 'everyday'
+                        visible: page.working && page.key.phase === 'everyday' && !page.key.seedReplaced
                         text: 'Approve it on the device.'
                         color: Theme.ink; Layout.topMargin: 10
                     }
+
+                    // -- what a replaced key leaves to do
+                    ColumnLayout {
+                        visible: page.key.everyday && page.key.places.length > 0
+                        Layout.fillWidth: true
+                        Layout.topMargin: 18
+                        spacing: 0
+                        Said { text: 'Places that take this key'; color: Theme.mid; Layout.bottomMargin: 4 }
+                        Repeater {
+                            model: page.key.places
+                            RowLayout {
+                                id: place
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 36
+                                spacing: 12
+                                Text { text: place.modelData.name; color: Theme.ink; font.pixelSize: 15; textFormat: Text.PlainText; elide: Text.ElideMiddle; Layout.maximumWidth: 260 }
+                                Text {
+                                    text: ({ here: 'has the old one', elsewhere: 'an inbox, not in this app' })[place.modelData.due] ?? 'up to date'
+                                    color: place.modelData.due ? Theme.copper : Theme.dim; font.pixelSize: 13
+                                }
+                                Item { Layout.fillWidth: true }
+                                Pill {
+                                    visible: place.modelData.due === 'here'
+                                    enabled: !page.working && !page.key.seedReplaced
+                                    soft: true
+                                    text: 'Give it the new one'
+                                    Accessible.name: 'Give ' + place.modelData.name + ' the new key'
+                                    onClicked: page.key.tell(place.modelData.name)
+                                }
+                            }
+                        }
+                        Said {
+                            visible: page.working && page.key.phase === 'tell'
+                            text: 'Approve it on the device. It may ask more than once.'
+                            color: Theme.ink; Layout.topMargin: 8
+                        }
+                    }
+                    RowLayout {
+                        visible: page.key.due > 0
+                        Layout.fillWidth: true
+                        Layout.topMargin: 12
+                        spacing: 12
+                        Said { text: page.key.due === 1 ? 'One password is still to be changed.' : page.key.due + ' passwords are still to be changed.'; color: Theme.copper }
+                        Pill { soft: true; text: 'See which'; enabled: !page.working; onClicked: page.passwords() }
+                    }
+                    Said {
+                        visible: page.key.oldSeed && !page.key.seedReplaced && page.key.everyday
+                        text: page.key.due !== 0 || page.key.places.some(p => p.due) ? 'Leave the old seed on the device until all of this is done.'
+                            : 'Nothing on this computer needs the old seed any more. Once that is so on the others too, remove it on the device, under Options.'
+                        color: Theme.ink; Layout.topMargin: 12
+                    }
                     Line {}
-                    Said { text: page.key.seeds + ', software ' + page.key.version; color: Theme.dim }
+                    Head { text: 'Its software' }
+                    Said {
+                        text: page.key.newVersion ? 'Version ' + page.key.newVersion + ' can be installed. The device has ' + page.key.version + '. The key stays on it, but have the seed words at hand in case something goes wrong.'
+                            : 'Version ' + page.key.version
+                        color: Theme.mid; Layout.topMargin: 6
+                    }
+                    Pill { visible: page.key.newVersion !== ''; enabled: !page.working; soft: true; text: 'Install it'; Layout.topMargin: 12; onClicked: page.key.update() }
+                    Pill {
+                        visible: page.key.newVersion === '' && page.key.canLook
+                        enabled: !page.working
+                        plain: true
+                        text: 'Ask GitHub for a newer one'
+                        Layout.leftMargin: -18; Layout.topMargin: 6
+                        onClicked: page.key.lookForUpdate()
+                    }
+                    Line {}
+                    ColumnLayout {
+                        visible: !page.inbox.added
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Head { text: 'Email inbox' }
+                        Words { words: page.inbox.offer; Layout.fillWidth: true; Layout.topMargin: 6 }
+                        Pill { soft: true; text: 'Add an inbox'; enabled: !page.working; Layout.topMargin: 12; onClicked: page.addInbox() }
+                        Line {}
+                    }
+                    Said { text: page.key.seeds; color: Theme.dim }
                     Item { implicitHeight: 12 }
                 }
             }

@@ -21,6 +21,7 @@ BLOCK = 0x400               # what the ROM takes at a time
 SECTOR = 0x1000
 SLOW, FAST = 115200, 460800
 CHECKSUM = 0xEF
+TABLE = 0x9000              # where the partition table is
 
 READ_REG, FLASH_BEGIN, FLASH_DATA, SYNC = 0x0A, 0x02, 0x03, 0x08
 SPI_PARAMS, SPI_ATTACH, BAUD, MD5 = 0x0B, 0x0D, 0x0F, 0x13
@@ -212,9 +213,33 @@ class Rom:
         self.port.lines(boot=False, reset=False)
 
 
-def install(port, bundle, say=lambda phase, share: None):
+def storage(table: bytes) -> list:
+    """[(offset, size)] of what a partition table (ESP-IDF's format) keeps for the key and its settings."""
+    out = []
+    for i in range(0, len(table) - 31, 32):
+        magic, kind, sub, offset, size = struct.unpack('<HBBII', table[i:i + 12])
+        if magic != 0x50AA:
+            break
+        if kind == 1 and sub != 0:      # data, but not the note of which copy of the software to start
+            out.append((offset, size))
+    return out
+
+
+def _keeps(rom, bundle):
+    """Refuse an update that would write over the key, or to a board laid out in another way."""
+    table = dict(bundle.parts).get(TABLE, b'')
+    kept = storage(table)
+    if not kept or any(o < offset - (-len(d) // SECTOR) * SECTOR and offset < o + n
+                       for o, n in kept for offset, d in bundle.parts):
+        raise FlashError('This software cannot be installed without erasing the key. Nothing was changed.')
+    if rom.md5(TABLE, len(table)) != hashlib.md5(table).hexdigest():
+        raise FlashError('This version keeps its storage in another way, so it cannot be installed without erasing the '
+                         'key. Nothing was changed.')
+
+
+def install(port, bundle, say=lambda phase, share: None, keep: bool = False):
     """Erase the board and put `bundle` (bundle.Bundle) on it.  `say` hears connect, erase, write and check, each with
-    the share of the whole that is done."""
+    the share of the whole that is done.  With `keep` it is an update: the key and the settings stay."""
     rom = Rom(port)
     say('connect', 0)
     rom.connect()
@@ -225,8 +250,11 @@ def install(port, bundle, say=lambda phase, share: None):
         rom.check_unlocked()
         rom.fast()
         rom.attach(bundle.flash_size)
-        say('erase', 0)
-        rom.erase(0, bundle.flash_size)         # also whatever an earlier owner left in its storage
+        if keep:
+            _keeps(rom, bundle)
+        else:
+            say('erase', 0)
+            rom.erase(0, bundle.flash_size)     # also whatever an earlier owner left in its storage
         total, done = sum(len(d) for _, d in bundle.parts), 0
         for offset, data in bundle.parts:
             rom.write(offset, data, lambda n, before=done: say('write', (before + n) / total))

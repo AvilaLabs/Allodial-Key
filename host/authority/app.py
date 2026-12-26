@@ -35,6 +35,11 @@ single-use random nonce embedded in the approval page (five minutes, tied to
 the exact request shown, so a page on another site that never saw it cannot
 approve, and cannot change what is approved); an Origin header, when present,
 must be this app's own; Sec-Fetch-Site, when present, must be same-origin.
+Resisting another user of this computer: on Linux, a connection from a
+program of anybody else's is refused (the system knows whose it is).
+
+The desktop app (desktop/approvals.py) asks in its own window instead of on
+this page, and the browser only waits for the answer.
 
 State.  Approving sign-up, sign-in or a contact address changes nothing the
 holder keeps (no chain step, no new generation) except, at sign-up, the
@@ -53,6 +58,7 @@ import hashlib
 import html
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -75,9 +81,12 @@ RETURN_PATH = P.PATH + 'return/'     # /authority/v0/return/
 AUTOSUBMIT = 'document.forms[0].submit()'
 AUTOSUBMIT_HASH = "'sha256-%s'" % base64.b64encode(hashlib.sha256(AUTOSUBMIT.encode()).digest()).decode()
 
-STYLE = ('body{font-family:sans-serif;max-width:40em;margin:3em auto;padding:0 1em}'
-         'button{font-size:1.1em;margin:.5em .5em 0 0;padding:.4em 1.2em}'
-         'code{background:#eee;padding:.1em .3em}')
+STYLE = (':root{color-scheme:light dark}'
+         'body{font:16px/1.5 Inter,system-ui,sans-serif;max-width:32em;margin:18vh auto 0;padding:0 1.5em}'
+         'h1{font-size:1.6em;font-weight:400;line-height:1.25;letter-spacing:-.01em;overflow-wrap:anywhere}p{opacity:.75}'
+         'button{font:500 .95em Inter,system-ui,sans-serif;margin:.5em .5em 0 0;padding:.6em 1.3em;border-radius:2em;'
+         'border:1px solid;background:none;color:inherit;cursor:pointer}form{display:inline}'
+         'b{font-weight:500;font-size:1.5em;letter-spacing:.06em}')
 
 
 def scheme_for(context: str) -> str:
@@ -124,8 +133,21 @@ def security_headers(csp_extra: str = "style-src 'unsafe-inline'; form-action 's
             'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-store'}
 
 
-def page(title: str, body: str) -> bytes:
-    return (f'<!doctype html><html><head><meta charset="utf-8"><title>{html.escape(title)}</title>'
+def another_user(client, port: int) -> bool:
+    """Whether a connection to this port comes from a program of another user, as far as the system tells (Linux)."""
+    def end(host, p):
+        return '%08X:%04X' % (int.from_bytes(socket.inet_aton(host), sys.byteorder), p)
+    try:
+        ends = [end(*client[:2]), end('127.0.0.1', port)]
+        with open('/proc/net/tcp') as f:
+            owners = [int(line.split()[7]) for line in f if line.split()[1:3] == ends]
+        return bool(owners) and os.getuid() not in owners
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def page(title: str, body: str, head: str = '') -> bytes:
+    return (f'<!doctype html><html><head><meta charset="utf-8">{head}<title>{html.escape(title)}</title>'
             f'<style>{STYLE}</style></head><body>{body}</body></html>').encode()
 
 
@@ -204,11 +226,20 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _refused(self) -> bool:
+        if not self._host_ok():
+            self._error(403, 'wrong Host header')
+        elif another_user(self.client_address, self.port):
+            self._error(403, 'the request came from another user of this computer')
+        else:
+            return False
+        return True
+
     # -- GET: only ever shows a page ---------------------------------------------
 
     def do_GET(self):
-        if not self._host_ok():
-            return self._error(403, 'wrong Host header')
+        if self._refused():
+            return
         u = urllib.parse.urlsplit(self.path)
         if u.path == '/':
             return self._send(200, page('Holder app', '<h1>Your key</h1><p>This app signs only when a site sends '
@@ -236,7 +267,10 @@ class _Handler(BaseHTTPRequestHandler):
                 P.contact_statement(request['address'], request['sequence'])
         except P.ProtocolError as e:
             return self._error(400, str(e))
-        nonce = self.app.issue(request)
+        self._ask(request)
+
+    def _ask(self, request: dict):
+        nonce, context, ret = self.app.issue(request), request['context'], request['return']
         e = html.escape
         self._send(200, page('Approve', (
             f'<h1>{e(context)} wants you to {e(describe(request))}</h1>'
@@ -259,8 +293,8 @@ class _Handler(BaseHTTPRequestHandler):
         return {k: v[0] for k, v in q.items() if len(v) == 1}
 
     def do_POST(self):
-        if not self._host_ok():
-            return self._error(403, 'wrong Host header')
+        if self._refused():
+            return
         if self.path not in ('/approve', '/deny'):
             return self._error(404, 'not found')
         origin = self.headers.get('Origin')
@@ -280,6 +314,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(503, 'Connect your signing device to do this, then start again from the site.')
         except (HolderError, P.ProtocolError, OSError, ValueError) as e:
             return self._error(500, f'could not sign: {e}')
+        self._answer(request, body)
+
+    def _answer(self, request: dict, body: dict):
+        """The page that carries the signed answer to the site."""
         e = html.escape
         csp = security_headers(f"style-src 'unsafe-inline'; script-src {AUTOSUBMIT_HASH}; "
                                f"form-action {origin_of(request['return'])}")
@@ -291,8 +329,8 @@ class _Handler(BaseHTTPRequestHandler):
             f'<script>{AUTOSUBMIT}</script>')), csp)
 
 
-def make_app_server(app: HolderApp, port: int = PORT) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(('127.0.0.1', port), type('Handler', (_Handler,), {'app': app}))
+def make_app_server(app, port: int = PORT, handler=_Handler) -> ThreadingHTTPServer:
+    srv = ThreadingHTTPServer(('127.0.0.1', port), type('Handler', (handler,), {'app': app}))
     srv.RequestHandlerClass.port = srv.server_address[1]
     return srv
 
@@ -306,9 +344,10 @@ def software_app(mnemonic, wallet: int = 0, threshold: int = None) -> HolderApp:
 
 def device_app(spec: str, home: str, wallet: int = 0, store=None) -> HolderApp:
     """The app on a device.  `store` keeps the everyday key (default: files in `home`)."""
-    from .cli import Home, connect, everyday_all
+    from .cli import Home, connect, everyday_all, safe_signing
     from .holder import DeviceHolder
     from .secret_store import FileStore
+    safe_signing()
     h = Home(home)
     store = store or FileStore(home)
 

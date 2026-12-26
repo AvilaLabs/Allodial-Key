@@ -12,7 +12,7 @@ from authority import passwords as W
 from authority import sites as S
 from authority.secret_store import everyday_record, get_everyday, make_store, put_everyday, record_branches
 
-from . import words
+from . import replace, words
 from .clipboard import SECONDS, Clipboard
 from .page import Worker, shown
 
@@ -60,6 +60,7 @@ class Passwords(QObject, Worker):
     note = Property(str, lambda self: self._note, notify=changed)
     sites = Property('QVariantList', lambda self: self._list, notify=changed)
     due = Property(int, lambda self: sum(e['due'] == 'old' for e in self._list), notify=changed)
+    unfinished = Property(int, lambda self: sum(e['due'] != '' for e in self._list), notify=changed)
     chosen = Property(str, lambda self: self._chosen, notify=changed)
     copied = Property(str, lambda self: ' '.join(self._copied), notify=changed)
     revealed = Property(str, lambda self: ' '.join(self._revealed[:2]), notify=changed)
@@ -161,11 +162,13 @@ class Passwords(QObject, Worker):
         self._do(work, say=True, again=lambda: self._open_copy(path))
 
     @staticmethod
-    def _branches(store, generation: int):
-        for name in (IDENTITY, f'{IDENTITY}-{generation}'):
-            record = get_everyday(store, name)
-            if record and record['generation'] == generation:
-                return record_branches(record)
+    def _branches(store, generation: int, since: int = 0):
+        found = replace.earlier(store, generation)
+        if found:
+            return found
+        if generation < since:
+            raise S.SitesError('That password was made from a seed that has since been replaced, on a computer this one '
+                               'has not heard from. Use the site\'s own way to reset it.')
         raise NeedsKey(generation)
 
     def _opened(self, raw: bytes, store) -> S.Sites:
@@ -183,15 +186,19 @@ class Passwords(QObject, Worker):
             if not record:
                 self.seen.emit(json.dumps({'state': 'nokey', 'sites': []}))
                 return
-            generation, raw = record['generation'], S.read(self._home)
-            try:
-                sites = S.Sites() if raw is None else self._opened(raw, store)
-                out = act(sites, generation)
-            except NeedsKey as e:
-                self.wanted.emit(e.generation, name)
-                return
-            if save or (raw is not None and S.Sites.head(raw)['generation'] != generation):
-                S.write(os.path.join(self._home, S.NAME), sites.seal(record_branches(record), IDENTITY, generation))
+            generation = record['generation']
+            with S.locked(self._home):
+                raw = S.read(self._home)
+                try:
+                    sites = S.Sites() if raw is None else self._opened(raw, store)
+                    out = act(sites, generation)
+                except NeedsKey as e:
+                    self.wanted.emit(e.generation, name)
+                    return
+                if save or (raw is not None and S.Sites.head(raw)['generation'] != generation):
+                    S.write(os.path.join(self._home, S.NAME), sites.seal(record_branches(record), IDENTITY, generation))
+            if save:
+                replace.prune(store, sites)
             self.seen.emit(json.dumps({'state': 'list', 'sites': [_row(e, generation) for e in sites.shown()],
                                        **({'chosen': out} if choose else {}), **({'note': out} if say else {})}))
         if self._busy:
@@ -210,7 +217,7 @@ class Passwords(QObject, Worker):
             if how['kind'] == S.DEVICE:
                 self.made.emit(entry_id, which, 'device ' + use, json.dumps([e['site'], how]))
                 return
-            branches = self._branches(make_store(self._store_kind, self._home), how['generation'])
+            branches = self._branches(make_store(self._store_kind, self._home), how['generation'], sites.since)
             self.made.emit(entry_id, which, use, W.write(W.everyday_key(branches, e['site'], how['number']), how['style']))
         self._do(act, save=False)
 
@@ -238,9 +245,12 @@ class Passwords(QObject, Worker):
         again = self._again.get(name)
 
         def ask(dev):
-            branches = dev.get_everyday_branches(generation, IDENTITY)
-            put_everyday(make_store(self._store_kind, self._home), f'{IDENTITY}-{generation}',
-                         everyday_record(IDENTITY, generation, branches))
+            store = make_store(self._store_kind, self._home)
+            if generation > get_everyday(store, IDENTITY)['generation']:    # it was replaced on another computer
+                replace.move(dev, self._home, store, generation=generation)
+            else:
+                put_everyday(store, f'{IDENTITY}-{generation}', everyday_record(
+                    IDENTITY, generation, dev.get_everyday_branches(generation, IDENTITY)), 'earlier')
             self.wanted.emit(-1, name)
         if generation >= 0:
             if self._state == 'looking':

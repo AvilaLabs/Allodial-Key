@@ -19,6 +19,10 @@ What is kept in --home stays sealed: a message is opened only to be shown.
                                               what it says now
   run [--every SECONDS]                       fetch and check the domain, again and again
   replace GENERATION                          a new everyday key, when a computer was lost (device)
+  copies                                      the copies of the server's settings kept here, made by fetch
+  restore-server [CODE] [--url URL] [--copy N]
+                                              after a server was lost: claim a new one with its CODE (device) and
+                                              give it the addresses of a copy.  Without CODE: go on where it stopped
 
 The same in a browser: python3 -m inbox.app
 With --proxy tor (or socks5://HOST:PORT) everything goes through it, from then on.
@@ -27,20 +31,25 @@ With --proxy tor (or socks5://HOST:PORT) everything goes through it, from then o
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
 import urllib.request
 
 from authority import cli
+from authority import protocol as P
 from authority.device import DeviceError
 from authority.holder import HolderError
 from authority.secp import xonly_pubkey
 from authority.secret_store import SecretStoreError, make_store
 from authority.server import Client
 
-from . import mail, rules, seal, transport, watch
+from . import mail, rules, seal, transport, upkeep, watch
 from .store import ID_RE
+
+COPIES_KEPT = 10
+COPY_RE = re.compile(r'server-([0-9]{7})-([0-9a-f]{12})\.sealed')      # its sequence, when it was made
 
 
 class InboxError(Exception):
@@ -57,13 +66,16 @@ class Connection:
         self.opener = transport.opener(proxy)
         self.recognizer = Client(self.url, self.opener)
         self.session = None
+        self.seen = {}          # the last reply to `list`
 
     def info(self) -> dict:
-        return self.recognizer.info()
+        with transport.whole():
+            return self.recognizer.info()
 
     def owner(self, name: str, body: dict):
         """A recognizer request (docs/PROTOCOL.md section 8) that must succeed."""
-        reply = self.recognizer.post(name, body)
+        with transport.whole():
+            reply = self.recognizer.post(name, body)
         if not reply.get('ok'):
             raise InboxError(f'the inbox refused: {reply.get("error")}')
         return reply
@@ -80,7 +92,7 @@ class Connection:
         req = urllib.request.Request(self.url + rules.PATH + name, json.dumps(body).encode(),
                                      {'Content-Type': 'application/json'})
         try:
-            with self.opener.open(req, timeout=120) as r:
+            with transport.whole(), self.opener.open(req, timeout=120) as r:
                 raw = r.read()
                 return raw if r.headers.get_content_type() == 'application/octet-stream' else json.loads(raw)
         except urllib.error.HTTPError as e:
@@ -89,6 +101,11 @@ class Connection:
             except (ValueError, AttributeError):
                 why = f'http {e.code}'
             raise InboxError(f'the inbox refused: {why}')
+
+    def look(self) -> dict:
+        """What the server has now"""
+        self.seen = self.call('list')
+        return self.seen
 
     # owner actions
     def claim(self, code: str):
@@ -108,17 +125,35 @@ class Connection:
         finally:
             self.showing = None
 
-    def set_address(self, name: str, policy: str):
-        s = rules.address_statement(name, policy, self.call('list')['sequence'] + 1)
+    def set_address(self, name: str, policy: str, after: int = 0):
+        """`after`: a sequence that is used up already, though this server may not know it"""
+        now = self.look()['sequence']
+        s = rules.address_statement(name, policy, min(max(now, after) + 1, now + P.COUNTER_STEP))
         self.call('address', signed_in=False, name=name, policy=policy, sequence=int(s.rpartition(' ')[2]),
                   **self._approve(s))
 
     def release(self, ids):
-        held = {m['id']: m['from'] for m in self.call('list')['messages'] if m['state'] == 'held'}
+        held = {m['id']: m['from'] for m in self.look()['messages'] if m['state'] == 'held'}
         if not set(ids) <= set(held):
             raise InboxError('not held: ' + ', '.join(i for i in ids if i not in held))
         s = rules.release_statement([(i, held[i]) for i in ids])
         self.call('release', signed_in=False, ids=list(ids), **self._approve(s))
+
+    def restore(self, copy: dict):
+        """Give a new server the addresses of a copy.  The owner's old signatures on them are used where they still
+        hold, which the server checks like any others; the device is asked for the rest.  The server's
+        sequence ends no lower than the old server's, so no approval that was overtaken there counts here."""
+        now, account = self.look(), self.holder.known[self.domain]['account']
+        for name, a in sorted(copy['approvals'].items(), key=lambda x: x[1]['sequence']):
+            if a['sequence'] > now['sequence']:
+                try:
+                    self.call('address', signed_in=False, account=account, name=name, **a)
+                except InboxError:          # signed by a key that was replaced since, say
+                    pass
+        now = self.look()['addresses']
+        for name in sorted({*now, *copy['addresses']}):
+            if now.get(name) != copy['addresses'].get(name):
+                self.set_address(name, copy['addresses'].get(name, rules.OFF), copy['sequence'])
 
     def replace(self, generation: int):
         self.owner('replace', self.holder.replace(self.info(), self.domain, generation))
@@ -126,7 +161,8 @@ class Connection:
 
 
 class LocalMail:
-    """The messages on this computer, sealed as they came, and an index of who wrote what, sealed too."""
+    """The messages on this computer, sealed as they came; an index of who wrote what and copies of the server's
+    settings, sealed too."""
 
     def __init__(self, path: str, holder, domain: str):
         self.path, self.holder, self.domain = path, holder, domain
@@ -191,7 +227,30 @@ class LocalMail:
                 sealed = f.read()
             if seal.generation_of(sealed) != self._generation():
                 self._write(self._file(mid), self._seal(self.open(sealed)))
+        for name, copy in self.copies():
+            self._write(os.path.join(self.path, name), self._seal(json.dumps(copy).encode()))
         self.index()
+
+    def copies(self) -> list:
+        """[(file name, {'addresses', 'sequence', 'approvals'})], the one to use first at the start: the highest
+        sequence, since a server that lost its settings or a false one has a lower one, then the newest"""
+        out = []
+        for name in sorted(os.listdir(self.path), reverse=True):
+            if COPY_RE.fullmatch(name):
+                with open(os.path.join(self.path, name), 'rb') as f:
+                    sealed = f.read()
+                try:
+                    out.append((name, json.loads(self.open(sealed))))
+                except ValueError:      # damaged: no reason to lose the others
+                    pass
+        return out
+
+    def keep_copy(self, copy: dict):
+        """Keep the server's settings as they are now, and only the last few before that."""
+        name = f'server-{copy["sequence"]:07d}-{int(time.time() * 1000):012x}.sealed'
+        self._write(os.path.join(self.path, name), self._seal(json.dumps(copy).encode()))
+        for old in sorted((n for n in os.listdir(self.path) if COPY_RE.fullmatch(n)), reverse=True)[COPIES_KEPT:]:
+            os.unlink(os.path.join(self.path, old))
 
     def index(self) -> dict:
         """id -> summary for every message here"""
@@ -203,17 +262,20 @@ class LocalMail:
             fresh = seal.generation_of(sealed) == self._generation()
         except (FileNotFoundError, ValueError):     # missing or damaged: made again from the messages
             fresh = False
-        now = {mid: had[mid] if mid in had else mail.summary(self.read(mid)) for mid in self.ids()}
+        # an index from before senders were checked is made again too
+        now = {mid: had[mid] if 'proven' in had.get(mid, ()) else mail.summary(self.read(mid))
+               for mid in self.ids()}
         if now != had or not fresh:
             self._write(path, self._seal(json.dumps(now).encode()))
         return now
 
 
 class Account:
-    """One inbox set up on this computer: its settings, the holder, the connection and the mail here."""
+    """One inbox set up on this computer: its settings, the holder, the connection and the mail here.  `a` has the
+    options to open a holder with, unless there is one."""
 
-    def __init__(self, a, home, domain: str = None):
-        names = [n[6:-5] for n in sorted(os.listdir(a.home) if os.path.isdir(a.home) else [])
+    def __init__(self, a, home, domain: str = None, holder=None):
+        names = [n[6:-5] for n in sorted(os.listdir(home.path) if os.path.isdir(home.path) else [])
                  if n.startswith('inbox-') and n.endswith('.json')]
         if domain is None and len(names) != 1:
             raise InboxError('which inbox? --inbox ' + ' or '.join(names) if names else 'no inbox here: claim one first')
@@ -221,9 +283,9 @@ class Account:
         self.settings = home.load_optional(f'inbox-{self.domain}.json')
         if not self.settings:
             raise InboxError(f'{self.domain} is not set up here')
-        self.holder, self.save = cli.open_holder(a, home, secrets(a))
+        self.holder, self.save = (holder, None) if holder else cli.open_holder(a, home, secrets(a))
         self.conn = Connection(self.holder, self.domain, self.settings['url'], self.settings['proxy'])
-        self.local = LocalMail(os.path.join(a.home, f'mail-{self.domain}'), self.holder, self.domain)
+        self.local = LocalMail(os.path.join(home.path, f'mail-{self.domain}'), self.holder, self.domain)
 
     def keep_settings(self):
         self.home.save(f'inbox-{self.domain}.json', self.settings, secret=True)
@@ -250,16 +312,51 @@ def secrets(a):
 
 def fetch(conn: Connection, local: LocalMail, remove: bool = False) -> tuple:
     """(ids that are new here, held messages on the server)"""
-    messages, new, have = conn.call('list')['messages'], [], set(local.ids())
+    messages, new, have, closed = conn.look()['messages'], [], set(local.ids()), None
     for m in messages:
         if m['state'] != 'open':
             continue
         if m['id'] not in have:
-            local.keep(m['id'], conn.call('get', id=m['id']))
+            try:
+                local.keep(m['id'], conn.call('get', id=m['id']))
+            except HolderError as e:        # its key is not here: the others first
+                closed = e
+                continue
             new.append(m['id'])
         if remove:
             conn.call('delete', id=m['id'])     # only once it is safely here
+    copy_settings(conn, local)
+    if closed:
+        raise closed
     return new, [m for m in messages if m['state'] == 'held']
+
+
+def copy_settings(conn: Connection, local: LocalMail):
+    """Keep what a new server would need and the mail does not give, when it is not here yet."""
+    def same(copy):
+        return (copy['sequence'], copy['addresses']) == (conn.seen['sequence'], conn.seen['addresses'])
+    if any(same(copy) for _, copy in local.copies()):
+        return
+    try:
+        copy = conn.call('copy')
+    except InboxError:              # an older server: its addresses at least
+        copy = dict(conn.seen, approvals={})
+    local.keep_copy(checked_copy(copy))
+
+
+def checked_copy(d: dict) -> dict:
+    """What a server said its settings are, if they are fit to be kept and given to another"""
+    try:
+        approvals = {}
+        for name, a in d['approvals'].items():
+            rules.address_statement(name, a['policy'], a['sequence'])
+            approvals[name] = {k: a[k] for k in ('policy', 'sequence', 'sigs')}
+        for name, policy in d['addresses'].items():
+            rules.address_statement(name, policy, 1)
+        return {'addresses': dict(d['addresses']), 'approvals': approvals,
+                'sequence': P.int_field(d['sequence'], 0, P.DEVICE_SEQUENCE_MAX, 'sequence')}
+    except (KeyError, TypeError, AttributeError, ValueError):
+        raise InboxError('the server gave its settings in a form that can not be kept')
 
 
 # -- command line --------------------------------------------------------------------
@@ -297,6 +394,22 @@ def save_files(raw: bytes, mid: str, folder: str) -> list:
     return out
 
 
+def show_warnings(conn):
+    for _, text in upkeep.warnings(conn.seen.get('upkeep'), time.time()):
+        print(f'RENEW  {mail.line(text)}')
+
+
+def origin(s: dict) -> str:
+    """Whether the sender is proven, short.  Of a long name the end is kept, which says whose it is."""
+    d = s['proven']
+    return f'really from {d if len(d) <= 24 else "…" + d[-23:]}' if d else 'not proven'
+
+
+def show_copy(copy: dict):
+    for name, policy in sorted(copy['addresses'].items()):
+        print(f'  {mail.line(name)}  {mail.line(policy)}')
+
+
 def check_domain(conn, settings) -> bool:
     kept = settings.get('domain')
     if not kept:
@@ -327,8 +440,32 @@ def claim(a, home):
     print(f'{a.domain} is yours.  Open an address next: address NAME open|held')
 
 
+def restore_server(account, a):
+    """Make a new, empty server the one for this inbox, from a copy kept here."""
+    holder, local, domain = account.holder, account.local, account.domain
+    copies = local.copies()
+    if not 1 <= a.copy <= len(copies):
+        raise InboxError('no copy of the server\'s settings is kept here' if not copies else 'no such copy: see copies')
+    copy = copies[a.copy - 1][1]
+    print('These addresses will be set:')
+    show_copy(copy)
+    url, proxy = a.url or account.settings['url'], a.proxy or account.settings['proxy']
+    conn = Connection(holder, domain, url, proxy)
+    if a.code:
+        holder.everyday_seckey(domain, holder.known[domain]['generation'])      # in hand, to open what is here
+        old = {g: list(b) for g, b in holder.kept.items()}
+        conn.claim(a.code)
+        account.save()
+        holder.kept = old | holder.kept
+        local.renew()
+    account.settings.update(url=url, proxy=proxy)
+    account.keep_settings()
+    conn.restore(copy)
+    print(f'{domain} is on the new server.  If its address on the internet changed: domain --accept')
+
+
 def run(a, home) -> int:
-    if not a.software_seed and a.cmd in ('claim', 'address', 'release', 'replace'):
+    if not a.software_seed and a.cmd in ('claim', 'address', 'release', 'replace', 'restore-server'):
         print('Approve on the device each page it shows.')
     if a.cmd == 'claim':
         claim(a, home)
@@ -341,30 +478,36 @@ def run(a, home) -> int:
         def show_list(only=None):
             for mid, s in local.index().items():
                 if only is None or mid in only:
-                    print(f'{mid}  {s["date"] or when(mid):16}  {s["from"][:40]:40}  {s["subject"][:60]}')
+                    print(f'{mid}  {s["date"] or when(mid):16}  {origin(s):36}  {s["from"][:40]:40}  '
+                          f'{s["subject"][:60]}')
 
         def show_held(held):
             for m in held:
-                print(f'{m["id"]}  {when(m["id"])}  held, says it is from {m["from"]}: release {m["id"]}')
+                print(f'{m["id"]}  {when(m["id"])}  held, from {m["from"]}: release {m["id"]}')
         if a.cmd == 'address':
             conn.set_address(a.name_, a.policy)
             print(f'{a.name_}@{domain} is {a.policy}')
         elif a.cmd == 'status':
-            r = conn.call('list')
+            r = conn.look()
             for name, policy in sorted(r['addresses'].items()):
                 print(f'{name}@{domain}  {policy}')
             count = {s: sum(m['state'] == s for m in r['messages']) for s in ('open', 'held', 'deleted')}
             print(f'on the server: {count["open"]} open, {count["held"]} held, {count["deleted"]} deleted; '
                   f'{r["used"] >> 20} of {r["quota"] >> 20} MB used')
             print(f'on this computer: {len(local.ids())}')
+            for text in upkeep.notes(r.get('upkeep')):
+                print(mail.line(text))
+            show_warnings(conn)
         elif a.cmd == 'fetch':
             new, held = fetch(conn, local, a.remove)
             show_list(set(new))
             show_held(held)
             print(f'{len(new)} new, {len(held)} held')
+            show_warnings(conn)
         elif a.cmd == 'list':
             show_list()
-            show_held([m for m in conn.call('list')['messages'] if m['state'] == 'held'])
+            show_held([m for m in conn.look()['messages'] if m['state'] == 'held'])
+            show_warnings(conn)
         elif a.cmd == 'show':
             print(mail.text(local.read(pick(a.id, local.ids()))))
         elif a.cmd == 'save':
@@ -397,8 +540,9 @@ def run(a, home) -> int:
                     new, held = fetch(conn, local)
                     show_list(set(new))
                     show_held(held)
+                    show_warnings(conn)
                     check_domain(conn, settings)
-                except (InboxError, OSError) as e:
+                except (InboxError, ValueError, OSError) as e:
                     conn.session = None         # it may have run out
                     print(f'not reached: {e}')
                 sys.stdout.flush()
@@ -413,6 +557,13 @@ def run(a, home) -> int:
             local.renew()
             print(f'the everyday key is now generation {a.generation}; the old one no longer signs in or opens '
                   'anything new')
+        elif a.cmd == 'copies':
+            for n, (name, copy) in enumerate(local.copies(), 1):
+                made = time.localtime(int(COPY_RE.fullmatch(name)[2], 16) / 1000)
+                print(f'copy {n}, {time.strftime("%Y-%m-%d %H:%M", made)}')
+                show_copy(copy)
+        elif a.cmd == 'restore-server':
+            restore_server(account, a)
         return 0
     finally:
         account.close()
@@ -445,6 +596,12 @@ def main(argv=None):
     sub.add_parser('domain').add_argument('--accept', action='store_true')
     sub.add_parser('run').add_argument('--every', type=int, default=900)
     sub.add_parser('replace').add_argument('generation', type=int)
+    sub.add_parser('copies')
+    s = sub.add_parser('restore-server')
+    s.add_argument('code', nargs='?')
+    s.add_argument('--url', help='where the new server is, if not where the old one was')
+    s.add_argument('--proxy', help='"tor", or socks5://HOST:PORT')
+    s.add_argument('--copy', type=int, default=1, metavar='N', help='which of the copies that `copies` lists')
     a = p.parse_args(argv)
     try:
         return run(a, cli.Home(a.home))

@@ -8,6 +8,10 @@ plain GET to the holder app (authority.app) with the site's context, a fresh
 challenge from Recognizer.info() and a return URL on this origin; the app
 answers with a POST of the protocol body to /authority/v0/return/<action>.
 
+The holder's program also replaces keys here, with no browser: GET info, POST
+replace and POST swap of docs/PROTOCOL.md section 8, each carrying the owner's
+own signatures.
+
 The site's context is its host as the browser sees it, so it must be the
 host[:port] of the address people use.  The return address is the one the
 protocol names, https://<context>/authority/v0/return/<action> (http only for
@@ -58,6 +62,7 @@ PRE_TTL = 600
 TOKEN_TTL = 300
 TABLE_MAX = 10000
 BODY_MAX = 1 << 16
+OWNER_BODY_MAX = 1 << 20     # the hash-based signatures of up to 15 seeds
 COOKIE = 'sid'
 PRE_COOKIE = 'pre'
 RETURN_PREFIX = RETURN_PATH
@@ -246,6 +251,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
         site, e = self.site, html.escape
+        if path == P.PATH + 'info':
+            return self._json(site.rec.info())
         if path == '/':
             if self._account():
                 return self._redirect('/account')
@@ -273,6 +280,19 @@ class _Handler(BaseHTTPRequestHandler):
 
     # -- POST -----------------------------------------------------------------
 
+    def _json(self, reply: dict):
+        self._send(200 if reply.get('ok', True) else 400, json.dumps(reply).encode(), content_type='application/json')
+
+    def _owner(self, name: str):
+        n = self.headers.get('Content-Length', '')
+        if not (n.isascii() and n.isdigit() and int(n) <= OWNER_BODY_MAX):
+            return self._json({'ok': False, 'error': 'bad length'})
+        try:
+            body = json.loads(self.rfile.read(int(n)))
+        except (ValueError, RecursionError):
+            body = None
+        self._json(self.site.rec.handle(name, body))
+
     def _form(self):
         try:
             n = int(self.headers.get('Content-Length', ''))
@@ -285,6 +305,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlsplit(self.path)
+        if u.path in (P.PATH + 'replace', P.PATH + 'swap'):
+            return self._owner(u.path[len(P.PATH):])
         form = self._form()
         if form is None:
             return self._message(400, 'Refused', 'bad request')

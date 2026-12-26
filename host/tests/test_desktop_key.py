@@ -43,8 +43,13 @@ class FakeDevice:
         self.calls.append('list')
         return list(self.ids)
 
+    marks, old_marks = ['01' * 8], {}
+
     def key_set_info(self):
-        return 1, 1, [], []
+        return len(self.marks), len(self.marks) // 2 + 1, [], sorted(self.old_marks)
+
+    def seed_marks(self):
+        return self.marks, self.old_marks
 
     def auth_user(self, holder=None):
         self.calls.append('auth_user')

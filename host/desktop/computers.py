@@ -1,7 +1,7 @@
 """The computers that can unlock a device: their names, and the file that connects another one.
 
-The device knows each computer only by a random id.  The names, and the generation of the everyday key to ask for, are
-kept in computers.json: nothing in it is secret.  A second computer cannot be connected over the cable, because moving
+The device knows each computer only by a random id.  The names, the generation of the everyday key to ask for, and a
+mark of each seed to notice a replaced one by, are kept in computers.json: nothing in it is secret.  A second computer cannot be connected over the cable, because moving
 the cable locks the device.  So the first one writes that computer's own unlock secret to a file to carry over, and
 the second erases the file once it has the secret."""
 
@@ -43,16 +43,23 @@ def _generation(g) -> int:
     return g
 
 
+def _seeds(d) -> list:
+    if not isinstance(d, list) or len(d) > P.SLOTS_MAX or not all(re.fullmatch('[0-9a-f]{16}', k) for k in d):
+        raise ValueError('seeds')
+    return d
+
+
 class Book:
     """computers.json.  A damaged one is as good as none: it holds only names."""
 
     def __init__(self, home: str):
         self.path = os.path.join(home, NAME)
-        self.names, self.generation = {}, 0
+        self.names, self.generation, self.seeds = {}, 0, []
         try:
             with open(self.path) as f:
                 d = json.load(f)
             self.names, self.generation = _names(d['names']), _generation(d['generation'])
+            self.seeds = _seeds(d.get('seeds', []))
         except (OSError, ValueError, KeyError, TypeError, SetupError):
             pass
 
@@ -60,7 +67,7 @@ class Book:
         os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
         tmp = self.path + '.new'
         with open(tmp, 'w') as f:
-            json.dump({'names': self.names, 'generation': self.generation}, f, indent=1)
+            json.dump({'names': self.names, 'generation': self.generation, 'seeds': self.seeds}, f, indent=1)
         os.replace(tmp, self.path)
 
 

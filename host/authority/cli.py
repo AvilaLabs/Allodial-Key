@@ -80,7 +80,7 @@ import os
 import sys
 
 from . import keys as K
-from . import passwords, screen
+from . import passwords, screen, secp
 from .device import Device, DeviceError
 from .holder import AlreadySwapped, DeviceHolder, HolderError, SoftwareHolder
 from .holder_store import HolderFileError
@@ -240,6 +240,11 @@ def print_swap_summary(holder, slot: int, lacking: dict):
               'recognizer is not in this list: it is not checked here.')
 
 
+def safe_signing():
+    if not secp.native():
+        raise SystemExit('the signing library is missing: run host/curve/build.sh once')
+
+
 def open_holder(a, home: Home, store):
     """(holder, save) for the options in `a`: the seeds given with --software-seed, or the device with what this
     computer keeps of it.  save() writes the holder's state back, a new everyday key included."""
@@ -266,11 +271,13 @@ def open_holder(a, home: Home, store):
                 raise SystemExit('--old-seed is SLOT=MNEMONIC')
             holder.retired[int(slot)] = K.bip39_seed(m)
     else:
+        safe_signing()
         name = f'protocol-{w}.json'
         state = home.load_optional(name)
         g, branches = everyday_all(store(), w)
         wo = home.watchonly(w) if os.path.exists(home._file(f'watchonly-{w}.json')) else None
-        holder, stored = DeviceHolder(lambda: connect(a.device, a.home), g, branches, w, wo), [g]
+        holder, stored = DeviceHolder(
+            getattr(a, 'open_device', None) or (lambda: connect(a.device, a.home)), g, branches, w, wo), [g]
         # the branches kept for the generations the recognizers are at (a replaced seed leaves them)
         for kg in state.get('kept_generations', []):
             d = get_everyday(store(), f'{w}-{kg}')
@@ -534,6 +541,7 @@ def main(argv=None):
             print(passwords.write(key, a.style))
             return 0
         if a.cmd == 'sign-everyday':
+            safe_signing()
             g, bcc, bk = everyday(store(), w)
             sk = K.everyday_seckey_from_branch(bcc, bk, a.context)
             sig = schnorr_sign(message_hash(a.context, a.message), sk, os.urandom(32))

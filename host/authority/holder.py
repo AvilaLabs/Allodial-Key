@@ -218,7 +218,11 @@ class Holder:
         new, sigs = self._owner_replace(context, new_generation, self._signers(context))
         body = {'account': self._account_id(context), 'generation': new_generation, 'everyday': new.hex(),
                 'sigs': self._sigs(sigs)}
-        self._moved_to(new_generation)
+        kept = self.kept.get(new_generation)
+        if kept and xonly_pubkey(K.everyday_seckey_from_branches(kept, context)) == new:
+            self.generation = new_generation        # moved here before, as for another recognizer: nothing to ask for
+        else:
+            self._moved_to(new_generation)
         if context in self.known:
             self.known[context]['generation'] = new_generation
         if xonly_pubkey(self._everyday_seckey(context)) != new:
@@ -229,6 +233,12 @@ class Holder:
 
     def _moved_to(self, generation: int):
         self.generation = generation
+
+    def move_to(self, generation: int, branches):
+        """Use the everyday key of another generation from now on; each recognizer keeps the one it has until replace()."""
+        self.kept[generation] = [(bytes(c), bytes(k)) for c, k in branches]
+        self.generation = generation
+        self._prune()
 
     def set_contact(self, info, expect: str, address: str, sequence: int) -> dict:
         context = self._check_context(info, expect)

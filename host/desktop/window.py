@@ -3,6 +3,7 @@ what they do in setup.py, on a thread of its own so that the window never waits.
 
 import json
 import os
+import tempfile
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon
@@ -11,11 +12,12 @@ from PySide6.QtQuickControls2 import QQuickStyle
 
 from authority.device import Device, DeviceBusy
 from authority.holder_store import HolderFileError
-from authority.secret_store import (SecretStoreError, StoreHolder, everyday_record, get_everyday, make_store,
-                                    put_everyday)
+from authority.secret_store import SecretStoreError, StoreHolder, get_everyday, make_store
 
-from . import computers, setup, words
+from . import computers, release, replace, setup, words
+from .approvals import Approvals
 from .bundle import Bundle, BundleError
+from .inbox_page import Inbox
 from .page import Worker, shown
 from .sites_page import Passwords
 
@@ -24,7 +26,7 @@ UI = os.path.join(HERE, 'ui')
 FONT = os.path.join(HERE, '..', 'inbox', 'ui', 'inter.woff2')
 ORDER = list(words.STEPS)
 HOLDERS_MAX = 4         # as many computers as a device keeps
-PHASES = {'connect': 'Connecting', 'erase': 'Erasing', 'write': 'Installing', 'check': 'Checking',
+PHASES = {'download': 'Downloading', 'connect': 'Connecting', 'erase': 'Erasing', 'write': 'Installing', 'check': 'Checking',
           'start': 'Starting the device'}
 
 
@@ -153,6 +155,7 @@ class Key(QObject, Worker):
     The device is looked at only when a cable is moved, when the window is returned to, and after something was done.
     Never on a clock: any message counts as use, and would keep it from locking itself."""
     changed = Signal()
+    offered = Signal(str)       # JSON: a newer version found online, or ''
     seen = Signal(str)          # JSON: Qt cannot carry a dict with a bool in it between threads
     heard = Signal(str, float)
     finished = Signal(str, str)
@@ -160,16 +163,22 @@ class Key(QObject, Worker):
     phase = Property(str, lambda self: self._phase, notify=changed)
     error = Property(str, lambda self: self._error, notify=changed)
 
-    def __init__(self, home: str, store: str, open_device=None, ports=setup.ports):
+    def __init__(self, home: str, store: str, open_device=None, ports=setup.ports, bundle: str = '',
+                 install=setup.install, fetch=release.get, release_key=None):
         super().__init__()
         self._start()
+        self._bundle, self._install, self._fetch = bundle, install, fetch
+        self._release_key = release_key or release.KEY
+        self._news = None           # a newer version for this device: {'path' or 'file', 'version'}
         self._home, self._store_kind = home, store
         self._open, self._find = open_device or Device.serial, ports
         self._shown = False
         self._ports, self._port = [], ''
         self._state, self._info, self._note = 'none', {}, ''
+        self.inbox = None       # its page, which reaches an inbox for this one
         self._next = None       # asked for while the device was being looked at
         self.seen.connect(self._on_seen, Qt.QueuedConnection)
+        self.offered.connect(self._on_offered, Qt.QueuedConnection)
         self._timer = QTimer(self, interval=700, timeout=self._cable)     # the list of ports, not the device
 
     shown = Property(bool, lambda self: self._shown, notify=changed)
@@ -185,10 +194,24 @@ class Key(QObject, Worker):
     computers = Property('QVariantList', lambda self: [{k: str(v or '') for k, v in c.items()}     # texts only, for Qt
                                                        for c in self._info.get('computers', [])], notify=changed)
     full = Property(bool, lambda self: len(self._info.get('computers', [])) >= HOLDERS_MAX, notify=changed)
+    newVersion = Property(str, lambda self: self._news['version'] if self._news else '', notify=changed)
+    canLook = Property(bool, lambda self: self._release_key is not None, constant=True)
+    share = Property(float, lambda self: self._share, notify=changed)
+    phaseText = Property(str, lambda self: PHASES.get(self._phase, ''), notify=changed)
+    updating = Property(bool, lambda self: self._busy and self._phase in PHASES, notify=changed)
     seeds = Property(str, lambda self: self._info.get('seeds', ''), notify=changed)
     version = Property(str, lambda self: self._info.get('version', ''), notify=changed)
     testSoftware = Property(bool, lambda self: self._info.get('test', False), notify=changed)
     everyday = Property(bool, lambda self: self._info.get('everyday', False), notify=changed)
+    everydayNumber = Property(int, lambda self: self._info.get('number', 0), notify=changed)
+    seedReplaced = Property(bool, lambda self: self._info.get('replaced', False), notify=changed)
+    oldSeed = Property(bool, lambda self: self._info.get('old', False), notify=changed)
+    places = Property('QVariantList', lambda self: [{'name': c, 'due': '' if done else 'here' if url or (self.inbox and c == self.inbox.domain) else 'elsewhere'}
+                                                    for c, url, done in self._info.get('places', [])], notify=changed)
+    due = Property(int, lambda self: self._info.get('due', 0), notify=changed)
+    replaceText = Property('QVariantList', lambda self: shown(words.REPLACE), constant=True)
+    seedText = Property('QVariantList', lambda self: shown(words.OTHER_SEED if self._info.get('other') else
+                                                           words.SEED_REPLACED), notify=changed)
     everydayText = Property('QVariantList', lambda self: shown(words.EVERYDAY), constant=True)
     addTitle = Property(str, lambda self: words.ADD[0], constant=True)
     addText = Property('QVariantList', lambda self: shown(words.ADD[1]), constant=True)
@@ -306,11 +329,82 @@ class Key(QObject, Worker):
 
     @Slot()
     def addEveryday(self):
-        def work(dev):
-            generation = computers.Book(self._home).generation
-            branches = dev.get_everyday_branches(generation, 0)
-            put_everyday(self._store(), 0, everyday_record(0, generation, branches))
-        self.ask('everyday', work)
+        self.getEveryday(computers.Book(self._home).generation + 1)
+
+    @Slot(int)
+    def getEveryday(self, number: int):
+        """The one another computer has: its number is shown there."""
+        self.ask('everyday', lambda dev: replace.move(dev, self._home, self._store(), generation=number - 1))
+
+    @Slot()
+    def replaceEveryday(self):
+        self.ask('everyday', lambda dev: replace.move(dev, self._home, self._store()))
+
+    @Slot(str)
+    def tell(self, context: str):
+        def act(dev):
+            place, after = self.inbox.place(context) if self.inbox else (None, lambda: None)
+            replace.tell(dev, self._home, self._store(), context, place=place)
+            after()
+        self.ask('tell', act)
+
+    @Slot()
+    def lookForUpdate(self):
+        """Ask GitHub, when the person asks for it and never by itself."""
+        board, have = setup.BOARD_TYPES.get(self._info.get('board')), self._info.get('version', '')
+
+        def work():
+            file = release.look(board, have, self._fetch, self._release_key)
+            if file:
+                self.offered.emit(json.dumps({'file': file, 'version': file['version']}))
+            else:
+                self.offered.emit('')
+        self._note = ''
+        self._work(work, 'online')
+
+    @Slot(str)
+    def _on_offered(self, text: str):
+        if text:
+            self._news = json.loads(text)
+        else:
+            self._note = 'This is the newest version.'
+        self.changed.emit()
+
+    @Slot()
+    def update(self):
+        news, port = self._news, self._port
+
+        def work():
+            note = None
+            try:
+                if 'file' in news:
+                    self.heard.emit('download', 0)
+                    with tempfile.TemporaryDirectory() as tmp:
+                        bundle = release.download(news['file'], os.path.join(tmp, 'firmware.zip'), self._fetch)
+                else:
+                    bundle = Bundle.read(news['path'])
+                self._install(port, bundle, self.heard.emit, keep=True)
+                note = f'The device runs version {bundle.version} now. Its key is as it was.'
+            finally:
+                try:
+                    with self._open(port) as dev:
+                        self._see(dev, note)
+                except (DeviceBusy, OSError):
+                    self.seen.emit(json.dumps({'state': 'silent'}))
+        if news and port and self._work(work, 'connect'):
+            self._note, self._state = '', 'updating'
+            self.changed.emit()
+
+    def _newer(self, info) -> dict:
+        """What came with the app, if it is newer than what the device runs."""
+        try:
+            b = Bundle.read(self._bundle) if self._bundle else None
+        except BundleError:
+            return None
+        if b and b.board == setup.BOARD_TYPES.get(info.get('BOARD_TYPE')) and release.newer(b.version, info['JADE_VERSION']) \
+                and (not b.debug or 'JADE_FREE_HEAP' in info):
+            return {'path': self._bundle, 'version': b.version}
+        return None
 
     # -- underneath
 
@@ -369,7 +463,8 @@ class Key(QObject, Worker):
             return
         state = {'READY': 'unlocked', 'LOCKED': 'locked'}.get(info['JADE_STATE'], 'blank')
         out = {'state': state, 'version': info['JADE_VERSION'], 'note': note or '',
-               'test': 'JADE_FREE_HEAP' in info}       # sent by debug builds only
+               'test': 'JADE_FREE_HEAP' in info,       # sent by debug builds only
+               'board': info.get('BOARD_TYPE', ''), 'newer': self._newer(info)}
         store = self._store()
         if state == 'locked' and not StoreHolder(store).ids():
             out['state'] = 'strange'
@@ -377,13 +472,24 @@ class Key(QObject, Worker):
             n, m = dev.key_set_info()[:2]
             out['seeds'] = 'One seed' if n == 1 else f'{m} of {n} seeds'
             out['computers'] = computers.listed(dev.list_holders(), store, computers.Book(self._home))
-            out['everyday'] = get_everyday(store, 0) is not None
+            record, book = get_everyday(store, 0), computers.Book(self._home)
+            seeds, old = dev.seed_marks()
+            seen = replace.compare(book, seeds, old)
+            if not book.seeds or (seen != replace.SAME and not record):
+                book.seeds, seen = seeds, replace.SAME
+                book.save()
+            out |= {'everyday': record is not None, 'number': record['generation'] + 1 if record else 0,
+                    'replaced': seen != replace.SAME, 'other': seen == replace.OTHER, 'old': bool(old),
+                    'due': replace.unfinished(self._home, store) if record else 0,
+                    'places': replace.told(self._home) if record else []}
         self.seen.emit(json.dumps(out))
 
     @Slot(str)
     def _on_seen(self, text: str):
         out = json.loads(text)
         self._state, self._info = out['state'], out
+        if 'version' in out and not (self._news and 'file' in self._news and release.newer(self._news['version'], out['version'])):
+            self._news = out['newer']
         if out.get('note'):
             self._note = out['note']
 
@@ -415,9 +521,10 @@ def make_app(argv=()):
     return app
 
 
-def open_window(model: Setup, key: Key, passwords: Passwords) -> QQmlApplicationEngine:
+def open_window(model: Setup, key: Key, passwords: Passwords, approvals: Approvals, inbox: Inbox) -> QQmlApplicationEngine:
     engine = QQmlApplicationEngine()
-    engine.setInitialProperties({'model': model, 'key': key, 'passwords': passwords})
+    engine.setInitialProperties({'model': model, 'key': key, 'passwords': passwords, 'approvals': approvals,
+                                 'inbox': inbox})
     engine.load(QUrl.fromLocalFile(os.path.join(UI, 'Main.qml')))
     if not engine.rootObjects():
         raise SystemExit('the window could not be made')

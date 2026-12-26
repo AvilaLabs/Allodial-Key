@@ -4,6 +4,8 @@ import argparse
 import os
 import sys
 
+from authority import secp
+
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
@@ -19,14 +21,21 @@ def main():
         from . import window
     except ImportError as e:
         sys.exit(f'The window needs PySide6-Essentials (pip install PySide6-Essentials): {e}')
+    if not secp.native():
+        sys.exit('The signing library is missing. Build it with host/curve/build.sh.')
     app = window.make_app(sys.argv[:1])
     model = window.Setup(a.firmware, a.home, a.store)
-    key = window.Key(a.home, a.store)
+    key = window.Key(a.home, a.store, bundle=a.firmware)
     if key.connected_before():
         key.show()
     passwords = window.Passwords(a.home, a.store, key)
-    engine = window.open_window(model, key, passwords)
+    approvals = window.Approvals(a.home, a.store, key)
+    inbox = window.Inbox(a.home, a.store, key)
+    engine = window.open_window(model, key, passwords, approvals, inbox)
+    inbox.start()
     code = app.exec()
+    approvals.close()
+    inbox.close()
     del engine      # before the models it shows
     sys.exit(code)
 

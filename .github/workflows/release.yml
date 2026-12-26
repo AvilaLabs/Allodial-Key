@@ -1,0 +1,38 @@
+# A version tag builds the firmware the app installs, one file for each board.  The files are only kept with the run:
+# the list of them still has to be signed on a device, and the signed list and the files put on the releases page by
+# hand (docs/BUILDING.md).
+name: Release firmware
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+        - {board: tdisplay, target: esp32, config: ttgo_tdisplay_release}
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        submodules: 'recursive'
+        fetch-depth: 0
+    - name: build
+      uses: espressif/esp-idf-ci-action@v1
+      with:
+        esp_idf_version: v5.5.5
+        target: ${{ matrix.target }}
+        command: cp configs/sdkconfig_display_${{ matrix.config }}.defaults sdkconfig.defaults && rm -rf sdkconfig build && idf.py set-target ${{ matrix.target }} && idf.py build && python3 tools/check_randomness.py build/jade.elf ${{ matrix.target }} --release sdkconfig
+    - name: one file
+      working-directory: host
+      run: |
+        python3 -m desktop.bundle ../build ${{ matrix.board }} ../${{ matrix.board }}.zip
+        sha256sum ../${{ matrix.board }}.zip
+        python3 -c "import sys; from desktop.bundle import Bundle; b = Bundle.read(sys.argv[1]); assert (b.version, b.debug) == (sys.argv[2], False), b.version" ../${{ matrix.board }}.zip "$GITHUB_REF_NAME"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.board }}
+        path: ${{ matrix.board }}.zip
+        if-no-files-found: error

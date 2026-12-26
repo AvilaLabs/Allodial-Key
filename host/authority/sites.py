@@ -12,6 +12,7 @@ An entry:
 """
 
 import base64
+import contextlib
 import json
 import os
 import time
@@ -69,8 +70,9 @@ def _entry(d) -> dict:
 
 
 class Sites:
-    def __init__(self, entries=()):
+    def __init__(self, entries=(), since: int = 0):
         self.entries = {e['id']: e for e in entries}
+        self.since = since      # the first everyday key made from the seeds held now: the device cannot give earlier ones
 
     # -- what is in it
 
@@ -128,6 +130,15 @@ class Sites:
         e = self.entries[entry_id]
         return self._put(e, now=e['before'], before=None) if e['before'] else e
 
+    def seed_replaced(self, generation: int):
+        """A seed was replaced: the passwords the device makes come from the old one until they are changed, and
+        everyday keys before this generation cannot be made again."""
+        self.since = generation
+        for e in list(self.entries.values()):
+            if any(h and h['kind'] == DEVICE and not h['old'] for h in (e['now'], e['before'])):
+                old = {k: e[k] and dict(e[k], old=e[k]['old'] or e[k]['kind'] == DEVICE) for k in ('now', 'before')}
+                self._put(e, **old)
+
     def rename(self, entry_id: str, login: str) -> dict:
         return self._put(self.entries[entry_id], login=clean_login(login))
 
@@ -136,7 +147,7 @@ class Sites:
 
     def merge(self, other: 'Sites') -> int:
         """Take what the other list has that this one has not, or has older.  How many sites that adds or changes."""
-        n = 0
+        n, self.since = 0, max(self.since, other.since)
         have = {(e['site'], e['login'], str(e['now'])) for e in self.shown()}
         for i, e in other.entries.items():
             mine = self.entries.get(i)
@@ -151,7 +162,7 @@ class Sites:
 
     def seal(self, branches, identity: int, generation: int) -> bytes:
         head = {'kind': KIND, 'identity': identity, 'generation': generation, 'nonce': os.urandom(12).hex()}
-        inside = json.dumps({'sites': list(self.entries.values())}, separators=(',', ':')).encode()
+        inside = json.dumps({'since': self.since, 'sites': list(self.entries.values())}, separators=(',', ':')).encode()
         inside += b' ' * (-len(inside) % 4096)      # so that the size says little about how many there are
         ct = aead.encrypt(passwords.list_key(branches), bytes.fromhex(head['nonce']), _aad(head), inside)
         return (json.dumps(dict(head, sealed=base64.b64encode(ct).decode()), indent=1) + '\n').encode()
@@ -181,12 +192,13 @@ class Sites:
         except (aead.BadTag, ValueError, TypeError):
             raise SitesError('This list was sealed with the key of other seed words, or it is damaged.') from None
         try:
-            entries = [_entry(e) for e in json.loads(inside)['sites']]
+            d = json.loads(inside)
+            entries, since = [_entry(e) for e in d['sites']], _int(d.get('since', 0), P.GENERATION_MAX)
             if len(entries) > SITES_MAX or len({e['id'] for e in entries}) != len(entries):
                 raise ValueError('entries')
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise SitesError('That list is from a newer version of the app, or it is damaged.') from None
-        return cls(entries)
+        return cls(entries, since)
 
 
 def _aad(head: dict) -> bytes:
@@ -200,6 +212,19 @@ def read(home: str):
             return f.read(SIZE_MAX + 1)
     except FileNotFoundError:
         return None
+
+
+@contextlib.contextmanager
+def locked(home: str):
+    """Hold the list from reading it to writing it: the app and the browser's helper may both be changing it."""
+    os.makedirs(home, mode=0o700, exist_ok=True)
+    with open(os.path.join(home, NAME + '.lock'), 'ab') as f:
+        try:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)       # let go when the file is closed
+        except ImportError:     # Windows
+            pass
+        yield
 
 
 def write(path: str, raw: bytes):

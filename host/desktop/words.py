@@ -26,6 +26,11 @@ TERMS = {
                    'takes over this computer cannot get at the others.',
     'sealed': 'Encrypted with a key that comes from the everyday key. The file is unreadable without it, and the device '
               'can always give that key again.',
+    'inbox server': 'A small program that takes in mail for a domain and keeps it encrypted until this computer fetches it. '
+                    'It cannot read what it keeps.',
+    'claim code': 'The server prints it once, when it is first started. Whoever enters it first owns the inbox.',
+    'Tor': 'A network that hides from the server where this computer is, and from the internet provider which server it '
+           'talks to. It has to be running on this computer already.',
     'emergency copy': 'The same words on a second sheet, kept in another place, in case the first one burns or is lost.',
 }
 
@@ -37,11 +42,17 @@ HELP = {
         ('Can the pairing file be stolen?', 'It opens nothing without the device and the PIN. But whoever copied it '
                                             'and then stole the device could start on the PIN, so carry it on a USB '
                                             'stick and do not send it by email.'),
-        ('A computer was lost or stolen', 'Remove it here, so that it can no longer unlock the device. Its everyday '
-                                          'key goes on working until that key is replaced, which this app cannot do '
-                                          'yet and the command line can.'),
+        ('How do I sign in at a site?', 'Leave this app open and choose the key at the site. The question appears here, '
+                                         'and the browser goes on by itself after the answer.'),
+        ('A computer was lost or stolen', 'Remove it here, so that it can no longer unlock the device. Then '
+                                          'replace the everyday key further down, tell the places listed there, and '
+                                          'change the passwords the app marks.'),
+        ('I want another seed', 'Choose Replace seed in the device\'s Options. This page then notices it and goes through '
+                                'the rest. The device keeps the old seed until it is removed there too.'),
         ('This computer lost its secret', 'Connect it again from another connected computer. If there is none, set '
                                           'the device up again from its seed words.'),
+        ('Is new software safe to install?', 'What comes from GitHub has to be signed with the key this app knows, or it '
+                                             'is refused. It never replaces a newer version with an older one.'),
         ('I changed the PIN', 'Changing it on the device disconnects every computer but the one it was unlocked '
                               'with. Add the others again.'),
     ],
@@ -52,15 +63,28 @@ HELP = {
                                       'since comes back by choosing Change password until it fits. A saved copy '
                                       'avoids that.'),
         ('What if this computer is stolen?', 'Whoever gets past its login can make every password here but the device-only '
-                                             'ones. Replace the everyday key, and this page lists the sites to change.'),
-        ('Can a false site get a password?', 'Yes, if it is pasted there. Look at the address first. Only the '
-                                             'password of the site it was copied for is lost then.'),
+                                             'ones. Replace the everyday key on the Device page, and this page marks the sites to change.'),
+        ('Can a false site get a password?', 'Yes, if it is pasted there, and then only the password of the site it was '
+                                             'copied for. The browser extension fills in at the right address only. '
+                                             'docs/PASSWORDS.md says how to add it.'),
         ('A site refuses the password', 'Some allow no dashes, or no more than 16 characters. Choose Letters and digits '
                                         'only for that site.'),
         ('Two accounts at one site', 'Add the site twice, with a different name to sign in with. Each gets its own '
                                      'password.'),
         ('How long does a copied one stay?', '30 seconds. A few programs that keep a clipboard history may still '
                                              'have it after that.'),
+    ],
+    'inbox': [
+        ('What do I need for one?', 'A domain, and a computer that is always on for the server. docs/INBOX.md goes through '
+                                    'setting it up.'),
+        ('What does the device do?', 'It approves what only the owner may do, such as opening a new address or releasing '
+                                     'a held message. Reading takes only this computer.'),
+        ('Where is my mail?', 'On this computer, encrypted with a key made from the everyday key. The server gives it out '
+                              'and can delete it, but cannot read it.'),
+        ('Can the inbox get at my other keys?', 'It is a program of its own, and the app hands it the key of its own '
+                                                'domain only. That limits what a fault in it can do. It is no wall against '
+                                                'a program that has taken over this computer.'),
+        ('Can I send mail?', 'Not yet. This is for receiving, such as the messages sites send at sign-up.'),
     ],
     'welcome': [
         ('What is this for?', 'Signing in and proving who you are, without a password and without a company in '
@@ -86,6 +110,10 @@ HELP = {
         ('One seed or 2 of 3?', 'One seed kept safely on paper suits most people. 2 of 3 suits anyone who can keep '
                                 'three papers in different places.'),
         ('Are twelve words enough?', 'Yes, they are beyond guessing. Twenty-four are offered under Advanced Setup.'),
+        ('What is rolling a die for?', 'The device makes good random numbers by itself. Anyone who would rather not take '
+                                       'that on trust can choose Advanced Setup and mix in rolls of an ordinary die, 50 '
+                                       'for twelve words. The seed is then unguessable even if the device\'s own numbers '
+                                       'were not.'),
         ('Why can\'t I type or print the words here?', 'A computer that has seen the words can lose them. They belong '
                                                        'on the device and on paper only.'),
         ('I already have words', 'Choose Restore Seed on the device and enter them there.'),
@@ -122,6 +150,7 @@ DEVICE = {      # the device's page, by what it finds
     'none': ('Plug in the device', 'Connect the Allodial Key to this computer with its USB cable.'),
     'choose': ('Which device?', 'More than one is plugged in.'),
     'looking': ('Looking at the device', ''),
+    'updating': ('Installing the new version', 'The key and the settings stay on the device.'),
     'used': ('Another program is using the device', 'Finish there first, then try again.'),
     'denied': ('This user may not use the port',
                'On Linux the port belongs to a group, often called dialout. Add this user to it, then log out and in '
@@ -144,9 +173,34 @@ PASSWORDS = {   # the passwords page, by its state
     'earlier': ('Passwords', 'This list was [[sealed]] with an earlier [[everyday key]]. The device can give it again.'),
     'damaged': ('Passwords', 'The list on this computer cannot be opened.'),
 }
+INBOX_OFFER = 'Mail at a domain of your own, which only this key opens. It needs an [[inbox server]] that is already running.'
+INBOX_TOR = 'Go through [[Tor]]'
+INBOX = {       # the inbox's page, by its state
+    'none': ('Add an inbox', 'It reads mail from an [[inbox server]] of your own. A new server gives out a [[claim code]], and '
+                             'one that is yours already needs none.'),
+    'starting': ('{domain}', 'Starting.'),
+    'running': ('{domain}', 'It opens in the browser, and fetches new mail for as long as this app is open.'),
+    'stopped': ('{domain}', 'It is not running.'),
+}
 DEVICE_ONLY = 'Make it [[device only]], for a bank and the like'
 CHANGE = 'Set the new password at the site, where it may ask for the old one too. Then come back and say it is done.'
 EVERYDAY = 'The [[everyday key]] lets this computer sign in without the device, and makes most passwords.'
+APPROVE = {     # what a site asks for: the question, and what it means
+    'signin': ('Sign in to {site}?', 'This takes the [[everyday key]] on this computer, and not the device.'),
+    'signup': ('Register at {site}?', 'It gets a key made for this site alone, so two sites cannot tell that they know the '
+                                      'same person. The device has to approve it too.'),
+    'contact': ('Give {site} the address {address}?', 'It can then write to that address. The device has to approve it too.'),
+    'forget': ('Take back the address from {site}?', 'It then has none to write to. The device has to approve it too.'),
+}
+REPLACE = ('This is for when a computer that had the [[everyday key]] was lost or broken into. The device makes a new one '
+           'for this computer. Each place that takes the key is then told, and the passwords made with the old one are '
+           'marked for changing.')
+SEED_REPLACED = ('A [[seed]] was replaced on the device. This computer still uses a key made from the old one. Continue here for a '
+                 'new [[everyday key]], and for the list of what else has to change. The old seed stays on the device '
+                 'until that is done.')
+OTHER_SEED = ('This device has another [[seed]] than the one this computer knew. If a word or the [[passphrase]] was entered '
+              'wrongly, set the device up again with the right ones. If the seed is new on purpose, continue here, and '
+              'the passwords made with the old one are marked for changing.')
 ADD = ('Connect another computer',
        'The device asks for the PIN, then this computer writes a [[pairing file]]. Take it to the other computer, open '
        'this app there with the device plugged in, and choose Open pairing file.')

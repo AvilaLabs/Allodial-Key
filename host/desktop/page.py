@@ -11,6 +11,7 @@ from authority.sites import SitesError
 
 from . import setup, words
 from .bundle import BundleError
+from .release import ReleaseError
 
 HW_LOCKED = -32002      # the device's code for a request that needs it unlocked
 
@@ -48,7 +49,7 @@ class Worker:
             return 'key', str(e)
         except HolderFileError:
             return 'strange', 'This computer has no unlock secret for the device. No PIN try was used up.'
-        except (setup.SetupError, SecretStoreError, SitesError) as e:
+        except (setup.SetupError, SecretStoreError, SitesError, ReleaseError) as e:
             return 'error', str(e)
         except BundleError as e:
             return 'error', f'The software for this board cannot be used: {e}.'

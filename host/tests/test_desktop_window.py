@@ -48,14 +48,18 @@ class Window(unittest.TestCase):
         self.home = os.path.join(tmp.name, 'home')
         self.fw = os.path.join(tmp.name, 'fw.zip')
         Bundle('tdisplay', 'esp32', '1.2.3', False, 1 << 20, [(0x1000, b'x')]).write(self.fw)
-        self.found, self.installs, self.install_error = [], [], None
+        self.found, self.installs, self.install_error, self.opened = [], [], None, []
 
     def open(self, **kw):
         self.model = window.Setup(self.fw, self.home, 'files', ports=lambda: list(self.found), install=self.install,
                                   **kw)
         self.key = window.Key(self.home, 'files', ports=lambda: list(self.found), **kw)
         self.passwords = window.Passwords(self.home, 'files', self.key)
-        self.engine = window.open_window(self.model, self.key, self.passwords)
+        self.approvals = window.Approvals(self.home, 'files', self.key, port=0)
+        self.addCleanup(self.approvals.close)
+        self.inbox = window.Inbox(self.home, 'files', self.key, browser=lambda *a: self.opened.append(a))
+        self.addCleanup(self.inbox.close)
+        self.engine = window.open_window(self.model, self.key, self.passwords, self.approvals, self.inbox)
         self.win = self.engine.rootObjects()[0]
         self.addCleanup(self.close)
 

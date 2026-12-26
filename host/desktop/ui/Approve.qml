@@ -1,0 +1,68 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// What a site asks for, over whatever else is open
+Rectangle {
+    id: page
+    required property var asked
+    required property var key
+    property string ready: ''       // the question that has been in view long enough to be read
+    readonly property bool working: asked.busy || key.working
+    visible: asked.asking
+    color: Theme.main
+
+    Timer { id: pause; interval: 700; onTriggered: page.ready = page.asked.question }
+    Connections {
+        target: page.asked
+        property string last: ''
+        function onChanged() {
+            if (page.asked.question === last) return
+            last = page.asked.question
+            page.ready = ''
+            if (last) pause.restart()
+        }
+    }
+    MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
+
+    ColumnLayout {
+        anchors.centerIn: parent
+        width: Math.min(460, parent.width - 128)
+        spacing: 0
+        Image { source: 'logo.svg'; sourceSize: Qt.size(34, 34); Accessible.ignored: true; Layout.bottomMargin: 22 }
+        Text {
+            text: page.asked.title
+            textFormat: Text.PlainText
+            color: Theme.ink; font.pixelSize: 28; font.letterSpacing: -0.5
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+            Layout.fillWidth: true
+            Accessible.role: Accessible.Heading
+        }
+        Words { words: page.asked.text; Layout.fillWidth: true; Layout.topMargin: 10 }
+        Text {
+            text: 'The page in the browser shows ' + page.asked.code + '. If it does not, choose Deny.'
+            color: Theme.ink; font.pixelSize: 15; wrapMode: Text.Wrap
+            Layout.fillWidth: true; Layout.topMargin: 18
+        }
+        Text {
+            visible: text !== ''
+            text: page.asked.error || page.key.error
+            color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
+            Layout.fillWidth: true; Layout.topMargin: 14
+            Accessible.role: Accessible.AlertMessage
+        }
+        RowLayout {
+            Layout.topMargin: 26
+            spacing: 8
+            visible: !page.key.working
+            Pill { text: 'Approve'; enabled: !page.working && page.ready === page.asked.question; onClicked: page.asked.approve(page.asked.question) }
+            Pill { plain: true; text: 'Deny'; enabled: !page.working; onClicked: page.asked.deny(page.asked.question) }
+        }
+        Text {
+            visible: page.key.working
+            text: page.key.phase === 'unlock' ? 'Enter the PIN on the device.' : page.key.phase === 'site' ? 'Approve it on the device.' : 'Waiting for the device.'
+            color: Theme.ink; font.pixelSize: 15
+            Layout.topMargin: 32
+        }
+    }
+}

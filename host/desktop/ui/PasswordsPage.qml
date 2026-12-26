@@ -100,7 +100,7 @@ Item {
             onClicked: page.list.look()
         }
         Said { visible: page.list.due > 0; color: Theme.copper; Layout.topMargin: 14
-               text: (page.list.due === 1 ? 'One site still has' : page.list.due + ' sites still have') + ' a password from an everyday key that was replaced.' }
+               text: (page.list.due === 1 ? 'One site still has' : page.list.due + ' sites still have') + ' a password from a key that was replaced.' }
         Said { visible: page.wait !== ''; text: page.wait; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
         Said { visible: page.list.note !== ''; text: page.list.note; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
         Said { visible: text !== ''; text: page.list.error || page.key.error; color: Theme.red; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
