@@ -63,6 +63,7 @@ final class Cable extends Page {
         } else {
             say(on.getText(talk == null ? R.string.plug : talk.step), R.color.ink, 24)
                 .setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            if (talk == null || talk.step == R.string.plug) say(on.getText(R.string.plug_dark), R.color.mid, 12);
             pill(Look.Pill.PLAIN, R.string.cancel, 24, () -> on.leave(this));
         }
     }

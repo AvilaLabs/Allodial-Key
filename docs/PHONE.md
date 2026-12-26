@@ -6,8 +6,8 @@ Android 11 or later, and uses no library of Google's.  The code is in `phone/`.
 
 Built 26 December 2026.  It has run on an emulator with Android 15, and its code
 for the device against the software device.  On a real phone (a Pixel 10 Pro with
-Android 16) it has read the first code from a screen.  Nothing has gone over a real
-cable yet.
+Android 16) it has read the codes from a screen and got the everyday key from a
+LilyGO T-Display over the cable.
 
 
 ## 1. Connecting it
@@ -22,11 +22,11 @@ The device has to be set up on a computer first.
 4. On the computer, **Passwords**, then **Show it to a phone**.  The list of sites
    comes as a series of QR codes, sealed with the everyday key.
 
-**The cable.**  A phone gives power only to something that says it is a USB-C device,
-which takes two small resistors that cheap boards often leave out.  The LilyGO
-T-Display stayed dark on a USB-C to USB-C cable from a Pixel 10 Pro.  A USB-C to
-USB-A adapter on the phone, with an ordinary USB-A cable, should get around it and
-has not been tried yet.
+**The cable.**  If the device stays dark on a USB-C to USB-C cable, turn the plug
+over at the device's end.  A phone gives power only to something that says it is a
+USB-C device, which takes two small resistors, and some boards seem to do that for
+one way round only.  The LilyGO T-Display stayed dark on a Pixel 10 Pro one way and
+worked the other.
 
 A camera that sees the first code gets no password.  The code holds half of what
 unlocks the device, and the device and its PIN are still needed.  The everyday key

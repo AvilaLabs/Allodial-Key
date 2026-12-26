@@ -524,9 +524,8 @@ Each with why it is open and the next step:
   are curve-only by design.  After a recognizer's cutoff, only owner
   signatures count for it.  Next step: decide whether everyday keys get a
   hash-based form, once real use shows how often they sign.
-- **Phone app.**  Built for Android ([PHONE.md](PHONE.md)), and open until it has
-  run on a real phone with a real device on the cable.  To try first: whether a
-  phone powers the T-Display through a USB-C to USB-C cable, and filling in with a
+- **Phone app.**  Built for Android ([PHONE.md](PHONE.md)).  It has been connected
+  on a real phone with a real device on the cable.  To try next: filling in with a
   current Chrome.  Then a signing key for releases, with a backup.
 - **Locking a board to approved software.**  As it is, anyone who holds the device
   for a few minutes can put other firmware on it, made to record the PIN and the

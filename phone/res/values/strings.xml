@@ -44,6 +44,7 @@
     <!-- the cable -->
     <string name="cable">The device</string>
     <string name="plug">Plug the device into this phone.</string>
+    <string name="plug_dark">If the device stays dark, turn its plug over. Some boards only get power one way round.</string>
     <string name="allow_usb">Android asks whether this app may use the device. Allow it.</string>
     <string name="waiting">Waiting for the device.</string>
     <string name="enter_pin">Enter the PIN on the device.</string>
@@ -81,6 +82,7 @@
         <item quantity="one">One site was added or brought up to date.</item>
         <item quantity="other">%1$d sites were added or brought up to date.</item>
     </plurals>
+    <string name="list_ready">All set. Tap a site to see or copy its password. Under More, this phone can also fill passwords in.</string>
     <string name="list_known">Nothing in it was new.</string>
 
     <!-- adding a site -->
