@@ -1,6 +1,7 @@
 """BLE transport logic, with a fake ATT server in place of a Bluetooth socket."""
 
 import struct
+import sys
 import unittest
 
 from authority import ble, cbor
@@ -135,6 +136,7 @@ class PduTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ble.parse_address(bad)
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Bluetooth is for Linux only')
     def test_sockaddr(self):
         raw = bytes(ble.sockaddr_l2('01:02:03:04:05:06', ble.BDADDR_LE_RANDOM))
         self.assertEqual(len(raw), 14)  # padded to the C struct's alignment

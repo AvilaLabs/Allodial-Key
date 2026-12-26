@@ -50,10 +50,11 @@ import sys
 import threading
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 from . import protocol as P
 from .app import ACTIONS, PORT, RETURN_PATH, origin_of, page, scheme_for, security_headers
+from .browser import Server
 from .recognizer import Recognizer
 
 SESSION_TTL = 3600
@@ -384,7 +385,7 @@ def make_site_server(app_url: str = f'http://127.0.0.1:{PORT}', port: int = 0, c
                      store: str = None, cutoff=None, now=time.time):
     """(server, site).  The context defaults to 127.0.0.1:<the port bound>."""
     handler = type('Handler', (_Handler,), {})
-    srv = ThreadingHTTPServer(('127.0.0.1', port), handler)
+    srv = Server(('127.0.0.1', port), handler)
     context = context or f'127.0.0.1:{srv.server_address[1]}'
     site = Site(Recognizer(context, store, cutoff, now), f'{scheme_for(context)}://{context}', app_url, now)
     handler.site = site

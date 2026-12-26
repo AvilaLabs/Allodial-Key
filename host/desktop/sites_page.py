@@ -14,7 +14,7 @@ from authority.secret_store import everyday_record, get_everyday, make_store, pu
 
 from . import qr, replace, words
 from .clipboard import SECONDS, Clipboard
-from .page import Worker, shown
+from .page import Worker, local_path, shown
 
 IDENTITY = 0
 
@@ -135,7 +135,7 @@ class Passwords(QObject, Worker):
 
     @Slot(QUrl)
     def saveCopy(self, file: QUrl):
-        path = file.toLocalFile()
+        path = local_path(file)
 
         def work(sites, generation):
             raw = S.read(self._home)
@@ -148,7 +148,7 @@ class Passwords(QObject, Worker):
 
     @Slot(QUrl)
     def openCopy(self, file: QUrl):
-        path = file.toLocalFile()
+        path = local_path(file)
         if path:
             self._open_copy(path)
 

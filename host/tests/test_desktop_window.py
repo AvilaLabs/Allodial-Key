@@ -88,7 +88,19 @@ class Window(unittest.TestCase):
     def click(self, text):
         (button,) = [b for b in self.shown('text', text) if b.property('plain') is not None]
         self.assertTrue(button.isEnabled(), text)
+        self.bring(button)
         QTest.mouseClick(self.win, Qt.LeftButton, Qt.NoModifier, self.middle(button))
+
+    def bring(self, item):
+        """Scroll to it, as a person would: how much fits depends on the letters this system has."""
+        up = item.parentItem()
+        while up and up.property('contentY') is None:
+            up = up.parentItem()
+        if up:
+            y, room = item.mapToItem(up, QPointF(0, 0)).y(), up.property('height') - item.height()
+            if not 0 <= y <= room:
+                up.setProperty('contentY', max(0, up.property('contentY') + y - room / 2))
+                QTest.qWait(50)
 
     def middle(self, item):
         return item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()

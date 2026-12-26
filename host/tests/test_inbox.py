@@ -241,7 +241,7 @@ class Running(unittest.TestCase):
         m = EmailMessage()
         m['From'], m['To'], m['Subject'] = sender, f'{to}@{DOMAIN}', subject
         m.set_content(text)
-        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], timeout=10) as s:
+        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], 'friend.example', timeout=10) as s:
             s.send_message(m)
 
     def on_disk(self) -> bytes:
@@ -323,7 +323,7 @@ class Holding(Running):
 
     def test_mail_to_a_held_and_an_open_address_is_held(self):
         self.claimed(me='open', keys='held')
-        with smtplib.SMTP('127.0.0.1', self.smtp.address[1]) as s:
+        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], 'friend.example') as s:
             s.sendmail('a@github.com', [f'me@{DOMAIN}', f'keys@{DOMAIN}'], b'Subject: x\r\n\r\ny\r\n')
         self.assertEqual([m['state'] for m in self.conn.call('list')['messages']], ['held'])
 
@@ -600,7 +600,7 @@ class Encrypted(Running):
         self.claimed(me='open')
 
     def test_mail_over_tls(self):
-        with smtplib.SMTP('127.0.0.1', self.smtp.address[1]) as s:
+        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], 'friend.example') as s:
             s._host = DOMAIN
             s.starttls(context=ssl.create_default_context(cafile=self.cert))
             s.ehlo()
@@ -996,7 +996,7 @@ class InTheBrowser(Running):
         m.set_content('<LINK rel=preconnect href="//t.example"><meta http-equiv=refresh content="0;url=//t.example">'
                       '<b>bold</b><script>1</script>', subtype='html')
         m.add_attachment(b'<script>1</script>', maintype='text', subtype='html', filename='a"\u00e9/../b.html')
-        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], timeout=10) as s:
+        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], 'friend.example', timeout=10) as s:
             s.send_message(m)
         mid = self.post('fetch')['messages'][0]['id']
         self.assertTrue(self.post('open', id=mid)['page'])

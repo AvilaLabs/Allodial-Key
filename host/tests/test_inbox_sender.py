@@ -663,7 +663,7 @@ class Arriving(Running):
         self.inbox.resolver = Names({NAME: ['v=spf1', KEY]})
 
     def arrive(self, message: bytes) -> str:
-        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], timeout=20) as s:
+        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], 'friend.example', timeout=20) as s:
             s.sendmail('bounce@mailer.example', [f'me@{DOMAIN}'], message)
         return client.fetch(self.conn, self.local)[0][0]
 
@@ -683,7 +683,7 @@ class Arriving(Running):
 
     def test_the_device_says_whether_a_held_one_is_proven(self):
         self.conn.set_address('keys', 'held')
-        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], timeout=20) as s:
+        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], 'friend.example', timeout=20) as s:
             for m in (signed(HEAD, BODY), signed(HEAD, BODY).replace(b'Reset', b'Urgent')):
                 s.sendmail('bounce@mailer.example', [f'keys@{DOMAIN}'], m)
         held = [m for m in self.conn.look()['messages'] if m['state'] == 'held']
@@ -727,7 +727,7 @@ class Arriving(Running):
                 self.conn.set_address('me', 'off')
                 return []
         self.inbox.resolver = Meanwhile()
-        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], timeout=20) as s:
+        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], 'friend.example', timeout=20) as s:
             s.sendmail('a@github.com', [f'me@{DOMAIN}'], signed(HEAD, BODY))
         m = self.inbox.store.list()[0]
         self.assertEqual((seal.generation_of(self.inbox.store.read(m['id'])), m['state']), (1, 'held'))

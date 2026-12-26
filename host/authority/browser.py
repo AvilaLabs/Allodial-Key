@@ -7,18 +7,21 @@ import socket
 import sys
 import webbrowser
 from http.server import ThreadingHTTPServer
+from socketserver import TCPServer
 
 MOVE_ON = b'<!doctype html><title>Opening</title><meta http-equiv="refresh" content="0;url=%s">'
 
 
 class Server(ThreadingHTTPServer):
-    """Alone on its port.  On Windows the option that lets a server start again at once would let another share it."""
+    """Alone on its port.  On Windows the option that lets a server start again at once would let another share it.
+    And without Python's question for this computer's name, which takes half a minute on some Macs."""
     allow_reuse_address = sys.platform != 'win32'
 
     def server_bind(self):
         if sys.platform == 'win32':
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def open_browser(link: str, folder: str, name: str):

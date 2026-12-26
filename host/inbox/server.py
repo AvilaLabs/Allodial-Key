@@ -19,9 +19,10 @@ import ssl
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 from authority import protocol as P
+from authority.browser import Server
 from authority.recognizer import Recognizer, Refuse
 from authority.system import sync_folder
 
@@ -285,9 +286,9 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-def http_server(inbox: Inbox, address=('127.0.0.1', 0)) -> ThreadingHTTPServer:
+def http_server(inbox: Inbox, address=('127.0.0.1', 0)) -> Server:
     handler = type('Handler', (_Handler,), {'inbox': inbox, 'slots': threading.BoundedSemaphore(HTTP_THREADS)})
-    return ThreadingHTTPServer(address, handler)
+    return Server(address, handler)
 
 
 class Certificate:

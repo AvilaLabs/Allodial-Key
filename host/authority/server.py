@@ -12,9 +12,10 @@ import json
 import sys
 import urllib.error
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 from . import protocol as P
+from .browser import Server
 from .recognizer import Recognizer
 
 BODY_MAX = 1 << 20
@@ -58,9 +59,9 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-def make_server(recognizer: Recognizer, port: int = 0) -> ThreadingHTTPServer:
+def make_server(recognizer: Recognizer, port: int = 0) -> Server:
     handler = type('Handler', (_Handler,), {'recognizer': recognizer})
-    return ThreadingHTTPServer(('127.0.0.1', port), handler)
+    return Server(('127.0.0.1', port), handler)
 
 
 class Client:

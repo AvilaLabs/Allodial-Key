@@ -88,6 +88,7 @@ class Page(D.Page):
         found = [b for b in self.shown('text', text) if b.property('plain') is not None or b.property('checked') is not None]
         self.assertEqual(len(found), 1, text)
         self.assertTrue(found[0].isEnabled(), text)
+        self.bring(found[0])
         V.QTest.mouseClick(self.win, V.Qt.LeftButton, V.Qt.NoModifier, self.middle(found[0]))
 
     def ready(self, seconds=20):

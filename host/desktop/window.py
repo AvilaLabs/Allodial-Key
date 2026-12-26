@@ -18,7 +18,7 @@ from . import computers, qr, release, replace, setup, words
 from .approvals import Approvals
 from .bundle import Bundle, BundleError
 from .inbox_page import Inbox
-from .page import Worker, shown
+from .page import Worker, local_path, shown
 from .sites_page import Passwords
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -300,7 +300,7 @@ class Key(QObject, Worker):
 
     @Slot(str, QUrl)
     def add(self, name: str, file: QUrl):
-        path = file.toLocalFile()
+        path = local_path(file)
 
         def work(dev):
             computers.add(dev, path, name, self._store(), computers.Book(self._home))
@@ -326,7 +326,7 @@ class Key(QObject, Worker):
 
     @Slot(QUrl)
     def openPairing(self, file: QUrl):
-        path = file.toLocalFile()
+        path = local_path(file)
 
         def work(dev):
             store = self._store()

@@ -1,5 +1,6 @@
 """What every page of the window shares."""
 
+import os
 import threading
 
 from PySide6.QtCore import Qt
@@ -18,6 +19,12 @@ HW_LOCKED = -32002      # the device's code for a request that needs it unlocked
 
 def shown(text: str) -> list:
     return [[{'text': t, 'meaning': m or ''} for t, m in word] for word in words.tokens(text)]
+
+
+def local_path(file) -> str:
+    """The path of a file picked in a dialog, as this system writes it, or ''."""
+    path = file.toLocalFile()
+    return path and os.path.normpath(path)
 
 
 class Worker:
