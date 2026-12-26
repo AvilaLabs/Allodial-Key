@@ -1,0 +1,134 @@
+"""docs/examples.json: seeds and the keys, statements and signatures they must give, for whoever writes their own
+version of this.
+
+  python3 -m unittest tests.test_examples                                  this code gives what the file says
+  DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_examples       and so does the firmware (a debug build)
+  python3 -m tests.test_examples write                                     writes the file; only ever for a new version
+"""
+
+import json
+import os
+import sys
+import unittest
+
+from authority import hashsig
+from authority import keys as K
+from authority import message as M
+from authority import protocol as P
+from authority.secp import schnorr_sign, xonly_pubkey
+from tests.test_device import connect
+
+PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'docs', 'examples.json')
+ABANDON = 'abandon ' * 11 + 'about'
+LEGAL = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
+ZOO = 'zoo ' * 11 + 'wrong'
+LONG = 'abandon ' * 23 + 'art'
+CONTEXT = 'shop.example'
+CHALLENGE = bytes(range(16))
+AUX, RANDOMIZER = bytes(32), bytes(16)      # fixed here so that signatures repeat; never fixed in use
+
+
+def one_seed(words: str, passphrase: str, identity: int, generation: int, context: str) -> dict:
+    seed = K.bip39_seed(words, passphrase)
+    return {
+        'words': words, 'passphrase': passphrase, 'identity': identity, 'generation': generation, 'context': context,
+        'bip39_seed': seed.hex(),
+        'context_path': K.context_words(context),
+        'watch_only': dict(zip(('chain_code', 'public_key'), (v.hex() for v in K.watchonly_key(seed, identity)))),
+        'owner_key': K.owner_pubkey(seed, identity, context).hex(),
+        'owner_hash_key': K.owner_hash_key(seed, identity, context).public.hex(),
+        'everyday_branch': dict(zip(('chain_code', 'private_key'),
+                                    (v.hex() for v in K.everyday_branch(seed, identity, generation)))),
+        'everyday_key': K.everyday_pubkey(seed, identity, generation, context).hex(),
+    }
+
+
+def account(words: list, threshold: int) -> dict:
+    seeds = [K.bip39_seed(w) for w in words]
+    pairs = [(K.owner_pubkey(s, 0, CONTEXT), K.owner_hash_key(s, 0, CONTEXT).public) for s in seeds]
+    secret = K.everyday_seckey_from_branches([K.everyday_branch(s, 0, 0) for s in seeds], CONTEXT)
+    everyday, name = xonly_pubkey(secret), K.key_set(pairs, threshold)
+    x0 = P.chain_seed(secret, 1)
+    statements = {
+        'sign_up': P.signup_statement(name, everyday, 0, CHALLENGE),
+        'sign_in': P.signin_statement(CHALLENGE),
+        'contact': P.contact_statement('me@mail.example', 1),
+        'chain': P.chain_statement(0, 1, P.chain_anchor(x0, 5), 5),
+        'swap': P.swap_statement(1, *pairs[-1], 1),
+    }
+    return {
+        'words': words, 'threshold': threshold, 'context': CONTEXT, 'challenge': CHALLENGE.hex(),
+        'account': name.hex(), 'everyday_key': everyday.hex(),
+        'chain_values': [P.chain_value(x0, i).hex() for i in range(6)],
+        'statements': {k: {'text': s, 'hash': M.message_hash(CONTEXT, s).hex()} for k, s in statements.items()},
+        'replace_hash': K.replace_hash(CONTEXT, 1, everyday).hex(),
+    }
+
+
+def signatures() -> dict:
+    seed = K.bip39_seed(ABANDON)
+    key, digest = K.owner_hash_key(seed, 0, CONTEXT), M.message_hash(CONTEXT, 'hello')
+    return {
+        'words': ABANDON, 'context': CONTEXT, 'message': 'hello', 'hash': digest.hex(),
+        'owner_key': K.owner_pubkey(seed, 0, CONTEXT).hex(), 'aux': AUX.hex(),
+        'signature': schnorr_sign(digest, K.owner_seckey(seed, 0, CONTEXT), AUX).hex(),
+        'owner_hash_key': key.public.hex(), 'randomizer': RANDOMIZER.hex(),
+        'hash_signature': hashsig.sign(key, digest, RANDOMIZER).hex(),
+    }
+
+
+def examples() -> dict:
+    return {
+        'about': 'Seeds and what they must give, by docs/DESIGN.md (the tree, the signature) and docs/PROTOCOL.md '
+                 '(names, statements, chains). Everyone knows these seeds: never use one. Bytes are hex; public keys '
+                 'are 32 bytes, x only, but the watch-only one is compressed. "identity" is w in the paths. The '
+                 'signatures use a fixed aux and randomizer so that they repeat; a real signer never does.',
+        'version': 0,
+        'one_seed': [
+            one_seed(ABANDON, '', 0, 0, CONTEXT), one_seed(ABANDON, '', 1, 0, CONTEXT),
+            one_seed(ABANDON, '', 0, 1, CONTEXT), one_seed(ABANDON, '', 0, 0, 'mail.example'),
+            one_seed(ABANDON, 'TREZOR', 0, 0, CONTEXT), one_seed(LONG, '', 0, 0, 'ssh://me@host'),
+        ],
+        'accounts': [account([ABANDON], 1), account([ABANDON, LEGAL, ZOO], 2)],
+        'signatures': signatures(),
+    }
+
+
+class Examples(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open(PATH) as f:
+            cls.file = json.load(f)
+
+    def test_this_code_agrees(self):
+        self.assertEqual(examples(), self.file)
+
+    def test_the_signatures_verify(self):
+        s = {k: bytes.fromhex(v) for k, v in self.file['signatures'].items()
+             if k in ('owner_key', 'owner_hash_key', 'signature', 'hash_signature')}
+        args = (s['owner_key'], s['owner_hash_key'], CONTEXT, 'hello', s['signature'])
+        self.assertTrue(M.verify_owner_message(*args, s['hash_signature']))
+        self.assertFalse(M.verify_owner_message(*args, s['hash_signature'][:-1] + b'\0'))
+
+    @unittest.skipUnless(os.environ.get('DEVICE'), 'DEVICE is not set')
+    def test_the_firmware_agrees(self):
+        with connect() as dev:
+            for e in self.file['one_seed']:
+                dev.call('debug_clean_reset')
+                dev.debug_set_mnemonic(e['words'], passphrase=e['passphrase'] or None, temporary=True)
+                cc, pk = dev.get_watchonly(e['identity'])
+                self.assertEqual({'chain_code': cc.hex(), 'public_key': pk.hex()}, e['watch_only'])
+                keys = dev.get_owner_keys(e['context'], e['identity'])
+                self.assertEqual([k.hex() for k in keys], [e['owner_key'], e['owner_hash_key']])
+                cc, k = dev.get_everyday(e['generation'], e['identity'])
+                self.assertEqual({'chain_code': cc.hex(), 'private_key': k.hex()}, e['everyday_branch'])
+            dev.call('debug_clean_reset')
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['write']:
+        with open(PATH, 'w') as f:
+            json.dump(examples(), f, indent=1)
+            f.write('\n')
+    else:
+        unittest.main()

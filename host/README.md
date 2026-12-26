@@ -172,6 +172,7 @@ python3 -m unittest tests.test_protocol   # the protocol: software holder, HTTP,
 python3 -m unittest tests.test_inbox      # the inbox: sealing, SMTP, attacks, a proxy; with DEVICE set, a device too
 python3 -m unittest tests.test_desktop    # the desktop app: flashing a made-up chip, the firmware file, the texts
 python3 -m unittest tests.test_desktop_window  # its window; with DEVICE set, the seed and PIN on an emulator too
+python3 -m unittest tests.test_examples   # docs/examples.json, for other people's versions; with DEVICE set, the firmware too
 python3 -m unittest tests.test_crypto     # BIP340, BIP32, BIP39, anti-exfil vectors; the tree
 python3 -m unittest tests.test_message    # C and Python agree on rules and every page
 ./build/fuzz_message 1000000 1            # random requests through the page layout

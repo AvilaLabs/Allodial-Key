@@ -7,6 +7,14 @@ are in [PROJECT.md](PROJECT.md).  Version 0 is for testing: it can change
 freely until something real depends on it.
 
 
+**Writing another version of it.**  Any software that follows this page and
+DESIGN.md gives the same keys from the same seed words, and so opens the same
+accounts.  [examples.json](examples.json) has seeds with the keys, statements
+and signatures they must give, to check against; the firmware and the code in
+`host/` are both tested against it.  The hash-based signature's byte layout is
+given only by its code, `host/authority/hashsig.py`, not yet in words.
+
+
 ## 1. Rules
 
 1. **The recognizer verifies everything itself,** from its own record.  It
