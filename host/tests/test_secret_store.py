@@ -1,13 +1,17 @@
-"""The secret store: D-Bus marshalling, the file store, move-to-keyring, and (when there is a session
-keyring) a round trip against the real one under the application name 'allodial-key-test' only."""
+"""The secret store: D-Bus marshalling, the file store, move-to-keyring, and round trips against a GNOME keyring that
+the test starts for itself.  The keyring of the person running it is never used."""
 
 import contextlib
 import io
 import json
 import os
+import resource
+import shutil
 import socket
+import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -426,27 +430,91 @@ class TestCliStores(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
-def _session_keyring():
-    try:
-        store = S.KeyringStore(application='allodial-key-test')
-        store.names('holder')
-        return store
-    except S.SecretStoreError:
-        return None
+class PrivateKeyring:
+    """A bus and a GNOME keyring of the test's own, in a temporary folder.  The person's own keyring is never touched:
+    this test once ran against it, and crashed it."""
+
+    BUS = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path=%s</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy>
+</busconfig>"""       # no <servicedir>: nothing of the person's is started from it
+
+    def __init__(self):
+        if not shutil.which('dbus-daemon') or not shutil.which('gnome-keyring-daemon'):
+            raise unittest.SkipTest('needs dbus-daemon and gnome-keyring-daemon')
+        self.tmp, self.running = tempfile.TemporaryDirectory(), []
+        d = self.tmp.name
+        for name in ('home', 'data', 'run'):
+            os.mkdir(os.path.join(d, name), 0o700)
+        with open(os.path.join(d, 'bus.conf'), 'w') as f:
+            f.write(self.BUS % os.path.join(d, 'bus'))
+        self.address = f'unix:path={d}/bus'
+        env = {'PATH': os.environ['PATH'], 'HOME': f'{d}/home', 'XDG_DATA_HOME': f'{d}/data', 'XDG_RUNTIME_DIR': f'{d}/run',
+               'DBUS_SESSION_BUS_ADDRESS': self.address}
+        try:
+            self._run(['dbus-daemon', f'--config-file={d}/bus.conf', '--nofork'], env)
+            self._wait(lambda: os.path.exists(f'{d}/bus'))
+            self.keyring = lambda: self._run(['gnome-keyring-daemon', '--foreground', '--unlock', '--components=secrets',
+                                              f'--control-directory={d}/run/keyring'], env, b'test')
+            self.keyring()
+            self._wait(self._answers)
+        except BaseException:
+            self.close()
+            raise
+
+    def restart(self):
+        p = self.running.pop()
+        p.terminate()
+        p.wait()
+        self.keyring()
+        self._wait(self._answers)
+
+    def _run(self, args, env, typed=b''):
+        # no dump of its memory if it crashes, and none of its complaints
+        p = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0)))
+        p.stdin.write(typed)
+        p.stdin.close()
+        self.running.append(p)
+
+    def _wait(self, ready):
+        until = time.monotonic() + 10
+        while not ready():
+            if time.monotonic() > until:
+                raise unittest.SkipTest('a keyring for the test did not start')
+            time.sleep(0.05)
+
+    def _answers(self) -> bool:
+        try:
+            self.store().names('holder')
+            return True
+        except S.SecretStoreError:
+            return False
+
+    def store(self):
+        return S.KeyringStore(application='allodial-key-test', address=self.address, prompt_timeout=1)
+
+    def close(self):
+        for p in reversed(self.running):
+            p.kill()
+            p.wait()
+        self.tmp.cleanup()
 
 
 class TestRealKeyring(unittest.TestCase):
-    """Against the session keyring.  Only items with application=allodial-key-test are read, made or deleted."""
+    """Against GNOME's keyring, one of the test's own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.keyring = PrivateKeyring()
+        cls.addClassCleanup(cls.keyring.close)
 
     def setUp(self):
-        self.store = _session_keyring()
-        if self.store is None:
-            self.skipTest('no session bus or Secret Service')
+        self.store = self.keyring.store()
         self.store.created = []
 
     def tearDown(self):
-        if self.store is None:
-            return
         for kind in S.KINDS:                                      # everything under the test name, even after a failure
             for name in self.store.names(kind):
                 self.store.delete(kind, name)
@@ -481,6 +549,40 @@ class TestRealKeyring(unittest.TestCase):
         self.assertEqual(self.store.names('everyday'), ['9'])
         self.store.delete('everyday', '9')
         self.assertIsNone(S.get_everyday(self.store, 9))
+
+    def test_one_connection_for_everything(self):
+        opened, real = [], S.SecretService.__init__
+
+        def init(svc, *a):
+            opened.append(1)
+            real(svc, *a)
+
+        def work(i):
+            for _ in range(20):
+                name = os.urandom(16).hex()
+                store = self.keyring.store()
+                store.put('holder', name, SECRET)
+                got.append(store.get('holder', name))
+                store.delete('holder', name)
+        got = []
+        self.store.names('holder')
+        with mock.patch.object(S.SecretService, '__init__', init):
+            ts = [threading.Thread(target=work, args=(i,)) for i in range(5)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        self.assertEqual((opened, got), ([], [SECRET] * 100))
+
+    def test_a_keyring_that_was_started_anew(self):
+        self.store.put('holder', HID, SECRET)
+        self.keyring.restart()
+        self.assertEqual(self.store.get('holder', HID), SECRET)
+
+    def test_a_connection_that_broke(self):
+        self.store.put('holder', HID, SECRET)
+        S.KeyringStore._kept[self.keyring.address].conn.sock.close()
+        self.assertEqual(self.store.get('holder', HID), SECRET)
 
     def test_put_reads_back_and_raises_on_difference(self):
         hid = os.urandom(16).hex()

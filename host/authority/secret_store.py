@@ -35,13 +35,14 @@ import os
 import re
 import socket
 import struct
+import threading
 import time
 import urllib.parse
 
 from .holder_store import HolderFile, HolderFileError
 
 APPLICATION = 'allodial-key'
-KINDS = ('everyday', 'holder')
+KINDS = ('everyday', 'holder', 'earlier')     # earlier: everyday keys since replaced, for the passwords made with them
 HINT = 'use --store files (or AUTHORITY_STORE=files) to keep the secrets in --home instead'
 
 
@@ -295,6 +296,10 @@ def session_bus_socket_address(env: str):
     raise SecretStoreError(f'no unix socket in DBUS_SESSION_BUS_ADDRESS={env!r}')
 
 
+class Broken(SecretStoreError):
+    """The connection is of no more use.  A new one may be."""
+
+
 class Connection:
     def __init__(self, address: str, timeout: float = 30):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -321,7 +326,7 @@ class Connection:
         while len(out) < n:
             chunk = self.sock.recv(n - len(out))
             if not chunk:
-                raise SecretStoreError('the session bus closed the connection')
+                raise Broken('the session bus closed the connection')
             out += chunk
         return out
 
@@ -345,7 +350,7 @@ class Connection:
                 raise ValueError('message too long')
             return decode_message(prefix + self._recv(total - 16))
         except (ValueError, struct.error) as e:
-            raise SecretStoreError(f'bad message from the session bus: {e}')
+            raise Broken(f'bad message from the session bus: {e}')
 
     def call(self, dest, path, iface, member, sig='', args=()):
         """Call a method and return the reply's values; DBusError for an error reply."""
@@ -408,12 +413,27 @@ class SecretService:
         self.conn = Connection(address)
         try:
             out, self.session = self.conn.call(BUS, SERVICE_PATH, I_SERVICE, 'OpenSession', 'sv', ('plain', ('s', '')))
+            self.owner = self._owner()
             self.conn.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'AddMatch', 's',
                            ("type='signal',interface='org.freedesktop.Secret.Prompt',member='Completed'",))
-            self._unlock([COLLECTION_PATH])
+            self.unlock()
         except BaseException:
             self.close()
             raise
+
+    def unlock(self):
+        self._unlock([COLLECTION_PATH])
+
+    def _owner(self) -> str:
+        return self.conn.call('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'GetNameOwner', 's',
+                              (BUS,))[0]
+
+    def lives(self) -> bool:
+        """Whether this is still the keyring the session was opened with, and not one started since."""
+        try:
+            return self._owner() == self.owner
+        except (DBusError, OSError, SecretStoreError):
+            return False
 
     def close(self):
         try:
@@ -476,7 +496,8 @@ class SecretService:
 
 # -- the stores --------------------------------------------------------------------------------------
 
-_NAME = {'everyday': re.compile(r'[0-9]{1,10}(-[0-9]{1,10})?'), 'holder': re.compile(r'[0-9a-f]{32}')}
+_NAME = {'everyday': re.compile(r'[0-9]{1,10}(-[0-9]{1,10})?'), 'holder': re.compile(r'[0-9a-f]{32}'),
+         'earlier': re.compile(r'[0-9]{1,10}-[0-9]{1,10}')}
 
 
 def check_kind_name(kind: str, name: str):
@@ -487,6 +508,12 @@ def check_kind_name(kind: str, name: str):
 
 
 class KeyringStore:
+    """One connection for the whole program, kept open, and one request at a time.  GNOME's keyring (50.0) dies when
+    connections are opened and closed at the same moment as others, and takes everybody's unlocked keyring with it."""
+
+    _lock = threading.RLock()
+    _kept = {}      # address -> SecretService
+
     def __init__(self, application: str = APPLICATION, address=None, prompt_timeout: float = 120):
         self.application = application
         self.address = address
@@ -512,10 +539,24 @@ class KeyringStore:
             raise SecretStoreError(f'the OS keyring is unavailable: {e}; {HINT}') from None
 
     def _op(self, fn):
-        svc = self._open()
+        with self._lock:
+            return self._once(fn)
+
+    def _once(self, fn):
+        address = self.address or os.environ.get('DBUS_SESSION_BUS_ADDRESS')
+        svc = self._kept.pop(address, None)
+        if svc and not svc.lives():
+            svc.conn.close()
+            svc = None
+        svc, good = svc or self._open(), False
+        svc.prompt_timeout = self.prompt_timeout
         try:
-            return fn(svc)
+            svc.unlock()        # it may have been locked since
+            out = fn(svc)
+            good = True
+            return out
         except DBusError as e:
+            good = True
             raise SecretStoreError(f'the keyring refused: {e}; {HINT}') from None
         except (OSError, ValueError) as e:
             raise SecretStoreError(f'the keyring failed: {e}; {HINT}') from None
@@ -524,7 +565,10 @@ class KeyringStore:
                 raise
             raise SecretStoreError(f'{e}; {HINT}') from None
         finally:
-            svc.close()
+            if good:
+                self._kept[address] = svc
+            else:
+                svc.close()
 
     def _attrs(self, kind, name=None) -> dict:
         a = {'application': self.application, 'kind': kind}
@@ -587,10 +631,10 @@ class FileStore:
     """Files in a directory, byte for byte as before: everyday-N.json, and holder-secrets.json."""
 
     HOLDERS = 'holder-secrets.json'
-    _EVERYDAY = re.compile(r'everyday-([0-9]{1,10}(?:-[0-9]{1,10})?)\.json')
+    _KEYS = re.compile(r'(everyday|earlier)-([0-9]{1,10}(?:-[0-9]{1,10})?)\.json')
 
     @staticmethod
-    def _everyday_name(name: str) -> str:
+    def _plain(name: str) -> str:
         return '-'.join(str(int(x)) for x in name.split('-'))
 
     def __init__(self, directory: str):
@@ -613,7 +657,7 @@ class FileStore:
             except HolderFileError as e:
                 raise SecretStoreError(str(e))
         try:
-            with open(self._file(f'everyday-{self._everyday_name(name)}.json'), 'rb') as f:
+            with open(self._file(f'{kind}-{self._plain(name)}.json'), 'rb') as f:
                 return f.read()
         except FileNotFoundError:
             return None
@@ -627,7 +671,7 @@ class FileStore:
                 raise SecretStoreError(str(e))
             return
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
-        fd = os.open(self._file(f'everyday-{self._everyday_name(name)}.json'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(self._file(f'{kind}-{self._plain(name)}.json'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, 'wb') as f:
             f.write(data)
 
@@ -640,7 +684,7 @@ class FileStore:
                 raise SecretStoreError(str(e))
             return
         try:
-            os.unlink(self._file(f'everyday-{self._everyday_name(name)}.json'))
+            os.unlink(self._file(f'{kind}-{self._plain(name)}.json'))
         except FileNotFoundError:
             pass
 
@@ -650,18 +694,18 @@ class FileStore:
                 return sorted(i.hex() for i in self.holders().ids())
             except HolderFileError as e:
                 raise SecretStoreError(str(e))
-        if kind != 'everyday':
+        if kind not in KINDS:
             raise SecretStoreError(f'unknown kind {kind!r}')
         try:
-            found = [self._EVERYDAY.fullmatch(n) for n in os.listdir(self.dir)]
+            found = [self._KEYS.fullmatch(n) for n in os.listdir(self.dir)]
         except FileNotFoundError:
             return []
-        return sorted((self._everyday_name(m.group(1)) for m in found if m),
+        return sorted((self._plain(m[2]) for m in found if m and m[1] == kind),
                       key=lambda n: [int(x) for x in n.split('-')])
 
     def secret_files(self) -> list:
         """The files in this directory that hold secrets."""
-        out = [self._file(f'everyday-{n}.json') for n in self.names('everyday')]
+        out = [self._file(f'{k}-{n}.json') for k in ('everyday', 'earlier') for n in self.names(k)]
         if os.path.exists(self._file(self.HOLDERS)):
             out.append(self._file(self.HOLDERS))
         return out
@@ -701,9 +745,9 @@ class StoreHolder:
         self.store.put('holder', holder_id.hex(), secret)
 
 
-def get_everyday(store, wallet):
+def get_everyday(store, wallet, kind: str = 'everyday'):
     """The kept everyday branch as a dict (wallet, generation, chain_code, privkey), or None."""
-    raw = store.get('everyday', str(wallet))
+    raw = store.get(kind, str(wallet))
     if raw is None:
         return None
     try:
@@ -715,8 +759,8 @@ def get_everyday(store, wallet):
     return d
 
 
-def put_everyday(store, wallet, record: dict):
-    store.put('everyday', str(wallet), json.dumps(record, indent=1).encode())
+def put_everyday(store, wallet, record: dict, kind: str = 'everyday'):
+    store.put(kind, str(wallet), json.dumps(record, indent=1).encode())
 
 
 def everyday_record(wallet: int, generation: int, branches) -> dict:
