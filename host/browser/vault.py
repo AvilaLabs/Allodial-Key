@@ -1,0 +1,126 @@
+"""The list of sites and their passwords, without a window.  The everyday key is read anew for each thing done, and what
+this computer cannot make is asked of the device, as the app's own page does it (desktop/sites_page.py)."""
+
+import os
+
+from authority import passwords as W
+from authority import sites as S
+from authority.device import USER_CANCELLED, Device, DeviceBusy, DeviceError
+from authority.holder_store import HolderFileError
+from authority.secret_store import (SecretStoreError, StoreHolder, everyday_record, get_everyday, make_store,
+                                    put_everyday, record_branches)
+from desktop import replace, setup
+
+from . import address
+
+IDENTITY = 0
+HW_LOCKED = -32002
+
+
+class Vault:
+    """`say` hears what the person has to do on the device: 'unlock', then 'password' or 'earlier'."""
+
+    def __init__(self, home: str, store: str, say=lambda phase: None, ports=setup.ports, open_device=Device.serial):
+        self._home, self._store_kind, self._say, self._ports, self._open = home, store, say, ports, open_device
+
+    def accounts(self, name: str) -> list:
+        """The entries for this host, and no word of any other."""
+        return address.closest(self._list()[0].shown(), name)
+
+    def add(self, name: str, login: str, device_only: bool) -> dict:
+        try:
+            site = W.site_name(name)
+        except ValueError:
+            raise S.SitesError('This address is too long for the list.') from None
+        self._list()        # if this needs the device, then before the app has to wait for the lock
+        with S.locked(self._home):
+            sites, record = self._list()
+            entry = sites.add(site, record['generation'], login, S.DEVICE if device_only else S.EVERYDAY)
+            S.write(os.path.join(self._home, S.NAME),
+                    sites.seal(record_branches(record), IDENTITY, record['generation']))
+        return entry
+
+    def password(self, name: str, entry_id: str, which: str) -> str:
+        """The password of an entry, `now` or `before`, if the entry is one of this host's."""
+        sites = self._list()[0]
+        entry = next((e for e in address.closest(sites.shown(), name) if e['id'] == entry_id), None)
+        how = entry and entry[which]
+        if not how:
+            raise S.SitesError('The list has changed. Open this again.')
+        if how['kind'] == S.DEVICE:
+            key = self._ask('password', lambda dev: dev.get_password_key(entry['site'], how['number'], IDENTITY,
+                                                                         how['old']))
+        else:
+            key = W.everyday_key(self._branches(how['generation'], sites.since), entry['site'], how['number'])
+        return W.write(key, how['style'])
+
+    # -- underneath
+
+    def _list(self):
+        """The list, and the record of the everyday key as it is now."""
+        record = get_everyday(self._store(), IDENTITY)
+        if not record:
+            raise S.SitesError('The everyday key is not on this computer yet. Open Passwords in the app.')
+        raw = S.read(self._home)
+        if raw is None:
+            return S.Sites(), record
+        head = S.Sites.head(raw)
+        if head['identity'] != IDENTITY:
+            raise S.SitesError('That list belongs to another identity.')
+        return S.Sites.open(raw, self._branches(head['generation']), IDENTITY, head['generation']), record
+
+    def _store(self):
+        return make_store(self._store_kind, self._home)
+
+    def _branches(self, generation: int, since: int = 0) -> list:
+        """An everyday key.  An earlier one may have to come from the device, and is then kept.  A later one is for
+        the app to bring here: it becomes the one this computer uses."""
+        store = self._store()
+        found = replace.earlier(store, generation)
+        if found:
+            return found
+        if generation < since:
+            raise S.SitesError('That password was made from a seed that has since been replaced, on a computer this '
+                               'one has not heard from. Use the site\'s own way to reset it.')
+        if generation > get_everyday(store, IDENTITY)['generation']:
+            raise S.SitesError('This needs a newer everyday key than this computer has. Open Passwords in the app.')
+        branches = self._ask('earlier', lambda dev: dev.get_everyday_branches(generation, IDENTITY))
+        put_everyday(store, f'{IDENTITY}-{generation}', everyday_record(IDENTITY, generation, branches), 'earlier')
+        return branches
+
+    def _ask(self, phase: str, act):
+        """Do something with the device, unlocking it first if need be."""
+        found = self._ports()
+        if len(found) != 1:
+            raise S.SitesError('Several devices are plugged in. Leave only one.' if found else
+                               'This needs the device. Plug it in, then try again.')
+        with self._open(found[0]) as dev:
+            if dev.call('get_version_info', timeout=5).get('JADE_STATE') == 'LOCKED':
+                self._say('unlock')
+                if not dev.auth_user(holder=StoreHolder(self._store())):
+                    raise S.SitesError('The device did not unlock. Three wrong PINs in a row erase it.')
+            self._say(phase)
+            return act(dev)
+
+
+def spoken(e: Exception) -> str:
+    """What went wrong, in words for the person (desktop/page.py)."""
+    if isinstance(e, address.NoAddress):
+        return 'Passwords are filled in only at an https address.'
+    if isinstance(e, (S.SitesError, SecretStoreError)):
+        return str(e)
+    if isinstance(e, HolderFileError):
+        return 'This computer has no unlock secret for the device. No PIN try was used up.'
+    if isinstance(e, DeviceBusy):
+        return 'Another program is using the device. Finish there and try again.'
+    if isinstance(e, DeviceError):
+        return {USER_CANCELLED: 'Stopped on the device.',
+                HW_LOCKED: 'The device has locked itself. Unlock it and try again.'}.get(
+                    e.code, f'The device refused: {e.message}.')
+    if isinstance(e, TimeoutError):
+        return 'The device does not answer. Look at its screen, then try again.'
+    if isinstance(e, PermissionError):
+        return 'This user may not use the device or the list. The app says how to allow it.'
+    if isinstance(e, OSError):
+        return 'The device was unplugged, or the list cannot be read. Try again.'
+    return f'Something went wrong in the helper: {type(e).__name__}.'

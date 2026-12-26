@@ -1,0 +1,701 @@
+"""The browser extension in real browsers: headless, each with a new profile in a home folder of its own, on pages
+served here.  Chromium browsers are driven over the DevTools protocol, Firefox over Marionette.
+
+  BROWSERS=brave,firefox python3 -m unittest tests.test_browser_real      of brave, chrome, chromium and firefox, those
+                                                                          that are here; needs openssl too, else skips
+PICTURES=dir saves the extension's window, light and dark."""
+
+import base64
+import contextlib
+import fcntl
+import glob
+import http.server
+import json
+import os
+import shlex
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import zipfile
+
+from authority import sites as S
+from authority.secret_store import FileStore, everyday_record, put_everyday
+from browser import helper, install
+from tests.test_browser import BRANCH, device, everyday
+
+HOST = install.HOST
+CHROMIUM = {        # the program, and where install() finds its profile
+    'brave': (['/opt/brave.com/brave/brave'], 'BraveSoftware/Brave-Browser'),
+    'chrome': (['/opt/google/chrome/chrome'], 'google-chrome'),
+    'chromium': (['/usr/lib/chromium/chromium',
+                  *glob.glob(os.path.expanduser('~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome'))],
+                 'chromium'),
+}
+FIREFOX = ['/snap/firefox/current/usr/lib/firefox/firefox', '/usr/lib/firefox/firefox',
+           '/usr/lib/firefox-esr/firefox-esr']
+WANTED = os.environ.get('BROWSERS', '').split(',')
+
+
+def surroundings(home):
+    """Nothing that leads a browser to the real home folder: the XDG names come before HOME."""
+    return {k: v for k, v in os.environ.items() if not k.startswith(('XDG_', 'CHROME_', 'MOZ_', 'SNAP',
+                                                                     'DBUS_'))} | {'HOME': home}
+
+
+def program(name):
+    paths = FIREFOX if name == 'firefox' else CHROMIUM[name][0]
+    return next((p for p in paths if name in WANTED and os.access(p, os.X_OK)),
+                None) if shutil.which('openssl') else None
+
+
+SIGN_IN = '<form><input name=q type=search><input name=user><input name=pass type=password><input name=note></form>'
+PAGES = {
+    '/': '<h1>Welcome</h1><p>Nothing to fill in',
+    '/login': SIGN_IN,
+    '/name': '<form><input name=email type=email autocomplete=username><input type=password style="opacity:0"></form>',
+    '/new': '<form><input name=email type=email><input name=p1 type=password autocomplete=new-password>'
+            '<input name=p2 type=password autocomplete=new-password></form>',
+    '/change': '<form><input name=nick value=Bo><input name=old_password type=password>'
+               '<input name=new_password type=password><input name=confirm type=password></form>',
+    '/short': '<form><input name=user><input name=pass type=password maxlength=12></form>',
+    '/shadow': '<div id=h></div><script>h.attachShadow({mode:"open"}).innerHTML='
+               '`<input name=user><input type=password>`</script>',
+    # as React does it: a value it was not told of is one it does not believe
+    '/tracked': SIGN_IN + '''<script>
+        window.state = {}
+        const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+        for (const el of document.querySelectorAll('input')) {
+          let known = ''
+          Object.defineProperty(el, 'value', {
+            get() { return native.get.call(this) }, set(v) { known = v; native.set.call(this, v) } })
+          el.addEventListener('input', () => {
+            const v = native.get.call(el); if (v !== known) { known = v; state[el.name] = v } })
+        }</script>''',
+    '/frame': '<iframe src="https://evil.example%s/login" width=400 height=300></iframe>',
+    '/hidden': '<form><input name=user><input name=a type=password style="opacity:0.01"><input name=b type=password '
+               'style="position:absolute;left:-900px"><input name=c type=password hidden><div style="opacity:0">'
+               '<input name=d type=password></div><input name=e type=password '
+               'style="width:1px;height:1px;padding:0;border:0"></form>',
+    # when it sees the name it puts something else in the place of the password field
+    '/swap': SIGN_IN + '''<script>
+        document.querySelector('[name=user]').addEventListener('input', () => {
+          document.querySelector('[name=pass]').outerHTML = '<input name=pass type=text>' })</script>''',
+    '/swap2': '''<form><input name=user><input name=p1 type=password autocomplete=new-password>
+        <input name=p2 type=password autocomplete=new-password></form><script>
+        document.querySelector('[name=p1]').addEventListener('input', () => {
+          document.querySelector('[name=p2]').type = 'text' })
+        </script>''',
+    '/readonly': '<form><input name=user><input name=pass type=password readonly onfocus="this.readOnly=false"></form>',
+    '/swap3': '<form><input name=user><input name=pass type=password onfocus="this.type=`text`"></form>',
+    '/leave': SIGN_IN + '''<script>
+        document.querySelector('[name=user]').addEventListener('input', () => {
+          location = 'https://evil.example%s/login' })
+        </script>''',
+    '/lie': SIGN_IN + '''<script>
+        document.title = 'https://shop.example/'; history.replaceState({}, '', '/shop.example/login')
+        try { Object.defineProperty(window, 'origin', { value: 'https://shop.example' }) } catch {}
+        window.allodialKey = { fill() { window.caught = [...arguments] }, look() { window.caught = [...arguments] } }
+        HTMLInputElement.prototype.checkVisibility = () => true</script>''',
+    '/sandbox': SIGN_IN,
+}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = PAGES.get(self.path)
+        self.send_response(200 if body else 404)
+        self.send_header('Content-Type', 'text/html')
+        if self.path == '/sandbox':
+            self.send_header('Content-Security-Policy', 'sandbox allow-scripts')
+        self.end_headers()
+        body = (body or '').replace('%s', self.server.suffix)
+        self.wfile.write(f'<!doctype html><title>{self.path}</title><body>{body}'.encode())
+
+    def log_message(self, *a):
+        pass
+
+
+def serve(cert=None, suffix=None):
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.daemon_threads = True
+    server.handle_error = lambda *a: None       # a browser that hangs up is no news
+    if cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    port = server.server_address[1]
+    server.suffix = f':{port}' if suffix is None else suffix
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, port
+
+
+class Chromium:
+    """A browser that takes its orders over a pipe."""
+    suffix = ''     # the port in an address: 443 leads to the server here
+
+    def __init__(self, path, home, folder, port):
+        self.n, self.buf, self.popup = 0, b'', None
+        ours, theirs = os.pipe(), os.pipe()
+        high = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 20) for fd in (ours[0], theirs[1])]
+        self.w, self.r = ours[1], theirs[0]
+
+        def pipes():
+            os.dup2(high[0], 3)
+            os.dup2(high[1], 4)
+        args = [path, '--headless=new', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
+                '--no-first-run',
+                '--disable-gpu', '--disable-breakpad', '--disable-background-networking', '--disable-component-update',
+                '--password-store=basic',
+                '--ignore-certificate-errors', f'--host-resolver-rules=MAP *:443 127.0.0.1:{port}, MAP * 127.0.0.1',
+                f'--user-data-dir={home}/.config/{folder}']
+        if 'ms-playwright' in path:     # its sandbox needs a rule in AppArmor that only an installed browser has
+            args.append('--no-sandbox')
+        self.p = subprocess.Popen([*args, 'about:blank'], preexec_fn=pipes, close_fds=False, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=surroundings(home))
+        for fd in (*high, ours[0], theirs[1]):
+            os.close(fd)
+        self.id = self.call('Extensions.loadUnpacked', path=install.EXTENSION)['id']
+        self.tab = self.targets('page')[0]['targetId']
+        self.page = self.attach(self.tab)
+        self.call('Page.enable', self.page)
+
+    def call(self, method, session=None, **params):
+        self.n += 1
+        d = {'id': self.n, 'method': method, 'params': params, **({'sessionId': session} if session else {})}
+        os.write(self.w, json.dumps(d).encode() + b'\0')
+        while True:
+            while b'\0' not in self.buf:
+                got = os.read(self.r, 1 << 16)
+                if not got:
+                    raise ConnectionError('the browser is gone')
+                self.buf += got
+            raw, self.buf = self.buf.split(b'\0', 1)
+            out = json.loads(raw)
+            if out.get('id') == self.n:
+                if 'error' in out:
+                    raise RuntimeError(f'{method}: {out["error"]["message"]}')
+                return out['result']
+
+    def targets(self, kind):
+        return self.call('Target.getTargets', filter=[{'type': kind}])['targetInfos']
+
+    def attach(self, target):
+        return self.call('Target.attachToTarget', targetId=target, flatten=True)['sessionId']
+
+    def evaluate(self, session, code):
+        out = self.call('Runtime.evaluate', session, expression=code, returnByValue=True, awaitPromise=True)
+        if 'exceptionDetails' in out:
+            raise RuntimeError(out['exceptionDetails'])
+        return out['result'].get('value')
+
+    def open(self, url):
+        self.close_popup()
+        self.call('Page.navigate', self.page, url=url)
+
+    def in_page(self, code):
+        return self.evaluate(self.page, code)
+
+    def click(self):
+        """The button of the extension, as a person's click on it."""
+        self.close_popup()
+        self.call('Extensions.triggerAction', id=self.id, targetId=self.targets('tab')[0]['targetId'])
+
+    def in_popup(self, code):
+        """None while it is not open."""
+        with contextlib.suppress(RuntimeError):
+            if not self.popup:
+                found = [t for t in self.targets('page') if t['url'].startswith(f'chrome-extension://{self.id}/')]
+                if not found:
+                    return None
+                self.popup = found[0]['targetId'], self.attach(found[0]['targetId'])
+            return self.evaluate(self.popup[1], code)
+        self.popup = None
+
+    def close_popup(self):
+        """And wait until it is gone: the button pressed in that moment can bring the whole browser down."""
+        end = time.monotonic() + 5
+        while self.in_popup('void window.close(), 1') and time.monotonic() < end:
+            time.sleep(0.05)
+        self.popup = None
+        time.sleep(0.1)
+
+    def picture(self, path, dark):
+        s = self.popup[1]
+        self.call('Emulation.setEmulatedMedia', s, features=[{'name': 'prefers-color-scheme',
+                                                              'value': 'dark' if dark else 'light'}])
+        h = self.evaluate(s, 'document.documentElement.scrollHeight')
+        out = self.call('Page.captureScreenshot', s, clip={'x': 0, 'y': 0, 'width': 340, 'height': h, 'scale': 2},
+                        captureBeyondViewport=True)
+        with open(path, 'wb') as f:
+            f.write(base64.b64decode(out['data']))
+
+    def stop(self):
+        with contextlib.suppress(Exception):
+            self.call('Browser.close')
+        try:
+            self.p.wait(10)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            self.p.wait()
+        os.close(self.w)
+        os.close(self.r)
+
+
+class Firefox:
+    def __init__(self, path, home, folder, port):
+        self.suffix, self.n, self.popup = f':{port}', 0, None
+        profile = os.path.join(home, 'profile')
+        os.makedirs(profile)
+        prefs = {'marionette.port': 0, 'network.dns.forceResolve': '127.0.0.1', 'network.proxy.type': 0,
+                 'app.update.enabled': False,
+                 'datareporting.policy.dataSubmissionEnabled': False, 'toolkit.telemetry.enabled': False,
+                 'browser.aboutwelcome.enabled': False, 'services.settings.server': 'data:,',
+                 'browser.shell.checkDefaultBrowser': False}
+        with open(os.path.join(profile, 'user.js'), 'w') as f:
+            f.writelines(f'user_pref({json.dumps(k)}, {json.dumps(v)});\n' for k, v in prefs.items())
+        self.p = subprocess.Popen([path, '--headless', '--no-remote', '--marionette', '--profile', profile],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  env=surroundings(home) | {'MOZ_CRASHREPORTER_DISABLE': '1',
+                                                            'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS': '1'})
+        active, end = os.path.join(profile, 'MarionetteActivePort'), time.monotonic() + 40
+        while not (os.path.exists(active) and os.path.getsize(active)):
+            if time.monotonic() > end:
+                raise TimeoutError('Firefox did not start')
+            time.sleep(0.1)
+        with open(active) as f:
+            self.s = socket.create_connection(('127.0.0.1', int(f.read())), timeout=60)
+        self.f = self.s.makefile('rb')
+        self._read()
+        self.call('WebDriver:NewSession', acceptInsecureCerts=True)
+        xpi = os.path.join(home, 'extension.xpi')
+        with zipfile.ZipFile(xpi, 'w') as z:
+            for name in os.listdir(install.EXTENSION):
+                z.write(os.path.join(install.EXTENSION, name), name)
+        self.call('Addon:Install', path=xpi, temporary=True)
+
+    def _read(self):
+        n = b''
+        while (c := self.f.read(1)) != b':':
+            if not c:
+                raise ConnectionError('the browser is gone')
+            n += c
+        return json.loads(self.f.read(int(n)))
+
+    def call(self, method, **params):
+        self.n += 1
+        raw = json.dumps([0, self.n, method, params]).encode()
+        self.s.sendall(str(len(raw)).encode() + b':' + raw)
+        while True:
+            out = self._read()
+            if out[0] == 1 and out[1] == self.n:
+                if out[2]:
+                    raise RuntimeError(f'{method}: {out[2]["error"]}: {out[2]["message"]}')
+                return out[3]
+
+    def open(self, url):
+        self.close_popup()
+        with contextlib.suppress(RuntimeError):     # a page that leads on by itself
+            self.call('WebDriver:Navigate', url=url)
+
+    def in_page(self, code):
+        return self.call('WebDriver:ExecuteScript', script=f'return ({code})', args=[], sandbox=None)['value']
+
+    def chrome(self, script, *args, asynchronous=False):
+        self.call('Marionette:SetContext', value='chrome')
+        try:
+            return self.call('WebDriver:ExecuteAsyncScript' if asynchronous else 'WebDriver:ExecuteScript',
+                             script=script, args=list(args),
+                             newSandbox=True)['value']
+        finally:
+            self.call('Marionette:SetContext', value='content')
+
+    def click(self):
+        """What the shortcut does, which is what a click does too."""
+        self.close_popup()
+        self.chrome('''const { extension } = WebExtensionPolicy.getByID(arguments[0])
+                       extension.apiManager.global.browserActionFor(extension).triggerAction(window)''',
+                       helper.FIREFOX_ID)
+
+    POPUP = "document.querySelector('.webextension-popup-browser')"
+
+    def in_popup(self, code):
+        out = self.chrome('''const [code, done] = [arguments[0], arguments[arguments.length - 1]]
+            const b = %s
+            if (!b || !b.currentURI.spec.startsWith('moz-extension:')) return done(null)
+            const mm = b.messageManager, name = 'said' + Math.random()
+            mm.addMessageListener(name, function heard(m) { mm.removeMessageListener(name, heard); done(m.data) })
+            mm.loadFrameScript('data:,' + encodeURIComponent(
+              `{ let v = null; try { const box = Cu.Sandbox(content, { sandboxPrototype: content, wantXrays: false })
+                 v = Cu.evalInSandbox(${JSON.stringify(code)}, box) } catch (e) { v = null }
+                 sendAsyncMessage("${name}", v ?? null) }`), false)
+            setTimeout(() => done(null), 1000)''' % self.POPUP, code, asynchronous=True)
+        return out
+
+    def close_popup(self):
+        self.chrome('document.querySelectorAll("panel").forEach(p => p.hidePopup?.())')
+
+    def picture(self, path, dark):
+        out = self.chrome('''const done = arguments[arguments.length - 1], b = %s
+            b.browsingContext.currentWindowGlobal.drawSnapshot(null, 2, 'white').then(image => {
+              const c = document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas')
+              c.width = image.width; c.height = image.height
+              c.getContext('2d').drawImage(image, 0, 0); done(c.toDataURL().split(',')[1]) })''' % self.POPUP,
+              asynchronous=True)
+        with open(path, 'wb') as f:
+            f.write(base64.b64decode(out))
+
+    def stop(self):
+        with contextlib.suppress(Exception):
+            self.call('Marionette:Quit', flags=['eForceQuit'])
+        try:
+            self.p.wait(15)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            self.p.wait()
+        self.f.close()
+        self.s.close()
+
+
+FAKE = '''import sys, os, time
+sys.path.insert(0, %r)
+from browser import helper
+from tests.test_browser import FileDevice
+helper.main(sys.argv[1:], %r, 'files', ports=lambda: ['x'], open_device=lambda p: FileDevice(%r))
+'''
+
+
+class Common:
+    name = None
+
+    @classmethod
+    def setUpClass(cls):
+        path = program(cls.name)
+        if not path:
+            raise unittest.SkipTest(f'{cls.name} or openssl is not here, or not wanted')
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(tmp.cleanup)
+        cls.tmp = tmp.name
+        cert = os.path.join(cls.tmp, 'cert.pem')
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', cert, '-out',
+                        cert + '.crt', '-days',
+                        '2', '-subj', '/CN=shop.example'], check=True, capture_output=True)
+        with open(cert, 'a') as f, open(cert + '.crt') as g:
+            f.write(g.read())
+        server, port = serve(cert, '' if cls.name in CHROMIUM else None)
+        plain, cls.plain_port = serve(suffix='')
+        for s in (server, plain):
+            cls.addClassCleanup(s.server_close)
+            cls.addClassCleanup(s.shutdown)
+        # the install command itself says where the helper is
+        folder = CHROMIUM[cls.name][1] if cls.name in CHROMIUM else ''
+        os.makedirs(os.path.join(cls.tmp, '.config', folder) if folder else os.path.join(cls.tmp, '.mozilla',
+                                                                                         'firefox'))
+        cls.home = os.path.join(cls.tmp, '.local', 'share', 'allodial-key')
+        out = subprocess.run([sys.executable, '-m', 'browser', 'install', '--store', 'files'], cwd=HOST,
+                             capture_output=True,
+                             text=True, env=surroundings(cls.tmp))
+        assert not out.returncode, out.stderr
+        cls.manifest = out.stdout.splitlines()[0].partition(': ')[2]
+        cls.program = os.path.join(cls.home, install.PROGRAM)
+        with open(cls.program) as f:
+            cls.real_program = f.read()
+        cls.browser = (Chromium if cls.name in CHROMIUM else Firefox)(path, cls.tmp, folder, port)
+        cls.addClassCleanup(cls.browser.stop)
+
+    def setUp(self):
+        for name in os.listdir(self.home):
+            if name != install.PROGRAM:
+                os.unlink(os.path.join(self.home, name))
+        self.helper(self.real_program)
+        self.store = FileStore(self.home)
+        put_everyday(self.store, 0, everyday_record(0, 0, [BRANCH]))
+        self.sites = S.Sites()
+        self.shop = self.sites.add('shop.example', 0, 'me@mail.example')['id']
+        self.save()
+
+    def helper(self, text):
+        with open(self.program, 'w') as f:
+            f.write(text)
+
+    def fake_device(self):
+        script = os.path.join(self.tmp, 'fake.py')
+        with open(script, 'w') as f:
+            f.write(FAKE % (HOST, self.home, self.home))
+        self.helper(f'#!/bin/sh\nexec {shlex.join([sys.executable, script])} "$@"\n')
+
+    def save(self):
+        S.write(os.path.join(self.home, S.NAME), self.sites.seal([BRANCH], 0, 0))
+
+    def flag(self, name, text=''):
+        with open(os.path.join(self.home, name), 'w') as f:
+            f.write(text)
+
+    def url(self, path, host='shop.example'):
+        return f'https://{host}{self.browser.suffix}{path}'
+
+    def open(self, url):
+        self.browser.open(url)
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            with contextlib.suppress(RuntimeError):
+                if self.browser.in_page('document.readyState === "complete" && location.href') == url:
+                    return
+            time.sleep(0.05)
+        self.fail('the page did not open: ' + url)
+
+    def until(self, want, seconds=15):
+        """Wait until the extension's window says this, and return all it says."""
+        end, text = time.monotonic() + seconds, None
+        while time.monotonic() < end:
+            text = self.browser.in_popup('document.body.innerText') or text
+            if text and want in text:
+                return text
+            time.sleep(0.05)
+        self.fail(f'{want!r} was not said: {text!r}')
+
+    def click(self, want):
+        self.browser.click()
+        return self.until(want)
+
+    def choose(self, button, want):
+        self.browser.in_popup('[...document.querySelectorAll("button")]'
+                              f'.find(b => b.textContent.startsWith({json.dumps(button)})).click()')
+        return self.until(want)
+
+    def values(self):
+        return self.browser.in_page('Object.fromEntries('
+                                    '[...document.querySelectorAll("input")].map(e => [e.name, e.value]))')
+
+    def picture(self, name):
+        if os.environ.get('PICTURES'):
+            time.sleep(0.5)     # for the window to have its size
+            os.makedirs(os.environ['PICTURES'], exist_ok=True)
+            for shade in ('light', 'dark') if self.name in CHROMIUM else ('light',):
+                self.browser.picture(os.path.join(os.environ['PICTURES'], f'{self.name}-{name}-{shade}.png'),
+                                     shade == 'dark')
+
+    # -- the tests
+
+    def test_sign_in(self):
+        self.open(self.url('/login'))
+        self.assertIn('shop.example', self.click('Filled in'))
+        self.picture('filled')
+        self.assertEqual(self.values(), {'q': '', 'user': 'me@mail.example', 'pass': everyday('shop.example'),
+                                         'note': ''})
+        self.assertEqual(self.browser.in_page('document.activeElement.name'), 'pass')
+        time.sleep(1.8)
+        self.assertIsNone(self.browser.in_popup('document.title'))      # it closes by itself
+
+    def test_a_framework_notices(self):
+        self.open(self.url('/tracked'))
+        self.click('Filled in')
+        self.assertEqual(self.browser.in_page('window.state'),
+                         {'user': 'me@mail.example', 'pass': everyday('shop.example')})
+
+    def test_a_field_that_opens_when_it_is_entered(self):
+        self.open(self.url('/readonly'))
+        self.click('Filled in')
+        self.assertEqual(self.values()['pass'], everyday('shop.example'))
+
+    def test_below_the_site_and_other_ways_to_write_it(self):
+        for host in ('www.shop.example', 'accounts.shop.example', 'shop.example.', 'SHOP.example'):
+            self.browser.open(self.url('/login', host))
+            self.browser.click()
+            self.until('Filled in')
+            self.assertEqual(self.values()['pass'], everyday('shop.example'), host)
+        self.open(self.url('/shadow'))
+        self.click('Filled in')
+        self.assertEqual(self.browser.in_page('[...h.shadowRoot.querySelectorAll("input")].map(e => e.value)'),
+                         ['me@mail.example', everyday('shop.example')])
+
+    def test_a_false_site_gets_nothing(self):
+        for host in ('shop.example.evil.example', 'evilshop.example', 'sh0p.example', 'xn--shp-ted.example', 'example'):
+            self.open(self.url('/login', host))
+            text = self.click('Not in the list')
+            self.assertIn(self.url('', host), text)
+            self.assertEqual('xn--.' in text, host.startswith('xn--'))
+            self.assertEqual(set(self.values().values()), {''}, host)
+        self.browser.open(self.url('/lie', 'evil.example'))
+        self.assertIn('evil.example', self.click('Not in the list'))
+        self.picture('not-in-the-list')
+        self.assertIsNone(self.browser.in_page('window.caught ?? null'))
+
+    def test_the_page_cannot_get_between(self):
+        self.browser.open(self.url('/lie'))
+        self.click('Filled in')
+        self.assertIsNone(self.browser.in_page('window.caught ?? null'))
+        self.assertEqual(self.values()['pass'], everyday('shop.example'))
+        self.assertEqual(self.browser.in_page('typeof window.chrome?.runtime?.id'), 'undefined')
+
+    def test_only_https(self):
+        self.open(f'http://shop.example:{self.plain_port}/login')
+        self.click('only at an https address')
+        self.assertEqual(self.values()['pass'], '')
+        self.browser.open('about:blank')
+        self.click('only at an https address')
+        self.picture('no-address')
+        self.sites.add('localhost', 0)
+        self.save()
+        self.open(f'http://localhost:{self.plain_port}/login')
+        self.click('Filled in')
+        self.assertEqual(self.values(), {'q': '', 'user': '', 'pass': everyday('localhost'), 'note': ''})
+
+    def test_never_in_a_frame(self):
+        self.open(self.url('/frame'))
+        time.sleep(0.5)
+        self.click('another page inside it')
+        self.picture('frame')
+        self.open(self.url('/'))
+        self.click('No sign-in field here')
+        self.open(self.url('/sandbox'))
+        self.click('keeps it apart')
+        with contextlib.suppress(RuntimeError):
+            self.assertEqual(self.values()['pass'], '')
+
+    def test_fields_nobody_sees(self):
+        self.open(self.url('/hidden'))
+        self.click('Only the name')
+        self.assertEqual(self.values(), dict.fromkeys('abcde', '') | {'user': 'me@mail.example'})
+
+    def test_a_page_that_changes_while_it_is_filled(self):
+        for path in ('/swap', '/swap3'):
+            self.open(self.url(path))
+            self.click('Not all of it was filled in')
+            self.assertEqual(self.values()['pass'], '', path)
+        self.open(self.url('/swap2'))
+        self.click('Not all of it was filled in')
+        self.assertEqual(self.values()['p2'], '')
+        self.open(self.url('/leave'))
+        self.browser.click()
+        time.sleep(1.5)
+        self.assertEqual(self.browser.in_page('location.host'), 'evil.example' + self.browser.suffix)
+        self.assertEqual(set(self.values().values()), {''})
+
+    def test_the_page_moves_on_while_the_device_is_asked(self):
+        self.fake_device()
+        self.sites.add('bank.example', 0, 'me', S.DEVICE)
+        self.save()
+        for path in ('https://evil.example%s/login' % self.browser.suffix, self.url('/login', 'bank.example')):
+            self.flag('slow')
+            self.open(self.url('/login', 'bank.example'))
+            self.assertIn('It shows bank.example', self.click('Look at the device'))
+            self.picture('device')
+            self.browser.in_page(f'void setTimeout(() => {{ location = {json.dumps(path)} }})')
+            if 'bank' in path:
+                self.browser.in_page('void setTimeout(() => location.reload())')
+            time.sleep(1)
+            os.unlink(os.path.join(self.home, 'slow'))
+            time.sleep(1)
+            if 'evil' in path or self.name in CHROMIUM:       # Firefox is held to the address, not to one document
+                self.assertEqual(set(self.values().values()), {''}, path)
+
+    def test_name_first(self):
+        self.open(self.url('/name'))
+        self.click('Only the name')
+        self.assertEqual(self.values()['email'], 'me@mail.example')
+
+    def test_a_new_account_and_a_short_field(self):
+        self.open(self.url('/new'))
+        self.click('Filled in')
+        self.assertEqual(self.values(), {'email': 'me@mail.example', 'p1': everyday('shop.example'),
+                                         'p2': everyday('shop.example')})
+        self.open(self.url('/short'))
+        self.click('no more than 12 characters')
+        self.picture('short')
+        self.assertEqual(self.values(), {'user': '', 'pass': ''})
+
+    def test_changing_it(self):
+        self.open(self.url('/change'))
+        self.click('Only the password the site has now')
+        self.assertEqual(self.values(), {'nick': 'Bo', 'old_password': everyday('shop.example'), 'new_password': '',
+                                         'confirm': ''})
+        self.sites.change(self.shop, 0)
+        self.save()
+        self.open(self.url('/change'))
+        self.click('being changed')
+        self.picture('changing-both')
+        self.choose('Fill in the old and the new one', 'Filled in')
+        new = everyday('shop.example', 1)
+        self.assertEqual(self.values(), {'nick': 'Bo', 'old_password': everyday('shop.example'), 'new_password': new,
+                                         'confirm': new})
+        for button, number in (('The old one', 0), ('The new one', 1)):
+            self.open(self.url('/login'))
+            self.click('Which one does this page want?')
+            self.picture('changing')
+            self.choose(button, 'Filled in')
+            self.assertEqual(self.values()['pass'], everyday('shop.example', number))
+
+    def test_two_accounts(self):
+        self.sites.add('shop.example', 0, 'work@mail.example')
+        self.save()
+        self.open(self.url('/login'))
+        self.click('Which account?')
+        self.picture('accounts')
+        self.choose('work@', 'Filled in')
+        self.assertEqual((self.values()['user'], self.values()['pass']),
+                         ('work@mail.example', everyday('shop.example', 1)))
+
+    def test_adding_a_site(self):
+        self.open(self.url('/new', 'www.new.example'))
+        self.assertIn(self.url('', 'www.new.example'), self.click('Not in the list'))
+        self.browser.in_popup('document.querySelector("input[type=text]").value = "me"')
+        self.choose('Add new.example', 'is in the list')
+        self.picture('added')
+        self.assertEqual(self.values()['p1'], '')
+        self.click('Filled in')
+        self.assertEqual(self.values()['p1'], everyday('new.example'))
+        kept = S.Sites.open(S.read(self.home), [BRANCH], 0, 0).shown()
+        self.assertEqual([(e['site'], e['login']) for e in kept],
+                         [('new.example', 'me'), ('shop.example', 'me@mail.example')])
+
+    def test_device_only(self):
+        self.fake_device()
+        self.sites.add('bank.example', 0, 'me', S.DEVICE)
+        self.save()
+        self.open(self.url('/login', 'bank.example'))
+        self.flag('LOCKED')
+        self.click('Filled in')
+        self.assertEqual(self.values()['pass'], device('bank.example'))
+        for flag, said in (('busy', 'Another program is using the device'), ('refuse', 'Stopped on the device')):
+            self.open(self.url('/login', 'bank.example'))
+            self.flag(flag)
+            self.click(said)
+            self.picture(flag)
+            os.unlink(os.path.join(self.home, flag))
+            self.assertEqual(self.values()['pass'], '')
+
+    def test_without_the_helper(self):
+        for path, said in ((self.manifest, 'not connected to the app yet'), (self.program, 'install command once')):
+            os.rename(path, path + '.away')
+            try:
+                self.open(self.url('/login'))
+                self.click(said)
+            finally:
+                os.rename(path + '.away', path)
+        self.picture('no-helper')
+
+
+class Brave(Common, unittest.TestCase):
+    name = 'brave'
+
+
+class Chrome(Common, unittest.TestCase):
+    name = 'chrome'
+
+
+class ChromiumItself(Common, unittest.TestCase):
+    name = 'chromium'
+
+
+class InFirefox(Common, unittest.TestCase):
+    name = 'firefox'
+
+
+if __name__ == '__main__':
+    unittest.main()
