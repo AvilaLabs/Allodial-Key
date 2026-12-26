@@ -64,6 +64,20 @@ $C replace shop.example 1          # "the computer leaked": move to generation 1
 
 `curve/build.sh` builds `build/libcurve.so` once, with gcc.  It is libsecp256k1, the library Bitcoin Core signs with, from the same sources as the device's.  Everything here that uses a secret key goes through it, because the plain Python would take a slightly different time for each key.  With a real key the programs stop and say so if it is missing.  The tests run without it too, and compare the two when it is there.
 
+## macOS and Windows
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| the port | `/dev/ttyACM0`, `/dev/ttyUSB0` | `/dev/cu.usbmodem...`, `/dev/cu.usbserial...` | `COM3` and the like |
+| the app's files | `~/.local/share/allodial-key` | `~/Library/Application Support/allodial-key` | `%APPDATA%\allodial-key` |
+| secrets | the login keyring | the login keychain | files that Windows encrypts for this user |
+| the signing library | gcc | clang | Git's bash and a MinGW gcc |
+
+Bluetooth and the QR codes work on Linux only.  A board with a CP210x or CH340 chip may need its maker's driver on
+Windows.  Python from python.org does not trust any website on macOS until its "Install Certificates" step was run, and
+the inbox needs that.  On macOS the app cannot tell when another user of the same computer connects to it
+([THREATS.md](../docs/THREATS.md)).
+
 ## Air gap (QR)
 
 A device with a camera can be used with no cable and no radio: the same messages, as animated QR codes
@@ -98,8 +112,9 @@ screen) over the connection the test also uses for everything else.
 
 ## The desktop app (being built)
 
-`desktop/` is an app that sets up a blank board and looks after a device that has a key, for now the LilyGO T-Display
-on Linux only.
+`desktop/` is an app that sets up a blank board and looks after a device that has a key, for now the LilyGO T-Display.
+Only on Linux has it been used with a board.  It is written for macOS and Windows too, where GitHub's machines run its
+tests on every push, but nobody has plugged a device in there or looked at the window.
 
 ```
 pip install PySide6-Essentials                             # the window; everything else needs no packages

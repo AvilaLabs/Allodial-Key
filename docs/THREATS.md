@@ -116,7 +116,9 @@ Each line: what the attacker gets, and whether the signer's bar holds.
   generation it was made with and ends when the key is replaced; PROTOCOL.md
   now says a site must do this.
 - A program of another user of the same computer cannot ask the holder app for a
-  signature: on Linux the app looks up whose connection it is and refuses.
+  signature: the app looks up whose connection it is and refuses.  On macOS it
+  cannot look that up, so there anyone logged in to the computer can ask, and the
+  person has only the window that asks them to go by.
 - Not fixed, documented: whatever listens on the holder app's fixed local
   port receives the request.  On a shared computer another user's program
   could answer in its place.
