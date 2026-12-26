@@ -47,12 +47,10 @@ HELP = {
     'seed': [
         ('One seed or 2 of 3?', 'One seed kept safely on paper suits most people. 2 of 3 suits anyone who can keep '
                                 'three papers in different places.'),
-        ('Why does it say wallet?', 'The device\'s software grew out of a Bitcoin wallet\'s, and some of its screens keep the '
-                                    'word. No coins are involved.'),
         ('Are twelve words enough?', 'Yes, they are beyond guessing. Twenty-four are offered under Advanced Setup.'),
         ('Why can\'t I type or print the words here?', 'A computer that has seen the words can lose them. They belong '
                                                        'on the device and on paper only.'),
-        ('I already have words', 'Choose Restore Wallet on the device and enter them there.'),
+        ('I already have words', 'Choose Restore Seed on the device and enter them there.'),
     ],
     'done': [
         ('What if the device breaks?', 'Set up another one with the same seed words. Every key comes back.'),
@@ -74,7 +72,7 @@ STEPS = {
     'seed': ('Continue on the device',
              'The rest happens on its own screen, so this computer never sees the [[seed words]] or the [[PIN]]. '
              'On the T-Display the two buttons move, and both together select.',
-             ['Choose One seed, or [[2 of 3]]', 'Choose Begin Setup, then Create New Wallet',
+             ['Choose One seed, or [[2 of 3]]', 'Choose Begin Setup, then Create New Seed',
               'Write the words down in order, then pick the ones it asks for', 'Choose a [[PIN]] and enter it twice']),
     'done': ('The key is ready',
              'This computer now holds an [[unlock secret]] for the device, in its [[keyring]].',

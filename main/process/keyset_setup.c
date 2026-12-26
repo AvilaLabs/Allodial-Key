@@ -441,7 +441,7 @@ void keyset_replace_seed(void)
     const uint8_t m = keychain_threshold();
     const uint8_t* const wallet_key = keychain_get_wallet_key();
     if (!keychain_get() || keychain_has_temporary() || !wallet_key) {
-        await_error_2("No saved wallet", "to change here");
+        await_error_2("No saved seed", "to change here");
         return;
     }
 
@@ -552,7 +552,7 @@ void keyset_remove_old_seed(void)
     const uint8_t n = keychain_slot_count();
     const uint8_t* const wallet_key = keychain_get_wallet_key();
     if (!keychain_get() || keychain_has_temporary() || !wallet_key) {
-        await_error_2("No saved wallet", "to change here");
+        await_error_2("No saved seed", "to change here");
         return;
     }
     char labels[KEYCHAIN_SLOTS_MAX][24];

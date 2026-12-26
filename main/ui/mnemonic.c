@@ -31,10 +31,10 @@ gui_activity_t* make_mnemonic_setup_method_activity(const bool advanced)
 
     // In advanced mode offer 12/14 word new-mnemonics.
     // Go straight to 12-word new-mnemonic setup in basic case.
-    btn_data_t menubtns[] = { { .txt = "Create New Wallet",
+    btn_data_t menubtns[] = { { .txt = "Create New Seed",
                                   .font = GUI_DEFAULT_FONT,
                                   .ev_id = advanced ? BTN_NEW_MNEMONIC : BTN_NEW_MNEMONIC_12 },
-        { .txt = "Restore Wallet", .font = GUI_DEFAULT_FONT, .ev_id = BTN_RESTORE_MNEMONIC } };
+        { .txt = "Restore Seed", .font = GUI_DEFAULT_FONT, .ev_id = BTN_RESTORE_MNEMONIC } };
 
     gui_activity_t* const act
         = make_menu_activity(advanced ? "Advanced Setup" : "Setup Method", hdrbtns, 2, menubtns, 2);
@@ -53,7 +53,7 @@ gui_activity_t* make_new_mnemonic_activity(void)
     btn_data_t menubtns[] = { { .txt = "12 Words", .font = GUI_DEFAULT_FONT, .ev_id = BTN_NEW_MNEMONIC_12 },
         { .txt = "24 Words", .font = GUI_DEFAULT_FONT, .ev_id = BTN_NEW_MNEMONIC_24 } };
 
-    gui_activity_t* const act = make_menu_activity("Recovery Phrase", hdrbtns, 2, menubtns, 2);
+    gui_activity_t* const act = make_menu_activity("Seed Words", hdrbtns, 2, menubtns, 2);
 
     // Set the initially selected item to the '12 words' button
     gui_set_activity_initial_selection(menubtns[0].btn);
@@ -72,7 +72,7 @@ gui_activity_t* make_restore_mnemonic_activity(const bool temporary_restore)
     btn_data_t menubtns[] = { { .txt = "12 Words", .font = GUI_DEFAULT_FONT, .ev_id = BTN_RESTORE_MNEMONIC_12 },
         { .txt = "24 Words", .font = GUI_DEFAULT_FONT, .ev_id = BTN_RESTORE_MNEMONIC_24 } };
 
-    gui_activity_t* const act = make_menu_activity("Restore Wallet", hdrbtns, 2, menubtns, 2);
+    gui_activity_t* const act = make_menu_activity("Restore Seed", hdrbtns, 2, menubtns, 2);
 
     // Set the initially selected item to the '12 words' button
     gui_set_activity_initial_selection(menubtns[0].btn);
@@ -121,7 +121,7 @@ static void make_show_new_mnemonic_page(
         { .txt = ">", .font = JADE_SYMBOLS_16x16_FONT, .ev_id = next_ev_id } };
 
     gui_activity_t* const act = gui_make_activity();
-    gui_view_node_t* parent = add_title_bar(act, "Recovery Phrase", hdrbtns, 2, NULL);
+    gui_view_node_t* parent = add_title_bar(act, "Seed Words", hdrbtns, 2, NULL);
 
     // Rows are the index-prefixed words in a single column
     // Display 4 words per page, in a column

@@ -460,7 +460,7 @@ static void dispatch_message(jade_process_t* process)
 static void offer_jade_reset(void)
 {
     // Run 'Reset Jade?'  confirmation screen and wait for yes/no response
-    const char* question[] = { "Reset and erase all", "PIN and wallet data?", "This cannot be undone!" };
+    const char* question[] = { "Reset and erase all", "PIN and seed data?", "This cannot be undone!" };
     if (!await_yesno_activity_critical("Factory Reset", question, 3, false)) {
         // User decided against it
         return;
@@ -526,7 +526,7 @@ static void initialise_wallet(const bool temporary_restore)
 
 static bool offer_temporary_wallet_login(void)
 {
-    const char* message[] = { "Do you want to", "temporarily log in with", "a recovery phrase?" };
+    const char* message[] = { "Do you want to", "temporarily log in with", "your seed words?" };
     if (!await_continueback_activity(NULL, message, 3, true)) {
         // User decided against it
         return false;
@@ -552,11 +552,11 @@ static void set_wallet_erase_pin(void)
 
     // Ask user to enter a wallet-erase pin
     digit_entry_t digit_entry = { .entry_type = DIGIT_ENTRY_PIN, .initial_state = RANDOM, .digits_shown = false };
-    make_digit_entry_activity(&digit_entry, "Wallet-Erase PIN", "Different from main PIN");
+    make_digit_entry_activity(&digit_entry, "Erase PIN", "Different from main PIN");
     JADE_ASSERT(digit_entry.activity);
 
     while (true) {
-        reset_digit_entry(&digit_entry, "Wallet-Erase PIN");
+        reset_digit_entry(&digit_entry, "Erase PIN");
         gui_set_current_activity(digit_entry.activity);
 
         if (!run_digit_entry_loop(&digit_entry)) {
@@ -625,7 +625,7 @@ static void handle_wallet_erase_pin(void)
                 JADE_LOGI("Erasing Wallet-Erase PIN");
                 storage_erase_wallet_erase_pin();
 
-                await_message_2("Wallet-Erase PIN", "deleted");
+                await_message_2("Erase PIN", "deleted");
             } else if (ev_id == BTN_WALLET_ERASE_PIN_EXIT) {
                 // Done
                 break;

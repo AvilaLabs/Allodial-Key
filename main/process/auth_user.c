@@ -327,7 +327,7 @@ static bool get_pin_load_keys(jade_process_t* process, const bool suppress_pin_c
             JADE_LOGE("Failed to derive wallet");
             jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive wallet");
 
-            await_error("Failed to derive wallet");
+            await_error("Failed to make the keys");
             goto cleanup;
         }
         SENSITIVE_POP(passphrase);
@@ -337,7 +337,7 @@ static bool get_pin_load_keys(jade_process_t* process, const bool suppress_pin_c
     if (!keyset_ask_passphrases()) {
         JADE_LOGE("Failed to derive a seed of the key set");
         jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive wallet");
-        await_error("Failed to derive wallet");
+        await_error("Failed to make the keys");
         goto cleanup;
     }
 

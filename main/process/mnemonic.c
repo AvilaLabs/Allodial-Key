@@ -85,7 +85,7 @@ static bool display_confirm_mnemonic(const size_t nwords, char* mnemonic, const 
 
     // Show the warning banner screen, user to confirm
     {
-        const char* message[] = { "These words are your", "wallet. Keep them", "protected and offline." };
+        const char* message[] = { "These words are your", "identity. Keep them", "protected and offline." };
         if (!await_continueback_activity(NULL, message, 3, true)) {
             // Abandon before we begin
             return false;
@@ -193,7 +193,7 @@ static bool display_confirm_mnemonic(const size_t nwords, char* mnemonic, const 
 
             // the wrong word has been selected
             if (random_words[index] != selected) {
-                await_error_3("Incorrect. Check your", "recovery phrase and", "try again.");
+                await_error_3("Incorrect. Check your", "seed words and", "try again.");
                 mnemonic_confirmed = false;
                 break;
             }
@@ -710,7 +710,7 @@ static size_t get_wordlist_words(
     JADE_ASSERT(is_valid_mnemonic_length(nwords) || !is_mnemonic);
 
     const bool show_enter_btn = !is_mnemonic; // Don't show 'done' button when entering mnemonic words
-    const char* select_word_title = purpose == WORDLIST_PASSPHRASE ? passphrase_title : "Recover Wallet";
+    const char* select_word_title = purpose == WORDLIST_PASSPHRASE ? passphrase_title : "Restore Seed";
     word_entry_ui_t ui = { 0 };
     make_word_entry_ui(&ui, show_enter_btn, select_word_title);
 
@@ -836,12 +836,12 @@ static size_t get_word_number_words(
     SENSITIVE_PUSH(&digit_entry, sizeof(digit_entry));
 
     word_entry_ui_t calc_ui = { 0 };
-    make_word_entry_ui(&calc_ui, false, "Recover Wallet");
+    make_word_entry_ui(&calc_ui, false, "Restore Seed");
 
     gui_view_node_t* number_text_selection = NULL;
     gui_view_node_t* number_label = NULL;
     gui_activity_t* const number_choose_word_activity
-        = make_carousel_activity("Recover Wallet", &number_label, &number_text_selection);
+        = make_carousel_activity("Restore Seed", &number_label, &number_text_selection);
 
     const char* wordlist_words[MNEMONIC_MAXWORDS] = { 0 };
     SENSITIVE_PUSH(wordlist_words, sizeof(wordlist_words));
@@ -958,7 +958,7 @@ static bool mnemonic_recover(const size_t nwords, const bool advanced_mode, cons
         } else {
             JADE_LOGW("Invalid mnemonic entered");
         }
-        await_error("Invalid recovery phrase");
+        await_error("Invalid seed words");
         return false;
     }
 
@@ -1356,7 +1356,7 @@ void initialise_with_mnemonic(const bool temporary_restore)
     // b. manual restore methods include explicit validation
     if (bip39_mnemonic_validate(NULL, mnemonic) != WALLY_OK) {
         JADE_LOGE("Invalid mnemonic unexpected");
-        await_error("Invalid recovery phrase");
+        await_error("Invalid seed words");
         goto cleanup;
     }
 
@@ -1365,7 +1365,7 @@ void initialise_with_mnemonic(const bool temporary_restore)
                   : derive_keychain(temporary_restore, mnemonic))) {
         // Error making wallet...
         JADE_LOGE("Failed to derive keychain from valid mnemonic");
-        await_error("Failed to create wallet");
+        await_error("Failed to make the keys");
         goto cleanup;
     }
 

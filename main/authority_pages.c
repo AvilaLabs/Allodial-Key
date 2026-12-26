@@ -155,7 +155,7 @@ static void emit_value(walk_t* w, const char* title, const char* head, const cha
 static void emit_wallet(walk_t* w, const char* title, const uint32_t wallet)
 {
     if (wallet) {
-        emit(w, title, "In wallet:\n#%u", (unsigned)wallet);
+        emit(w, title, "In identity:\n#%u", (unsigned)wallet);
     }
 }
 
@@ -282,15 +282,15 @@ static void walk(walk_t* w, const auth_request_t* r)
         return;
     case AUTH_REQ_WATCHONLY:
         if (r->slots > 1) {
-            emit(w, "Watch-only", "Share the watch-only\nkey of seed #%u\nof %u, wallet\n#%u?", (unsigned)r->slot,
+            emit(w, "Watch-only", "Share the watch-only\nkey of seed #%u\nof %u, identity\n#%u?", (unsigned)r->slot,
                 (unsigned)r->slots, (unsigned)r->wallet);
         } else {
-            emit(w, "Watch-only", "Share the watch-only\nkey of wallet\n#%u?", (unsigned)r->wallet);
+            emit(w, "Watch-only", "Share the watch-only\nkey of identity\n#%u?", (unsigned)r->wallet);
         }
         emit(w, "Confirm", "It can make your\naddresses but\ncannot sign.\nShare it?");
         return;
     case AUTH_REQ_EVERYDAY:
-        emit(w, "Everyday Key", "Give this computer\nthe everyday key of\nwallet #%u,\ngeneration:\n#%u?",
+        emit(w, "Everyday Key", "Give this computer\nthe everyday key of\nidentity #%u,\ngeneration:\n#%u?",
             (unsigned)r->wallet, (unsigned)r->generation);
         if (r->slots > 1) {
             emit(w, "Everyday Key", "%u keys, one for\neach seed: all\nare needed to\nsign as you", (unsigned)r->slots);

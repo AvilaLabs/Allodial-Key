@@ -133,7 +133,7 @@ gui_activity_t* make_connect_activity(void)
     btn_data_t hdrbtns[] = { { .txt = "=", .font = JADE_SYMBOLS_16x16_FONT, .ev_id = BTN_CONNECT_BACK },
         { .txt = NULL, .font = GUI_DEFAULT_FONT, .ev_id = GUI_BUTTON_EVENT_NONE } };
 
-    const char* message[] = { "Open your wallet app.", "If needed, the app", "will prompt you to", "connect via USB." };
+    const char* message[] = { "Open the Allodial Key", "app on the computer.", "It asks to connect", "when it needs to." };
 
     return make_show_message_activity(message, 4, "Ready to Pair", hdrbtns, 2, NULL, 0);
 }
@@ -146,7 +146,7 @@ gui_activity_t* make_connect_to_activity(const char* device_name)
     const int ret = snprintf(connect_device, sizeof(connect_device), "Connect %s", device_name);
     JADE_ASSERT(ret > 0 && ret < sizeof(connect_device));
 
-    const char* message[] = { connect_device, "to a compatible wallet", "app" };
+    const char* message[] = { connect_device, "to the Allodial Key", "app" };
 
     return make_show_message_activity(message, 3, device_name, NULL, 0, NULL, 0);
 }
@@ -281,12 +281,12 @@ gui_activity_t* make_wallet_erase_pin_info_activity(void)
     btn_data_t hdrbtns[] = { { .txt = "=", .font = JADE_SYMBOLS_16x16_FONT, .ev_id = BTN_WALLET_ERASE_PIN_EXIT },
         { .txt = NULL, .font = GUI_DEFAULT_FONT, .ev_id = GUI_BUTTON_EVENT_NONE } };
 
-    const char* message[] = { "A duress PIN will delete", "the wallet stored on", "this device if entered" };
+    const char* message[] = { "A duress PIN will delete", "the keys stored on", "this device if entered" };
 
     btn_data_t ftrbtn
         = { .txt = "Continue", .font = GUI_DEFAULT_FONT, .ev_id = BTN_WALLET_ERASE_PIN_SET, .borders = GUI_BORDER_TOP };
 
-    gui_activity_t* const act = make_show_message_activity(message, 3, "Wallet-Erase PIN", hdrbtns, 2, &ftrbtn, 1);
+    gui_activity_t* const act = make_show_message_activity(message, 3, "Erase PIN", hdrbtns, 2, &ftrbtn, 1);
 
     // Set the initially selected item to the 'Continue' button
     gui_set_activity_initial_selection(ftrbtn.btn);
@@ -302,7 +302,7 @@ gui_activity_t* make_wallet_erase_pin_options_activity(gui_view_node_t** pin_tex
         { .txt = NULL, .font = GUI_DEFAULT_FONT, .ev_id = GUI_BUTTON_EVENT_NONE } };
 
     gui_activity_t* const act = gui_make_activity();
-    gui_view_node_t* const parent = add_title_bar(act, "Wallet-Erase PIN", hdrbtns, 2, NULL);
+    gui_view_node_t* const parent = add_title_bar(act, "Erase PIN", hdrbtns, 2, NULL);
 
     gui_view_node_t* vsplit;
     gui_make_vsplit(&vsplit, GUI_SPLIT_RELATIVE, 3, 35, 35, 30);
@@ -310,7 +310,7 @@ gui_activity_t* make_wallet_erase_pin_options_activity(gui_view_node_t** pin_tex
     gui_set_parent(vsplit, parent);
 
     gui_view_node_t* label;
-    gui_make_text(&label, "Wallet-erase PIN set:", TFT_WHITE);
+    gui_make_text(&label, "Erase PIN set:", TFT_WHITE);
     gui_set_align(label, GUI_ALIGN_LEFT, GUI_ALIGN_MIDDLE);
     gui_set_parent(label, vsplit);
 

@@ -402,7 +402,7 @@ class TestCliStores(unittest.TestCase):
     def test_missing_everyday_names_the_store(self):
         with self.assertRaises(SystemExit) as cm:
             self.run_cli('--home', self.tmp.name, '--store', 'files', 'sign-everyday', 'shop.example', 'hi')
-        self.assertIn('no everyday branch of wallet 0 in files in', str(cm.exception))
+        self.assertIn('no everyday branch of identity 0 in files in', str(cm.exception))
 
     def test_no_session_bus_fails_and_names_files(self):
         env = {k: v for k, v in os.environ.items() if k != 'DBUS_SESSION_BUS_ADDRESS'}

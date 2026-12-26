@@ -55,7 +55,7 @@ question (section 9).
 | Bitcoin | Here | Meaning |
 |---|---|---|
 | seed | **seed** | 12 or 24 BIP39 words. The only backup. |
-| account | **wallet** | A separate branch. Wallets cannot be linked to each other. As many as you want. |
+| account | **wallet** | A separate branch, called an identity on the screens. Wallets cannot be linked to each other. As many as you want. |
 | address | **address** | The keys for one relationship, named by a short **context** string. One relationship never sees another's keys. |
 | xpub, watch-only wallet | **watch-only key** | Can make every owner key of a wallet and recognise its signatures. Cannot sign. |
 | hot wallet | **everyday branch** | A branch whose private key a computer holds, to sign day to day. Replaceable. |
@@ -272,7 +272,7 @@ hash-based keys have no public derivation.
 | Request | Shows | Returns |
 |---|---|---|
 | `authority_get_keyset {}` | nothing; it needs an unlocked device and uses no key | number of seeds, threshold, which are on the device only, which slots have an old seed |
-| `authority_get_watchonly {wallet, slot}` | "Share the watch-only key of wallet #w?" | chain code and public key of `m/P'/w'/0'` from that seed |
+| `authority_get_watchonly {wallet, slot}` | "Share the watch-only key of identity #w?" | chain code and public key of `m/P'/w'/0'` from that seed |
 | `authority_get_everyday {wallet, generation}` | "Give this computer the everyday key...", "It can sign as you until the key is replaced." | chain code and private key of `m/P'/w'/1'/g'`, one for each seed |
 | `authority_get_pubkey {wallet, context, slot, old}` | the context, and "old seed" if it is one | that seed's owner key pair |
 | `authority_sign {wallet, context, message, ae_host_commitment}` | context, full message on as many pages as needed, ID | commitments, then both signatures |

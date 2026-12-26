@@ -1,7 +1,7 @@
 """The holder's local app: the browser's way to your keys, with no extension.
 
   python3 -m authority.app --software-seed "MNEMONIC" [--software-seed ... per seed] [--port 47110]      tests only
-  python3 -m authority.app --device serial:/dev/ttyACM0 [--home DIR] [--store keyring|files] [--wallet N] [--port 47110]
+  python3 -m authority.app --device serial:/dev/ttyACM0 [--home DIR] [--store keyring|files] [--identity N] [--port 47110]
 
 A site sends the browser to http://127.0.0.1:47110/authorize?context=..&challenge=..&action=signin|signup|contact
 &return=URL[&address=..&sequence=..] (a plain link).  This app shows what is
@@ -340,7 +340,7 @@ def main(argv=None):
     p.add_argument('--store', choices=('keyring', 'files'), default=os.environ.get('AUTHORITY_STORE', 'keyring'),
                    help='where the everyday key is kept: the OS login keyring (default) or everyday-N.json '
                         'in --home (env AUTHORITY_STORE)')
-    p.add_argument('--wallet', type=int, default=0)
+    p.add_argument('--identity', '--wallet', dest='wallet', type=int, default=0)
     p.add_argument('--port', type=int, default=PORT)
     a = p.parse_args(argv)
     if bool(a.software_seed) == bool(a.device):

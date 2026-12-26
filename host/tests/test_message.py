@@ -176,7 +176,7 @@ class Pages(unittest.TestCase):
         self.assertEqual(got_ctx, context)
         self.assertEqual(got_msg, message)
         if wallet:
-            self.assertIn(f'In wallet:\n#{wallet}', [b for _, b in pages])
+            self.assertIn(f'In identity:\n#{wallet}', [b for _, b in pages])
 
     def test_hand_cases(self):
         cases = [(c, i, m) for c in GOOD_CONTEXTS for m in GOOD_MESSAGES for i in (0, 7)]
@@ -245,7 +245,7 @@ class OtherScreens(unittest.TestCase):
         if k in self.HEADS:
             self.assertEqual(got, c)
         if w and k in self.HEADS:
-            self.assertIn(f'In wallet:\n#{w}', [b for _, b in pages])
+            self.assertIn(f'In identity:\n#{w}', [b for _, b in pages])
         if k in (screen.REPLACE, screen.EVERYDAY):
             self.assertTrue(any(f'generation:\n#{g}' in b for _, b in pages))
 
@@ -332,7 +332,7 @@ class StatementScreens(unittest.TestCase):
                 got += ''.join(lines[1:])
         self.assertEqual(got, c)
         if w:
-            self.assertIn(f'In wallet:\n#{w}', [b for _, b in pages])
+            self.assertIn(f'In identity:\n#{w}', [b for _, b in pages])
         return [b for _, b in pages]
 
     def test_signup(self):

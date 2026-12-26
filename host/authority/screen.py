@@ -76,7 +76,7 @@ SHARE_KEY, SIGN, REPLACE, WATCHONLY, EVERYDAY, SIGNUP, CHAIN, CONTACT, SWAP = ra
 
 
 def _wallet(wallet: int, title: str):
-    return [(title, f'In wallet:\n#{wallet}')] if wallet else []
+    return [(title, f'In identity:\n#{wallet}')] if wallet else []
 
 
 def _slot_lines(head: str, slots) -> str:
@@ -168,11 +168,11 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
             out = _value_pages('Replace Seed', f'Replace seed #{slot} at', context) + _wallet(wallet, 'Replace Seed') \
                 + [('Replace Seed', f'Sequence #{sequence}'), *sg, ('Confirm', f'Replace the seed?\nID {ident}')]
         elif kind == WATCHONLY:
-            out = [('Watch-only', f'Share the watch-only\nkey of seed #{slot}\nof {slots}, wallet\n#{wallet}?'
-                    if slots > 1 else f'Share the watch-only\nkey of wallet\n#{wallet}?'),
+            out = [('Watch-only', f'Share the watch-only\nkey of seed #{slot}\nof {slots}, identity\n#{wallet}?'
+                    if slots > 1 else f'Share the watch-only\nkey of identity\n#{wallet}?'),
                    ('Confirm', 'It can make your\naddresses but\ncannot sign.\nShare it?')]
         elif kind == EVERYDAY:
-            out = [('Everyday Key', f'Give this computer\nthe everyday key of\nwallet #{wallet},\n'
+            out = [('Everyday Key', f'Give this computer\nthe everyday key of\nidentity #{wallet},\n'
                                     f'generation:\n#{generation}?'),
                    *([('Everyday Key', f'{slots} keys, one for\neach seed: all\nare needed to\nsign as you')]
                      if slots > 1 else []),

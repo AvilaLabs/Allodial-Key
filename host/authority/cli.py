@@ -67,7 +67,7 @@ the everyday key needs every seed.  --name keeps the state file after a seed is 
 
   new-test-seed                         print a fresh 12-word mnemonic (TEST ONLY)
 
-Every device command takes --wallet N (default 0).
+Every device command takes --identity N (default 0).
 """
 
 import argparse
@@ -166,10 +166,10 @@ def everyday(store, wallet: int):
     """The kept everyday branch of a one-seed holder: (generation, chain code, private key)."""
     d = get_everyday(store, wallet)
     if d is None:
-        raise SystemExit(f'no everyday branch of wallet {wallet} in {store.describe()}: fetch it from the device first')
+        raise SystemExit(f'no everyday branch of identity {wallet} in {store.describe()}: fetch it from the device first')
     branches = record_branches(d)
     if len(branches) != 1:
-        raise SystemExit(f'the everyday record of wallet {wallet} holds several branches; the device here holds one seed')
+        raise SystemExit(f'the everyday record of identity {wallet} holds several branches; the device here holds one seed')
     return d['generation'], branches[0][0], branches[0][1]
 
 
@@ -177,7 +177,7 @@ def everyday_all(store, wallet):
     """The kept everyday branches of a holder with one seed or several: (generation, [(chain code, private key)])."""
     d = get_everyday(store, wallet)
     if d is None:
-        raise SystemExit(f'no everyday branch of wallet {wallet} in {store.describe()}: fetch it from the device first')
+        raise SystemExit(f'no everyday branch of identity {wallet} in {store.describe()}: fetch it from the device first')
     return d['generation'], record_branches(d)
 
 
@@ -403,7 +403,7 @@ def holder_options(p):
     p.add_argument('--store', choices=('keyring', 'files'), default=os.environ.get('AUTHORITY_STORE', 'keyring'),
                    help='where the everyday key and holder secrets are kept: the OS login keyring (default) or '
                         'files in --home (env AUTHORITY_STORE)')
-    p.add_argument('--wallet', type=int, default=0)
+    p.add_argument('--identity', '--wallet', dest='wallet', type=int, default=0)
     p.add_argument('--software-seed', metavar='MNEMONIC', action='append',
                    help='protocol commands in software, from this mnemonic (tests only); once per seed, '
                         'in slot order')
@@ -567,7 +567,7 @@ def main(argv=None):
                 dev.remove_holder(hid)
                 print(f'removed holder {hid.hex()}')
             elif a.cmd == 'test-seed':
-                print('The device shows "Warning: debug wallet": press Continue...')
+                print('The device shows "Warning: debug seed": press Continue...')
                 dev.debug_set_mnemonic(TEST_MNEMONIC)
                 print('test seed loaded (public mnemonic: never use for anything real)')
             elif a.cmd == 'watchonly':
@@ -576,7 +576,7 @@ def main(argv=None):
                 cc, pk = dev.get_watchonly(w, a.slot)
                 if a.slot == 1:
                     home.save(f'watchonly-{w}.json', {'wallet': w, 'chain_code': cc.hex(), 'pubkey': pk.hex()})
-                    print(f'kept in {home.path}: watch-only key of wallet {w}')
+                    print(f'kept in {home.path}: watch-only key of identity {w}')
                 else:
                     print(f'seed {a.slot} of {n}: chain code {cc.hex()}  key {pk.hex()}  (only seed 1\'s is kept)')
             elif a.cmd == 'everyday':
@@ -584,7 +584,7 @@ def main(argv=None):
                 show(screen.pages(screen.EVERYDAY, wallet=w, generation=a.generation, slots=n))
                 put_everyday(store(), w, secret_everyday_record(w, a.generation,
                                                                 dev.get_everyday_branches(a.generation, w)))
-                print(f'kept in {store().describe()}: everyday branch of wallet {w}, generation {a.generation}')
+                print(f'kept in {store().describe()}: everyday branch of identity {w}, generation {a.generation}')
             elif a.cmd == 'pubkey':
                 n, m = dev.key_set_info()[:2]
                 show(screen.pages(screen.SHARE_KEY, wallet=w, context=a.context, slots=n, slot=a.slot))

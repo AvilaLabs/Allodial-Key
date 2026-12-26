@@ -709,9 +709,9 @@ def get_everyday(store, wallet):
     try:
         d = json.loads(raw)
     except ValueError:
-        raise SecretStoreError(f'the everyday key of wallet {wallet} in {store.describe()} is not valid JSON')
+        raise SecretStoreError(f'the everyday key of identity {wallet} in {store.describe()} is not valid JSON')
     if not isinstance(d, dict):
-        raise SecretStoreError(f'the everyday key of wallet {wallet} in {store.describe()} is not a key record')
+        raise SecretStoreError(f'the everyday key of identity {wallet} in {store.describe()} is not a key record')
     return d
 
 
