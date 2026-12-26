@@ -20,6 +20,7 @@ What is kept in --home stays sealed: a message is opened only to be shown.
   run [--every SECONDS]                       fetch and check the domain, again and again
   replace GENERATION                          a new everyday key, when a computer was lost (device)
 
+The same in a browser: python3 -m inbox.app
 With --proxy tor (or socks5://HOST:PORT) everything goes through it, from then on.
 """
 
@@ -199,6 +200,45 @@ class LocalMail:
         return now
 
 
+class Account:
+    """One inbox set up on this computer: its settings, the holder, the connection and the mail here."""
+
+    def __init__(self, a, home, domain: str = None):
+        names = [n[6:-5] for n in sorted(os.listdir(a.home) if os.path.isdir(a.home) else [])
+                 if n.startswith('inbox-') and n.endswith('.json')]
+        if domain is None and len(names) != 1:
+            raise InboxError('which inbox? --inbox ' + ' or '.join(names) if names else 'no inbox here: claim one first')
+        self.home, self.domain = home, domain or names[0]
+        self.settings = home.load_optional(f'inbox-{self.domain}.json')
+        if not self.settings:
+            raise InboxError(f'{self.domain} is not set up here')
+        self.holder, self.save = cli.open_holder(a, home, secrets(a))
+        self.conn = Connection(self.holder, self.domain, self.settings['url'], self.settings['proxy'])
+        self.local = LocalMail(os.path.join(a.home, f'mail-{self.domain}'), self.holder, self.domain)
+
+    def keep_settings(self):
+        self.home.save(f'inbox-{self.domain}.json', self.settings, secret=True)
+
+    def accept_domain(self) -> dict:
+        self.settings['domain'] = watch.first_look(self.conn.opener, self.domain)
+        self.keep_settings()
+        return self.settings['domain']
+
+    def close(self):
+        getattr(self.holder, 'close', lambda: None)()
+
+
+def secrets(a):
+    """The store for this computer's secrets, opened when first asked for."""
+    chosen = []
+
+    def store():
+        if not chosen:
+            chosen.append(make_store(a.store, a.home))
+        return chosen[0]
+    return store
+
+
 def fetch(conn: Connection, local: LocalMail, remove: bool = False) -> tuple:
     """(ids that are new here, held messages on the server)"""
     messages, new, have = conn.call('list')['messages'], [], set(local.ids())
@@ -265,39 +305,29 @@ def check_domain(conn, settings) -> bool:
     return not changes and not failures
 
 
-def run(a, home) -> int:
-    chosen = []
-
-    def store():
-        if not chosen:
-            chosen.append(make_store(a.store, a.home))
-        return chosen[0]
-    if a.cmd == 'claim':
-        domain, settings = a.domain, {'url': a.url, 'proxy': a.proxy}
-        if home.load_optional(f'inbox-{domain}.json'):
-            raise InboxError(f'{domain} is already set up here')
-    else:
-        names = [n[6:-5] for n in sorted(os.listdir(a.home) if os.path.isdir(a.home) else [])
-                 if n.startswith('inbox-') and n.endswith('.json')]
-        if a.inbox is None and len(names) != 1:
-            raise InboxError('which inbox? --inbox ' + ' or '.join(names) if names else 'no inbox here: claim one first')
-        domain = a.inbox or names[0]
-        settings = home.load_optional(f'inbox-{domain}.json')
-        if not settings:
-            raise InboxError(f'{domain} is not set up here')
-    holder, save = cli.open_holder(a, home, store)
+def claim(a, home):
+    if home.load_optional(f'inbox-{a.domain}.json'):
+        raise InboxError(f'{a.domain} is already set up here')
+    holder, save = cli.open_holder(a, home, secrets(a))
     try:
-        conn = Connection(holder, domain, settings['url'], settings['proxy'])
-        device = isinstance(holder, cli.DeviceHolder)
-        if device and a.cmd in ('claim', 'address', 'release', 'replace'):
-            print('Approve on the device each page it shows.')
-        if a.cmd == 'claim':
-            conn.claim(a.code)
-            save()
-            home.save(f'inbox-{domain}.json', settings, secret=True)
-            print(f'{domain} is yours.  Open an address next: address NAME open|held')
-            return 0
-        local = LocalMail(os.path.join(a.home, f'mail-{domain}'), holder, domain)
+        Connection(holder, a.domain, a.url, a.proxy).claim(a.code)
+        save()
+        home.save(f'inbox-{a.domain}.json', {'url': a.url, 'proxy': a.proxy}, secret=True)
+    finally:
+        getattr(holder, 'close', lambda: None)()
+    print(f'{a.domain} is yours.  Open an address next: address NAME open|held')
+
+
+def run(a, home) -> int:
+    if not a.software_seed and a.cmd in ('claim', 'address', 'release', 'replace'):
+        print('Approve on the device each page it shows.')
+    if a.cmd == 'claim':
+        claim(a, home)
+        return 0
+    account = Account(a, home, a.inbox)
+    try:
+        domain, settings, holder = account.domain, account.settings, account.holder
+        conn, local = account.conn, account.local
 
         def show_list(only=None):
             for mid, s in local.index().items():
@@ -347,9 +377,7 @@ def run(a, home) -> int:
             print(f'{mid} {a.cmd}d')
         elif a.cmd == 'domain':
             if a.accept:
-                settings['domain'] = watch.first_look(conn.opener, domain)
-                home.save(f'inbox-{domain}.json', settings, secret=True)
-                for k, v in settings['domain'].items():
+                for k, v in account.accept_domain().items():
                     print(f'{k}: {", ".join(v) or "nothing"}')
             else:
                 return 0 if check_domain(conn, settings) else 1
@@ -371,14 +399,14 @@ def run(a, home) -> int:
             holder.everyday_seckey(domain, before)      # in hand, to open what is here under the old key
             old = {g: list(b) for g, b in holder.kept.items()}
             conn.replace(a.generation)
-            save()
+            account.save()
             holder.kept = old | holder.kept
             local.renew()
             print(f'the everyday key is now generation {a.generation}; the old one no longer signs in or opens '
                   'anything new')
         return 0
     finally:
-        getattr(holder, 'close', lambda: None)()
+        account.close()
 
 
 def main(argv=None):

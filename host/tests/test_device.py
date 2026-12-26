@@ -1,4 +1,4 @@
-"""End-to-end tests against a running device: libjade, QEMU, or real hardware.
+"""End-to-end tests against a running device: libjade or real hardware.
 
   DEVICE=tcp:localhost:30121 python3 -m unittest tests.test_device
   DEVICE=ble:AA:BB:CC:DD:EE:FF/random INTERACTIVE=1 python3 -m unittest tests.test_device   (paired first)

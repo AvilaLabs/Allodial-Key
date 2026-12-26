@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Inbox</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav>
+  <h1 id="domain">Inbox</h1>
+  <div id="folders"></div>
+  <section>
+    <h2>Addresses</h2>
+    <ul id="addresses"></ul>
+    <button id="add" class="quiet">Add an address</button>
+  </section>
+  <section id="foot">
+    <button id="watch" class="quiet"></button>
+    <p id="room"></p>
+  </section>
+</nav>
+<main>
+  <header>
+    <input id="search" type="search" placeholder="Search senders and subjects" aria-label="Search">
+    <button id="fetch">Check now</button>
+  </header>
+  <p id="alert" role="alert" hidden></p>
+  <div id="held"></div>
+  <ol id="list"></ol>
+  <p id="empty" hidden></p>
+</main>
+<article id="reader" aria-live="polite"></article>
+<dialog id="ask"></dialog>
+<script src="/app.js"></script>
+</body>
+</html>

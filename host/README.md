@@ -31,6 +31,7 @@ Python 3.10+, standard library only.  The design is in
 | `inbox/store.py` | sealed messages on disk: open, held or deleted |
 | `inbox/rules.py` | the statements the owner signs for it |
 | `inbox/client.py` | the holder's side (`python3 -m inbox.client --help`) |
+| `inbox/app.py`, `inbox/ui/` | the same in the browser (`python3 -m inbox.app`) |
 | `inbox/mail.py` | a message as plain text that cannot steer the terminal |
 | `inbox/transport.py` | HTTP directly or through Tor, and never both |
 | `inbox/watch.py` | where the domain points, asked of two resolvers |

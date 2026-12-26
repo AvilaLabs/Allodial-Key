@@ -105,19 +105,41 @@ def attachments(raw: bytes) -> list:
     return out
 
 
-def text(raw: bytes) -> str:
-    """The message as the terminal should show it."""
+def headers(raw: bytes) -> list:
+    """[(name, value)] of the ones worth showing"""
     msg = parse(raw)
-    head = [f'{n}: {_header(msg, n)}' for n in ('From', 'To', 'Delivered-To', 'Date', 'Subject')]
+    return [(n, _header(msg, n)) for n in ('From', 'To', 'Delivered-To', 'Date', 'Subject')]
+
+
+def _bodies(raw: bytes) -> tuple:
+    """([plain texts], [pages as they came])"""
     plain, pages = [], []
-    for part in msg.walk():
+    for part in parse(raw).walk():
         if part.is_multipart() or part.get_content_disposition() == 'attachment':
             continue
         if part.get_content_type() == 'text/plain':
             plain.append(_content(part))
         elif part.get_content_type() == 'text/html':
-            pages.append(html_text(_content(part)))
-    body = '\n\n'.join(plain if any(p.strip() for p in plain) else pages).strip()
+            pages.append(_content(part))
+    return plain, pages
+
+
+def body(raw: bytes) -> str:
+    """The words of the message: its plain text, or its page as text if it has none."""
+    plain, pages = _bodies(raw)
+    return safe('\n\n'.join(plain if any(p.strip() for p in plain) else map(html_text, pages))).strip()
+
+
+def page(raw: bytes) -> str:
+    """The message's own HTML, or '' if it has none.  Unsafe: show it only where nothing runs and nothing is
+    fetched.  <link> and <meta> are renamed, because a browser may look up or connect to what they name
+    whatever the page's policy says."""
+    return re.sub('<(?=link|meta)', '<x-', '\n<hr>\n'.join(_bodies(raw)[1]), flags=re.IGNORECASE)
+
+
+def text(raw: bytes) -> str:
+    """The message as the terminal should show it."""
+    head = [f'{n}: {v}' for n, v in headers(raw)]
     files = [f'[attachment: {n}, {t}, {len(d)} bytes]' for n, t, d in attachments(raw)]
     return safe('\n'.join(head) + '\n(nobody has checked that the sender is who it says)\n\n'
-                + (body or '(no text)') + ('\n\n' + '\n'.join(files) if files else '')) + '\n'
+                + (body(raw) or '(no text)') + ('\n\n' + '\n'.join(files) if files else '')) + '\n'

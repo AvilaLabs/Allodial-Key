@@ -7,6 +7,7 @@ Mail is sent by Python's own smtplib and by hand, over real sockets on 127.0.0.1
 """
 
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -25,7 +26,7 @@ from authority import keys as K
 from authority import protocol as P
 from authority.holder import DeviceHolder, HolderError, SoftwareHolder
 from authority.secp import N, xonly_pubkey
-from inbox import aead, client, mail, rules, seal, transport, watch
+from inbox import aead, app, client, mail, rules, seal, transport, watch
 from inbox.server import Certificate, Inbox, http_server
 from inbox.smtp import SmtpServer
 from inbox.store import KEEP_DELETED, Full, MailStore, clean_domain
@@ -843,6 +844,143 @@ class CommandLine(Running):
         with self.assertRaises(client.InboxError):      # the thief
             self.conn.holder.known = {DOMAIN: dict(new.known[DOMAIN], generation=0)}
             self.conn.sign_in()
+
+
+class InTheBrowser(Running):
+    """inbox.app: what the page can ask for, and who else can't."""
+
+    def setUp(self):
+        super().setUp()
+        home = os.path.join(self.tmp.name, 'home')
+        self.args = ['--home', home, '--store', 'files', '--software-seed', 'abandon ' * 11 + 'about']
+        for args in (['claim', DOMAIN, self.code, '--url', self.url], ['address', 'me', 'open'], ['address', 'keys', 'held']):
+            self.assertEqual(quiet(client.main, self.args + args)[0], 0)
+        a = app.parser().parse_args(self.args)
+        self.app = app.App(lambda: client.Account(a, client.cli.Home(home), None), True)
+        self.web, self.link = app.make_server(self.app)
+        threading.Thread(target=self.web.serve_forever, daemon=True).start()
+        self.addCleanup(self.web.server_close)
+        self.addCleanup(self.web.shutdown)
+        self.port = self.web.server_address[1]
+        self.cookie = self.get(self.link[self.link.index('/?'):], cookie='')[1]['Set-Cookie'].split(';')[0]
+
+    def ask(self, method, path, body=None, cookie=None, **headers):
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        self.addCleanup(c.close)
+        h = {'Host': f'127.0.0.1:{self.port}', 'Cookie': self.cookie if cookie is None else cookie}
+        h.update({k.replace('_', '-'): v for k, v in headers.items()})
+        c.request(method, path, body, h)
+        r = c.getresponse()
+        return r.status, r.headers, r.read()
+
+    def get(self, path, **kw):
+        return self.ask('GET', path, **kw)
+
+    def post(self, request, /, ok=True, **body):
+        status, _, data = self.ask('POST', '/api/' + request, json.dumps(body), Content_Type='application/json',
+                                   Origin=f'http://127.0.0.1:{self.port}')
+        self.assertEqual(status, 200 if ok else 400, data)
+        return json.loads(data)
+
+    def test_a_day_with_it(self):
+        self.send('me', 'the words', subject='lunch')
+        self.send('keys', 'the reset link', 'noreply@github.com', 'reset')
+        s = self.post('fetch')
+        self.assertEqual([(m['subject'], m['unread'], m['trash']) for m in s['messages']], [('lunch', True, False)])
+        self.assertEqual([m['from'] for m in s['held']], ['github.com'])
+        mid, held = s['messages'][0]['id'], s['held'][0]['id']
+        self.assertIn('the words', self.post('open', id=mid)['text'])
+        self.assertFalse(self.post('state')['messages'][0]['unread'])
+        self.post('open', ok=False, id=held)
+        s = self.post('release', ids=[held])
+        self.assertEqual((s['held'], s['messages'][0]['id']), ([], held))
+        self.assertIn('the reset link', self.post('open', id=held)['text'])
+        self.assertEqual(self.post('address', name='bank', policy='held')['addresses']['bank'], 'held')
+        self.post('address', ok=False, name='Bad Name', policy='held')
+        self.post('address', ok=False, name='nobody', policy='off')
+
+    def test_delete_and_put_back(self):
+        self.send('me', subject='lunch')
+        mid = self.post('fetch')['messages'][0]['id']
+        self.assertTrue(self.post('delete', id=mid)['messages'][0]['trash'])
+        self.assertTrue(self.post('fetch')['messages'][0]['trash'])
+        self.assertFalse(self.post('restore', id=mid)['messages'][0]['trash'])
+        self.post('delete', id=mid)
+        self.t = KEEP_DELETED + 60
+        self.inbox.store.purge()
+        self.assertEqual(self.post('fetch')['messages'], [])
+
+    def test_the_server_away(self):
+        self.send('me', subject='lunch')
+        self.post('fetch')
+        self.http.shutdown()
+        self.http.server_close()
+        s = self.post('fetch')
+        self.assertTrue(s['error'])
+        self.assertEqual(len(s['messages']), 1)
+        self.assertIn('hello', self.post('open', id=s['messages'][0]['id'])['text'])
+
+    def test_nobody_else_gets_in(self):
+        good = {'Content_Type': 'application/json', 'Origin': f'http://127.0.0.1:{self.port}'}
+        self.assertEqual(self.ask('POST', '/api/state', '{}', **good)[0], 200)
+        name = self.cookie.split('=')[0]
+        for cookie in ('', f'{name}=', f'{name}=' + '0' * 64, 'x=' + self.cookie.split('=')[1]):
+            self.assertEqual(self.ask('POST', '/api/state', '{}', cookie=cookie, **good)[0], 403)
+            for path in ('/', '/app.js', '/page?id=1', '/attachment?id=1&n=0', '/?key=', '/?key=0'):
+                self.assertEqual(self.get(path, cookie=cookie)[0], 403)
+        for change in ({'Origin': 'https://evil.example'}, {'Origin': 'null'}, {'Content_Type': 'text/plain'},
+                       {'Host': f'evil.example:{self.port}'}, {'Host': f'localhost:{self.port}'}):
+            self.assertEqual(self.ask('POST', '/api/state', '{}', **{**good, **change})[0], 403, change)
+        self.assertEqual(self.ask('POST', '/api/state', '{}', Content_Type='application/json')[0], 403)
+        self.assertEqual(self.get('/', Host='evil.example')[0], 403)
+        for name in ('make_account', '__init__', 'background', '_look', 'account', ''):
+            self.assertEqual(self.ask('POST', '/api/' + name, '{}', **good)[0], 404, name)
+        for body in ('[]', '7', 'x', '', '[' * 60000):
+            self.assertEqual(self.ask('POST', '/api/state', body, **good)[0], 404, body[:5])
+        for body in ('{}', '{"id": 5}', '{"id": "../../x"}', '{"id": null}', '{"id": ["a"]}'):
+            for name in ('open', 'delete', 'restore'):
+                self.assertEqual(self.ask('POST', '/api/' + name, body, **good)[0], 400, (name, body))
+        for path in ('/../app.py', '/ui/app.js', '/%2e%2e/app.py', '/page?id=../x', '/page', '/attachment?id=1&n=x'):
+            self.assertEqual(self.get(path)[0], 404, path)
+
+    def test_a_message_with_its_layout(self):
+        """Its own HTML comes with orders to the browser to run nothing and fetch nothing."""
+        m = EmailMessage()
+        m['From'], m['To'], m['Subject'] = 'bob@friend.example', f'me@{DOMAIN}', 'news'
+        m.set_content('<LINK rel=preconnect href="//t.example"><meta http-equiv=refresh content="0;url=//t.example">'
+                      '<b>bold</b><script>1</script>', subtype='html')
+        m.add_attachment(b'<script>1</script>', maintype='text', subtype='html', filename='a"\u00e9/../b.html')
+        with smtplib.SMTP('127.0.0.1', self.smtp.address[1], timeout=10) as s:
+            s.send_message(m)
+        mid = self.post('fetch')['messages'][0]['id']
+        self.assertTrue(self.post('open', id=mid)['page'])
+        status, h, data = self.get('/page?id=' + mid)
+        self.assertEqual(status, 200)
+        self.assertIn(b'<b>bold</b>', data)
+        self.assertNotRegex(data.lower(), rb'<(link|meta)')
+        policy = [p.strip() for p in h['Content-Security-Policy'].split(';')]
+        for p in ('sandbox', "default-src 'none'", 'img-src data:', "form-action 'none'", "base-uri 'none'"):
+            self.assertIn(p, policy)
+        self.assertEqual(h['X-DNS-Prefetch-Control'], 'off')
+        status, h, data = self.get(f'/attachment?id={mid}&n=0')
+        self.assertEqual((status, h['Content-Type'], data), (200, 'application/octet-stream', b'<script>1</script>'))
+        self.assertTrue(h['Content-Disposition'].startswith('attachment;'))
+        self.assertNotIn('/', h['Content-Disposition'])
+        self.assertEqual(self.get(f'/attachment?id={mid}&n=1')[0], 404)
+        self.assertNotIn('unsafe', self.get('/')[1]['Content-Security-Policy'])
+
+    def test_the_link_is_not_in_the_browsers_arguments(self):
+        seen = []
+        old, app.webbrowser.open = app.webbrowser.open, seen.append
+        try:
+            app.open_browser(self.link, self.tmp.name)
+        finally:
+            app.webbrowser.open = old
+        self.assertNotIn('key', seen[0])
+        path = seen[0].removeprefix('file://')
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path) as f:
+            self.assertIn(self.link, f.read())
 
 
 class Apart(unittest.TestCase):

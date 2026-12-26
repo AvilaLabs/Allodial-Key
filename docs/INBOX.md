@@ -186,11 +186,35 @@ python3 -c "import smtplib; smtplib.SMTP('127.0.0.1', 2525).sendmail('bob@friend
     'me@mail.example', 'From: Bob <bob@friend.example>\r\nSubject: hello\r\n\r\nIt works.\r\n')"
 $C --software-seed "$S" fetch
 $C --software-seed "$S" show ID
+
+python3 -m inbox.app --home /tmp/laptop --store files --software-seed "$S"      # the same in the browser
 ```
 
 With a device, leave `--software-seed` out, and first give this computer its
 everyday key (`python3 -m authority.cli everyday 0`).  The tests are in
 `tests/test_inbox.py`.
+
+### The window
+
+`python3 -m inbox.app` opens the inbox in the browser: the mail, what is held and
+waiting for the device, the addresses, and whether the domain still points where
+it did.  Claiming an inbox and replacing a lost computer stay in the terminal.
+
+It is a stock window, not the only one possible.  It runs on the holder's
+computer and not on the server, because the server can't open the mail and a page
+it sent could be changed to steal what it shows.  The page is three plain files in
+`host/inbox/ui/`, with no framework, and loads nothing from anywhere else.
+
+A message is shown as text.  Its own layout can be shown too, in a frame where no
+script runs and nothing is fetched, so its sender doesn't learn that it was
+opened.  In Chromium, a message with 17 ways to call home called home by none of
+them.  Tags that can make a browser look up or connect to a name early are also
+defused, but that part has not been seen to matter in a test.  Links work in the
+text and not in the layout, where they could say one thing and go to another.
+
+The program prints a link with a key in it, and answers nobody who hasn't opened
+that link.  Another program running as the same user can read the mail anyway, as
+it can read the everyday key.
 
 
 ## 7. On a server
@@ -244,6 +268,7 @@ Built and tested on one machine, with software keys:
 - the server: receiving, sealing, addresses, holding, sessions, STARTTLS
 - the client: claiming, fetching, reading as plain text, releasing, replacing a
   lost computer, SOCKS proxy, domain watch
+- the window in the browser
 - both encryption paths checked against each other and against RFC 8439
 
 Not built, in the order it matters:
@@ -254,7 +279,6 @@ Not built, in the order it matters:
 3. Watching the domain's registration too: expiry, transfer lock.
 4. Automatic off-site copies.
 5. The anonymous setup guide, and the pass-through to a home machine.
-6. A window instead of a terminal.
-7. Sending, now and then, through a service.
+6. Sending, now and then, through a service.
 
 Nobody outside the project has reviewed any of it.
