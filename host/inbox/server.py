@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from authority import protocol as P
 from authority.recognizer import Recognizer, Refuse
+from authority.system import sync_folder
 
 from . import dkim, rules, seal, transport
 from .lookup import Resolver
@@ -47,11 +48,7 @@ def write_json(path: str, data):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
-    fd = os.open(os.path.dirname(path) or '.', os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    sync_folder(os.path.dirname(path) or '.')
 
 
 class Inbox(Recognizer):

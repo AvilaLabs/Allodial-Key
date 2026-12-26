@@ -1,0 +1,32 @@
+name: macOS and Windows
+on: [push]
+permissions:
+  contents: read
+jobs:
+  host_tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: host
+    steps:
+    - name: Checkout repo
+      uses: actions/checkout@v5
+      with:
+        submodules: 'recursive'
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: the window's library
+      run: python -m pip install PySide6-Essentials
+    - name: the signing library
+      run: ./curve/build.sh
+    - name: host unit tests (no device needed)
+      env:
+        QT_QPA_PLATFORM: offscreen
+      run: python -W ignore -m unittest discover -v -s tests -t .

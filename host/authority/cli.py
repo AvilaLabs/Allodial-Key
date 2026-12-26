@@ -6,9 +6,10 @@ The device holds the seed.  This computer keeps only what the device gives it: a
 watch-only key and, if you allow it, one everyday branch, plus the holder secrets that unlock the
 device.  The watch-only key and the state files (public data) are files in --home (default
 ./authority-home).  The secrets, the everyday branch and the holder secrets, go in the OS login
-keyring (the Secret Service on the session bus), or with --store files (or AUTHORITY_STORE=files)
-in --home as everyday-N.json and holder-secrets.json (readable only by you).  The keyring is the
-default; if it is unavailable the command stops and says so, it never falls back to files.
+keyring (the Secret Service on the session bus; on macOS the login keychain, on Windows files in
+--home that it encrypts for you), or with --store files (or AUTHORITY_STORE=files) in --home as
+everyday-N.json and holder-secrets.json (readable only by you).  The keyring is the default; if it
+is unavailable the command stops and says so, it never falls back to files.
 
 Device commands (each is shown on the device and needs your accept; the pages
 are printed here too, for a device whose screen you cannot read):

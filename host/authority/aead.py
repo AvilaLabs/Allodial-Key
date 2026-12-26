@@ -6,8 +6,11 @@ cipher; the plain Python below does it otherwise, and checks the other in the te
 
 import ctypes
 import ctypes.util
+import glob
 import hmac
+import os
 import struct
+import sys
 
 TAG_LEN = 16
 _M32 = 0xffffffff
@@ -75,9 +78,19 @@ def _py_decrypt(key: bytes, nonce: bytes, aad: bytes, data: bytes) -> bytes:
 _GET_TAG, _SET_TAG = 0x10, 0x11
 
 
+def _path() -> str:
+    """On macOS and Windows the one Python came with: macOS ends a program that loads the system's own."""
+    if sys.platform not in ('darwin', 'win32'):
+        return ctypes.util.find_library('crypto') or 'libcrypto.so.3'
+    import _hashlib             # on macOS its functions are found through this module
+    if sys.platform == 'darwin':
+        return _hashlib.__file__
+    return glob.glob(os.path.join(os.path.dirname(_hashlib.__file__), 'libcrypto-3*.dll'))[0]
+
+
 def _load():
     try:
-        lib = ctypes.CDLL(ctypes.util.find_library('crypto') or 'libcrypto.so.3')
+        lib = ctypes.CDLL(_path())
         p, i, b = ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p
         for name, res, args in (('EVP_CIPHER_CTX_new', p, []), ('EVP_CIPHER_CTX_free', None, [p]),
                                 ('EVP_chacha20_poly1305', p, []), ('EVP_CipherInit_ex', i, [p, p, p, b, b, i]),
@@ -87,7 +100,7 @@ def _load():
             fn = getattr(lib, name)
             fn.restype, fn.argtypes = res, args
         return lib if lib.EVP_chacha20_poly1305() else None
-    except (OSError, AttributeError, TypeError):
+    except (OSError, AttributeError, TypeError, ImportError, IndexError):
         return None
 
 

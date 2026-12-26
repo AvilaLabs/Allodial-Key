@@ -35,7 +35,7 @@ single-use random nonce embedded in the approval page (five minutes, tied to
 the exact request shown, so a page on another site that never saw it cannot
 approve, and cannot change what is approved); an Origin header, when present,
 must be this app's own; Sec-Fetch-Site, when present, must be same-origin.
-Resisting another user of this computer: on Linux, a connection from a
+Resisting another user of this computer: on Linux and Windows, a connection from a
 program of anybody else's is refused (the system knows whose it is).
 
 The desktop app (desktop/approvals.py) asks in its own window instead of on
@@ -63,10 +63,11 @@ import sys
 import threading
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 from . import keys as K
 from . import protocol as P
+from .browser import Server
 from .holder import DeviceUnavailable, HolderError, SoftwareHolder
 from .message import context_valid
 
@@ -134,7 +135,14 @@ def security_headers(csp_extra: str = "style-src 'unsafe-inline'; form-action 's
 
 
 def another_user(client, port: int) -> bool:
-    """Whether a connection to this port comes from a program of another user, as far as the system tells (Linux)."""
+    """Whether a connection to this port comes from a program of another user, as far as the system tells: macOS
+    has no simple way to ask, and there it is never known."""
+    if sys.platform == 'win32':
+        from . import winuser
+        try:
+            return winuser.another(client, port)
+        except OSError:
+            return False
     def end(host, p):
         return '%08X:%04X' % (int.from_bytes(socket.inet_aton(host), sys.byteorder), p)
     try:
@@ -329,8 +337,8 @@ class _Handler(BaseHTTPRequestHandler):
             f'<script>{AUTOSUBMIT}</script>')), csp)
 
 
-def make_app_server(app, port: int = PORT, handler=_Handler) -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(('127.0.0.1', port), type('Handler', (handler,), {'app': app}))
+def make_app_server(app, port: int = PORT, handler=_Handler) -> Server:
+    srv = Server(('127.0.0.1', port), type('Handler', (handler,), {'app': app}))
     srv.RequestHandlerClass.port = srv.server_address[1]
     return srv
 

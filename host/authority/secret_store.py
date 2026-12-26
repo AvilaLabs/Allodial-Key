@@ -15,6 +15,8 @@ bytes each, by holder id).  A store keeps them by (kind, name):
 
   KeyringStore   the default: the freedesktop Secret Service (gnome-keyring, KWallet) on the session
                  bus, through the small D-Bus client below.  Standard library only.
+                 On macOS it is the login keychain instead (keychain.py), and on Windows files in `home` that
+                 Windows encrypts for this user (dpapi.py).
   FileStore      files in a directory, as before: everyday-N.json and holder-secrets.json (0600 in a
                  0700 directory, every write atomic).  `--holder-home DIR` is a FileStore.
 
@@ -35,11 +37,13 @@ import os
 import re
 import socket
 import struct
+import sys
 import threading
 import time
 import urllib.parse
 
 from .holder_store import HolderFile, HolderFileError
+from .system import sync_folder
 
 APPLICATION = 'allodial-key'
 KINDS = ('everyday', 'holder', 'earlier')     # earlier: everyday keys since replaced, for the passwords made with them
@@ -719,11 +723,7 @@ class FileStore:
                 f.flush()
                 os.fsync(f.fileno())
             os.unlink(path)
-        dfd = os.open(self.dir, os.O_RDONLY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
+        sync_folder(self.dir)
 
 
 class StoreHolder:
@@ -790,6 +790,13 @@ def record_branches(record: dict) -> list:
 
 
 def make_store(kind: str, home: str):
+    """`kind` is keyring, whatever this system has for one, or files."""
+    if kind == 'keyring' and sys.platform == 'darwin':
+        from .keychain import KeychainStore
+        return KeychainStore()
+    if kind == 'keyring' and sys.platform == 'win32':
+        from .dpapi import DpapiStore
+        return DpapiStore(home)
     if kind == 'keyring':
         return KeyringStore()
     if kind == 'files':

@@ -7,14 +7,19 @@ PICTURES=dir saves the pages."""
 
 import json
 import os
-import pty
 import tempfile
 import time
 import unittest
 
+try:
+    import pty
+except ImportError:
+    pty = None          # Windows
+
 from authority.device import Device, DeviceBusy, DeviceError
 from authority.secret_store import FileStore, StoreHolder, get_everyday
 from desktop import computers, setup, words
+from tests import FILE
 from tests import test_desktop_window as W
 from tests.test_device import MNEMONIC, connect
 
@@ -58,11 +63,13 @@ class FakeDevice:
 
     def add_holder(self, holder):
         self.calls.append('add')
+        before = set(holder.ids())
         holder.save(bytes.fromhex(C), b's' * 32)
         if self.fail:
             raise self.fail
-        self.ids.append(bytes.fromhex(C))
-        return bytes.fromhex(C)
+        (new,) = set(holder.ids()) - before     # as Device.add_holder finds it
+        self.ids.append(new)
+        return new
 
     def remove_holder(self, i):
         self.calls.append('remove')
@@ -91,7 +98,7 @@ class Files(unittest.TestCase):
         book.save()
         dev = FakeDevice([A, B])
         self.assertEqual(self.add(dev, '  My   laptop '), C)
-        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, FILE)
         self.assertEqual(StoreHolder(self.stores[0]).ids(), [bytes.fromhex(A)])     # it keeps nothing of the other's
         self.assertTrue(computers.accept(self.path, self.stores[1], computers.Book(self.homes[1])))
         self.assertFalse(os.path.exists(self.path))
@@ -148,6 +155,7 @@ class Files(unittest.TestCase):
             self.assertEqual(computers.Book(self.homes[1]).names, {})
 
 
+@unittest.skipUnless(pty, 'no such ports to make up on Windows')
 class PortLock(unittest.TestCase):
     def test_a_second_program_is_told(self):
         master, slave = pty.openpty()

@@ -123,10 +123,11 @@ class Address(unittest.TestCase):
             self.assertFalse(address.covers(site, host), (site, host))
 
     def test_the_browsers_list_of_shared_names(self):
-        with tempfile.NamedTemporaryFile('w', suffix='.dat') as f:
-            f.write('// words\nhosted.example\n*.wide.example\n!mine.wide.example\n')
-            f.flush()
-            with mock.patch.object(address, 'SHARED_FILE', f.name):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'list.dat')
+            with open(path, 'w') as f:
+                f.write('// words\nhosted.example\n*.wide.example\n!mine.wide.example\n')
+            with mock.patch.object(address, 'SHARED_FILE', path):
                 self.assertEqual([address.shared(s) for s in ('hosted.example', 'a.wide.example', 'mine.wide.example',
                                                               'other.example',
                                                               'words')], [True, True, False, False, False])
@@ -299,6 +300,17 @@ class Helper(unittest.TestCase):
         self.assertEqual(len(S.Sites.open(S.read(self.home), [BRANCH], 0, 0).shown()), 32)
 
 
+MAC = 'Library/Application Support/'
+PLACES = {      # by system: what shows that a browser is used, and the file for each
+    'linux': (('.config/chromium', '.config/BraveSoftware/Brave-Browser', 'snap/firefox'),
+              ('.config/chromium/NativeMessagingHosts', '.config/BraveSoftware/Brave-Browser/NativeMessagingHosts',
+               '.mozilla/native-messaging-hosts')),
+    'darwin': ((MAC + 'Chromium', MAC + 'BraveSoftware/Brave-Browser', MAC + 'Firefox'),
+               (MAC + 'Chromium/NativeMessagingHosts', MAC + 'BraveSoftware/Brave-Browser/NativeMessagingHosts',
+                MAC + 'Mozilla/NativeMessagingHosts')),
+}
+
+
 class Program(unittest.TestCase):
     """The program itself, as a browser starts it, after the install command."""
     def setUp(self):
@@ -311,18 +323,18 @@ class Program(unittest.TestCase):
         return subprocess.run([sys.executable, '-m', 'browser', *args], cwd=install.HOST, env=self.env,
                               capture_output=True, text=True)
 
+    @unittest.skipUnless(sys.platform in PLACES, 'Windows is in tests/test_systems.py')
     def test_install_talk_uninstall(self):
         self.assertIn('No browser', self.command('install').stderr)
-        for d in ('.config/chromium', '.config/BraveSoftware/Brave-Browser', 'snap/firefox'):
+        signs, folders = PLACES[sys.platform]
+        for d in signs:
             os.makedirs(os.path.join(self.tmp, d))
         home = os.path.join(self.tmp, "a home's")
         out = self.command('install', '--store', 'files', '--home', home)
         self.assertEqual((out.returncode, out.stderr), (0, ''))
         files = re.findall(r'^\w+: (/.*)$', out.stdout, re.M)
-        self.assertEqual([os.path.relpath(f, self.tmp) for f in files], [
-            '.config/chromium/NativeMessagingHosts/org.avilalabs.allodial_key.json',
-            '.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/org.avilalabs.allodial_key.json',
-            '.mozilla/native-messaging-hosts/org.avilalabs.allodial_key.json'])
+        self.assertEqual([os.path.relpath(f, self.tmp) for f in files],
+                         [f'{d}/org.avilalabs.allodial_key.json' for d in folders])
         with open(files[0]) as f, open(files[2]) as g:
             chromium, firefox = json.load(f), json.load(g)
         self.assertEqual((chromium['allowed_origins'], firefox['allowed_extensions']),
@@ -380,7 +392,7 @@ class Program(unittest.TestCase):
 
     def test_other_systems(self):
         with self.assertRaises(install.InstallError):
-            install.install(self.tmp, 'files', self.tmp, 'win32')
+            install.install(self.tmp, 'files', self.tmp, 'freebsd15')
         for table in install.BROWSERS.values():
             self.assertLessEqual({'Chrome', 'Chromium', 'Brave', 'Firefox'}, set(table))
 

@@ -5,15 +5,15 @@ import os
 import sys
 
 from authority import secp
+from authority.system import data_folder
 
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
-    data = os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
     p = argparse.ArgumentParser(prog='python3 -m desktop', description='Set up and look after an Allodial Key.')
     p.add_argument('--firmware', default=os.path.join(here, 'firmware', 'tdisplay.zip'),
                    help='the software for the board (desktop/bundle.py makes one)')
-    p.add_argument('--home', default=os.path.join(data, 'allodial-key'), help='for --store files')
+    p.add_argument('--home', default=data_folder(), help='where the app keeps its files')
     p.add_argument('--store', choices=('keyring', 'files'), default='keyring',
                    help="where this computer's half of the unlock is kept")
     a = p.parse_args()

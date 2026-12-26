@@ -6,6 +6,7 @@ right after a click or a key in it, and GNOME keeps a copy of its own that it pu
   - it stops giving it when the time is up, whatever window is in front;
   - then it is written over with nothing, where that is allowed."""
 
+import sys
 import time
 
 from PySide6.QtCore import QByteArray, QMimeData, QObject, QTimer
@@ -15,6 +16,9 @@ SECONDS = 30
 TOO_SOON = 0.5
 TEXT = ('text/plain', 'text/plain;charset=utf-8')
 HINT = 'x-kde-passwordManagerHint'       # asks a clipboard history to leave it out
+# the same for Windows' own history, which can also copy to the person's other computers
+NO_HISTORY = 'application/x-qt-windows-mime;value="ExcludeClipboardContentFromMonitorProcessing"'
+HINTS = [HINT] + [NO_HISTORY] * (sys.platform == 'win32')
 
 
 class Offer(QMimeData):
@@ -23,7 +27,7 @@ class Offer(QMimeData):
         self.text, self.since = text, time.monotonic() + TOO_SOON
 
     def formats(self):
-        return [*TEXT, HINT]
+        return [*TEXT, *HINTS]
 
     def hasFormat(self, name):
         return name in self.formats()
@@ -31,7 +35,7 @@ class Offer(QMimeData):
     def retrieveData(self, name, kind):
         if name in TEXT:
             return QByteArray(self.text.encode() if time.monotonic() >= self.since else b'')
-        return QByteArray(b'secret' if name == HINT else b'')
+        return QByteArray(b'secret' if name in HINTS else b'')
 
 
 class Clipboard(QObject):

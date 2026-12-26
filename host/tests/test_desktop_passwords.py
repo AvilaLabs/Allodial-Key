@@ -308,7 +308,7 @@ class Page(D.Page):
         e, d = self.add('shop.example'), self.add('bank.example', device_only=True)
         self.page.copy(e, 'now')
         self.ready()
-        self.assertEqual(self.text_copied(), everyday('shop.example'))
+        self.assertEqual((self.page.error, self.key.error, self.text_copied()), ('', '', everyday('shop.example')))
         self.page.copy(d, 'now')
         self.ready(60)
         self.assertEqual((self.key.error, self.text_copied()), ('', device('bank.example')))

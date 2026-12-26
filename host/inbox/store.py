@@ -14,6 +14,8 @@ import re
 import threading
 import time
 
+from authority.system import sync_folder
+
 ID_RE = re.compile(r'[0-9a-f]{16}')
 DOMAIN_RE = re.compile(r'[a-z0-9](?:[a-z0-9.-]{0,58}[a-z0-9])?')
 KEEP_DELETED = 7 * 86400
@@ -36,14 +38,6 @@ def origin(domain, proven: bool) -> str:
     """How a held message's sender is written on the device's screen: github.com, or github.com (not proven)."""
     d = clean_domain(domain)
     return d if proven and d != UNKNOWN else d + NOT_PROVEN
-
-
-def _sync(path: str):
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 class MailStore:
@@ -103,7 +97,7 @@ class MailStore:
                 if os.path.exists(tmp):
                     os.unlink(tmp)
                 raise
-            _sync(self._dir(self.files[mid][0]))
+            sync_folder(self._dir(self.files[mid][0]))
             return mid
 
     def list(self) -> list:
@@ -137,8 +131,8 @@ class MailStore:
                 raise
             if state == 'deleted':
                 os.utime(self._file(mid), (self.now(), self.now()))     # when it was deleted
-            _sync(self._dir(was[0]))
-            _sync(self._dir(state))
+            sync_folder(self._dir(was[0]))
+            sync_folder(self._dir(state))
 
     def purge(self):
         """Erase what was deleted long enough ago."""

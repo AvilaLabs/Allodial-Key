@@ -13,6 +13,7 @@ import os
 import random
 import re
 import subprocess
+import sys
 import unittest
 
 from authority.message import MESSAGE_MAX, context_valid, message_hash, message_valid
@@ -23,10 +24,12 @@ from authority.screen import message_pages
 HERE = os.path.dirname(__file__)
 CLI = os.path.join(HERE, '..', 'build', 'message_cli')
 STATEMENT_CLI = os.path.join(HERE, '..', 'build', 'statement_cli')
+if sys.platform != 'linux' and not os.path.exists(CLI):
+    raise unittest.SkipTest('the C drivers (tests/c/build.sh) are built on Linux')
 
 
 def _font_metrics():
-    src = open(os.path.join(HERE, '..', '..', 'main', 'fonts', 'DejaVuSans18.c')).read()
+    src = open(os.path.join(HERE, '..', '..', 'main', 'fonts', 'DejaVuSans18.c'), encoding='utf-8').read()
     body = src[src.index('tft_Dejavu18[] = {') + 18:]
     body = re.sub(r'//[^\n]*', '', body[:body.index('};')])
     d = [int(x, 16) for x in re.findall(r'0x[0-9A-Fa-f]+', body)]

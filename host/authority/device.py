@@ -4,14 +4,17 @@ The wire format is the firmware's CBOR RPC: each request is a CBOR map
 {id, method, params}; each reply is {id, result} or {id, error}.  The
 device may also send {log: ...} messages, which are passed to a callback.
 
-No third-party packages: serial uses termios directly (Linux/macOS); Bluetooth
+No third-party packages: serial uses termios directly (Linux/macOS) or
+kernel32 (Windows, authority/winserial.py); Bluetooth
 uses a kernel L2CAP socket (Linux only, authority/ble.py).
 """
 
+import errno
 import hashlib
 import os
 import select
 import socket
+import sys
 import time
 from typing import NamedTuple
 
@@ -122,6 +125,24 @@ class DeviceBusy(DeviceError):
     """Another program has the port open."""
 
 
+def open_port(path: str) -> int:
+    try:
+        return os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except OSError as e:
+        if sys.platform == 'darwin' and e.errno == errno.EBUSY:
+            raise DeviceBusy(0, 'another program is using the device') from None
+        raise
+
+
+def read_port(fd: int, timeout: float) -> bytes:
+    if not select.select([fd], [], [], timeout)[0]:
+        return b''
+    data = os.read(fd, 4096)
+    if not data and sys.platform == 'darwin':
+        raise OSError(errno.ENXIO, 'the device was unplugged')
+    return data
+
+
 def claim_port(fd: int, wait: float = 3):
     """Hold a port against our other programs until it is closed: two readers would take each other's replies."""
     import fcntl
@@ -137,7 +158,7 @@ def claim_port(fd: int, wait: float = 3):
 
 class _Serial:
     def __init__(self, path: str, baud: int = 115200):
-        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        self.fd = open_port(path)
         try:
             claim_port(self.fd)
             self._set_up(baud)
@@ -165,8 +186,7 @@ class _Serial:
             view = view[n:]
 
     def read(self, timeout: float) -> bytes:
-        r, _, _ = select.select([self.fd], [], [], timeout)
-        return os.read(self.fd, 4096) if r else b''
+        return read_port(self.fd, timeout)
 
     def close(self):
         os.close(self.fd)
@@ -207,6 +227,9 @@ class Device:
 
     @classmethod
     def serial(cls, path: str = '/dev/ttyUSB0', **kw):
+        if sys.platform == 'win32':
+            from .winserial import Port
+            return cls(Port(path), **kw)
         return cls(_Serial(path), **kw)
 
     @classmethod

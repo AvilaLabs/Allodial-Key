@@ -22,10 +22,10 @@ import sys
 import threading
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 from . import qr
-from .browser import MOVE_ON, open_browser
+from .browser import MOVE_ON, Server, open_browser
 
 PORT = 47112                    # always the same, so that the browser remembers it may use the camera
 IMAGE_MAX = 1920 * 1080
@@ -245,7 +245,7 @@ class Page:
         qr._load()                      # says so now if it is not built
         self.exchange = Exchange()
         key = hashlib.sha256(os.urandom(32)).hexdigest()
-        self.server = ThreadingHTTPServer(('127.0.0.1', port), type('Handler', (_Handler,), {
+        self.server = Server(('127.0.0.1', port), type('Handler', (_Handler,), {
             'exchange': self.exchange, 'key': key}))
         self.server.daemon_threads = True
         self.link = f'http://127.0.0.1:{self.server.server_address[1]}/?key={key}'

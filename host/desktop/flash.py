@@ -13,15 +13,17 @@ import hashlib
 import os
 import select
 import struct
+import sys
 import time
 
-from authority.device import claim_port
+from authority.device import claim_port, open_port, read_port
 
 BLOCK = 0x400               # what the ROM takes at a time
 SECTOR = 0x1000
 SLOW, FAST = 115200, 460800
 CHECKSUM = 0xEF
 TABLE = 0x9000              # where the partition table is
+IOSSIOSPEED = 0x80045402    # macOS: any speed
 
 READ_REG, FLASH_BEGIN, FLASH_DATA, SYNC = 0x0A, 0x02, 0x03, 0x08
 SPI_PARAMS, SPI_ATTACH, BAUD, MD5 = 0x0B, 0x0D, 0x0F, 0x13
@@ -47,7 +49,7 @@ class Port:
         import termios
         import tty
         self._ioctl, self._t = fcntl.ioctl, termios
-        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        self.fd = open_port(path)
         try:
             claim_port(self.fd)
             fcntl.ioctl(self.fd, termios.TIOCEXCL)
@@ -59,10 +61,13 @@ class Port:
 
     def speed(self, baud: int):
         a = self._t.tcgetattr(self.fd)
-        a[4] = a[5] = getattr(self._t, f'B{baud}')
+        code = getattr(self._t, f'B{baud}', None)       # macOS has none for the fast one
+        a[4] = a[5] = code or getattr(self._t, f'B{SLOW}')
         a[2] |= self._t.CLOCAL | self._t.CREAD
         a[2] &= ~self._t.HUPCL
         self._t.tcsetattr(self.fd, self._t.TCSADRAIN, a)
+        if code is None:
+            self._ioctl(self.fd, IOSSIOSPEED, struct.pack('I', baud))
 
     def lines(self, boot: bool, reset: bool):
         """Hold BOOT (DTR) or RESET (RTS) low; both at once, as the board's circuit ignores the two together."""
@@ -80,10 +85,21 @@ class Port:
             view = view[os.write(self.fd, view):]
 
     def read(self, timeout: float) -> bytes:
-        return os.read(self.fd, 4096) if select.select([self.fd], [], [], timeout)[0] else b''
+        return read_port(self.fd, timeout)
 
     def close(self):
         os.close(self.fd)
+
+
+if sys.platform == 'win32':
+    from authority import winserial
+
+    class Port(winserial.Port):
+        def write(self, data: bytes):
+            try:
+                super().write(data)
+            except TimeoutError:
+                raise FlashError('The board stopped taking data. Unplug it, plug it in and try again.') from None
 
 
 def slip(data: bytes) -> bytes:

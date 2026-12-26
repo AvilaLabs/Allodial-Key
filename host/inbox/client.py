@@ -44,6 +44,7 @@ from authority.holder import HolderError
 from authority.secp import xonly_pubkey
 from authority.secret_store import SecretStoreError, make_store
 from authority.server import Client
+from authority.system import replace
 
 from . import mail, rules, seal, transport, upkeep, watch
 from .store import ID_RE
@@ -190,7 +191,7 @@ class LocalMail:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(path + '.tmp', path)
+        replace(path + '.tmp', path)
 
     def ids(self) -> list:
         return sorted(n[:16] for n in os.listdir(self.path) if ID_RE.fullmatch(n[:-7]) and n.endswith('.sealed'))
@@ -378,6 +379,9 @@ def save_files(raw: bytes, mid: str, folder: str) -> list:
     out = []
     for name, data in [(f'{mid}.eml', raw)] + [(n, d) for n, _, d in mail.attachments(raw)]:
         name = os.path.basename(name.replace('\\', '/')).lstrip('.')[-100:] or 'attachment'
+        if sys.platform == 'win32':     # what no file there may be called, and what is the name of a device
+            name = re.sub(r'[\x00-\x1f<>:"|?*]|[. ]$', '_', name)
+            name = re.sub(r'(?i)^(con|prn|aux|nul|com.|lpt.)(?=\.|$)', r'\1_', name)
         stem, ext = os.path.splitext(name)
         for i in range(1000):       # never over a file that is there already
             path = os.path.join(folder, name if i == 0 else f'{stem}-{i}{ext}')

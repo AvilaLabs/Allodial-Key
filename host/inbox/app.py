@@ -19,10 +19,10 @@ import sys
 import threading
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 from authority import cli
-from authority.browser import MOVE_ON, open_browser
+from authority.browser import MOVE_ON, Server, open_browser
 from authority.device import DeviceError
 from authority.holder import HolderError
 from authority.secret_store import SecretStoreError
@@ -297,7 +297,7 @@ class _Handler(BaseHTTPRequestHandler):
 def make_server(app: App, port: int = 0):
     """(server, the link to open)"""
     key = hashlib.sha256(os.urandom(32)).hexdigest()
-    srv = ThreadingHTTPServer(('127.0.0.1', port), type('Handler', (_Handler,), {'app': app, 'key': key}))
+    srv = Server(('127.0.0.1', port), type('Handler', (_Handler,), {'app': app, 'key': key}))
     return srv, f'http://127.0.0.1:{srv.server_address[1]}/?key={key}'
 
 

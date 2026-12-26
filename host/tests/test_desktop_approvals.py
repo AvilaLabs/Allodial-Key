@@ -228,7 +228,7 @@ class Page(D.Page):
 
 
 class Users(unittest.TestCase):
-    @unittest.skipUnless(os.path.exists('/proc/net/tcp'), 'not Linux')
+    @unittest.skipUnless(os.path.exists('/proc/net/tcp'), 'Windows is in tests/test_systems.py, macOS cannot tell')
     def test_whose_connection(self):
         import socket
         with socket.create_server(('127.0.0.1', 0)) as s, socket.create_connection(s.getsockname()) as c:

@@ -629,11 +629,12 @@ class Dns(unittest.TestCase):
                                   others=[broken.address, ('127.0.0.1', 1)]), ['x'])
 
     def test_this_machines_resolvers(self):
-        with tempfile.NamedTemporaryFile('w') as f:
-            f.write('# x\nnameserver 192.0.2.1\noptions a\nnameserver\nnameserver 2001:db8::1 # y\n'
-                    'nameserver 1.1.1.1\nnameserver 2.2.2.2\n')
-            f.flush()
-            self.assertEqual(lookup.resolvers(f.name), [('192.0.2.1', 53), ('2001:db8::1', 53), ('1.1.1.1', 53)])
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'resolv.conf')
+            with open(path, 'w') as f:
+                f.write('# x\nnameserver 192.0.2.1\noptions a\nnameserver\nnameserver 2001:db8::1 # y\n'
+                        'nameserver 1.1.1.1\nnameserver 2.2.2.2\n')
+            self.assertEqual(lookup.resolvers(path), [('192.0.2.1', 53), ('2001:db8::1', 53), ('1.1.1.1', 53)])
         self.assertEqual(lookup.resolvers('/nowhere'), [('127.0.0.1', 53)])
 
 

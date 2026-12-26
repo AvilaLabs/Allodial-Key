@@ -16,10 +16,12 @@ import socket
 import ssl
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from email.message import EmailMessage
 
 from authority import aead, browser
@@ -31,6 +33,7 @@ from inbox import app, client, mail, rules, seal, transport, watch
 from inbox.server import Certificate, Inbox, http_server
 from inbox.smtp import SmtpServer
 from inbox.store import KEEP_DELETED, Full, MailStore, clean_domain
+from tests import FILE
 
 DOMAIN = 'mail.example'
 SEED = K.bip39_seed('abandon ' * 11 + 'about')
@@ -655,6 +658,19 @@ class Showing(unittest.TestCase):
             self.assertEqual(os.listdir(d), ['in'])
             self.assertFalse([p for p in os.listdir(inside) if p.startswith('.')])
 
+    @unittest.skipUnless(sys.platform == 'win32', "Windows' own names")
+    def test_attachments_with_names_windows_cannot_write(self):
+        m = EmailMessage()
+        m.set_content('see files')
+        for name in ('a:b.txt', 'NUL', 'com1.txt', 'what?.', 'x|y'):
+            m.add_attachment(b'data', maintype='application', subtype='octet-stream', filename=name)
+        with tempfile.TemporaryDirectory() as d:
+            paths = client.save_files(m.as_bytes(), '0' * 16, d)
+            self.assertEqual(sorted(os.path.basename(p) for p in paths[1:]), sorted(os.listdir(d))[1:])
+            for p in paths[1:]:
+                with open(p, 'rb') as f:
+                    self.assertEqual(f.read(), b'data')
+
 
 class Socks(threading.Thread):
     """A SOCKS5 proxy that sends every name to one local port and remembers what it was asked."""
@@ -1009,8 +1025,8 @@ class InTheBrowser(Running):
         finally:
             browser.webbrowser.open = old
         self.assertNotIn('key', seen[0])
-        path = seen[0].removeprefix('file://')
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        path = urllib.request.url2pathname(seen[0].removeprefix('file:'))
+        self.assertEqual(os.stat(path).st_mode & 0o777, FILE)
         with open(path) as f:
             self.assertIn(self.link, f.read())
 
@@ -1020,7 +1036,7 @@ class Apart(unittest.TestCase):
         folder = os.path.join(os.path.dirname(__file__), '..', 'authority')
         for name in os.listdir(folder):
             if name.endswith('.py'):
-                with open(os.path.join(folder, name)) as f:
+                with open(os.path.join(folder, name), encoding='utf-8') as f:
                     for text in f:
                         self.assertNotRegex(text, r'^\s*(from|import)\s+(\.+)?inbox', name)
 

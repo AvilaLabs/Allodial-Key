@@ -7,7 +7,6 @@ PICTURES=dir saves the extension's window, light and dark."""
 
 import base64
 import contextlib
-import fcntl
 import glob
 import http.server
 import json
@@ -23,6 +22,11 @@ import threading
 import time
 import unittest
 import zipfile
+
+try:
+    import fcntl
+except ImportError:
+    raise unittest.SkipTest('the browsers are looked for where Linux has them')
 
 from authority import sites as S
 from authority.secret_store import FileStore, everyday_record, put_everyday

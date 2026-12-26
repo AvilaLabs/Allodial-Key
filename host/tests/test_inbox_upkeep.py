@@ -15,6 +15,7 @@ import urllib.error
 
 from inbox import app, client, rules, seal, upkeep
 from inbox.server import Inbox
+from tests import FILE
 from tests.test_inbox import DOMAIN, Running, quiet
 
 DAY = 86400
@@ -253,7 +254,7 @@ class Copies(Running):
         for name in os.listdir(self.local.path):        # the addresses are nobody's business
             with open(os.path.join(self.local.path, name), 'rb') as f:
                 self.assertNotIn(b'keys', f.read())
-            self.assertEqual(os.stat(os.path.join(self.local.path, name)).st_mode & 0o777, 0o600)
+            self.assertEqual(os.stat(os.path.join(self.local.path, name)).st_mode & 0o777, FILE)
 
     def test_old_ones_go(self):
         self.conn.claim(self.code)

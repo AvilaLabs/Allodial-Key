@@ -15,6 +15,8 @@ import json
 import os
 import tempfile
 
+from .system import replace, sync_folder
+
 
 class HolderFileError(Exception):
     pass
@@ -67,15 +69,11 @@ class HolderFile:
                 json.dump(data, f, indent=1)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, self.path)
+            replace(tmp, self.path)
         except BaseException:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
             raise
-        dfd = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
+        sync_folder(directory)

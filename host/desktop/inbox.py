@@ -57,7 +57,7 @@ class Program:
         start = f'import sys; sys.path.insert(0, {HOST!r}); from inbox.hosted import main; main()'
         self._p = subprocess.Popen([sys.executable, '-I', '-c', start], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    env={k: os.environ[k] for k in ENVIRONMENT if k in os.environ}, cwd=folder,
-                                   encoding='utf-8')
+                                   encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         threading.Thread(target=self._listen, daemon=True).start()
         try:
             self.call('start', folder=folder, **where)

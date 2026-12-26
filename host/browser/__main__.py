@@ -1,15 +1,15 @@
 """python3 -m browser install|uninstall [--home DIR] [--store keyring|files]"""
 
 import argparse
-import os
 import sys
+
+from authority.system import data_folder
 
 from . import install
 
 
 def main():
-    data = os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
-    folder = os.path.join(data, 'allodial-key')
+    folder = data_folder()
     p = argparse.ArgumentParser(prog='python3 -m browser',
                                 description="Connect the browser extension to this computer's passwords.")
     p.add_argument('do', choices=('install', 'uninstall'))

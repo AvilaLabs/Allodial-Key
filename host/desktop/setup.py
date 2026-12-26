@@ -2,6 +2,8 @@
 
 import glob
 import os
+import re
+import sys
 import time
 
 from authority.device import Device, DeviceBusy, DeviceError, framed
@@ -23,6 +25,10 @@ class HasKey(SetupError):
 
 def ports(sys_tty: str = '/sys/class/tty') -> list:
     """The serial ports whose USB chip is one of those."""
+    if sys.platform == 'darwin':
+        return _mac_ports()
+    if sys.platform == 'win32':
+        return _windows_ports()
     found = []
     for tty in sorted(glob.glob(os.path.join(sys_tty, 'tty[AU]*'))):
         usb = os.path.realpath(os.path.join(tty, 'device'))
@@ -35,6 +41,42 @@ def ports(sys_tty: str = '/sys/class/tty') -> list:
             except OSError:
                 usb = os.path.dirname(usb)
     return found
+
+
+def _mac_ports(dev: str = '/dev') -> list:
+    """The USB serial ports, whatever their chip.  Beside its own driver a Mac may have the chip maker's, and then one
+    board has two ports with the same ending: that driver's is taken."""
+    found = {}
+    for kind in ('usbserial', 'usbmodem', 'SLAB_USBtoUART', 'wchusbserial'):
+        for path in sorted(glob.glob(os.path.join(dev, f'cu.{kind}*'))):
+            ending = path.partition(f'cu.{kind}')[2].lstrip('-')
+            found[ending or path] = path
+    return sorted(found.values())
+
+
+def _windows_ports() -> list:
+    """The ports there are now, of which the registry says that they belong to one of those chips."""
+    import winreg
+    local, usb = winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Enum\USB'
+
+    def each(path, get):
+        try:
+            with winreg.OpenKey(local, path) as key:
+                i = 0
+                while True:
+                    yield get(key, i)
+                    i += 1
+        except OSError:         # no such key, or no more in it
+            return
+    here = {value for _, value, _ in each(r'HARDWARE\DEVICEMAP\SERIALCOMM', winreg.EnumValue)}
+    found = set()
+    for chip in each(usb, winreg.EnumKey):
+        m = re.match(r'VID_(\w{4})&PID_(\w{4})', chip, re.I)
+        if m and f'{m[1]}:{m[2]}'.lower() in USB_CHIPS:
+            for unit in each(rf'{usb}\{chip}', winreg.EnumKey):
+                found |= {value for name, value, _ in each(rf'{usb}\{chip}\{unit}\Device Parameters', winreg.EnumValue)
+                          if name == 'PortName'}
+    return sorted(here & found, key=lambda port: (len(port), port))
 
 
 def look(dev, tries: int = 1):

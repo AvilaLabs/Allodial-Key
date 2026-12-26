@@ -15,11 +15,13 @@ import base64
 import contextlib
 import json
 import os
+import sys
 import time
 
 from . import aead, passwords
 from . import protocol as P
 from .message import context_valid
+from .system import patiently, replace
 
 KIND = 'allodial-key sites 1'
 NAME = 'sites.sealed'
@@ -208,7 +210,7 @@ def _aad(head: dict) -> bytes:
 def read(home: str):
     """The file's bytes, or None."""
     try:
-        with open(os.path.join(home, NAME), 'rb') as f:
+        with patiently(open, os.path.join(home, NAME), 'rb') as f:
             return f.read(SIZE_MAX + 1)
     except FileNotFoundError:
         return None
@@ -219,12 +221,24 @@ def locked(home: str):
     """Hold the list from reading it to writing it: the app and the browser's helper may both be changing it."""
     os.makedirs(home, mode=0o700, exist_ok=True)
     with open(os.path.join(home, NAME + '.lock'), 'ab') as f:
-        try:
+        if sys.platform != 'win32':
             import fcntl
             fcntl.flock(f, fcntl.LOCK_EX)       # let go when the file is closed
-        except ImportError:     # Windows
-            pass
-        yield
+            yield
+            return
+        import msvcrt
+        f.seek(0)
+        while True:
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except PermissionError:     # held.  Its own way to wait looks once a second and gives up after ten
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def write(path: str, raw: bytes):
@@ -235,4 +249,4 @@ def write(path: str, raw: bytes):
         f.write(raw)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
+    replace(tmp, path)

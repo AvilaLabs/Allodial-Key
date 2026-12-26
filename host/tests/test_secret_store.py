@@ -5,19 +5,25 @@ import contextlib
 import io
 import json
 import os
-import resource
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from unittest import mock
 
+try:
+    import resource
+except ImportError:
+    resource = None         # Windows
+
 from authority import cli
 from authority import secret_store as S
 from authority.holder_store import HolderFile
+from tests import FILE, FOLDER
 
 HID = bytes(range(16)).hex()
 SECRET = bytes(range(100, 132))
@@ -136,6 +142,7 @@ class FakeBus(threading.Thread):
             pass
 
 
+@unittest.skipUnless(hasattr(socket, 'AF_UNIX'), 'no unix sockets, and no D-Bus, on Windows')
 class TestConnection(unittest.TestCase):
     def test_auth_hello_error_reply_and_queued_signal(self):
         with tempfile.TemporaryDirectory() as d:
@@ -227,7 +234,7 @@ class FileStoreTests(FileStoreBase):
             branches = [(os.urandom(32), os.urandom(32)) for _ in range(n)]
             S.put_everyday(self.fs, 1, S.everyday_record(1, 7, branches))
             path = os.path.join(self.dir, 'everyday-1.json')
-            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            self.assertEqual(os.stat(path).st_mode & 0o777, FILE)
             self.assertEqual(S.record_branches(S.get_everyday(self.fs, 1)), branches)
         for bad in ([], [(bytes(32), bytes(32))] * 16, [(bytes(31), bytes(32))]):
             with self.assertRaises(S.SecretStoreError):
@@ -245,8 +252,8 @@ class FileStoreTests(FileStoreBase):
         path = os.path.join(self.dir, 'everyday-0.json')
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), EVERYDAY)
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
-        self.assertEqual(os.stat(self.dir).st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(path).st_mode & 0o777, FILE)
+        self.assertEqual(os.stat(self.dir).st_mode & 0o777, FOLDER)
         self.assertEqual(self.fs.get('everyday', '0'), EVERYDAY)
         self.assertIsNone(self.fs.get('everyday', '1'))
         self.fs.put('everyday', '3', b'{}')
@@ -335,6 +342,7 @@ class MoveTests(FileStoreBase):
         self.assertEqual(self.files(), ['watchonly-0.json'])        # public data stays
         self.assertEqual(len(said), 3)
 
+    @unittest.skipIf(sys.platform == 'win32', 'Windows deletes no file that is still open')
     def test_erase_overwrites_with_zeros(self):
         path = os.path.join(self.dir, 'everyday-0.json')
         held = open(path, 'rb')                                      # same inode after unlink
@@ -408,6 +416,7 @@ class TestCliStores(unittest.TestCase):
             self.run_cli('--home', self.tmp.name, '--store', 'files', 'sign-everyday', 'shop.example', 'hi')
         self.assertIn('no everyday branch of identity 0 in files in', str(cm.exception))
 
+    @unittest.skipUnless(sys.platform == 'linux', 'another keyring there (tests/test_systems.py)')
     def test_no_session_bus_fails_and_names_files(self):
         env = {k: v for k, v in os.environ.items() if k != 'DBUS_SESSION_BUS_ADDRESS'}
         with mock.patch.dict(os.environ, env, clear=True):
@@ -416,6 +425,7 @@ class TestCliStores(unittest.TestCase):
         self.assertIn('--store files', out)
         self.assertEqual(os.listdir(self.tmp.name), [])          # nothing fell back to a file
 
+    @unittest.skipUnless(hasattr(socket, 'AF_UNIX'), 'no D-Bus on Windows')
     def test_unreachable_bus_names_files(self):
         ks = S.KeyringStore(address=f'unix:path={self.tmp.name}/nobus')
         with self.assertRaises(S.SecretStoreError) as cm:

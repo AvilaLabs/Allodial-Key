@@ -11,6 +11,7 @@ import unittest
 from authority import keys as K
 from authority import passwords as W
 from authority import sites as S
+from tests import FILE
 
 SEEDS = [K.bip39_seed(m) for m in ('abandon ' * 11 + 'about',
                                    'legal winner thank year wave sausage worth useful legal winner thank yellow')]
@@ -176,7 +177,7 @@ class Listing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(S.read(d))
             S.write(os.path.join(d, S.NAME), b'x')
-            self.assertEqual((S.read(d), os.stat(os.path.join(d, S.NAME)).st_mode & 0o777), (b'x', 0o600))
+            self.assertEqual((S.read(d), os.stat(os.path.join(d, S.NAME)).st_mode & 0o777), (b'x', FILE))
             self.assertEqual(os.listdir(d), [S.NAME])
 
 
