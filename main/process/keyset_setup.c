@@ -148,7 +148,10 @@ static bool slot_words(const uint8_t slot, const uint8_t n, const uint8_t m, con
     }
     case HOW_DEVICE_ONLY: {
         char* fresh = NULL;
-        keychain_get_new_mnemonic(&fresh, 12);
+        if (!keychain_get_new_mnemonic(&fresh, 12)) {
+            await_error_2("No seed was made: the", "noise source is broken");
+            return false;
+        }
         JADE_ASSERT(fresh && strlen(fresh) < MNEMONIC_BUFLEN);
         strcpy(words, fresh);
         JADE_WALLY_VERIFY(wally_free_string(fresh));

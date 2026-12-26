@@ -13,7 +13,7 @@ jobs:
       with:
         esp_idf_version: v5.5.5
         target: esp32
-        command: cp configs/sdkconfig_display_ttgo_tdisplay_release.defaults sdkconfig.defaults && rm -rf sdkconfig build && idf.py set-target esp32 && idf.py build && idf.py size
+        command: cp configs/sdkconfig_display_ttgo_tdisplay_release.defaults sdkconfig.defaults && rm -rf sdkconfig build && idf.py set-target esp32 && idf.py build && idf.py size && python3 tools/check_randomness.py build/jade.elf esp32 --release sdkconfig
 
   build_tdisplays3procamera:
     runs-on: ubuntu-latest
@@ -27,7 +27,7 @@ jobs:
       with:
         esp_idf_version: v5.5.5
         target: esp32s3
-        command: cp configs/sdkconfig_display_ttgo_tdisplays3procamera_release.defaults sdkconfig.defaults && rm -rf sdkconfig build && idf.py set-target esp32s3 && idf.py build && idf.py size
+        command: cp configs/sdkconfig_display_ttgo_tdisplays3procamera_release.defaults sdkconfig.defaults && rm -rf sdkconfig build && idf.py set-target esp32s3 && idf.py build && idf.py size && python3 tools/check_randomness.py build/jade.elf esp32s3 --release sdkconfig
 
   host_tests:
     runs-on: ubuntu-latest
@@ -41,4 +41,5 @@ jobs:
       run: |
         ./tests/c/build.sh
         ./qr/build.sh
+        ./curve/build.sh
         python3 -m unittest discover -s tests -t .

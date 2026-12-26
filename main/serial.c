@@ -197,6 +197,7 @@ static void serial_writer(void* ignore)
         while (jade_process_get_out_message(&write_serial, SOURCE_SERIAL, NULL)) {
             // process messages
         }
+        jade_process_forget_old_reply();
 #ifdef CONFIG_IDF_TARGET_ESP32S3
 #ifndef CONFIG_JADE_USE_USB_JTAG_SERIAL
         /* if flush fails we ignore it */

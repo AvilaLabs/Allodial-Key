@@ -134,6 +134,13 @@ void jade_process_reject_message_ex(const cbor_msg_t* const ctx, int code, const
 
 // Get in/out messages from the queues/ring-buffers
 void jade_process_get_in_message(void* ctx, inbound_message_reader_fn_t reader, bool blocking);
+// Send the last reply on this connection again, if it was to the message with this id and is at most a few
+// seconds old.  Returns false if not.
+bool jade_process_repeat_reply(const char* id, jade_msg_source_t source);
+
+// Forget the last reply once it is too old to be asked for again: it may hold a secret.
+void jade_process_forget_old_reply(void);
+
 bool jade_process_get_out_message(outbound_message_writer_fn_t writer, jade_msg_source_t source, void* ctx);
 
 // The inbound message mode

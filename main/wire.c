@@ -7,9 +7,13 @@
 #include <cbor.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
+#include <mbedtls/sha256.h>
+#include <wally_core.h>
+#include <wally_crypto.h>
 
 #include "idletimer.h"
 #include "jade_assert.h"
+#include "jade_wally_verify.h"
 #include "keychain.h"
 #include "process.h"
 #include "random.h"
@@ -45,6 +49,47 @@ static size_t get_msg_len(cbor_msg_t* ctx, const uint8_t* const data_in, const s
     return 0;
 }
 
+// The entry that carries the checksum: the text "sum", then the head of a 4-byte string
+static const uint8_t SUM_ENTRY[] = { 0x63, 's', 'u', 'm', 0x44 };
+#define SUM_SIZE 4
+
+// The double SHA-256 of a message without its checksum: its head, then the rest
+static void wire_sum(const uint8_t head, const uint8_t* rest, const size_t rest_len, uint8_t* sum)
+{
+    uint8_t once[SHA256_LEN], twice[SHA256_LEN];
+    mbedtls_sha256_context sha;
+    mbedtls_sha256_init(&sha);
+    JADE_ZERO_VERIFY(mbedtls_sha256_starts(&sha, 0));
+    JADE_ZERO_VERIFY(mbedtls_sha256_update(&sha, &head, 1));
+    JADE_ZERO_VERIFY(mbedtls_sha256_update(&sha, rest, rest_len));
+    JADE_ZERO_VERIFY(mbedtls_sha256_finish(&sha, once));
+    mbedtls_sha256_free(&sha);
+    JADE_WALLY_VERIFY(wally_sha256(once, sizeof(once), twice, sizeof(twice)));
+    memcpy(sum, twice, SUM_SIZE);
+}
+
+void wire_add_sum(const uint8_t* msg, const size_t len, uint8_t* out)
+{
+    JADE_ASSERT(msg && len && out);
+    JADE_ASSERT(msg[0] >= 0xa0 && msg[0] < 0xb7); // a map with its number of entries in its first byte
+    out[0] = msg[0] + 1;
+    memcpy(out + 1, SUM_ENTRY, sizeof(SUM_ENTRY));
+    wire_sum(msg[0], msg + 1, len - 1, out + 1 + sizeof(SUM_ENTRY));
+    memcpy(out + 1 + WIRE_SUM_LEN, msg + 1, len - 1);
+}
+
+// False for a message that carries a checksum and is not what it was made for
+static bool sum_ok(const uint8_t* msg, const size_t len)
+{
+    if (len < 1 + WIRE_SUM_LEN || msg[0] <= 0xa0 || msg[0] > 0xb7
+        || memcmp(msg + 1, SUM_ENTRY, sizeof(SUM_ENTRY))) {
+        return true; // it carries none
+    }
+    uint8_t sum[SUM_SIZE];
+    wire_sum(msg[0] - 1, msg + 1 + WIRE_SUM_LEN, len - 1 - WIRE_SUM_LEN, sum);
+    return !memcmp(sum, msg + 1 + sizeof(SUM_ENTRY), SUM_SIZE);
+}
+
 static void reject_data(const cbor_msg_t* const ctx, const char* msg, size_t rejected_len)
 {
     uint8_t len_str[16], out[112]; // sufficient
@@ -56,6 +101,7 @@ static void reject_data(const cbor_msg_t* const ctx, const char* msg, size_t rej
 
 // Some messages we handle immediately in this task
 static const char PING[] = { 'p', 'i', 'n', 'g' };
+static const char REPEAT[] = { 'r', 'e', 'p', 'e', 'a', 't' };
 static const char VERINFO[] = { 'g', 'e', 't', '_', 'v', 'e', 'r', 's', 'i', 'o', 'n', '_', 'i', 'n', 'f', 'o' };
 #if defined(CONFIG_DEBUG_MODE) && defined(CONFIG_LIBJADE)
 void process_libjade_request(const cbor_msg_t* const ctx);
@@ -77,6 +123,20 @@ static bool handle_immediate_message(const cbor_msg_t* const ctx)
             const uint64_t jade_task_current_action = main_thread_action;
             jade_process_reply_to_message_result(
                 ctx, buf, sizeof(buf), &jade_task_current_action, cbor_result_uint64_cb);
+            return true;
+        } else if (method_len == sizeof(REPEAT) && !strncmp(method, REPEAT, method_len)) {
+            // The reply to the request with this id did not arrive whole: send it again.  Nothing is done twice.
+            char id[MAXLEN_ID + 1] = { 0 };
+            size_t written = 0;
+            CborValue params;
+            if (rpc_get_map("params", &ctx->value, &params)) {
+                rpc_get_string("id", sizeof(id), &params, id, &written);
+            }
+            if (!written || !jade_process_repeat_reply(id, ctx->source)) {
+                uint8_t buf[64];
+                const bool repeated = false; // not answered yet, or too long ago
+                jade_process_reply_to_message_result(ctx, buf, sizeof(buf), &repeated, cbor_result_boolean_cb);
+            }
             return true;
         } else if (method_len == sizeof(VERINFO) && !strncmp(method, VERINFO, method_len)) {
             // Version-info message - reply immediately if it contains the 'nonblocking' flag
@@ -157,6 +217,10 @@ void handle_data(uint8_t* full_data_in, size_t* read_ptr, const size_t new_data_
                 *last_processing_time = now; // New data received
                 return;
             }
+        } else if (!sum_ok(data_in, msg_len)) {
+            // Damaged on the way, and its id may be what was damaged: reject it as bytes, without one
+            const cbor_msg_t unread = { .source = ctx.source };
+            reject_data(&unread, "Invalid RPC Request message", msg_len);
         } else if (!rpc_request_valid(&ctx.value)) {
             // We have a valid CBOR map, but it is not a valid RPC message:
             // reject it and try any following bytes in the buffer.

@@ -59,7 +59,8 @@ bool keychain_is_network_id_consistent(const network_t network_id);
 bool keychain_is_network_type_consistent(const network_type_t network_type);
 
 // mnemonic returned should be freed by caller with wally_free_string
-void keychain_get_new_mnemonic(char** mnemonic, size_t nwords);
+// Returns false, and makes none, if the chip's noise source does not give noise
+bool keychain_get_new_mnemonic(char** mnemonic, size_t nwords) WARN_UNUSED_RESULT;
 
 bool keychain_has_pin(void);
 uint8_t keychain_pin_attempts_remaining(void);

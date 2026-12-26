@@ -207,15 +207,77 @@ cleanup:
     return mnemonic_confirmed;
 }
 
+// Rolls of a die, mixed into the randomness a new seed is made from.  With enough of them (DICE_12 for 12 words, DICE_24
+// for 24) the seed is good even if the chip's own randomness is not.  Returns false if the user went back.
+#define DICE_12 50 // 2.58 bits each: 129
+#define DICE_24 100 // 258
+static bool mix_in_dice(const size_t nwords)
+{
+    const size_t enough = nwords == 12 ? DICE_12 : DICE_24;
+    char rolls[DICE_24];
+    SENSITIVE_PUSH(rolls, sizeof(rolls));
+
+    gui_view_node_t* label = NULL;
+    gui_view_node_t* item = NULL;
+    gui_activity_t* const act = make_carousel_activity("Roll a die", &label, &item);
+
+    size_t num = 0;
+    uint8_t selected = 0; // 0-5 are the faces, 6 is 'back'
+    while (num < enough) {
+        char line[24];
+        int ret = snprintf(line, sizeof(line), "Roll %u of %u", (unsigned)(num + 1), (unsigned)enough);
+        JADE_ASSERT(ret > 0 && ret < sizeof(line));
+        gui_update_text(label, line);
+
+        const char face[] = { selected < 6 ? '1' + selected : '|', '\0' };
+        gui_set_text_font(item, selected < 6 ? GUI_DEFAULT_FONT : DEJAVU24_FONT);
+        gui_update_text(item, face);
+        gui_set_current_activity(act);
+
+        int32_t ev_id = GUI_BUTTON_EVENT_NONE;
+        gui_activity_wait_event(act, GUI_EVENT, ESP_EVENT_ANY_ID, NULL, &ev_id, NULL, 0);
+        if (ev_id == GUI_WHEEL_LEFT_EVENT) {
+            selected = (selected + 6) % 7;
+        } else if (ev_id == GUI_WHEEL_RIGHT_EVENT) {
+            selected = (selected + 1) % 7;
+        } else if (ev_id == gui_get_click_event()) {
+            if (selected < 6) {
+                rolls[num++] = face[0];
+            } else if (num) {
+                --num;
+            } else {
+                break;
+            }
+            selected = 0; // the same place each time, so that no roll is suggested by the one before
+        }
+    }
+    if (num) {
+        refeed_entropy(rolls, num);
+    }
+    gui_update_text(item, "");
+    SENSITIVE_POP(rolls);
+    return num == enough;
+}
+
 // NOTE: only the English wordlist is supported.
-static bool mnemonic_new(const size_t nwords, char* mnemonic, const size_t mnemonic_len)
+static bool mnemonic_new(const size_t nwords, const bool offer_dice, char* mnemonic, const size_t mnemonic_len)
 {
     // Support 12-word and 24-word mnemonics only
     JADE_ASSERT(is_valid_mnemonic_length(nwords) && mnemonic && mnemonic_len == MNEMONIC_BUFLEN);
 
+    if (offer_dice) {
+        const char* question[] = { "Add your own", "randomness by", "rolling a die?" };
+        if (await_yesno_activity("New Seed", question, 3, false) && !mix_in_dice(nwords)) {
+            return false;
+        }
+    }
+
     // Generate and show the mnemonic - NOTE: only the English wordlist is supported.
     char* new_mnemonic = NULL;
-    keychain_get_new_mnemonic(&new_mnemonic, nwords);
+    if (!keychain_get_new_mnemonic(&new_mnemonic, nwords)) {
+        await_error_2("No seed was made: the", "noise source is broken");
+        return false;
+    }
     JADE_ASSERT(new_mnemonic);
     const size_t new_mnemonic_len = strnlen(new_mnemonic, MNEMONIC_BUFLEN);
     SENSITIVE_PUSH(new_mnemonic, new_mnemonic_len);
@@ -1204,7 +1266,7 @@ bool keyset_new_words(const uint8_t index, char* mnemonic, const size_t len)
 #ifdef CONFIG_LIBJADE
     return keyset_fixed_words(index, mnemonic, len);
 #else
-    return mnemonic_new(12, mnemonic, len);
+    return mnemonic_new(12, true, mnemonic, len);
 #endif
 }
 
@@ -1306,11 +1368,11 @@ void initialise_with_mnemonic(const bool temporary_restore)
 
         // Await user mnemonic entry/confirmation
         case BTN_NEW_MNEMONIC_12:
-            got_mnemonic = mnemonic_new(12, mnemonic, sizeof(mnemonic));
+            got_mnemonic = mnemonic_new(12, advanced_mode, mnemonic, sizeof(mnemonic));
             break;
 
         case BTN_NEW_MNEMONIC_24:
-            got_mnemonic = mnemonic_new(24, mnemonic, sizeof(mnemonic));
+            got_mnemonic = mnemonic_new(24, advanced_mode, mnemonic, sizeof(mnemonic));
             break;
 
         case BTN_RESTORE_MNEMONIC_12:

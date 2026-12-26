@@ -12,7 +12,7 @@ import time
 import unittest
 
 from authority import cbor
-from authority.device import Device, DeviceError
+from authority.device import Device, DeviceError, framed, sum_ok
 from tests.test_device import BAD_PARAMETERS, PROTOCOL_ERROR, connect
 
 INVALID_REQUEST = -32600
@@ -87,6 +87,108 @@ class DamagedRequests(unittest.TestCase):
             board = Board(rejected(n))
             self.assertIs(Device(board).call('ping', timeout=3), True)
             self.assertEqual(board.done, 1)
+
+
+class Line:
+    """A line to the device that damages what comes from it (and goes to it) as told: `back` and `there` take the bytes
+    of a message and give what arrives.  Each is used once per message, in order, then the line is good."""
+    def __init__(self, inner, back=(), there=()):
+        self.inner, self.back, self.there, self.asked = inner, list(back), list(there), []
+
+    def write(self, data: bytes):
+        self.asked.append(cbor.decode_prefix(data)[0]['method'])
+        self.inner.write(self.there.pop(0)(data) if self.there else data)
+
+    def read(self, timeout: float) -> bytes:
+        got = self.inner.read(timeout)
+        while got and self.back:        # whole messages only
+            try:
+                cbor.decode_prefix(got)
+                return self.back.pop(0)(got)
+            except EOFError:
+                got += self.inner.read(1)
+        return got
+
+
+def flip(at: int, by: int = 0x20):
+    return lambda data: data[:at] + bytes([data[at] ^ by]) + data[at + 1:] if at >= 0 else \
+        data[:len(data) + at] + bytes([data[at] ^ by]) + data[len(data) + at + 1:]
+
+
+HURTS = {'the head': flip(0, 0x66), 'the checksum': flip(6), 'a value': flip(-1, 1), 'the id': flip(13, 1),
+         'cut short': lambda d: d[:-3], 'a byte lost': lambda d: d[:9] + d[10:], 'a byte more': lambda d: d[:9] + b'x' + d[9:],
+         'a huge length': lambda d: d[:10] + b'\x7b' + d[11:], 'only its end': lambda d: d[-5:], 'rubbish': lambda d: b'\xff' * 9}
+
+
+class Answers:
+    """A device that keeps its last reply and gives it again when asked, as the firmware does."""
+    def __init__(self, slow=0):
+        self.out, self.done, self.kept, self.slow = [], 0, None, slow
+
+    def write(self, data: bytes):
+        req = cbor.decode_prefix(data)[0]
+        assert sum_ok(data)
+        if req['method'] == 'repeat':
+            due = [t for t, _ in self.out if t > time.monotonic()]
+            again = self.kept and self.kept[0] == req['params']['id'] and not due
+            self.out.append((0, self.kept[1] if again else framed({'id': req['id'], 'result': False})))
+        else:
+            self.done += 1
+            self.kept = req['id'], framed({'id': req['id'], 'result': {'n': self.done, 'key': bytes(range(32))}})
+            self.out.append((time.monotonic() + self.slow, self.kept[1]))
+
+    def read(self, timeout: float) -> bytes:
+        for i, (t, data) in enumerate(self.out):
+            if t <= time.monotonic():
+                return self.out.pop(i)[1]
+        time.sleep(min(timeout, 0.02))
+        return b''
+
+
+class DamagedReplies(unittest.TestCase):
+    """No device needed: a damaged reply is asked for again, and nothing is done twice."""
+
+    def test_every_way(self):
+        for name, hurt in HURTS.items():
+            with self.subTest(name):
+                board = Answers()
+                line = Line(board, [hurt, hurt])
+                got = Device(line).call('authority_get_password', timeout=8)
+                self.assertEqual((got, board.done), ({'n': 1, 'key': bytes(range(32))}, 1))
+                self.assertEqual(line.asked, ['authority_get_password', 'repeat', 'repeat'])
+
+    def test_every_byte(self):
+        whole = framed({'id': '1', 'result': {'n': 1, 'key': bytes(range(32))}})
+        self.assertTrue(sum_ok(whole))
+        for at in range(1, len(whole)):
+            for by in (1, 0x20, 0x80):
+                dev = Device(None)
+                dev.buf = flip(at, by)(whole)
+                msg = dev._take()
+                # what is taken for a message is right: only the checksum's own name can be damaged unseen
+                if msg is not None:
+                    self.assertLess(at, 6)
+                    self.assertEqual((msg['id'], msg['result']), ('1', {'n': 1, 'key': bytes(range(32))}))
+
+    def test_gives_up(self):
+        board = Answers()
+        with self.assertRaisesRegex(DeviceError, 'answer was damaged'):
+            Device(Line(board, [flip(0, 0x66)] * 20)).call('ping', timeout=30)
+        self.assertEqual(board.done, 1)
+
+    def test_noise_while_the_person_decides(self):
+        """Noise is not the reply: the device says there is none yet, and the wait goes on."""
+        board = Answers(slow=2.5)
+        board.out.append((time.monotonic() + 0.3, b'boot: \x1b[0;32mI (31)\r\n'))
+        self.assertEqual(Device(board).call('authority_sign', timeout=10)['n'], 1)
+        self.assertEqual(board.done, 1)
+
+    def test_nothing_is_asked_when_no_reply_is_due(self):
+        board = Answers()
+        board.out.append((0, b'rubbish'))
+        with self.assertRaises(TimeoutError):
+            Device(board)._read_message(0.2)
+        self.assertEqual(board.done, 0)
 
 
 class WireTests(unittest.TestCase):
@@ -172,6 +274,38 @@ class WireTests(unittest.TestCase):
         line = Damaged(self.dev.t)
         self.assertIs(Device(line).call('add_entropy', {'entropy': b'noise'}, timeout=15), True)
         self.assertEqual(line.writes, 2)
+
+    def test_a_wrong_checksum_is_rejected(self):
+        whole = framed({'id': 'sum', 'method': 'add_entropy', 'params': {'entropy': b'noise'}})
+        self.write(whole)
+        reply = self.read()
+        self.assertEqual((reply['id'], reply['result']), ('sum', True))
+        for at in (0, 6, 9, -1):
+            with self.subTest(at=at):
+                self.write(flip(at, 1)(whole) if at else bytes([whole[0]]) + whole[1:-1] + b'!')
+                self.assertRejects(len(whole))
+
+    def test_damaged_replies(self):
+        """The device gives its reply again.  A counter in what it says of itself would show a thing done twice; here
+        the entropy is taken once and the version asked for once."""
+        for name, hurt in HURTS.items():
+            with self.subTest(name):
+                line = Line(self.dev.t, [hurt])
+                self.assertIn('JADE_VERSION', Device(line).call('get_version_info', timeout=15))
+                self.assertEqual(line.asked, ['get_version_info', 'repeat'])
+
+    def test_repeat(self):
+        self.write(framed({'id': 'one', 'method': 'get_version_info'}))
+        first = self.read()
+        ask = {'id': 'r', 'method': 'repeat', 'params': {'id': 'one'}}
+        self.write(framed(ask))
+        self.assertEqual(self.read(), first)
+        for params in (None, {}, {'id': 'two'}, {'id': 5}, {'id': 'x' * 40}):
+            self.assertIs(self.request('r', 'repeat', params)['result'], False)
+        self.write(framed({'id': 'one', 'method': 'get_version_info'}))
+        self.read()
+        time.sleep(11)      # it may hold a secret, so not for long
+        self.assertIs(self.request('r', 'repeat', {'id': 'one'})['result'], False)
 
     def test_random_bytes(self):
         noise = random.Random(12345678).randbytes(1024)

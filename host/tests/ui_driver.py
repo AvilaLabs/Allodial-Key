@@ -125,7 +125,12 @@ class Screens:
         """debug_clean_reset: the device shows a warning that needs a press."""
         rid = self.send('debug_clean_reset')
         time.sleep(1)
-        self.press()
+        for _ in range(9):          # on a busy computer the warning may come later than the press
+            self.press()
+            try:
+                return self.wait(rid, 3)
+            except TimeoutError:
+                pass
         self.wait(rid)
 
     # -- PIN ---------------------------------------------------------------

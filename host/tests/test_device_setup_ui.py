@@ -74,6 +74,37 @@ class SetupUi(unittest.TestCase):
         except (TimeoutError, RuntimeError):
             pass
 
+    def test_rolling_a_die(self):
+        """Advanced Setup asks about dice, and the seed comes after the fiftieth roll.  An emulator started with
+        LIBJADE_NO_NOISE=1, a chip with a dead noise source, must make no seed, whatever was rolled: the pictures tell
+        (dice-after says "No seed was made")."""
+        self.wait_pause = 0.4
+        self.begin()
+        self.step()
+        self.step('right')
+        self.step()
+        self.step()
+        self.step()
+        self.step(name='dice-1-question')
+        self.step(name='dice-2-without')
+        without = self.ui.pixels()
+        self.step('left')
+        self.step(name='dice-3-words')
+        self.step()
+        self.step('right')
+        self.step(name='dice-4-roll')
+        for i in range(49):
+            self.step('right', times=i % 6)
+            self.step()
+        self.step('left', name='dice-5-back')
+        self.step(name='dice-6-one-back')
+        self.step(name='dice-7-last')
+        self.assertTrue(self.ui.pixels() != without, 'the seed came too early')
+        self.step()
+        time.sleep(1)
+        self.ui.shot('dice-8-after')
+        self.assertTrue(self.ui.pixels() == without, 'no seed after the last roll')
+
     # -- helpers -----------------------------------------------------------
 
     def step(self, event='click', times=1, name=None):

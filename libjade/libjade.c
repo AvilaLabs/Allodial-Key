@@ -210,6 +210,17 @@ void random_start_collecting(void) {}
 
 void random_full_initialization(void) {}
 
+bool random_test_noise(void)
+{
+    // LIBJADE_NO_NOISE plays a chip whose noise source is dead
+    static uint32_t words[NOISE_WORDS];
+    memset(words, 0, sizeof(words));
+    if (!getenv("LIBJADE_NO_NOISE")) {
+        get_random(words, sizeof(words));
+    }
+    return noise_looks_right(words, NOISE_WORDS);
+}
+
 int random_mbedtls_cb(void* ctx, uint8_t* buf, const size_t len)
 {
     // ctx is ignored (should be NULL)

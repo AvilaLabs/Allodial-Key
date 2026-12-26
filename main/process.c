@@ -8,6 +8,7 @@
 #include "utils/cbor_rpc.h"
 #include "utils/malloc_ext.h"
 #include "utils/util.h"
+#include "wire.h"
 
 #include <esp_mac.h>
 #include <freertos/FreeRTOS.h>
@@ -58,6 +59,13 @@ static RingbufHandle_t qr_out = NULL;
 static volatile bool awaiting_in_message = false;
 #endif
 static jade_msg_source_t last_message_source = SOURCE_NONE;
+
+// The last reply sent over the serial line, with its checksum, in case it arrives damaged
+#define KEEP_REPLY_TICKS (10000 / portTICK_PERIOD_MS)
+static SemaphoreHandle_t kept_reply_mutex = NULL;
+static uint8_t* kept_reply = NULL;
+static size_t kept_reply_len = 0;
+static TickType_t kept_reply_time = 0;
 
 #ifdef CONFIG_BT_ENABLED
 static TaskHandle_t ble_handle;
@@ -259,8 +267,10 @@ bool jade_process_init(TaskHandle_t** serial_h, TaskHandle_t** ble_h, TaskHandle
 
     // Serial/ble task handles
     *serial_h = &serial_handle;
-    serial_out = create_ringbuffer(2 * MAX_OUTPUT_MSG_SIZE + 32);
+    serial_out = create_ringbuffer(2 * (MAX_OUTPUT_MSG_SIZE + WIRE_SUM_LEN + 3) + 32);
     JADE_ASSERT(serial_out);
+    kept_reply_mutex = xSemaphoreCreateMutex();
+    JADE_ASSERT(kept_reply_mutex);
 #ifdef CONFIG_BT_ENABLED
     *ble_h = &ble_handle;
     ble_out = create_ringbuffer(2 * MAX_OUTPUT_MSG_SIZE + 32);
@@ -368,7 +378,7 @@ bool jade_process_push_in_message(const uint8_t* data, const size_t size)
     return true;
 }
 
-void jade_process_push_out_message(const uint8_t* data, const size_t size, const jade_msg_source_t source)
+static void push_out(const uint8_t* data, const size_t size, const jade_msg_source_t source)
 {
 #if !defined(CONFIG_BT_ENABLED)
     JADE_ASSERT(source == SOURCE_SERIAL
@@ -441,6 +451,77 @@ void jade_process_push_out_message(const uint8_t* data, const size_t size, const
 
     if (handle) {
         xTaskNotify(handle, 0, eNoAction);
+    }
+}
+
+static void forget_reply(void)
+{
+    if (kept_reply) {
+        JADE_WALLY_VERIFY(wally_bzero(kept_reply, kept_reply_len));
+        free(kept_reply);
+        kept_reply = NULL;
+        kept_reply_len = 0;
+    }
+}
+
+// A log line is not a reply: its map has one entry
+static bool is_reply(const uint8_t* data, const size_t size) { return size > 1 && data[0] > 0xa1 && data[0] < 0xb7; }
+
+void jade_process_push_out_message(const uint8_t* data, const size_t size, const jade_msg_source_t source)
+{
+    JADE_ASSERT(data);
+    if (source != SOURCE_SERIAL || !is_reply(data, size)) {
+        push_out(data, size, source);
+        return;
+    }
+    // The serial line has no checksum of its own
+    uint8_t* const reply = JADE_MALLOC_PREFER_SPIRAM(size + WIRE_SUM_LEN);
+    wire_add_sum(data, size, reply);
+    JADE_SEMAPHORE_TAKE(kept_reply_mutex);
+    forget_reply();
+    kept_reply = reply;
+    kept_reply_len = size + WIRE_SUM_LEN;
+    kept_reply_time = xTaskGetTickCount();
+    push_out(kept_reply, kept_reply_len, source);
+    JADE_SEMAPHORE_GIVE(kept_reply_mutex);
+}
+
+bool jade_process_repeat_reply(const char* id, const jade_msg_source_t source)
+{
+    JADE_ASSERT(id);
+    if (source != SOURCE_SERIAL) {
+        return false; // the others check what they carry
+    }
+    bool repeated = false;
+    JADE_SEMAPHORE_TAKE(kept_reply_mutex);
+    if (kept_reply && xTaskGetTickCount() - kept_reply_time <= KEEP_REPLY_TICKS) {
+        CborParser parser;
+        CborValue value;
+        const char* kept_id = NULL;
+        size_t kept_id_len = 0;
+        if (cbor_parser_init(kept_reply, kept_reply_len, 0, &parser, &value) == CborNoError) {
+            rpc_get_id_ptr(&value, &kept_id, &kept_id_len);
+        }
+        // or the last reply says that the request itself could not be read
+        if (kept_id_len
+            && ((kept_id_len == strlen(id) && !memcmp(kept_id, id, kept_id_len))
+                || (kept_id_len == 2 && !memcmp(kept_id, "00", 2)))) {
+            push_out(kept_reply, kept_reply_len, source);
+            repeated = true;
+        }
+    }
+    JADE_SEMAPHORE_GIVE(kept_reply_mutex);
+    return repeated;
+}
+
+void jade_process_forget_old_reply(void)
+{
+    // Called by the task that empties the queue, so it must not wait for one that fills it
+    if (xSemaphoreTake(kept_reply_mutex, 0) == pdTRUE) {
+        if (kept_reply && xTaskGetTickCount() - kept_reply_time > KEEP_REPLY_TICKS) {
+            forget_reply();
+        }
+        JADE_SEMAPHORE_GIVE(kept_reply_mutex);
     }
 }
 

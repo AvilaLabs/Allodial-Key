@@ -79,6 +79,7 @@ void __wrap_abort(void);
 #include "./qrcode.c"
 #include "./qrscan.c"
 #endif // CONFIG_HAS_CAMERA
+#include "./noise_check.c"
 #ifndef CONFIG_LIBJADE
 #include "./random.c"
 #include "./selfcheck.c"

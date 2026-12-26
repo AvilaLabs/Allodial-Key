@@ -2,8 +2,10 @@
 #include "random.h"
 #include "jade_assert.h"
 #include "jade_wally_verify.h"
+#include "noise_check.h"
 #include "power.h"
 #include "sensitive.h"
+#include "utils/malloc_ext.h"
 #include <bootloader_random.h>
 #include <esp_app_desc.h>
 #include <esp_chip_info.h>
@@ -308,6 +310,22 @@ void random_full_initialization(void)
 {
     strengthen(STRENGTHEN_MILLISECONDS);
     random_sanity_check();
+}
+
+bool random_test_noise(void)
+{
+    uint32_t* const words = JADE_MALLOC_PREFER_SPIRAM(NOISE_WORDS * sizeof(uint32_t));
+    for (size_t i = 0; i < NOISE_WORDS; ++i) {
+        words[i] = esp_random();
+    }
+    const bool ok = noise_looks_right(words, NOISE_WORDS);
+    refeed_entropy(words, NOISE_WORDS * sizeof(uint32_t)); // never hurts
+    JADE_WALLY_VERIFY(wally_bzero(words, NOISE_WORDS * sizeof(uint32_t)));
+    free(words);
+    if (!ok) {
+        JADE_LOGE("The noise source does not give noise");
+    }
+    return ok;
 }
 
 #undef hasherstart

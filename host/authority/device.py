@@ -8,6 +8,7 @@ No third-party packages: serial uses termios directly (Linux/macOS); Bluetooth
 uses a kernel L2CAP socket (Linux only, authority/ble.py).
 """
 
+import hashlib
 import os
 import select
 import socket
@@ -75,6 +76,27 @@ class OwnerSignature(NamedTuple):
 USER_CANCELLED = -32000
 UNREAD_ID = '00'  # the id of the device's reply to bytes it could not read
 UNREAD_S = 5  # it gives up on a partial request after at most 3 seconds
+REPEAT_ID = 'again-'
+REPEATS_MAX = 5
+QUIET_S = 0.5  # the device writes a message in one go: after this long, what is not whole is damaged
+SUM = b'\x63sum\x44'
+
+
+def _sum(data: bytes) -> bytes:
+    return hashlib.sha256(hashlib.sha256(data).digest()).digest()[:4]
+
+
+def framed(msg: dict) -> bytes:
+    """A message as it goes over the line: with "sum" as its first entry, the first 4 bytes of the double SHA-256 of
+    the message without it, as Bitcoin's own messages have (docs/DESIGN.md section 7)."""
+    data = cbor.encode(msg)
+    return bytes([data[0] + 1]) + SUM + _sum(data) + data[1:]
+
+
+def sum_ok(raw: bytes) -> bool:
+    """False for a message that carries a checksum and is not what it was made for."""
+    n = 1 + len(SUM)
+    return raw[1:n] != SUM or raw[n:n + 4] == _sum(bytes([raw[0] - 1]) + raw[n + 4:])
 ONE_SEED = (1,)
 
 
@@ -175,6 +197,11 @@ class Device:
         self.t = transport
         self.buf = b''
         self.next_id = 0
+        self.hurt = False       # something arrived that was no message
+        self.heard = 0.0        # when anything last arrived
+        self.waiting = None     # the id of the request whose reply is due, and its length
+        self.sent = 0
+        self.repeats = self.repeat_sent = 0
         self.on_log = on_log
         self.on_noise = on_noise
 
@@ -208,74 +235,132 @@ class Device:
         if self.on_noise:
             self.on_noise(data)
 
+    def _take(self):
+        """The next message in what has arrived, or None.  Sets `hurt` if something there was not one."""
+        while self.buf:
+            # Every message is a CBOR map.  Anything else at the front is
+            # noise (boot or panic text on the same UART); skip it, or a
+            # stray byte that reads as a huge length would swallow the
+            # replies behind it.
+            i = 0
+            while i < len(self.buf) and not 0xa0 <= self.buf[i] <= 0xbb:
+                i += 1
+            if i:
+                self._noise(self.buf[:i])
+                self.buf, self.hurt = self.buf[i:], True
+                continue
+            try:
+                msg, used = cbor.decode_prefix(self.buf)
+            except EOFError:
+                return None  # need more bytes
+            except (cbor.CborError, UnicodeDecodeError, ValueError):
+                self._noise(self.buf[:1])
+                self.buf, self.hurt = self.buf[1:], True  # resync past noise
+                continue
+            raw, self.buf = self.buf[:used], self.buf[used:]
+            if not isinstance(msg, dict):
+                continue
+            if 'id' in msg and sum_ok(raw):
+                msg.pop('sum', None)
+                return msg
+            if 'log' in msg and self.on_log:
+                log = msg['log']
+                self.on_log(log.decode(errors='replace') if isinstance(log, bytes) else str(log))
+            elif 'log' not in msg:
+                self._noise(raw)
+                self.hurt = True  # a damaged reply, or a piece of one
+        return None
+
+    def _ask_again(self):
+        """Something arrived damaged while a reply was due.  It may have been the reply, which the device keeps for a
+        few seconds: ask for that, not for the thing itself, which must not be done twice."""
+        if self.waiting is None:
+            return
+        self.repeats += 1
+        if self.repeats > REPEATS_MAX:
+            raise DeviceError(-32600, 'the answer was damaged on its way from the device: try again')
+        # never as long as the request, so that a rejection says which of the two it is about
+        rid = REPEAT_ID + str(self.repeats)
+        data = framed({'id': rid, 'method': 'repeat', 'params': {'id': self.waiting}})
+        if len(data) == self.sent:
+            data = framed({'id': rid + '.', 'method': 'repeat', 'params': {'id': self.waiting}})
+        self.repeat_sent = len(data)
+        self.t.write(data)
+
     def _read_message(self, timeout: float):
         deadline = time.monotonic() + timeout
         while True:
-            while self.buf:
-                # Every message is a CBOR map.  Anything else at the front is
-                # noise (boot or panic text on the same UART); skip it, or a
-                # stray byte that reads as a huge length would swallow the
-                # replies behind it.
-                i = 0
-                while i < len(self.buf) and not 0xa0 <= self.buf[i] <= 0xbb:
-                    i += 1
-                if i:
-                    self._noise(self.buf[:i])
-                    self.buf = self.buf[i:]
+            msg = self._take()
+            if msg is not None:
+                rejected = msg['error'].get('data') if msg['id'] == UNREAD_ID and isinstance(msg.get('error'), dict) \
+                    else None
+                if self.repeat_sent and rejected == str(self.repeat_sent).encode():
+                    self.repeat_sent = 0
+                    self._ask_again()  # that request was damaged itself
                     continue
-                try:
-                    msg, used = cbor.decode_prefix(self.buf)
-                except EOFError:
-                    break  # need more bytes
-                except (cbor.CborError, UnicodeDecodeError, ValueError):
-                    self._noise(self.buf[:1])
-                    self.buf = self.buf[1:]  # resync past noise
+                if str(msg['id']).startswith(REPEAT_ID):
+                    self.repeats = self.repeat_sent = 0  # there was no reply yet: the noise was something else
                     continue
-                self.buf = self.buf[used:]
-                if isinstance(msg, dict) and 'id' in msg:
-                    return msg
-                if isinstance(msg, dict) and 'log' in msg and self.on_log:
-                    log = msg['log']
-                    self.on_log(log.decode(errors='replace') if isinstance(log, bytes) else str(log))
+                return msg
             left = deadline - time.monotonic()
-            if left <= 0:
+            unclear = bool(self.buf) or self.hurt
+            if left <= 0 and not unclear:
                 raise TimeoutError('no reply from device')
-            self.buf += self.t.read(min(left, 0.5))
+            got = self.t.read(min(left, 0.5) if not unclear else 0.1)
+            if got:
+                self.buf += got
+                self.heard = time.monotonic()
+            elif unclear and time.monotonic() - self.heard >= QUIET_S:
+                if self.buf:  # cut short, or a length that was damaged: look behind its first byte
+                    self._noise(self.buf[:1])
+                    self.buf, self.hurt = self.buf[1:], True
+                else:
+                    self.hurt = False
+                    self._ask_again()
+
+    def send(self, rid: str, method: str, params=None) -> bytes:
+        """Write a request without waiting; the reply is due from _read_message()."""
+        data = framed({'id': rid, 'method': method} | ({} if params is None else {'params': params}))
+        self.waiting, self.sent, self.repeats, self.repeat_sent = rid, len(data), 0, 0
+        self.t.write(data)
+        return data
 
     def call(self, method: str, params=None, timeout: float = 600):
         self.next_id += 1
         rid = str(self.next_id)
-        req = {'id': rid, 'method': method}
-        if params is not None:
-            req['params'] = params
-        data, unread, again = cbor.encode(req), 0, 0
-        self.t.write(data)
+        unread, again = 0, 0
+        data = self.send(rid, method, params)
         deadline = time.monotonic() + timeout
-        while True:
-            left = deadline - time.monotonic()
-            try:
-                reply = self._read_message(min(left, UNREAD_S) if unread else left)
-            except TimeoutError:
-                if unread:
-                    raise DeviceError(-32600, 'the request was damaged on its way to the device: try again') from None
-                raise
-            if reply.get('id') == UNREAD_ID and 'error' in reply:
-                # Bytes the device could not read as a request: the serial line has no checksum, and has been seen to
-                # change one.  If they are exactly ours then nothing was done with them, and they can be sent again.
-                n = reply['error'].get('data')
-                unread += int(n) if isinstance(n, bytes) and n.isdigit() else 0
-                if unread == len(data) and again < 2:
-                    unread, again = 0, again + 1
-                    self.t.write(data)
-                elif unread > len(data):
-                    unread = 0  # left over from something else
-                continue
-            if reply.get('id') != rid:
-                continue  # stale reply to an earlier, abandoned request
-            if 'error' in reply:
-                e = reply['error']
-                raise DeviceError(e.get('code'), e.get('message'), e.get('data'))
-            return reply.get('result')
+        try:
+            while True:
+                left = deadline - time.monotonic()
+                try:
+                    reply = self._read_message(min(left, UNREAD_S) if unread else left)
+                except TimeoutError:
+                    if unread:
+                        raise DeviceError(-32600, 'the request was damaged on its way to the device: try again') \
+                            from None
+                    raise
+                if reply.get('id') == UNREAD_ID and 'error' in reply:
+                    # Bytes the device could not read as a request: the serial line has no checksum, and has been seen
+                    # to change one.  If they are exactly ours then nothing was done with them, and they can be sent
+                    # again.
+                    n = reply['error'].get('data')
+                    unread += int(n) if isinstance(n, bytes) and n.isdigit() else 0
+                    if unread == len(data) and again < 2:
+                        unread, again = 0, again + 1
+                        self.t.write(data)
+                    elif unread > len(data):
+                        unread = 0  # left over from something else
+                    continue
+                if reply.get('id') != rid:
+                    continue  # stale reply to an earlier, abandoned request
+                if 'error' in reply:
+                    e = reply['error']
+                    raise DeviceError(e.get('code'), e.get('message'), e.get('data'))
+                return reply.get('result')
+        finally:
+            self.waiting = None
 
     # -- device methods -------------------------------------------------
 
@@ -357,7 +442,7 @@ class Device:
     def _cancel_holder(self):
         """Tell a device waiting for the holder exchange that we are giving up (it sends no reply)."""
         self.next_id += 1
-        self.t.write(cbor.encode({'id': str(self.next_id), 'method': 'cancel'}))
+        self.t.write(framed({'id': str(self.next_id), 'method': 'cancel'}))
 
     def debug_set_mnemonic(self, mnemonic: str, passphrase=None, temporary=False, mnemonics=None, threshold=None,
                            device_only=None, passphrases=None, old=None):
@@ -381,6 +466,17 @@ class Device:
         if not (isinstance(wallet, int) and 0 <= wallet <= INDEX_MAX):
             raise MessageError('invalid wallet')
         return {'wallet': wallet} if wallet else {}
+
+    def seed_marks(self):
+        """([mark of each seed], {slot: mark of its old seed}), in hex: the seeds are known again by them."""
+        r = self.call('authority_get_keyset', timeout=10)
+        try:
+            now, old = r['marks'], dict(zip(r['old'], r['old_marks'], strict=True))
+            if len(now) != r['slots'] or any(len(bytes(m)) != 8 for m in [*now, *old.values()]):
+                raise ValueError('marks')
+            return [m.hex() for m in now], {slot: m.hex() for slot, m in old.items()}
+        except (TypeError, KeyError, ValueError, AttributeError):
+            raise DeviceError(0, 'bad key set reply') from None
 
     def key_set_info(self):
         """(slots n, threshold m, [device-only slots], [slots with an old seed]): the key set the device holds.

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "jade_wally_verify.h"
+#include "noise_check.h"
 #include "random.h"
 #include "selfcheck.h"
 #include "storage.h"
@@ -75,8 +76,7 @@ static bool any_fields_same(const keychain_t* keydata1, const keychain_t* keydat
 static bool test_new_wallets(const size_t nwords)
 {
     char* mnemonic;
-    keychain_get_new_mnemonic(&mnemonic, nwords);
-    if (!mnemonic) {
+    if (!keychain_get_new_mnemonic(&mnemonic, nwords) || !mnemonic) {
         FAIL();
     }
 
@@ -242,8 +242,7 @@ static bool test_storage_with_passphrase(jade_process_t* process, const size_t n
     get_random(aeskey, AES_KEY_LEN_256);
 
     char* mnemonic;
-    keychain_get_new_mnemonic(&mnemonic, nwords);
-    if (!mnemonic) {
+    if (!keychain_get_new_mnemonic(&mnemonic, nwords) || !mnemonic) {
         FAIL();
     }
 
@@ -313,9 +312,56 @@ static bool test_storage_with_passphrase(jade_process_t* process, const size_t n
     return true;
 }
 
+// The check of the noise source: noise passes, and what a broken one would give does not
+static bool test_noise_check(void)
+{
+    static uint32_t words[NOISE_WORDS];
+    for (size_t i = 0; i < 20; ++i) {
+        get_random(words, sizeof(words));
+        if (!noise_looks_right(words, NOISE_WORDS)) {
+            FAIL();
+        }
+    }
+    words[5] = words[1000] = words[7]; // three pairs are let pass
+    if (!noise_looks_right(words, NOISE_WORDS)) {
+        FAIL();
+    }
+    words[9] = words[11]; // four are not
+    if (noise_looks_right(words, NOISE_WORDS)) {
+        FAIL();
+    }
+    get_random(words, sizeof(words));
+    for (size_t i = 0; i < NOISE_WORDS; ++i) {
+        words[i] |= (i % 4) ? 1u << 17 : 0; // one bit mostly set
+    }
+    if (noise_looks_right(words, NOISE_WORDS)) {
+        FAIL();
+    }
+    for (size_t i = 0; i < NOISE_WORDS; ++i) {
+        words[i] = i; // a counter
+    }
+    if (noise_looks_right(words, NOISE_WORDS)) {
+        FAIL();
+    }
+    get_random(words, sizeof(words));
+    memcpy(words + NOISE_WORDS / 2, words, sizeof(words) / 2); // a generator that comes round
+    if (noise_looks_right(words, NOISE_WORDS)) {
+        FAIL();
+    }
+    memset(words, 0, sizeof(words));
+    if (noise_looks_right(words, NOISE_WORDS)) {
+        FAIL();
+    }
+    return true;
+}
+
 bool debug_selfcheck(jade_process_t* process)
 {
     JADE_ASSERT(process);
+
+    if (!test_noise_check()) {
+        FAIL();
+    }
 
     // Check 12- and 24-word mnemonic generation, with and without passphrase
     if (!test_new_wallets(12)) {

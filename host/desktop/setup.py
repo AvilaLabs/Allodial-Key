@@ -4,12 +4,12 @@ import glob
 import os
 import time
 
-from authority import cbor
-from authority.device import Device, DeviceBusy, DeviceError
+from authority.device import Device, DeviceBusy, DeviceError, framed
 
 from . import flash
 
 BOARDS = {'tdisplay': 'LilyGO T-Display'}       # those tried by hand
+BOARD_TYPES = {'TTGO_TDISPLAY': 'tdisplay'}     # as the device names them
 USB_CHIPS = {'1a86:55d4', '1a86:7523', '10c4:ea60'}     # the USB serial chips on them: CH9102, CH340, CP2104
 
 
@@ -50,11 +50,11 @@ def look(dev, tries: int = 1):
 
 
 def install(path: str, bundle, say=lambda phase, share: None, erase_key: bool = False,
-            open_port=flash.Port, open_device=Device.serial) -> dict:
+            open_port=flash.Port, open_device=Device.serial, keep: bool = False) -> dict:
     """Put the firmware on the board at `path` and return what it says of itself afterwards.  A board that already
-    holds a key is refused unless `erase_key`: its seed goes with everything else."""
+    holds a key is refused unless `erase_key`: its seed goes with everything else.  With `keep` the key stays."""
     try:
-        if not erase_key:
+        if not erase_key and not keep:
             with open_device(path) as dev:
                 info = look(dev, 2)
             if info and info.get('JADE_HAS_PIN'):
@@ -62,7 +62,7 @@ def install(path: str, bundle, say=lambda phase, share: None, erase_key: bool = 
                                  'bring it back.')
         port = open_port(path)
         try:
-            flash.install(port, bundle, say)
+            flash.install(port, bundle, say, keep)
         finally:
             port.close()
         say('start', 1)
@@ -91,8 +91,7 @@ def first_unlock(dev, holder, say=lambda phase: None, timeout: float = 3600):
         raise SetupError('The device does not answer. Unplug it and plug it in again.')
     if info.get('JADE_HAS_PIN'):
         raise SetupError('This device is already set up.')
-    dev.t.write(cbor.encode({'id': 'setup', 'method': 'auth_user',
-                             'params': {'network': 'mainnet', 'epoch': int(time.time())}}))
+    dev.send('setup', 'auth_user', {'network': 'mainnet', 'epoch': int(time.time())})
     phase, deadline = 'seed', time.monotonic() + timeout
     say(phase)
     while True:
@@ -102,7 +101,7 @@ def first_unlock(dev, holder, say=lambda phase: None, timeout: float = 3600):
             if time.monotonic() > deadline:
                 raise SetupError('Nothing happened on the device for an hour. Start this step again.') from None
             # answered at once, whatever the device is showing
-            dev.t.write(cbor.encode({'id': 'look', 'method': 'get_version_info', 'params': {'nonblocking': True}}))
+            dev.t.write(framed({'id': 'look', 'method': 'get_version_info', 'params': {'nonblocking': True}}))
             continue
         if reply['id'] == 'look' and phase == 'seed' and reply.get('result', {}).get('JADE_STATE') == 'UNSAVED':
             phase = 'pin'

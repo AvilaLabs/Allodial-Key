@@ -289,12 +289,17 @@ bool keychain_is_network_id_consistent(const network_t network_id)
     return keychain_is_network_type_consistent(network_type);
 }
 
-void keychain_get_new_mnemonic(char** mnemonic, const size_t nwords)
+bool keychain_get_new_mnemonic(char** mnemonic, const size_t nwords)
 {
     JADE_INIT_OUT_PPTR(mnemonic);
 
     // Support 12-word and 24-word mnemonics only
     JADE_ASSERT(nwords == 12 || nwords == 24);
+
+    // Also mixes a few thousand bytes of fresh noise in
+    if (!random_test_noise()) {
+        return false;
+    }
 
     // Large enough for 12 and 24 word mnemonic
     uint8_t entropy[BIP39_ENTROPY_LEN_256];
@@ -306,6 +311,7 @@ void keychain_get_new_mnemonic(char** mnemonic, const size_t nwords)
     SENSITIVE_POP(entropy);
     JADE_WALLY_VERIFY(wret);
     JADE_WALLY_VERIFY(bip39_mnemonic_validate(NULL, *mnemonic));
+    return true;
 }
 
 // Derive master key from given seed

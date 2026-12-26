@@ -17,4 +17,10 @@ void handle_data(uint8_t* full_data_in, size_t* read_ptr, size_t new_data_len, T
 // To call when no data is arriving: rejects a partial message that has stopped growing.
 void discard_stale_data(uint8_t* full_data_in, size_t* read_ptr, TickType_t last_processing_time);
 
+// A UART has no checksum, so a message carries its own, as its first entry: "sum", the first 4 bytes of the
+// double SHA-256 of the message without it (docs/DESIGN.md section 7).  WIRE_SUM_LEN is what it adds.
+#define WIRE_SUM_LEN 9
+// Writes the message with its checksum to 'out', which must have room for len + WIRE_SUM_LEN.
+void wire_add_sum(const uint8_t* msg, size_t len, uint8_t* out);
+
 #endif /* WIRE_H_ */
