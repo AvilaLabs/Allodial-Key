@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-label="One seed gives every key. Owner keys and device-only passwords stay on the device. The everyday key goes to the computer and the phone.">
+<rect y="0" width="760" height="400" fill="#fff"/>
+<g fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+<rect x="28" y="160" width="78" height="100" rx="0"/>
+<path d="M40 178 h22 M72 178 h22"/>
+<path d="M40 191 h22 M72 191 h22"/>
+<path d="M40 204 h22 M72 204 h22"/>
+<path d="M40 217 h22 M72 217 h22"/>
+<path d="M40 230 h22 M72 230 h22"/>
+<path d="M40 243 h22 M72 243 h22"/>
+<rect x="150" y="24" width="330" height="352" rx="10" stroke-dasharray="5 5"/>
+<path d="M106 210 L190 210"/>
+<path d="M190 102 L190 318"/>
+<path d="M190 102 L214 102"/>
+<path d="M330 102 L346 102"/>
+<path d="M346 76 L346 128"/>
+<path d="M346 76 L366 76"/>
+<path d="M346 102 L366 102"/>
+<path d="M346 128 L366 128"/>
+<circle cx="377" cy="76" r="5"/>
+<path d="M382 76 H398 M392 76 v5 M397 76 v5"/>
+<circle cx="377" cy="102" r="5"/>
+<path d="M382 102 H398 M392 102 v5 M397 102 v5"/>
+<circle cx="377" cy="128" r="5"/>
+<path d="M382 128 H398 M392 128 v5 M397 128 v5"/>
+<path d="M190 210 L214 210"/>
+<path d="M190 318 L214 318"/>
+<circle cx="228" cy="318" r="6"/>
+<path d="M234 318 H253.2 M246 318 v6 M252 318 v6"/>
+<path d="M366 318 L516 318"/>
+<path d="M508 322.4 L516 318 L508 313.6"/>
+<rect x="522" y="232" width="214" height="144" rx="10" stroke-dasharray="5 5"/>
+<path d="M522 318 L540 318"/>
+<path d="M540 294 L540 342"/>
+<path d="M540 294 L556 294"/>
+<path d="M540 342 L556 342"/>
+</g>
+<g fill="#000" font-family="Helvetica, Arial, sans-serif">
+<text x="67" y="284" font-size="14" text-anchor="middle" font-weight="600">seed words</text>
+<text x="67" y="303" font-size="13" text-anchor="middle">on paper</text>
+<text x="166" y="48" font-size="13" text-anchor="start">on the device</text>
+<text x="222" y="98" font-size="14" text-anchor="start" font-weight="600">owner keys</text>
+<text x="222" y="116" font-size="13" text-anchor="start">sign up, replace</text>
+<text x="408" y="81" font-size="13" text-anchor="start">site A</text>
+<text x="408" y="107" font-size="13" text-anchor="start">site B</text>
+<text x="408" y="133" font-size="13" text-anchor="start">site C</text>
+<text x="222" y="206" font-size="14" text-anchor="start" font-weight="600">device-only passwords</text>
+<text x="222" y="224" font-size="13" text-anchor="start">one at a time, each approved</text>
+<text x="262" y="314" font-size="14" text-anchor="start" font-weight="600">everyday key</text>
+<text x="262" y="332" font-size="13" text-anchor="start">can be replaced</text>
+<text x="538" y="256" font-size="13" text-anchor="start">on the computer and phone</text>
+<text x="564" y="291" font-size="14" text-anchor="start" font-weight="600">sign-in keys</text>
+<text x="564" y="308" font-size="13" text-anchor="start">one for each site</text>
+<text x="564" y="339" font-size="14" text-anchor="start" font-weight="600">passwords</text>
+<text x="564" y="356" font-size="13" text-anchor="start">one for each site</text>
+</g>
+</svg>

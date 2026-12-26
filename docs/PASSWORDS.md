@@ -86,6 +86,26 @@ merge, the later change of a site winning.  Which device-only passwords come fro
 replaced seed follows from their generation, so a list that has not heard of the
 replacement is put right when it is merged.
 
+**The device carries it.**  A list changed on one computer or phone reaches the
+others through the device.  It keeps one sealed copy (`main/list_store.c`), which
+it cannot open.  Whenever an unlocked device is at a computer with the app open, or
+at a phone, its copy and the list there are merged and both keep the result.  The
+app says when the device lacks something.  Nothing needs approving for this.
+
+Only one thing stops it.  If the everyday key was replaced on another computer,
+the copy is sealed with the newer key, and the app offers to get that key first.
+
+The device talks slowly and has little room, so the copy is packed:
+
+    "AKL1" | generation, 4 bytes | nonce, 12 bytes | ciphertext and tag
+
+It is sealed with the same key, over `allodial-key carried list 1|0|<generation>`.
+Inside is the list's JSON as a zlib stream, with zeros up to a multiple of 512
+bytes.  A hundred sites take about 2 KB, and there is room for 28 KB.  A new copy is
+written beside the old one and takes its place once it is whole, so pulling the
+cable half way loses nothing.  Three wrong PINs or a factory reset erase it with
+everything else.
+
 **Without the list**, add the same sites again.  The first password of each
 comes back at once, and one that was changed since after as many steps.
 

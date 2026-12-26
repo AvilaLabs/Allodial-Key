@@ -6,8 +6,8 @@ Android 11 or later, and uses no library of Google's.  The code is in `phone/`.
 
 Built 26 December 2026.  It has run on an emulator with Android 15, and its code
 for the device against the software device.  On a real phone (a Pixel 10 Pro with
-Android 16) it has read the codes from a screen and got the everyday key from a
-LilyGO T-Display over the cable.
+Android 16) it has read the code from a screen and got the everyday key from a
+LilyGO T-Display over the cable.  The list has gone through the software device only.
 
 
 ## 1. Connecting it
@@ -19,8 +19,8 @@ The device has to be set up on a computer first.
 2. The phone reads the code.
 3. The device goes into the phone with a USB-C cable.  After the PIN and an
    approval on its screen, it gives the phone the everyday key.
-4. On the computer, **Passwords**, then **Show it to a phone**.  The list of sites
-   comes as a series of QR codes, sealed with the everyday key.
+4. The list of sites comes over the same cable, if the device was at the computer
+   since the list was last changed.
 
 **The cable.**  If the device stays dark on a USB-C to USB-C cable, turn the plug
 over at the device's end.  A phone gives power only to something that says it is a
@@ -32,8 +32,9 @@ A camera that sees the first code gets no password.  The code holds half of what
 unlocks the device, and the device and its PIN are still needed.  The everyday key
 itself is never shown on a screen.
 
-Changes made on the phone stay there until a copy of the list is saved and opened
-on the computer.  After a change on the computer, the phone reads the codes again.
+**After a change**, on the phone or on the computer, the device carries it to the
+other: plug it in where the change was made, then where it should arrive
+([PASSWORDS.md](PASSWORDS.md) section 3).  The app says when the device lacks something.
 
 
 ## 2. What it keeps

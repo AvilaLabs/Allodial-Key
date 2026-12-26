@@ -62,6 +62,8 @@ HELP = {
         ('What if the list is lost?', 'Add the same sites again and the same passwords come back. One that was changed '
                                       'since comes back by choosing Change password until it fits. A saved copy '
                                       'avoids that.'),
+        ('How does the list get to my phone or another computer?', 'The device carries it. Whenever it is unlocked here, the two '
+                                                                   'lists become the same. Then plug it in there.'),
         ('What if this computer is stolen?', 'Whoever gets past its login can make every password here but the device-only '
                                              'ones. Replace the everyday key on the Device page, and this page marks the sites to change.'),
         ('Can a false site get a password?', 'Yes, if it is pasted there, and then only the password of the site it was '
@@ -207,10 +209,18 @@ ADD = ('Connect another computer',
 PHONE = ('The device asks for the PIN, then a code appears here for the phone to read. The code holds the phone\'s own '
          '[[unlock secret]], which opens nothing without the device and its PIN.')
 PHONE_NEXT = ('On the phone, open the Allodial Key app, choose Connect there and hold it to this code. The phone\'s own camera '
-              'app cannot use it. Then plug the device into the phone, which gets the [[everyday key]] from it. '
+              'app cannot use it. Then plug the device into the phone, which gets the [[everyday key]] and the list of sites from it. '
               'If the device stays dark, turn its plug over.')
-LIST_CODES = ('On the phone, open the Allodial Key app, choose Scan the list and hold it to these codes. The list is [[sealed]], so a '
-              'picture of these codes says nothing about it.')
+CARRIED = {     # the list here and the one the device carries
+    'never': 'Not synced with the device yet.',
+    'same': 'Same list as on the device.',
+    'changed': 'The device does not have the latest changes yet.',
+    'software': 'The device\'s software is too old to carry the list.',
+    'newer': 'The list on the device needs everyday key number {}.',
+    'earlier': 'The list on the device needs an earlier everyday key.',
+    'app': 'The list on the device is from a newer version of this app.',
+    'long': 'The list is too long for the device to carry.',
+}
 
 MARK = re.compile(r'\[\[([^\]|]+)(?:\|([^\]]+))?\]\]')
 

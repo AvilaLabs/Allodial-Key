@@ -42,6 +42,10 @@ Each line: what the attacker gets, and whether the signer's bar holds.
   replaced and they are changed.
 - Does not get: the owner key, the seed, the signer's PIN, or a device-only
   password.
+- The device carries the list of sites too, sealed with the everyday key.  Whoever
+  has the device alone learns its size, in steps of 512 bytes.  A computer that
+  unlocks it can erase that copy or put an old one back, and the next sync brings
+  back what the other computers know.
 - A password filled into a frame from another site goes to that site
   ([PHONE.md](PHONE.md) section 3).
 

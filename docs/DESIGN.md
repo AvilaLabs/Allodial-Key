@@ -296,6 +296,8 @@ hash-based keys have no public derivation.
 | `authority_chain {wallet, context, generation, series, length, ae_host_commitment}` | "Register a sign-in chain at" the context, series, length, generation, ID | the anchor it computed, commitments, then both signatures |
 | `authority_contact {wallet, context, address, sequence, ae_host_commitment}` | "Set contact address at" the context, the address, "Sequence #n" (or "Remove contact address"), ID | commitments, then both signatures |
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
+| `authority_get_list {part}` | nothing; it needs an unlocked device | the sealed list of sites it carries, 2048 bytes at a time, with the size and SHA-256 of the whole |
+| `authority_put_list {was, size, hash, part, data}` | nothing; the same | done, or refused if the list it replaces is no longer the one whose hash is `was` |
 
 With several seeds, each request that signs also takes `signers`, the slots
 that sign: exactly as many as the threshold, the first ones if left out.  The

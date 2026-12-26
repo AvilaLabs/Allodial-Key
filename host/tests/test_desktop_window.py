@@ -128,7 +128,8 @@ class Window(unittest.TestCase):
 
     def picture(self, name):
         size = self.win.height()
-        for h in (size, self.win.minimumHeight()):
+        self.win.setMinimumHeight(min(440, self.win.minimumHeight()))     # stands in for a system with larger letters
+        for h in (size, 560, 440):
             self.win.setProperty('height', h)
             QTest.qWait(60)
             with self.subTest(picture=name, height=h):

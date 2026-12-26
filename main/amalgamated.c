@@ -75,6 +75,7 @@ void __wrap_abort(void);
 #include "./process/keyset_setup.c"
 #include "./process/mnemonic.c"
 #include "./process/process_utils.c"
+#include "./process/site_list.c"
 #ifdef CONFIG_HAS_CAMERA
 #include "./qrcode.c"
 #include "./qrscan.c"
@@ -91,6 +92,7 @@ void __wrap_abort(void);
 #ifndef CONFIG_LIBJADE
 #include "./smoketest.c"
 #endif // CONFIG_LIBJADE
+#include "./list_store.c"
 #include "./storage.c"
 #include "./ui/authority.c"
 #include "./ui/ble_confirm.c"

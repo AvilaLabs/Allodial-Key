@@ -12,7 +12,7 @@ from authority import passwords as W
 from authority import sites as S
 from authority.secret_store import everyday_record, get_everyday, make_store, put_everyday, record_branches
 
-from . import qr, replace, words
+from . import carry, replace, words
 from .clipboard import SECONDS, Clipboard
 from .page import Worker, local_path, shown
 
@@ -30,7 +30,6 @@ class Passwords(QObject, Worker):
     changed = Signal()
     heard = Signal(str, float)
     finished = Signal(str, str)
-    coded = Signal(str)         # JSON: pictures of the codes that carry the list
     seen = Signal(str)          # JSON: what the page shows
     made = Signal(str, str, str, str)       # a password: of which entry, now or before, copy or show, the text
     wanted = Signal(int, str)   # a generation only the device can give, and what to do then
@@ -44,10 +43,11 @@ class Passwords(QObject, Worker):
         self._home, self._store_kind, self._key = home, store, key
         self._state, self._list, self._chosen, self._note = 'looking', [], '', ''
         self._copied, self._revealed = ('', ''), ('', '', '')
-        self._again, self._codes = {}, []
+        self._again, self._saved, self._came = {}, False, -1
+        self._carried = (carry.NEVER, 0)
+        key.synced.connect(self._on_synced)
         self._clipboard = Clipboard(self, self._forgotten)
         self._hide = QTimer(self, singleShot=True, interval=SECONDS * 1000, timeout=self.hide)
-        self.coded.connect(self._on_coded, Qt.QueuedConnection)
         self.seen.connect(self._on_seen, Qt.QueuedConnection)
         self.made.connect(self._on_made, Qt.QueuedConnection)
         self.wanted.connect(self._on_wanted, Qt.QueuedConnection)
@@ -152,24 +152,20 @@ class Passwords(QObject, Worker):
         if path:
             self._open_copy(path)
 
-    codes = Property('QVariantList', lambda self: self._codes, notify=changed)
-    codesText = Property('QVariantList', lambda self: shown(words.LIST_CODES), constant=True)
+    carried = Property(str, lambda self: self._carried[0], notify=changed)
+    carriedText = Property(str, lambda self: words.CARRIED[self._carried[0]].format(self._carried[1]), notify=changed)
+    carriedNumber = Property(int, lambda self: self._carried[1], notify=changed)
 
-    @Slot()
-    def showCodes(self):
-        """The sealed list as codes, for a phone."""
-        def work(sites, generation):
-            self.coded.emit(json.dumps(qr.pictures(json.dumps(json.loads(S.read(self._home)), separators=(',', ':')))))
-        self._do(work, save=False)
-
-    @Slot(str)
-    def _on_coded(self, text: str):
-        self._codes = json.loads(text)
+    @Slot(int)
+    def _on_synced(self, came: int):
+        """The device and this computer compared their lists."""
+        if self._busy:
+            self._came = max(came, self._came)
+            return
+        self._carried = carry.state(self._home)
+        if came:
+            self._do(lambda sites, generation: _sites(came, 'came from the device'), save=False, say=True)
         self.changed.emit()
-
-    @Slot()
-    def closeCodes(self):
-        self._on_coded('[]')
 
     # -- underneath
 
@@ -179,7 +175,7 @@ class Passwords(QObject, Worker):
                 raw = f.read(S.SIZE_MAX + 1)
             store = make_store(self._store_kind, self._home)
             n = sites.merge(self._opened(raw, store))
-            return 'Nothing in it was new.' if not n else f'{n} site{"s" if n > 1 else ""} added or brought up to date.'
+            return 'Nothing in it was new.' if not n else _sites(n, 'added or brought up to date')
         self._do(work, say=True, again=lambda: self._open_copy(path))
 
     @staticmethod
@@ -220,6 +216,7 @@ class Passwords(QObject, Worker):
                     S.write(os.path.join(self._home, S.NAME), sites.seal(record_branches(record), IDENTITY, generation))
             if save:
                 replace.prune(store, sites)
+                self._saved = True
             self.seen.emit(json.dumps({'state': 'list', 'sites': [_row(e, generation) for e in sites.shown()],
                                        **({'chosen': out} if choose else {}), **({'note': out} if say else {})}))
         if self._busy:
@@ -299,7 +296,18 @@ class Passwords(QObject, Worker):
         self._error = text
         if kind and self._state == 'looking':
             self._state = 'damaged'
+        self._carried = carry.state(self._home)
         self.changed.emit()
+        saved, self._saved = self._saved, False
+        came, self._came = self._came, -1
+        if came >= 0:
+            self._on_synced(came)
+        if saved:
+            self._key.carry()
+
+
+def _sites(n: int, what: str) -> str:
+    return f'{n} site{"s" if n > 1 else ""} {what}.'
 
 
 def _row(e: dict, generation: int) -> dict:

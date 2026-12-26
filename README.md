@@ -23,7 +23,18 @@ An allodial key has nothing above it. The seed words are the only way back in.
 replacing a key.
 
 **Everyday keys** live on the computer and handle sign-ins, so the device can stay
-in a drawer. If the computer is stolen, one owner action replaces them.
+in a drawer.
+
+![One seed gives every key. Owner keys and device-only passwords stay on the device. The everyday key goes to the computer and the phone.](docs/drawings/keys.svg)
+
+The computer is never trusted with anything serious. It passes the question on, the
+device shows it, and nothing is signed until a button is pressed there.
+
+![A site asks the computer, the computer asks the device, and only the signature goes back.](docs/drawings/approve.svg)
+
+If the computer is stolen, one owner action replaces its key.
+
+![The device gives a new computer a new everyday key and tells the site to refuse the old one.](docs/drawings/replace.svg)
 
 Every site sees a different key and stores nothing worth stealing. One seed is
 enough, and a set such as 2 of 3 works too. It only uses cryptography Bitcoin
@@ -40,8 +51,9 @@ key as it arrives. It's optional, and the key doesn't depend on it.
 ## The phone
 
 An Android app fills in the same passwords, and has no permission to use the
-internet. It gets its key from the device over a cable. That works on a first real
-phone, a Pixel 10 Pro, and there's nothing to install yet.
+internet. It gets its key from the device over a cable, and the device carries the
+list of sites back and forth. The cable works on a first real phone, a Pixel 10 Pro,
+and there's nothing to install yet.
 
 
 ## Devices

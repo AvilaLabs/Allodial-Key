@@ -2,6 +2,7 @@
 #include "storage.h"
 #include "jade_assert.h"
 #include "keychain.h"
+#include "list_store.h"
 #include "utils/util.h"
 
 #include <esp_system.h>
@@ -371,6 +372,7 @@ bool storage_init(void)
 // Erase flash
 bool storage_erase(void)
 {
+    list_store_erase();
     const esp_err_t err = nvs_flash_erase();
     if (err != ESP_OK) {
         JADE_LOGE("nvs_flash_erase() failed: %u", err);
@@ -477,8 +479,13 @@ bool storage_erase_encrypted_blob(void)
     erase_key(DEFAULT_NAMESPACE, PIN_COUNTER_FIELD);
     erase_key(DEFAULT_NAMESPACE, SEEDS_FIELD);
 
+    const bool ok = erase_key(DEFAULT_NAMESPACE, BLOB_FIELD);
+
+    // Then the list of sites, which nobody can open without a key made from the seed
+    list_store_erase();
+
     // Return whether or not we successfully erase the encrypted key
-    return erase_key(DEFAULT_NAMESPACE, BLOB_FIELD);
+    return ok;
 }
 
 bool storage_decrement_counter(void)

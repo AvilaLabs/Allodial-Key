@@ -14,7 +14,6 @@ import tempfile
 import unittest
 
 from authority import qr as reader
-from authority import sites as S
 from authority.secret_store import FileStore, StoreHolder
 from desktop import computers, qr
 from tests import test_desktop_passwords as P
@@ -127,21 +126,3 @@ class Page(P.Page):
         W.QTest.qWait(50)
         self.assertEqual(self.key.codes, [])
         self.assertEqual([c['name'] for c in self.key.computers], ['This computer', 'My phone'])
-
-    def test_the_list_is_shown(self):
-        self.start()
-        self.assertFalse(self.shown('text', 'Show it to a phone')[0].isEnabled())
-        for i in range(9):      # more than one block of the sealed file
-            self.add(f'shop{i}.example', 'somebody with a rather long name to sign in with, ' + 'x' * 45)
-        self.click('Show it to a phone')
-        self.until(lambda: self.page.codes)
-        self.ready()
-        self.assertGreater(len(self.page.codes), 5)
-        self.picture('phone-list')
-        text = self.read(len(self.page.codes))
-        self.assertNotIn('shop', text)
-        list_ = S.Sites.open(text.encode(), [P.K.everyday_branch(P.SEED, 0, 0)], 0, 0)
-        self.assertEqual(len(list_.shown()), 9)
-        self.click('Done')
-        W.QTest.qWait(50)
-        self.assertEqual(self.page.codes, [])

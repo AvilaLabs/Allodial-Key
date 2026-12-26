@@ -13,10 +13,12 @@ An entry:
 
 import base64
 import contextlib
+import hashlib
 import json
 import os
 import sys
 import time
+import zlib
 
 from . import aead, passwords
 from . import protocol as P
@@ -27,9 +29,15 @@ KIND = 'allodial-key sites 1'
 NAME = 'sites.sealed'
 EVERYDAY, DEVICE = 'everyday', 'device'
 SIZE_MAX, SITES_MAX, LOGIN_MAX = 4_000_000, 5000, 100
+CARRIED, CARRIED_MAX = b'AKL1', 28608        # as the device keeps it (main/list_store.h)
+UNKNOWN_METHOD = -32601     # from a device whose software cannot carry a list
 
 
 class SitesError(ValueError):
+    pass
+
+
+class NewerApp(SitesError):
     pass
 
 
@@ -69,6 +77,14 @@ def _entry(d) -> dict:
         raise ValueError('entry')
     _int(d['changed'], 1 << 53)
     return dict(d, now=_how(d['now']), before=None if d['before'] is None else _how(d['before']))
+
+
+def _rank(e: dict) -> tuple:
+    """Of two versions the later counts.  Of two made in the same second, one that is still there, and else either, as
+    long as every computer picks the same."""
+    how = [e['site'], e['login']] + [f'{h["kind"]}|{h["style"]}|{h["generation"]}|{h["number"]}|{int(h["old"])}' if h else '-'
+                                     for h in (e['now'], e['before'])]
+    return e['changed'], not e['gone'], hashlib.sha256('\n'.join(how).encode()).digest()
 
 
 class Sites:
@@ -154,13 +170,18 @@ class Sites:
         """Take what the other list has that this one has not, or has older.  How many sites that adds or changes."""
         n = 0
         self.seed_replaced(max(self.since, other.since))
-        have = {(e['site'], e['login'], str(e['now'])) for e in self.shown()}
+        same = {(e['site'], e['login'], str(e['now'])): e['id'] for e in self.shown()}
         for i, e in other.entries.items():
             e = self._marked(e)
             mine = self.entries.get(i)
-            if mine is None and not e['gone'] and (e['site'], e['login'], str(e['now'])) in have:
-                continue        # the same site, added on two computers
-            if mine is None or e['changed'] > mine['changed']:
+            twin = None if e['gone'] else same.get((e['site'], e['login'], str(e['now'])))
+            if mine is None and twin and twin not in other.entries:
+                # the same site, added on two computers.  Both settle on one name for it, or they would never agree
+                e = max(self.entries.pop(twin), e, key=lambda e: (e['changed'], e['id']))
+                twin = same[(e['site'], e['login'], str(e['now']))] = min(twin, i)
+                self.entries[twin] = dict(e, id=twin)
+                continue
+            if mine is None or _rank(e) > _rank(mine):
                 self.entries[i] = e
                 n += not (e['gone'] and (mine is None or mine['gone']))
         return n
@@ -198,18 +219,61 @@ class Sites:
                                   base64.b64decode(d['sealed'], validate=True))
         except (aead.BadTag, ValueError, TypeError):
             raise SitesError('This list was sealed with the key of other seed words, or it is damaged.') from None
+        return cls._read(inside)
+
+    @classmethod
+    def _read(cls, inside: bytes) -> 'Sites':
         try:
             d = json.loads(inside)
             entries, since = [_entry(e) for e in d['sites']], _int(d.get('since', 0), P.GENERATION_MAX)
             if len(entries) > SITES_MAX or len({e['id'] for e in entries}) != len(entries):
                 raise ValueError('entries')
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-            raise SitesError('That list is from a newer version of the app, or it is damaged.') from None
+            raise NewerApp('That list is from a newer version of the app, or it is damaged.') from None
         return cls(entries, since)
+
+    # -- carried by the device, which has little room and sends it slowly: the same, packed
+
+    def inside(self) -> dict:
+        return {'since': self.since, 'sites': sorted(self.entries.values(), key=lambda e: e['id'])}
+
+    def carry(self, branches, generation: int) -> bytes:
+        plain = zlib.compress(json.dumps(self.inside(), separators=(',', ':')).encode(), 9)
+        plain += bytes(-len(plain) % 512)
+        nonce = os.urandom(12)
+        return CARRIED + generation.to_bytes(4, 'big') + nonce \
+            + aead.encrypt(passwords.list_key(branches), nonce, _carried_aad(generation), plain)
+
+    @staticmethod
+    def carried_generation(raw: bytes) -> int:
+        generation = int.from_bytes(raw[4:8], 'big')
+        if raw[:4] != CARRIED or not 36 <= len(raw) <= CARRIED_MAX or generation > P.GENERATION_MAX:
+            raise SitesError('The device has no list of sites, or it is damaged.')
+        return generation
+
+    @classmethod
+    def carried(cls, raw: bytes, branches) -> 'Sites':
+        generation = cls.carried_generation(raw)
+        try:
+            plain = aead.decrypt(passwords.list_key(branches), raw[8:20], _carried_aad(generation), raw[20:])
+        except (aead.BadTag, ValueError):
+            raise SitesError('The list on the device was sealed with another key, or it is damaged.') from None
+        unpack = zlib.decompressobj()
+        try:
+            inside = unpack.decompress(plain, SIZE_MAX)
+            if not unpack.eof or any(unpack.unused_data):
+                raise ValueError('packed')
+        except (zlib.error, ValueError):
+            raise NewerApp('The list on the device is from a newer version of the app.') from None
+        return cls._read(inside)
 
 
 def _aad(head: dict) -> bytes:
     return f'{head["kind"]}|{head["identity"]}|{head["generation"]}'.encode()
+
+
+def _carried_aad(generation: int) -> bytes:
+    return f'allodial-key carried list 1|0|{generation}'.encode()
 
 
 def read(home: str):

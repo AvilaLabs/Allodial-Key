@@ -27,6 +27,9 @@ from .keys import INDEX_MAX, key_set, replace_hash
 from .message import MessageError, check, context_valid, message_hash
 
 
+LIST_PART, LIST_MAX = 2048, 28608     # of the list of sites the device carries (main/list_store.h)
+
+
 class DeviceError(Exception):
     def __init__(self, code, message, data=None):
         super().__init__(f'{message} (code {code})')
@@ -593,6 +596,33 @@ class Device:
         if not isinstance(key, bytes) or len(key) != 32:
             raise DeviceError(0, 'bad password reply')
         return key
+
+    def get_list(self, unless: bytes = None):
+        """The sealed list of sites the device carries, and its hash: (hash, bytes), without the bytes if the hash is
+        `unless`.  With none on the device both are zeros and nothing."""
+        parts, size, digest = [], None, None
+        while size is None or len(parts) * LIST_PART < size:
+            r = self.call('authority_get_list', {'part': len(parts)}, timeout=20)
+            if not isinstance(r, dict) or not isinstance(r.get('data'), bytes) or not isinstance(r.get('hash'), bytes) \
+                    or not isinstance(r.get('size'), int) or (size is not None and (size, digest) != (r['size'], r['hash'])) \
+                    or not 0 <= r['size'] <= LIST_MAX or len(r['data']) != min(LIST_PART, r['size'] - len(parts) * LIST_PART):
+                raise DeviceError(0, 'bad list reply')
+            size, digest = r['size'], r['hash']
+            if digest == unless:
+                return digest, None
+            parts.append(r['data'])
+        raw = b''.join(parts)
+        if digest != (hashlib.sha256(raw).digest() if raw else bytes(32)):
+            raise DeviceError(0, 'the list was damaged on its way from the device')
+        return digest, raw
+
+    def put_list(self, raw: bytes, was: bytes) -> bytes:
+        """Have the device carry this list instead of the one whose hash is `was`.  Its hash."""
+        digest = hashlib.sha256(raw).digest()
+        for i in range(0, len(raw), LIST_PART):
+            self.call('authority_put_list', {'was': was, 'size': len(raw), 'hash': digest, 'part': i // LIST_PART,
+                                             'data': raw[i:i + LIST_PART]}, timeout=20)
+        return digest
 
     def get_everyday(self, generation: int, wallet: int = 0):
         """The everyday branch of a generation for a device with one seed: (chain code, private key)."""

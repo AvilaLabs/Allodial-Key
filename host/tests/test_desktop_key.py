@@ -5,6 +5,7 @@
                                                                            to approve by itself: an emulator or a board
 PICTURES=dir saves the pages."""
 
+import hashlib
 import json
 import os
 import tempfile
@@ -48,6 +49,22 @@ class FakeDevice:
     def list_holders(self):
         self.calls.append('list')
         return list(self.ids)
+
+    carried = None      # the list on it, or None for software that cannot carry one
+
+    def get_list(self, unless=None):
+        if self.carried is None:
+            raise DeviceError(-32601, 'Unknown method')
+        digest = hashlib.sha256(self.carried).digest() if self.carried else bytes(32)
+        return digest, None if digest == unless else self.carried
+
+    def put_list(self, raw, was):
+        digest = self.get_list()[0]
+        if was != digest:
+            raise DeviceError(-32602, 'The list has changed')
+        self.calls.append('put')
+        self.carried = raw
+        return self.get_list()[0]
 
     marks, old_marks = ['01' * 8], {}
 

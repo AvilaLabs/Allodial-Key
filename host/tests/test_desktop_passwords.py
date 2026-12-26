@@ -269,6 +269,80 @@ class Page(D.Page):
         self.assertIn('not a list of sites', self.page.error)
         self.assertEqual(len(self.page.sites), 1)
 
+    def on_the_device(self):
+        return S.Sites.carried(self.dev.carried, [K.everyday_branch(SEED, 0, 0)])
+
+    def test_the_device_carries_the_list(self):
+        dev = FakeDevice([D.A])
+        dev.carried = b''
+        self.start(dev)
+        self.assertEqual((self.page.carried, dev.calls.count('put')), ('same', 0))     # two empty lists
+        e = self.add('shop.example')
+        self.until(lambda: self.page.carried == 'same')        # by itself, as the device is unlocked
+        self.assertEqual([x['site'] for x in self.on_the_device().shown()], ['shop.example'])
+        self.picture('passwords-synced')
+        self.key.lock()
+        self.ready()
+        self.page.change(e)
+        self.ready()
+        self.assertEqual(self.page.carried, 'changed')
+        self.picture('passwords-not-synced')
+        phone = self.on_the_device()        # which meanwhile was at the phone
+        phone.add('forum.example', 0)
+        dev.carried = phone.carry([K.everyday_branch(SEED, 0, 0)], 0)
+        self.click('Sync')
+        self.until(lambda: self.page.note)
+        self.ready()
+        self.assertEqual((self.page.note, self.page.carried, self.key.error), ('1 site came from the device.', 'same', ''))
+        self.assertEqual([x['site'] for x in self.page.sites], ['forum.example', 'shop.example'])
+        self.assertTrue(self.on_the_device().entries[e]['before'])
+        puts = dev.calls.count('put')
+        self.click('Sync')
+        self.ready()
+        self.assertEqual((dev.calls.count('put'), self.page.carried), (puts, 'same'))      # nothing to do
+
+    def test_lists_the_device_cannot_give(self):
+        dev = FakeDevice([D.A])
+        self.start(dev)
+        self.add('shop.example')
+        self.assertEqual(self.page.carried, 'software')
+        self.picture('passwords-old-software')
+        dev.carried = b'AKL1' + bytes(60)                      # damaged, or of seeds nobody has any more
+        self.click('Sync')
+        self.ready()
+        self.assertEqual((self.page.carried, len(self.on_the_device().shown())), ('same', 1))
+        other = S.Sites()
+        other.add('forum.example', 2)
+        dev.carried = other.carry([K.everyday_branch(SEED, 0, 2)], 2)      # the key was replaced on another computer
+        self.click('Sync')
+        self.ready()
+        self.assertEqual((self.page.carried, self.page.carriedNumber), ('newer', 3))
+        self.picture('passwords-newer-key')
+        self.click('Get that key')
+        self.until(lambda: len(self.page.sites) == 2)
+        self.ready()
+        self.assertEqual((self.key.everydayNumber, self.page.carried, self.page.due), (3, 'same', 1))
+        self.assertEqual(S.Sites.carried_generation(dev.carried), 2)
+        dev.carried = other.carry([K.everyday_branch(SEED, 0, 1)], 1)      # one this computer never had
+        dev.calls.clear()
+        self.key.look()
+        self.until(lambda: self.page.carried == 'earlier')
+        self.assertNotIn(('everyday', 1), dev.calls)            # not without being asked
+        self.click('Sync')
+        self.ready()
+        self.assertIn(('everyday', 1), dev.calls)
+        self.assertEqual((self.page.carried, S.Sites.carried_generation(dev.carried)), ('same', 2))
+
+    def test_the_first_key_is_the_one_the_others_have(self):
+        dev, list_ = FakeDevice([D.A]), S.Sites()
+        list_.add('shop.example', 4)
+        dev.carried = list_.carry([K.everyday_branch(SEED, 0, 4)], 4)
+        self.start(dev, generation=None)
+        self.click('Put it on this computer')
+        self.until(lambda: self.page.sites)
+        self.ready()
+        self.assertEqual((self.key.everydayNumber, self.page.carried, self.key.error), (5, 'same', ''))
+
     def test_many_sites(self):
         self.start()
         sites = S.Sites()

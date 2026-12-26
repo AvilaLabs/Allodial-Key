@@ -158,136 +158,152 @@ ApplicationWindow {
         visible: win.setup
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: foot.top; leftMargin: 64; rightMargin: 64 }
         spacing: 56
-        ColumnLayout {
+        Flickable {
+            id: scroll
             Layout.fillWidth: true
-            Layout.maximumWidth: 480
-            Layout.alignment: Qt.AlignVCenter
-            spacing: 0
-            Text {
-                text: win.model.title
-                color: Theme.ink
-                font.pixelSize: 28; font.letterSpacing: -0.5
-                wrapMode: Text.Wrap
-                Layout.fillWidth: true
-                Accessible.role: Accessible.Heading
-            }
-            Words { words: win.model.text; Layout.fillWidth: true; Layout.topMargin: 10 }
-
-            // its points: on the device's step they are numbered, and each shows its screen
+            Layout.maximumWidth: 504
+            Layout.fillHeight: true
+            Layout.leftMargin: -12
+            contentHeight: step.y + step.height
+            boundsBehavior: Flickable.StopAtBounds
+            clip: contentHeight > height
+            ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+            property string name: win.model.name
+            property string error: win.model.error
+            onNameChanged: contentY = 0
+            onErrorChanged: if (error !== '') Qt.callLater(() => contentY = Math.max(0, contentHeight - height))
             ColumnLayout {
-                visible: win.model.points.length > 0
-                Layout.fillWidth: true
-                Layout.topMargin: 22
-                spacing: 2
-                Repeater {
-                    model: win.model.points
-                    Item {
-                        id: row
-                        required property var modelData
-                        required property int index
-                        readonly property bool steps: win.model.name === 'seed'
-                        readonly property bool now: steps && win.point === index
-                        Layout.fillWidth: true
-                        implicitHeight: line.implicitHeight + 18
-                        Rectangle { anchors.fill: parent; anchors.leftMargin: -12; radius: 10; color: Theme.on; visible: row.now }
-                        TapHandler { enabled: row.steps; onTapped: win.point = row.index }
-                        HoverHandler { enabled: row.steps; cursorShape: Qt.PointingHandCursor }
-                        Text {
-                            y: 9
-                            text: row.steps ? row.index + 1 : '\u2013'
-                            color: row.now ? Theme.ink : Theme.dim
-                            font.pixelSize: 15; lineHeight: 1.2
+                id: step
+                x: 12
+                y: Math.max(0, (scroll.height - height) / 2)
+                width: scroll.width - 24
+                spacing: 0
+                Text {
+                    text: win.model.title
+                    color: Theme.ink
+                    font.pixelSize: 28; font.letterSpacing: -0.5
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    Accessible.role: Accessible.Heading
+                }
+                Words { words: win.model.text; Layout.fillWidth: true; Layout.topMargin: 10 }
+
+                // its points: on the device's step they are numbered, and each shows its screen
+                ColumnLayout {
+                    visible: win.model.points.length > 0
+                    Layout.fillWidth: true
+                    Layout.topMargin: 22
+                    spacing: 2
+                    Repeater {
+                        model: win.model.points
+                        Item {
+                            id: row
+                            required property var modelData
+                            required property int index
+                            readonly property bool steps: win.model.name === 'seed'
+                            readonly property bool now: steps && win.point === index
+                            Layout.fillWidth: true
+                            implicitHeight: line.implicitHeight + 18
+                            Rectangle { anchors.fill: parent; anchors.leftMargin: -12; radius: 10; color: Theme.on; visible: row.now }
+                            TapHandler { enabled: row.steps; onTapped: win.point = row.index }
+                            HoverHandler { enabled: row.steps; cursorShape: Qt.PointingHandCursor }
+                            Text {
+                                y: 9
+                                text: row.steps ? row.index + 1 : '\u2013'
+                                color: row.now ? Theme.ink : Theme.dim
+                                font.pixelSize: 15; lineHeight: 1.2
+                            }
+                            Words { id: line; x: 24; y: 9; width: parent.width - 32; words: row.modelData; color: Theme.ink }
                         }
-                        Words { id: line; x: 24; y: 9; width: parent.width - 32; words: row.modelData; color: Theme.ink }
                     }
                 }
-            }
 
-            // the board and its port
-            ColumnLayout {
-                visible: win.model.name === 'board'
-                Layout.fillWidth: true
-                Layout.topMargin: 24
-                spacing: 8
-                Repeater {
-                    model: win.model.boards
-                    RowLayout {
-                        required property string modelData
-                        spacing: 10
-                        Rectangle {
-                            implicitWidth: 16; implicitHeight: 16; radius: 8
-                            color: 'transparent'; border.color: Theme.ink; border.width: 1.4
-                            Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: Theme.ink }
+                // the board and its port
+                ColumnLayout {
+                    visible: win.model.name === 'board'
+                    Layout.fillWidth: true
+                    Layout.topMargin: 24
+                    spacing: 8
+                    Repeater {
+                        model: win.model.boards
+                        RowLayout {
+                            required property string modelData
+                            spacing: 10
+                            Rectangle {
+                                implicitWidth: 16; implicitHeight: 16; radius: 8
+                                color: 'transparent'; border.color: Theme.ink; border.width: 1.4
+                                Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: Theme.ink }
+                            }
+                            Text { text: modelData; color: Theme.ink; font.pixelSize: 15 }
                         }
-                        Text { text: modelData; color: Theme.ink; font.pixelSize: 15 }
                     }
+                    Text {
+                        Layout.topMargin: 14
+                        text: win.model.ports.length === 0 ? 'Waiting for it to be plugged in'
+                            : win.model.ports.length === 1 ? 'Found, at ' + win.model.port : 'More than one is plugged in. Which one?'
+                        color: win.model.ports.length === 1 ? Theme.ink : Theme.dim
+                        font.pixelSize: 15
+                    }
+                    Repeater {
+                        model: win.model.ports.length > 1 ? win.model.ports : []
+                        RadioButton {
+                            required property string modelData
+                            text: modelData
+                            checked: win.model.port === modelData
+                            onClicked: win.model.choose(modelData)
+                            palette.windowText: Theme.ink
+                        }
+                    }
+                }
+
+                // installing
+                ColumnLayout {
+                    visible: win.model.name === 'install' && win.model.busy
+                    Layout.fillWidth: true
+                    Layout.topMargin: 28
+                    spacing: 10
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 6; radius: 3
+                        color: Theme.on
+                        Rectangle {
+                            height: 6; radius: 3; color: Theme.copper
+                            width: Math.max(6, parent.width * win.model.share)
+                            Behavior on width { NumberAnimation { duration: 120 } }
+                        }
+                    }
+                    Text { text: win.model.phaseText + (win.model.phase === 'write' ? ', ' + Math.floor(win.model.share * 100) + '%' : ''); color: Theme.mid; font.pixelSize: 14 }
                 }
                 Text {
-                    Layout.topMargin: 14
-                    text: win.model.ports.length === 0 ? 'Waiting for it to be plugged in'
-                        : win.model.ports.length === 1 ? 'Found, at ' + win.model.port : 'More than one is plugged in. Which one?'
-                    color: win.model.ports.length === 1 ? Theme.ink : Theme.dim
+                    id: wait
+                    visible: false
+                    text: 'The window can be closed once the installation is finished.'
+                    color: Theme.red; font.pixelSize: 14; wrapMode: Text.Wrap
+                    Layout.fillWidth: true; Layout.topMargin: 10
+                }
+                Text {
+                    visible: win.model.testSoftware && (win.model.name === 'install' || win.model.name === 'seed') && !win.model.busy
+                    text: 'This is test software. A connected computer can change the seed on it, so never keep a real one there.'
+                    color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
+                    Layout.fillWidth: true; Layout.topMargin: 18
+                }
+                Text {
+                    visible: win.model.error !== ''
+                    text: win.model.error
+                    color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
+                    Layout.fillWidth: true; Layout.topMargin: 18
+                    Accessible.role: Accessible.AlertMessage
+                }
+                CheckBox {
+                    id: erase
+                    visible: win.model.hasKey
+                    onVisibleChanged: checked = false       // asked anew each time: it may be another board
+                    text: 'Erase the key on this device'
                     font.pixelSize: 15
+                    palette.windowText: Theme.ink
+                    Layout.topMargin: 8
+                    Layout.leftMargin: -6
                 }
-                Repeater {
-                    model: win.model.ports.length > 1 ? win.model.ports : []
-                    RadioButton {
-                        required property string modelData
-                        text: modelData
-                        checked: win.model.port === modelData
-                        onClicked: win.model.choose(modelData)
-                        palette.windowText: Theme.ink
-                    }
-                }
-            }
-
-            // installing
-            ColumnLayout {
-                visible: win.model.name === 'install' && win.model.busy
-                Layout.fillWidth: true
-                Layout.topMargin: 28
-                spacing: 10
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: 6; radius: 3
-                    color: Theme.on
-                    Rectangle {
-                        height: 6; radius: 3; color: Theme.copper
-                        width: Math.max(6, parent.width * win.model.share)
-                        Behavior on width { NumberAnimation { duration: 120 } }
-                    }
-                }
-                Text { text: win.model.phaseText + (win.model.phase === 'write' ? ', ' + Math.floor(win.model.share * 100) + '%' : ''); color: Theme.mid; font.pixelSize: 14 }
-            }
-            Text {
-                id: wait
-                visible: false
-                text: 'The window can be closed once the installation is finished.'
-                color: Theme.red; font.pixelSize: 14; wrapMode: Text.Wrap
-                Layout.fillWidth: true; Layout.topMargin: 10
-            }
-            Text {
-                visible: win.model.testSoftware && (win.model.name === 'install' || win.model.name === 'seed') && !win.model.busy
-                text: 'This is test software. A connected computer can change the seed on it, so never keep a real one there.'
-                color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
-                Layout.fillWidth: true; Layout.topMargin: 18
-            }
-            Text {
-                visible: win.model.error !== ''
-                text: win.model.error
-                color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
-                Layout.fillWidth: true; Layout.topMargin: 18
-                Accessible.role: Accessible.AlertMessage
-            }
-            CheckBox {
-                id: erase
-                visible: win.model.hasKey
-                onVisibleChanged: checked = false       // asked anew each time: it may be another board
-                text: 'Erase the key on this device'
-                font.pixelSize: 15
-                palette.windowText: Theme.ink
-                Layout.topMargin: 8
-                Layout.leftMargin: -6
             }
         }
         Board {

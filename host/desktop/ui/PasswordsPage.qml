@@ -279,15 +279,17 @@ Item {
         visible: page.ready
         Pill { plain: true; text: 'Save a copy of the list'; Layout.leftMargin: -18; enabled: !page.working && page.list.sites.length > 0; onClicked: save.open() }
         Pill { plain: true; text: 'Open a saved copy'; enabled: !page.working; onClicked: open.open() }
-        Pill { plain: true; text: 'Show it to a phone'; enabled: !page.working && page.list.sites.length > 0; onClicked: page.list.showCodes() }
-        Item { Layout.fillWidth: true }
-    }
-
-    Codes {
-        anchors.fill: parent
-        codes: page.list.codes
-        title: 'The list for a phone'
-        text: page.list.codesText
-        onClosed: page.list.closeCodes()
+        Text {
+            text: page.key.phase === 'sync' || page.key.phase === 'carry' ? 'Syncing.' : page.list.carriedText
+            color: ['changed', 'newer', 'earlier', 'long'].includes(page.list.carried) ? Theme.copper : Theme.dim
+            font.pixelSize: 13; horizontalAlignment: Text.AlignRight; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.rightMargin: 12
+        }
+        Pill {
+            soft: true
+            text: page.list.carried === 'newer' ? 'Get that key' : 'Sync'
+            Accessible.name: text + ' with the device'
+            enabled: !page.working
+            onClicked: if (page.list.carried === 'newer') page.key.getEveryday(page.list.carriedNumber); else page.key.sync()
+        }
     }
 }

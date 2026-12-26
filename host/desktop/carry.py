@@ -1,0 +1,134 @@
+"""The list of sites, carried by the device from one computer or phone to the next (docs/PASSWORDS.md section 3).
+
+Whenever an unlocked device is here, its list and this computer's are merged, and both keep the result.  A small file
+says what both had then, so that nothing is read or written twice, and so that the app can tell when the device lacks
+something."""
+
+import hashlib
+import json
+import os
+
+from authority import sites as S
+from authority.device import DeviceError
+from authority.secret_store import get_everyday, record_branches
+
+from . import replace
+from .setup import SetupError
+
+IDENTITY = 0
+NAME = 'carried.json'
+NEVER, SAME, CHANGED, OLD_SOFTWARE, NEWER_KEY, EARLIER_KEY, NEWER_APP, TOO_LONG = \
+    'never', 'same', 'changed', 'software', 'newer', 'earlier', 'app', 'long'
+
+
+def _hash(raw) -> str:
+    return hashlib.sha256(raw).hexdigest() if raw is not None else ''
+
+
+def _last(home: str) -> dict:
+    try:
+        with open(os.path.join(home, NAME), encoding='utf-8') as f:
+            d = json.load(f)
+        return {'state': str(d['state']), 'device': str(d['device']), 'file': str(d['file']), 'number': int(d['number'])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {'state': NEVER, 'device': '', 'file': '', 'number': 0}
+
+
+def _note(home: str, **now):
+    last = _last(home)
+    new = {**last, 'number': 0, **now}
+    if new != last:
+        S.write(os.path.join(home, NAME), (json.dumps(new) + '\n').encode())
+
+
+def state(home: str) -> tuple:
+    """(how the two lists stand, the number of the everyday key that is missing here if one is)."""
+    last = _last(home)
+    if last['state'] == SAME and last['file'] != _hash(S.read(home)):
+        return CHANGED, 0
+    return last['state'], last['number']
+
+
+def generation(dev) -> int:
+    """Of the everyday key that the device's list is sealed with, or 0."""
+    try:
+        return _generation(dev.get_list()[1]) or 0
+    except DeviceError:
+        return 0
+
+
+def sync(dev, home: str, store, ask=None) -> int:
+    """Merge the two lists.  How many sites here that adds or changes.  `ask` is called before the device is asked for an
+    earlier everyday key, which its owner has to approve; without it the lists are left as they are then."""
+    for last_try in (False, True):
+        try:
+            return _sync(dev, home, store, ask)
+        except DeviceError as e:
+            if e.code == S.UNKNOWN_METHOD:
+                _note(home, state=OLD_SOFTWARE)
+                return 0
+            if last_try or e.message != 'The list has changed':
+                raise
+
+
+def _sync(dev, home: str, store, ask) -> int:
+    record, last = get_everyday(store, IDENTITY), _last(home)
+    now, branches = record['generation'], record_branches(record)
+    same = last['state'] == SAME and last['file'] == _hash(S.read(home))
+    digest, raw = dev.get_list(unless=bytes.fromhex(last['device']) if same and last['device'] else None)
+    if raw is None:
+        return 0
+    theirs, made_with = None, _generation(raw)
+    if made_with is not None and made_with > now:
+        _note(home, state=NEWER_KEY, number=made_with + 1)
+        return 0
+    if made_with is not None:
+        keys = branches if made_with == now else replace.earlier(store, made_with)
+        if not keys and made_with >= _opened(S.read(home), store).since:
+            if not ask:
+                _note(home, state=EARLIER_KEY)
+                return 0
+            ask()
+            keys = dev.get_everyday_branches(made_with, IDENTITY)
+        try:
+            theirs = S.Sites.carried(raw, keys) if keys else None
+        except S.NewerApp:
+            _note(home, state=NEWER_APP)
+            return 0
+        except S.SitesError:
+            pass        # of a key nobody has any more, or damaged: ours takes its place
+    with S.locked(home):
+        file = S.read(home)
+        ours, n = _opened(file, store), 0
+        if theirs:
+            before = ours.inside()
+            n = ours.merge(theirs)
+            if ours.inside() != before or (file is None and theirs.entries):
+                file = ours.seal(branches, IDENTITY, now)
+                S.write(os.path.join(home, S.NAME), file)
+    if (theirs is None and (ours.entries or raw)) or \
+            (theirs is not None and (made_with != now or ours.inside() != theirs.inside())):
+        carried = ours.carry(branches, now)
+        if len(carried) > S.CARRIED_MAX:
+            _note(home, state=TOO_LONG)
+            return n
+        digest = dev.put_list(carried, digest)
+    _note(home, state=SAME, device=digest.hex(), file=_hash(file))
+    return n
+
+
+def _opened(raw, store) -> S.Sites:
+    if raw is None:
+        return S.Sites()
+    generation = S.Sites.head(raw)['generation']
+    keys = replace.earlier(store, generation)
+    if not keys:
+        raise SetupError('Open the passwords page first: the list there needs an earlier key.')
+    return S.Sites.open(raw, keys, IDENTITY, generation)
+
+
+def _generation(raw: bytes):
+    try:
+        return S.Sites.carried_generation(raw)
+    except S.SitesError:
+        return None

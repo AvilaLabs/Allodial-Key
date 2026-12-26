@@ -10,11 +10,12 @@ from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
-from authority.device import Device, DeviceBusy
+from authority.device import Device, DeviceBusy, DeviceError
 from authority.holder_store import HolderFileError
 from authority.secret_store import SecretStoreError, StoreHolder, get_everyday, make_store
+from authority.sites import SitesError
 
-from . import computers, qr, release, replace, setup, words
+from . import carry, computers, qr, release, replace, setup, words
 from .approvals import Approvals
 from .bundle import Bundle, BundleError
 from .inbox_page import Inbox
@@ -28,6 +29,7 @@ ORDER = list(words.STEPS)
 HOLDERS_MAX = 4         # as many computers as a device keeps
 PHASES = {'download': 'Downloading', 'connect': 'Connecting', 'erase': 'Erasing', 'write': 'Installing', 'check': 'Checking',
           'start': 'Starting the device'}
+QUIET = ('look', 'carry')     # what the app does by itself: nobody waits for it
 
 
 class Setup(QObject, Worker):
@@ -156,6 +158,7 @@ class Key(QObject, Worker):
     Never on a clock: any message counts as use, and would keep it from locking itself."""
     changed = Signal()
     coded = Signal(str)         # JSON: pictures of the codes that connect a phone
+    synced = Signal(int)        # the lists were compared: how many sites here that changed
     offered = Signal(str)       # JSON: a newer version found online, or ''
     seen = Signal(str)          # JSON: Qt cannot carry a dict with a bool in it between threads
     heard = Signal(str, float)
@@ -176,7 +179,7 @@ class Key(QObject, Worker):
         self._shown = False
         self._ports, self._port = [], ''
         self._state, self._info, self._note = 'none', {}, ''
-        self._codes = []
+        self._codes, self._came = [], 0
         self.inbox = None       # its page, which reaches an inbox for this one
         self._next = None       # asked for while the device was being looked at
         self.seen.connect(self._on_seen, Qt.QueuedConnection)
@@ -185,7 +188,7 @@ class Key(QObject, Worker):
         self._timer = QTimer(self, interval=700, timeout=self._cable)     # the list of ports, not the device
 
     shown = Property(bool, lambda self: self._shown, notify=changed)
-    working = Property(bool, lambda self: self._busy and (self._phase != 'look' or self._next is not None), notify=changed)
+    working = Property(bool, lambda self: self._busy and (self._phase not in QUIET or self._next is not None), notify=changed)
     state = Property(str, lambda self: self._state, notify=changed)
     title = Property(str, lambda self: words.DEVICE[self._state][0], notify=changed)
     text = Property('QVariantList', lambda self: shown(words.DEVICE[self._state][1]), notify=changed)
@@ -253,12 +256,27 @@ class Key(QObject, Worker):
 
     @Slot()
     def look(self):
-        if self._shown and self._port and not self._busy:
+        if self._shown:
+            self._quietly('look')
+
+    def _quietly(self, phase: str):
+        if self._port and not self._busy:
             # keep what was said last: this is not something the person did
             error, note = self._error, self._note
-            self._do('look', lambda dev: None)
+            self._do(phase, lambda dev: None)
             self._error, self._note = error, note
             self.changed.emit()
+
+    def carry(self):
+        """The list changed here: have the device carry it too, if it is unlocked anyway."""
+        if self._state == 'unlocked':
+            self._quietly('carry')
+
+    @Slot()
+    def sync(self):
+        def act(dev):
+            self._came = carry.sync(dev, self._home, self._store(), ask=lambda: self.heard.emit('earlier', 0))
+        self.ask('sync', act)
 
     @Slot()
     def unlock(self):
@@ -351,7 +369,10 @@ class Key(QObject, Worker):
 
     @Slot()
     def addEveryday(self):
-        self.getEveryday(computers.Book(self._home).generation + 1)
+        def act(dev):       # the device's list tells which one the others have
+            replace.move(dev, self._home, self._store(),
+                         generation=max(computers.Book(self._home).generation, carry.generation(dev)))
+        self.ask('everyday', act)
 
     @Slot(int)
     def getEveryday(self, number: int):
@@ -472,7 +493,7 @@ class Key(QObject, Worker):
         if not port:
             return
         if self._busy:
-            if self._phase == 'look' and phase != 'look':
+            if self._phase in QUIET and phase not in QUIET:
                 self._next = (phase, act)
                 self.changed.emit()
             return
@@ -501,6 +522,12 @@ class Key(QObject, Worker):
             if not book.seeds or (seen != replace.SAME and not record):
                 book.seeds, seen = seeds, replace.SAME
                 book.save()
+            if record and seen == replace.SAME:
+                try:
+                    out['synced'] = self._came + carry.sync(dev, self._home, store)
+                except (DeviceError, SitesError, setup.SetupError):
+                    out['synced'] = self._came      # the passwords page says what the device lacks
+                self._came = 0
             out |= {'everyday': record is not None, 'number': record['generation'] + 1 if record else 0,
                     'replaced': seen != replace.SAME, 'other': seen == replace.OTHER, 'old': bool(old),
                     'due': replace.unfinished(self._home, store) if record else 0,
@@ -515,6 +542,8 @@ class Key(QObject, Worker):
             self._news = out['newer']
         if out.get('note'):
             self._note = out['note']
+        if 'synced' in out:
+            self.synced.emit(out['synced'])
 
     @Slot(str, str)
     def _on_finished(self, kind: str, text: str):

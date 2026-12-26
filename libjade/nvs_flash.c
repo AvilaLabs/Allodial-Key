@@ -1,4 +1,5 @@
 #include "nvs_flash.h"
+#include "esp_partition.h"
 #include "libjade_port.h"
 #include <errno.h>
 #include <stdio.h>
@@ -265,5 +266,52 @@ esp_err_t nvs_get_stats(const char* part_name, nvs_stats_t* nvs_stats)
         nvs_stats->used_entries += nvs_storage[i].num_items;
     }
     nvs_stats->free_entries = ESP_NVS_TOTAL_ENTRIES - nvs_stats->used_entries;
+    return ESP_OK;
+}
+
+// HW: the partition for the list of sites, as flash is: writing only clears bits, and erasing sets whole sectors
+static uint8_t list_flash[56 * 1024];
+static const esp_partition_t list_flash_partition = { .size = sizeof(list_flash) };
+
+const esp_partition_t* esp_partition_find_first(
+    const esp_partition_type_t type, const esp_partition_subtype_t subtype, const char* label)
+{
+    return type == ESP_PARTITION_TYPE_DATA && subtype == 0x40 ? &list_flash_partition : NULL;
+}
+
+static bool in_list_flash(const esp_partition_t* p, const size_t offset, const size_t size)
+{
+    return p == &list_flash_partition && offset <= p->size && size <= p->size - offset;
+}
+
+esp_err_t esp_partition_read(const esp_partition_t* p, const size_t offset, void* dst, const size_t size)
+{
+    if (p != &list_flash_partition) {
+        return ESP_OK;
+    }
+    if (!in_list_flash(p, offset, size)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memcpy(dst, list_flash + offset, size);
+    return ESP_OK;
+}
+
+esp_err_t esp_partition_write(const esp_partition_t* p, const size_t offset, const void* src, const size_t size)
+{
+    if (!in_list_flash(p, offset, size)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (size_t i = 0; i < size; ++i) {
+        list_flash[offset + i] &= ((const uint8_t*)src)[i];
+    }
+    return ESP_OK;
+}
+
+esp_err_t esp_partition_erase_range(const esp_partition_t* p, const size_t offset, const size_t size)
+{
+    if (!in_list_flash(p, offset, size) || offset % 4096 || size % 4096) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(list_flash + offset, 0xff, size);
     return ESP_OK;
 }
