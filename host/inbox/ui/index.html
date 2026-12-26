@@ -7,31 +7,19 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav>
-  <h1 id="domain">Inbox</h1>
-  <div id="folders"></div>
-  <section>
-    <h2>Addresses</h2>
-    <ul id="addresses"></ul>
-    <button id="add" class="quiet">Add an address</button>
-  </section>
-  <section id="foot">
-    <button id="watch" class="quiet"></button>
-    <p id="room"></p>
-  </section>
-</nav>
-<main>
-  <header>
-    <input id="search" type="search" placeholder="Search senders and subjects" aria-label="Search">
-    <button id="fetch">Check now</button>
-  </header>
+<aside>
+  <div id="top">
+    <a id="domain" href="#/">Inbox</a>
+    <button id="fetch" title="Check for mail" aria-label="Check for mail"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v4.5h-4.5"/></svg></button>
+  </div>
+  <label id="find"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+    <input id="search" type="search" placeholder="Search" aria-label="Search senders and subjects"></label>
+  <nav id="nav"></nav>
   <p id="alert" role="alert" hidden></p>
-  <div id="held"></div>
-  <ol id="list"></ol>
-  <p id="empty" hidden></p>
-</main>
-<article id="reader" aria-live="polite"></article>
-<dialog id="ask"></dialog>
+  <div id="list"></div>
+</aside>
+<main id="main"></main>
+<div id="device" role="status" hidden></div>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -37,8 +37,9 @@ DOMAIN_EVERY = 3600
 BODY_MAX = 65536
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ui')
 FILES = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
-         '/style.css': ('style.css', 'text/css; charset=utf-8')}
-PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; "
+         '/style.css': ('style.css', 'text/css; charset=utf-8'), '/inter.woff2': ('inter.woff2', 'font/woff2')}
+PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+            "connect-src 'self'; frame-src 'self'; "
             "form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 # the message's own layout: an origin of its own, no scripts, no forms, and not one request to anywhere
 MESSAGE_CSP = ("sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; "
@@ -54,6 +55,7 @@ class App:
     def __init__(self, make_account, software: bool):
         self.make_account, self.software = make_account, software
         self.account = make_account()
+        self.asking = None          # the connection an owner action is using
         self.lock, self.owner_lock = threading.RLock(), threading.Lock()
         self.server = {'messages': [], 'addresses': {}, 'used': 0, 'quota': 0}
         self.error, self.fetched = None, None
@@ -89,6 +91,7 @@ class App:
             there = {m['id']: m['state'] for m in self.server['messages']}
             return {
                 'domain': self.account.domain, 'software': self.software, 'error': self.error, 'fetched': self.fetched,
+                'showing': getattr(self.asking, 'showing', None),       # on the device now
                 'watch': self.watching, 'addresses': self.server['addresses'],
                 'used': self.server['used'], 'quota': self.server['quota'],
                 'messages': [dict(s, id=mid, when=when(mid), unread=mid not in self.read, trash=mid in self.trash,
@@ -152,8 +155,10 @@ class App:
         try:
             account = self.make_account()
             try:
+                self.asking = account.conn
                 action(account.conn)
             finally:
+                self.asking = None
                 account.close()
         finally:
             self.owner_lock.release()

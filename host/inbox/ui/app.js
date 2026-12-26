@@ -7,98 +7,94 @@
     e.append(...children.filter((c) => c != null));
     return e;
   };
-  const icons = { open: 'readable here', held: 'needs the device', off: 'closed' };
-  let state = { messages: [], held: [], addresses: {}, watch: { state: 'unset' } };
-  let folder = 'inbox', current = null, words = '';
+  const POLICIES = [['held', 'Held for the device'], ['open', 'Read on this computer'], ['off', 'Closed, mail refused']];
+  let state = null, words = '', busy = false, shown = '';
 
   const call = async (name, body = {}) => {
     let r;
     try {
       r = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     } catch {
-      throw new Error('The program behind this page has stopped. Start inbox.app again.');
+      throw new Error('The program behind this page has stopped. Start it again with python3 -m inbox.app.');
     }
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || 'refused');
     return data;
   };
-  const alertText = (text) => { $('alert').textContent = text || ''; $('alert').hidden = !text; };
-  const run = async (button, name, body) => {
+  const say = (text) => { $('alert').textContent = text || ''; $('alert').hidden = !text; };
+  const run = async (name, body, button) => {
     if (button) button.disabled = true;
     try {
       state = await call(name, body);
-      draw();
+      say(state.error && 'Could not reach the inbox: ' + state.error);
       return true;
     } catch (e) {
-      alertText(e.message);
+      say(e.message);
       return false;
     } finally {
       if (button) button.disabled = false;
     }
   };
 
-  // -- the lists -----------------------------------------------------------------
+  // While the device waits, show the very text it shows.
+  const asOwner = async (name, body) => {
+    if (busy) return false;
+    busy = true;
+    const text = el('code', { textContent: 'Asking the device' });
+    $('device').replaceChildren(state.software ? 'Signing with the test key on this computer' : 'Accept on the device only if it shows this', text);
+    $('device').hidden = false;
+    const poll = setInterval(async () => {
+      try { const s = (await call('state')).showing; if (s) text.textContent = s; } catch { /* the request itself will say */ }
+    }, 400);
+    const ok = await run(name, body);
+    clearInterval(poll);
+    $('device').hidden = true;
+    busy = false;
+    draw(true);
+    return ok;
+  };
+
+  // -- the list ------------------------------------------------------------------------
   const sender = (from) => from.replace(/\s*<[^<>]*>\s*$/, '').replace(/^"(.*)"$/, '$1') || from || '(no sender)';
-  const day = (s) => {
-    const today = new Date(), pad = (n) => String(n).padStart(2, '0');
-    const now = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
-    return s.startsWith(now) ? s.slice(11) : s.slice(0, 10);
+  const day = (when) => {
+    const [y, m, d] = when.slice(0, 10).split('-').map(Number), date = new Date(y, m - 1, d), now = new Date();
+    const ago = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - date) / 864e5);
+    return ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : date.toLocaleDateString('en-GB',
+      { weekday: ago < 7 ? 'long' : undefined, day: 'numeric', month: 'long', year: y === now.getFullYear() ? undefined : 'numeric' });
   };
-  const shown = () => state.messages.filter((m) => m.trash === (folder === 'trash')
-    && (m.from + ' ' + m.subject + ' ' + m.to).toLowerCase().includes(words));
+  const mails = (trash, at) => {
+    const out = [];
+    let last = null;
+    for (const m of state.messages) {
+      if (m.trash !== trash || !`${m.from} ${m.subject} ${m.to}`.toLowerCase().includes(words)) continue;
+      if (day(m.when) !== last) out.push(el('h2', { className: 'day', textContent: last = day(m.when) }));
+      const a = el('a', { className: 'mail' + (m.unread ? ' unread' : ''), href: '#/m/' + m.id },
+        el('span', { className: 'who', textContent: sender(m.from), title: m.from }),
+        el('span', { className: 'what', textContent: m.subject || '(no subject)' }));
+      if (at === '/m/' + m.id) a.setAttribute('aria-current', 'page');
+      out.push(a);
+    }
+    return out.length ? out : [el('p', { className: 'none', textContent: words ? 'Nothing matches' : trash ? 'Nothing deleted' : 'No mail yet' })];
+  };
+  const back = (to = '#/') => el('a', { className: 'plain back', href: to, textContent: 'Back' });
+  const page = (title, ...rest) => el('div', { className: 'page' }, back(), el('h1', { textContent: title }), ...rest);
 
-  const draw = () => {
-    const kept = state.messages.filter((m) => !m.trash);
-    const unread = kept.filter((m) => m.unread).length;
-    $('domain').textContent = state.domain || 'Inbox';
-    document.title = (unread ? `(${unread}) ` : '') + (state.domain || 'Inbox');
-    alertText(state.error && 'Could not reach the inbox: ' + state.error);
-
-    $('folders').replaceChildren(...[['inbox', 'Mail', unread], ['trash', 'Deleted', 0]].map(([id, name, n]) => {
-      const b = el('button', { onclick: () => { folder = id; draw(); } }, el('span', { textContent: name }),
-        el('span', { textContent: n || '' }));
-      b.setAttribute('aria-current', folder === id);
-      return b;
-    }));
-    const names = Object.entries(state.addresses).filter(([, p]) => p !== 'off').sort();
-    $('addresses').replaceChildren(...names.map(([name, policy]) => el('li', { className: policy },
-      el('button', { onclick: () => askAddress(name, policy) }, el('span', { textContent: name + '@' }),
-        el('span', { textContent: icons[policy] })))));
-    $('room').textContent = state.quota ? `${Math.ceil(state.used / 1048576)} of ${state.quota / 1048576} MB used` : '';
-    const w = state.watch;
-    $('watch').className = 'quiet' + (w.state === 'changed' ? ' bad' : '');
-    $('watch').textContent = { unset: 'Domain not watched yet', same: 'Domain points where it did',
-      changed: 'The domain has changed', unasked: 'Domain could not be checked' }[w.state];
-
-    $('held').replaceChildren(...(folder === 'inbox' ? state.held : []).map((m) => {
-      const b = el('button', { textContent: 'Approve on the device' });
-      b.onclick = () => waitForDevice(b, 'release', { ids: [m.id] }, `Let in the message from ${m.from}`);
-      return el('div', { className: 'waiting' }, el('b', { textContent: `Held: says it is from ${m.from}` }),
-        `Came ${m.when}. It can't be read until you approve it. `, b);
-    }));
-    const list = shown();
-    $('list').replaceChildren(...list.map((m) => {
-      const b = el('button', { onclick: () => open(m.id), className: m.unread ? 'unread' : '' },
-        el('div', { className: 'top' }, el('span', { className: 'who', textContent: sender(m.from), title: m.from }),
-          el('time', { textContent: day(m.when) })),
-        el('div', { className: 'what', textContent: m.subject || '(no subject)' }));
-      b.setAttribute('aria-current', current === m.id);
-      return el('li', {}, b);
-    }));
-    $('empty').hidden = list.length > 0 || (folder === 'inbox' && state.held.length > 0);
-    $('empty').textContent = words ? 'Nothing matches.' : folder === 'trash' ? 'Nothing deleted in the last seven days.'
-      : names.length ? 'No mail yet.' : 'No addresses yet. Add one to start getting mail.';
-    if (current && !state.messages.some((m) => m.id === current)) close();
+  const home = () => {
+    const n = state.held.length, unread = state.messages.filter((m) => m.unread && !m.trash).length;
+    if (!Object.values(state.addresses).some((p) => p !== 'off')) {
+      return el('div', { className: 'home' }, el('h1', { textContent: 'Add an address to start getting mail' }),
+        el('p', { className: 'waiting' }, el('a', { className: 'main', href: '#/addresses', textContent: 'Add an address' })));
+    }
+    return el('div', { className: 'home' },
+      el('h1', { textContent: n ? `${n} held for the device` : unread ? `${unread} unread` : 'Nothing new' }),
+      n ? el('p', { textContent: 'Where they come from is what the sender claims.' }) : null,
+      n ? el('div', { className: 'waiting' }, ...state.held.map((m) => el('div', { className: 'held' },
+        el('div', {}, m.from, el('small', { textContent: `${day(m.when)}, ${m.when.slice(11)}` })),
+        el('button', { className: 'main', textContent: 'Release', onclick: () => asOwner('release', { ids: [m.id] }) })))) : null);
   };
 
-  // -- the reader ------------------------------------------------------------------
-  const close = () => {
-    current = null;
-    document.body.classList.remove('reading');
-    $('reader').replaceChildren(el('p', { className: 'nothing', textContent: 'Choose a message to read it.' }));
-  };
-  // web addresses in the text become links that show in full where they go
-  const linked = (text) => {
+  // -- one message -----------------------------------------------------------------------
+  const linked = (text) => {      // web addresses become links that show in full where they go
     const out = el('pre');
     let at = 0;
     for (const m of text.matchAll(/https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]]/g)) {
@@ -108,93 +104,114 @@
     out.append(text.slice(at));
     return out;
   };
-  const open = async (id) => {
-    let m;
-    try { m = await call('open', { id }); } catch (e) { return alertText(e.message); }
-    current = id;
-    const row = state.messages.find((x) => x.id === id);
-    row.unread = false;
-    draw();
-    const head = Object.fromEntries(m.headers);
-    let formatted = false;
-    const show = () => {
-      if (formatted) {
-        const f = el('iframe', { src: '/page?id=' + id, title: 'The message with its own layout' });
-        f.setAttribute('sandbox', '');
-        holder.replaceChildren(f);
-      } else holder.replaceChildren(linked(m.text || '(no text)'));
-      if (toggle) toggle.textContent = formatted ? 'Show as text' : 'Show its layout';
-    };
-    const holder = el('section', { className: 'message' });
-    const toggle = m.page ? el('button', { onclick: () => { formatted = !formatted; show(); } }) : null;
-    const act = el('button', { textContent: row.trash ? 'Put back' : 'Delete' });
-    act.onclick = async () => { if (await run(act, row.trash ? 'restore' : 'delete', { id })) close(), draw(); };
-    $('reader').replaceChildren(
-      el('h2', { textContent: head.Subject || '(no subject)' }),
-      el('p', { className: 'meta', textContent: `From ${head.From || 'nobody'}, sender not checked` }),
-      el('p', { className: 'meta', textContent: `To ${(head['Delivered-To'] || head.To).replace(/[<>]/g, '')}, ${row.when}` }),
-      el('div', { className: 'tools' }, el('button', { className: 'back', textContent: 'Back', onclick: () => { close(); draw(); } }),
-        toggle, act, ...m.attachments.map((a, n) => el('a', { href: `/attachment?id=${id}&n=${n}`, download: a.name,
-          textContent: `${a.name} (${a.size < 1024 ? a.size + ' bytes' : Math.round(a.size / 1024) + ' KB'})` }))),
-      holder);
-    show();
-    document.body.classList.add('reading');
-    $('reader').scrollTop = 0;
+  const size = (n) => (n < 1024 ? n + ' bytes' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
+  const message = async (id) => {
+    const m = await call('open', { id }), here = state.messages.find((x) => x.id === id);
+    if (!here) throw new Error('This message is no longer here.');
+    here.unread = false;
+    const head = Object.fromEntries(m.headers), body = el('div', {}, linked(m.text || '(no text)'));
+    const from = here.trash ? '#/deleted' : '#/';
+    let layout = false;
+    const flip = m.page && el('button', { className: 'plain', textContent: 'Show layout', onclick: () => {
+      layout = !layout;
+      flip.textContent = layout ? 'Show text' : 'Show layout';
+      const frame = el('iframe', { src: '/page?id=' + id, title: 'The message with its own layout' });
+      frame.setAttribute('sandbox', '');
+      body.replaceChildren(layout ? frame : linked(m.text || '(no text)'));
+    } });
+    const act = el('button', { className: 'plain', textContent: here.trash ? 'Put back' : 'Delete' });
+    act.onclick = async () => { if (await run(here.trash ? 'restore' : 'delete', { id }, act)) location.hash = from; };
+    return el('article', {}, el('div', { className: 'tools' }, back(from), act, flip || null),
+      el('h1', { textContent: head.Subject || '(no subject)' }),
+      el('div', { className: 'from' }, head.From || 'No sender', el('small', { textContent:
+        `To ${(head['Delivered-To'] || head.To).replace(/[<>]/g, '')}. ${day(here.when)}, ${here.when.slice(11)}. Sender not verified.` })),
+      body,
+      m.attachments.length ? el('div', { className: 'files' }, ...m.attachments.map((a, n) => el('a',
+        { href: `/attachment?id=${id}&n=${n}`, download: a.name }, a.name, el('small', { textContent: size(a.size) })))) : null);
   };
 
-  // -- what needs the owner ------------------------------------------------------------
-  const ask = $('ask');
-  const waitForDevice = async (button, name, body, what) => {
-    ask.replaceChildren(el('h2', { textContent: what }), el('p', { textContent: state.software
-      ? 'Signing with the test key on this computer.' : 'Look at the device. Check that it shows the same, step through every page, and accept.' }));
-    ask.oncancel = (e) => e.preventDefault();
-    if (!ask.open) ask.showModal();
-    const ok = await run(button, name, body);
-    ask.oncancel = null;
-    if (ok) return ask.close();
-    const why = $('alert').textContent;
-    ask.replaceChildren(el('h2', { textContent: 'Not done' }), el('p', { textContent: why }),
-      el('div', { className: 'row' }, el('button', { textContent: 'Close', onclick: () => ask.close() })));
+  // -- the addresses and the domain ----------------------------------------------------------
+  const choice = (value, from = POLICIES) => {
+    const s = el('select', {}, ...from.map(([v, t]) => el('option', { value: v, textContent: t })));
+    s.value = value;
+    return s;
   };
-  const askAddress = (name, policy) => {
-    const input = el('input', { value: name || '', placeholder: 'keys', autocomplete: 'off', spellcheck: false, readOnly: !!name });
-    const choice = (value, title, text) => el('label', { className: 'choice' },
-      el('input', { type: 'radio', name: 'policy', value, checked: value === (policy || 'held') }), title, el('small', { textContent: text }));
-    const set = (value) => {
-      const n = input.value.trim().toLowerCase();
-      if (!/^[a-z0-9]([a-z0-9._-]{0,30}[a-z0-9])?$/.test(n)) return input.focus();
-      waitForDevice(null, 'address', { name: n, policy: value }, `${n}@${state.domain}, ${icons[value]}`);
-    };
-    ask.replaceChildren(el('h2', { textContent: name ? `${name}@${state.domain}` : 'Add an address' }),
-      name ? '' : el('label', {}, `The part before @${state.domain}`, input),
-      choice('held', 'Needs the device', 'For accounts that matter. Each message waits until you approve it.'),
-      choice('open', 'Readable here', 'For everyday mail. This computer reads it at once.'),
-      el('div', { className: 'row' }, el('button', { textContent: 'Cancel', onclick: () => ask.close() }),
-        name ? el('button', { textContent: 'Close this address', onclick: () => set('off') }) : null,
-        el('button', { className: 'main', textContent: 'Approve on the device', onclick: () => set(ask.querySelector(':checked').value) })));
-    ask.showModal();
-    if (!name) input.focus();
+  const addresses = () => {
+    const rows = Object.entries(state.addresses).sort().map(([name, policy]) => {
+      const pick = choice(policy), save = el('button', { className: 'main', textContent: 'Save', hidden: true });
+      pick.setAttribute('aria-label', `Mail to ${name}`);
+      pick.onchange = () => { save.hidden = pick.value === policy; };
+      save.onclick = () => asOwner('address', { name, policy: pick.value });
+      return el('div', { className: 'set' }, el('b', { textContent: `${name}@${state.domain}` }), pick, save);
+    });
+    const name = el('input', { id: 'name', placeholder: 'name', required: true, pattern: '[a-z0-9]([a-z0-9._\\-]{0,30}[a-z0-9])?', autocomplete: 'off',
+      autocapitalize: 'none', spellcheck: false, title: 'Lower-case letters, numbers, dots and dashes' });
+    name.setAttribute('aria-label', 'New address');
+    const pick = choice('held', POLICIES.slice(0, 2));
+    pick.setAttribute('aria-label', 'What happens to its mail');
+    const form = el('form', {}, name, el('span', { textContent: '@' + state.domain }), pick, el('button', { className: 'main', textContent: 'Add' }));
+    form.onsubmit = (e) => { e.preventDefault(); asOwner('address', { name: name.value, policy: pick.value }); };
+    return page('Addresses', el('p', { textContent: 'Mail to a held address can’t be read until the device releases it. Use one for accounts that matter.' }), ...rows, form);
   };
-  const askWatch = () => {
-    const w = state.watch, unset = w.state === 'unset';
-    const lines = w.state === 'same' || unset ? Object.entries(w.records || {}).map(([k, v]) => `${k}: ${v.join(', ') || 'nothing'}`) : w.changes;
-    ask.replaceChildren(el('h2', { textContent: $('watch').textContent }),
-      el('p', { textContent: unset ? 'Whoever controls the domain gets its mail. This computer can remember where it points now and tell you if that changes.'
-        : w.state === 'changed' ? 'If you did not do this, someone else may be getting your mail. Check the account the domain is held at.'
-        : w.state === 'unasked' ? 'The resolvers could not be reached, so it is not known.' : 'It is checked every hour.' }),
-      ...lines.map((t) => el('p', { textContent: t })));
-    const keep = el('button', { textContent: unset ? 'Remember where it points' : 'This was me, keep the new ones', className: 'main' });
-    keep.onclick = async () => { if (await run(keep, 'watch', { accept: true })) askWatch(); else ask.close(); };
-    ask.append(el('div', { className: 'row' }, el('button', { textContent: 'Close', onclick: () => ask.close() }),
-      unset || w.state === 'changed' ? keep : null));
-    if (!ask.open) ask.showModal();
+  const domain = () => {
+    const w = state.watch, unset = w.state === 'unset', changed = w.state === 'changed';
+    const keep = el('button', { className: 'main', textContent: unset ? 'Remember these records' : 'I changed it, remember the new records' });
+    keep.onclick = async () => { await run('watch', { accept: true }, keep); draw(true); };
+    const words = {
+      unset: `Whoever controls ${state.domain} can take its mail. This computer can remember where the domain points now and warn if that changes.`,
+      same: 'The domain points where it did. It is checked every hour.',
+      changed: 'The domain points somewhere else. If this was not you, someone may be taking your mail. Check the account the domain is held at.',
+      unasked: 'The domain could not be checked.' }[w.state];
+    const lines = changed || w.state === 'unasked' ? w.changes.map((t) => el('p', { textContent: t }))
+      : [el('dl', {}, ...Object.entries(w.records || {}).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: [].concat(v).join(', ') || 'none' })]))];
+    return page(changed ? 'The domain has changed' : 'Domain', el('p', { textContent: words, className: changed ? 'bad' : '' }), ...lines,
+      unset || changed ? keep : null, el('p', { textContent: `${size(state.used)} of ${size(state.quota)} used on the server.` }));
   };
 
-  $('add').onclick = () => askAddress();
-  $('watch').onclick = askWatch;
-  $('fetch').onclick = (e) => run(e.currentTarget, 'fetch');
-  $('search').oninput = (e) => { words = e.target.value.trim().toLowerCase(); draw(); };
-  close();
-  run(null, 'state');
-  setInterval(() => { if (!ask.open) run(null, 'state'); }, 15000);
+  // -- the page -----------------------------------------------------------------------------
+  const draw = async (force) => {
+    if (!state) return;
+    const at = location.hash.slice(1) || '/', reading = at.startsWith('/m/'), changed = state.watch.state === 'changed';
+    const waits = state.held.length, unread = state.messages.filter((m) => m.unread && !m.trash).length + waits;
+    document.body.dataset.at = at;
+    document.body.classList.toggle('waits', waits > 0 || !state.messages.length);
+    $('domain').textContent = state.domain;
+    document.title = (unread ? `(${unread}) ` : '') + state.domain;
+    $('nav').replaceChildren(...[['/', waits ? `Held (${waits})` : 'Held', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z'],
+      ['/addresses', 'Addresses', 'M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm3.5-7V13c0 3 4.5 2.5 4.5-1a8 8 0 1 0-3.2 6.4'],
+      ['/domain', changed ? 'Domain has changed' : 'Domain', 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM4 12h16M12 4c5 5 5 11 0 16-5-5-5-11 0-16z'],
+      ['/deleted', 'Deleted', 'M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7']].map(([to, name, d]) => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      path.setAttribute('d', d);
+      svg.append(path);
+      const a = el('a', { href: '#' + to, className: to === '/domain' && changed ? 'bad' : '' }, svg, name);
+      if (to === at) a.setAttribute('aria-current', 'page');
+      return a;
+    }));
+    // a page someone is reading or filling in is not redrawn under them
+    if (force || shown !== at || !(reading || at === '/addresses')) {
+      const moved = shown !== at;
+      shown = at;
+      let view;
+      try {
+        view = reading ? await message(at.slice(3)) : at === '/addresses' ? addresses() : at === '/domain' ? domain()
+          : at === '/deleted' ? page('Deleted', el('p', { textContent: 'Deleted mail stays for seven days.' }), ...mails(true, at)) : home();
+      } catch (e) {
+        view = page('Not here', el('p', { textContent: e.message }));
+      }
+      if (shown !== at) return;       // moved on meanwhile
+      $('main').replaceChildren(view);
+      if (moved) $('main').scrollTop = 0, scrollTo(0, 0);
+    }
+    $('list').replaceChildren(...mails(false, at));
+  };
+
+  addEventListener('hashchange', () => draw());
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && shown.startsWith('/m/')) location.hash = '#/'; });
+  $('fetch').onclick = async (e) => { await run('fetch', {}, e.currentTarget); draw(); };
+  $('search').oninput = (e) => { words = e.target.value.trim().toLowerCase(); $('list').replaceChildren(...mails(false, shown)); };
+  const refresh = async () => { if (!busy) { await run('state'); draw(); } };
+  refresh();
+  setInterval(refresh, 15000);
 }

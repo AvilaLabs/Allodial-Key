@@ -99,17 +99,26 @@ class Connection:
             self.holder.known.pop(self.domain, None)
             raise
 
+    def _approve(self, statement: str) -> dict:
+        """The owner's signatures; meanwhile `showing` is what the device shows."""
+        info = self.info()
+        self.showing = statement
+        try:
+            return self.holder.approve(info, self.domain, statement)
+        finally:
+            self.showing = None
+
     def set_address(self, name: str, policy: str):
         s = rules.address_statement(name, policy, self.call('list')['sequence'] + 1)
         self.call('address', signed_in=False, name=name, policy=policy, sequence=int(s.rpartition(' ')[2]),
-                  **self.holder.approve(self.info(), self.domain, s))
+                  **self._approve(s))
 
     def release(self, ids):
         held = {m['id']: m['from'] for m in self.call('list')['messages'] if m['state'] == 'held'}
         if not set(ids) <= set(held):
             raise InboxError('not held: ' + ', '.join(i for i in ids if i not in held))
         s = rules.release_statement([(i, held[i]) for i in ids])
-        self.call('release', signed_in=False, ids=list(ids), **self.holder.approve(self.info(), self.domain, s))
+        self.call('release', signed_in=False, ids=list(ids), **self._approve(s))
 
     def replace(self, generation: int):
         self.owner('replace', self.holder.replace(self.info(), self.domain, generation))

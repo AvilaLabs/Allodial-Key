@@ -203,7 +203,11 @@ it did.  Claiming an inbox and replacing a lost computer stay in the terminal.
 It is a stock window, not the only one possible.  It runs on the holder's
 computer and not on the server, because the server can't open the mail and a page
 it sent could be changed to steal what it shows.  The page is three plain files in
-`host/inbox/ui/`, with no framework, and loads nothing from anywhere else.
+`host/inbox/ui/` and one typeface (Inter, under its own licence), with no
+framework, and loads nothing from anywhere else.
+
+While the device waits for an answer, the window shows the same text, to be
+compared.  The device's screen is the one to believe.
 
 A message is shown as text.  Its own layout can be shown too, in a frame where no
 script runs and nothing is fetched, so its sender doesn't learn that it was

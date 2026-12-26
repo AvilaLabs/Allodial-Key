@@ -899,6 +899,35 @@ class InTheBrowser(Running):
         self.post('address', ok=False, name='Bad Name', policy='held')
         self.post('address', ok=False, name='nobody', policy='off')
 
+    def test_the_page_can_show_what_the_device_shows(self):
+        """While the owner is being asked the page keeps working, and has the very text being signed."""
+        self.send('keys', 'the reset link', 'noreply@github.com', 'reset')
+        held = self.post('fetch')['held'][0]['id']
+        asked, answer, make = threading.Event(), threading.Event(), self.app.make_account
+
+        def slow():
+            account = make()
+            approve = account.holder.approve
+
+            def wait(*a):
+                self.signed = a[2]
+                asked.set()
+                answer.wait(20)
+                return approve(*a)
+            account.holder.approve = wait
+            return account
+        self.app.make_account = slow
+        t = threading.Thread(target=self.post, args=('release',), kwargs={'ids': [held]})
+        t.start()
+        self.assertTrue(asked.wait(20))
+        self.assertEqual(self.post('state')['showing'], f'inbox release {held} from github.com')
+        self.assertEqual(self.post('state')['showing'], self.signed)
+        self.assertIn('busy', self.post('address', ok=False, name='bank', policy='held')['error'])
+        answer.set()
+        t.join(20)
+        s = self.post('state')
+        self.assertEqual((s['showing'], s['held']), (None, []))
+
     def test_delete_and_put_back(self):
         self.send('me', subject='lunch')
         mid = self.post('fetch')['messages'][0]['id']
@@ -968,6 +997,8 @@ class InTheBrowser(Running):
         self.assertNotIn('/', h['Content-Disposition'])
         self.assertEqual(self.get(f'/attachment?id={mid}&n=1')[0], 404)
         self.assertNotIn('unsafe', self.get('/')[1]['Content-Security-Policy'])
+        for path, (name, kind) in app.FILES.items():
+            self.assertEqual((self.get(path)[0], self.get(path)[1]['Content-Type']), (200, kind), name)
 
     def test_the_link_is_not_in_the_browsers_arguments(self):
         seen = []
