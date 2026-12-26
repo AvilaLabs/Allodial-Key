@@ -185,7 +185,7 @@ class Key(QObject, Worker):
         self._timer = QTimer(self, interval=700, timeout=self._cable)     # the list of ports, not the device
 
     shown = Property(bool, lambda self: self._shown, notify=changed)
-    working = Property(bool, lambda self: self._busy and self._phase != 'look', notify=changed)
+    working = Property(bool, lambda self: self._busy and (self._phase != 'look' or self._next is not None), notify=changed)
     state = Property(str, lambda self: self._state, notify=changed)
     title = Property(str, lambda self: words.DEVICE[self._state][0], notify=changed)
     text = Property('QVariantList', lambda self: shown(words.DEVICE[self._state][1]), notify=changed)
@@ -474,6 +474,7 @@ class Key(QObject, Worker):
         if self._busy:
             if self._phase == 'look' and phase != 'look':
                 self._next = (phase, act)
+                self.changed.emit()
             return
         self._note = ''
         self._work(work, phase)
@@ -524,10 +525,12 @@ class Key(QObject, Worker):
             self._state = 'strange'
         if self._state == 'looking':
             self._state = 'silent'
-        self.changed.emit()
-        if self._next:
+        if not self._next:
+            self.changed.emit()
+        else:
             following, self._next = self._next, None
             self._do(*following)
+            self.changed.emit()
 
 
 def make_app(argv=()):

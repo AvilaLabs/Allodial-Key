@@ -8,6 +8,7 @@ PICTURES=dir saves the pages."""
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
 
@@ -225,6 +226,19 @@ class Page(W.Window):
         self.until(lambda: self.key.state == 'choose')
         self.key.choose('/dev/ttyACM1')
         self.settle('blank')
+
+    def test_asked_while_the_device_is_being_looked_at(self):
+        dev = FakeDevice(['aa' * 16])
+        self.show(dev)
+        go, call, done = threading.Event(), dev.call, []
+        dev.call = lambda *a, **kw: go.wait(10) and call(*a, **kw)
+        self.key.look()
+        self.assertEqual((self.key.busy, self.key.working), (True, False))
+        self.key.ask('password', done.append)
+        self.assertTrue(self.key.working)       # it waits its turn, and the page says so
+        go.set()
+        self.until(lambda: not self.key.working)
+        self.assertEqual(done, [dev])
 
     def test_a_computer_that_is_not_connected(self):
         self.show(FakeDevice([A], 'LOCKED'), ids=())
