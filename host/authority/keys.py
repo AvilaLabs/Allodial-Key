@@ -6,7 +6,8 @@ Plain BIP32 on secp256k1 from the BIP39 seed, under purpose P = 75698983:
               / 0' / c0 / c1 / c2 / c3   owner key for context c (non-hardened: computable from the watch-only key)
               / 1' / g'                  everyday branch, generation g: given to a computer
               / 1' / g' / c0' / ... c3'  everyday key for context c (hardened)
-              / 2'                       reserved: quantum switch pool
+              / 2' / c0' ... c3'         hash-based owner key for context c
+              / 3'                       passwords only the device can make (passwords.py)
 
   ci = be32(h[4i:4i+4]) & 0x7fffffff,  h = tagged_hash("authority/v0/context", context)
 
@@ -133,9 +134,13 @@ def _index(v: int, what: str) -> int:
     return v
 
 
-def context_words(context: str):
-    h = tagged_hash(CONTEXT_TAG, context.encode('ascii'))
+def name_words(tag: str, name: str) -> list:
+    h = tagged_hash(tag, name.encode('ascii'))
     return [int.from_bytes(h[4 * i:4 * i + 4], 'big') & INDEX_MAX for i in range(4)]
+
+
+def context_words(context: str) -> list:
+    return name_words(CONTEXT_TAG, context)
 
 
 def owner_branch_path(wallet: int):

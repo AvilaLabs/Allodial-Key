@@ -13,6 +13,7 @@ import unittest
 
 from authority import hashsig
 from authority import keys as K
+from authority import passwords as W
 from authority import protocol as P
 from authority import screen
 from authority.device import DeviceError, KeyMismatch
@@ -131,6 +132,9 @@ class KeySetDevice(unittest.TestCase):
         self.refused('authority_get_everyday', {'generation': 1024})
 
     # -- the owner actions, with each set of signers --------------------------------------------------
+
+    def test_password_needs_every_seed(self):
+        self.assertEqual(self.dev.get_password_key(CTX, 1, 2), W.device_key(self.seeds, 2, CTX, 1))
 
     def test_signup_with_each_set_of_signers(self):
         challenge = bytes(range(16))
@@ -509,6 +513,12 @@ class OldSeeds(unittest.TestCase):
         # the watch-only key and the everyday branches are the current seeds' only
         self.assertEqual(self.dev.get_watchonly(0), K.watchonly_key(self.seeds[0], 0))
         self.assertEqual(self.dev.get_everyday_branches(0), [K.everyday_branch(s, 0, 0) for s in self.seeds])
+
+    def test_a_password_from_before_the_seed_was_replaced(self):
+        before = [self.old_seeds.get(s, self.seeds[s - 1]) for s in range(1, self.N + 1)]
+        self.assertEqual(self.dev.get_password_key(CTX, 3), W.device_key(self.seeds, 0, CTX, 3))
+        self.assertEqual(self.dev.get_password_key(CTX, 3, old=True), W.device_key(before, 0, CTX, 3))
+        self.assertNotEqual(W.device_key(before, 0, CTX, 3), W.device_key(self.seeds, 0, CTX, 3))
 
     def test_bad_old_for_the_key_is_refused(self):
         for bad in ('x', 1, 0, [1], b'\x01', {'a': 1}):

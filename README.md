@@ -84,6 +84,7 @@ that matters.
 - [Design](docs/DESIGN.md) and [protocol](docs/PROTOCOL.md)
 - [Threats](docs/THREATS.md), who can do what
 - [The inbox](docs/INBOX.md)
+- [Passwords from the seed](docs/PASSWORDS.md)
 - [Building and flashing](docs/BUILDING.md)
 - [The computer's side](host/README.md)
 

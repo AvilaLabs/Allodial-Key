@@ -26,6 +26,8 @@ bool show_authority_request_activity(const auth_request_t* req);
 //   authority_get_everyday   {wallet?, generation}         -> {chain_code, privkey} (everyday branch), or with
 //                                                             more than one seed {branches: [[chain_code, privkey], ...]}
 //                                                             one per seed in slot order
+//   authority_get_password   {wallet?, site, number, old?} -> {key}: what the password is written from
+//                                                             (docs/PASSWORDS.md; old: as before a seed was replaced)
 //   authority_sign           {wallet?, context, message, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id}
 //   authority_replace        {wallet?, context, generation, signers?, ae_host_commitment}
@@ -522,6 +524,78 @@ void authority_get_everyday_process(void* process_ptr)
     SENSITIVE_POP(reply);
     free(buf);
     free(reply);
+
+cleanup:
+    return;
+}
+
+void authority_password_reply(const void* ctx, CborEncoder* container)
+{
+    JADE_ASSERT(ctx);
+    CborEncoder map;
+    CborError cberr = cbor_encoder_create_map(container, &map, 1);
+    JADE_ASSERT(cberr == CborNoError);
+    add_bytes_to_map(&map, "key", (const uint8_t*)ctx, AUTH_PRIVKEY_LEN);
+    cberr = cbor_encoder_close_container(container, &map);
+    JADE_ASSERT(cberr == CborNoError);
+}
+
+void authority_get_password_process(void* process_ptr)
+{
+    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
+    jade_process_t* process = process_ptr;
+
+    ASSERT_CURRENT_MESSAGE(process, "authority_get_password");
+    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    GET_MSG_PARAMS(process);
+
+    uint32_t wallet, number;
+    char site[AUTH_CONTEXT_MAX_LEN + 1];
+    size_t site_len;
+    bool old = false;
+    if (!get_indexes(process, &params, &wallet, NULL)) {
+        goto cleanup;
+    }
+    if (!get_text(&params, "site", site, AUTH_CONTEXT_MAX_LEN, &site_len) || !auth_context_valid(site, site_len)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid site");
+        goto cleanup;
+    }
+    if (!rpc_get_uint32("number", &params, &number) || number > AUTH_PASSWORD_NUMBER_MAX) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid number");
+        goto cleanup;
+    }
+    uint16_t olds = 0;
+    for (uint8_t slot = 1; slot <= keychain_slot_count(); ++slot) {
+        olds |= keychain_slot_has_old(slot) ? (uint16_t)(1u << (slot - 1)) : 0;
+    }
+    if (rpc_has_field_data("old", &params) && (!rpc_get_bool("old", &params, &old) || (old && !olds))) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid old");
+        goto cleanup;
+    }
+    const auth_request_t req = { .kind = AUTH_REQ_PASSWORD,
+        .wallet = wallet,
+        .context = site,
+        .context_len = site_len,
+        .sequence = number,
+        .slots = keychain_slot_count(),
+        .old = old ? olds : 0 };
+    if (!approve(process, &req)) {
+        goto cleanup;
+    }
+
+    // On a hardened path of its own: it gives away no other password and no key
+    uint8_t key[AUTH_PRIVKEY_LEN];
+    uint8_t buf[128];
+    SENSITIVE_PUSH(key, sizeof(key));
+    SENSITIVE_PUSH(buf, sizeof(buf));
+    if (authority_password_key(old, wallet, site, site_len, number, key)) {
+        jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), key, authority_password_reply);
+        JADE_LOGI("Success");
+    } else {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
+    }
+    SENSITIVE_POP(buf);
+    SENSITIVE_POP(key);
 
 cleanup:
     return;

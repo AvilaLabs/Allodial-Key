@@ -1,0 +1,102 @@
+"""Passwords for sites that want one, made from the seed (docs/PASSWORDS.md).  Nothing is stored: a site's name and a
+number, 0 at first, give the same password again.
+
+  everyday     m/P'/w'/1'/g'/s0'/s1'/s2'/s3'/n'   made here, from the everyday branch
+  device only  m/P'/w'/3'/s0'/s1'/s2'/s3'/n'      made on the device, one at a time, each approved there
+
+  si = be32(h[4i:4i+4]) & 0x7fffffff,  h = TH("authority/v0/password/site", site)
+
+With several seeds the secret is TH("authority/v0/password/multi", k1 || ... || kn): every seed is needed.
+"""
+
+import re
+from urllib.parse import urlsplit
+
+from . import keys as K
+from .message import context_valid
+from .secp import tagged_hash
+
+SITE_TAG = 'authority/v0/password/site'
+MULTI_TAG = 'authority/v0/password/multi'
+TEXT_TAG = 'authority/v0/password/text'
+LIST_TAG = 'authority/v0/password/list'
+BRANCH = 3
+NUMBER_MAX = 1023
+LETTERS = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'     # base58: nothing looks like another
+LONG, PLAIN = 'long', 'plain'       # Xk3mPq-9vRt2b-HnW8cd, or 16 letters and digits for a site that takes no more
+STYLES = {LONG: (0, 18), PLAIN: (1, 16)}
+
+
+def site_name(text: str) -> str:
+    """The site in what a person typed or pasted, an address or a name: 'https://www.Shop.example/login' is
+    'shop.example'.  ValueError if there is none."""
+    text = text.strip()
+    if not text or re.search(r'\s', text):
+        raise ValueError('not a site')
+    try:
+        host = urlsplit(text if '://' in text else '//' + text).hostname or ''
+        host = host.rstrip('.').encode('idna').decode('ascii').lower() if not host.isascii() else host.rstrip('.')
+    except ValueError:      # UnicodeError too
+        raise ValueError('not a site') from None
+    host = host.removeprefix('www.') if host.count('.') > 1 else host
+    if not context_valid(host) or not re.fullmatch(r'[a-z0-9_-]+(\.[a-z0-9_-]+)*', host):
+        raise ValueError('not a site')
+    return host
+
+
+def _path(site: str, number: int) -> list:
+    if not context_valid(site):
+        raise ValueError('bad site')
+    if not isinstance(number, int) or isinstance(number, bool) or not 0 <= number <= NUMBER_MAX:
+        raise ValueError('bad number')
+    return [i | K.HARDENED for i in K.name_words(SITE_TAG, site) + [number]]
+
+
+def _combine(secrets: list) -> bytes:
+    if not 1 <= len(secrets) <= K.SLOTS_MAX:
+        raise ValueError(f'1 to {K.SLOTS_MAX} seeds')
+    return secrets[0] if len(secrets) == 1 else tagged_hash(MULTI_TAG, b''.join(secrets))
+
+
+def _below(branch, path: list) -> bytes:
+    chain, secret = branch
+    k = int.from_bytes(secret, 'big')
+    if not 0 < k < K.N or len(chain) != 32 or len(secret) != 32:
+        raise ValueError('bad everyday branch')
+    for i in path:
+        k, chain = K.ckd_priv(k, chain, i)
+    return k.to_bytes(32, 'big')
+
+
+def everyday_key(branches, site: str, number: int = 0) -> bytes:
+    """What an everyday password is written from: `branches` are the everyday branches, one per seed."""
+    path = _path(site, number)
+    return _combine([_below(b, path) for b in branches])
+
+
+def device_key(seeds, identity: int, site: str, number: int = 0) -> bytes:
+    """What the device gives for a device-only password."""
+    path = [K.PURPOSE | K.HARDENED, K._index(identity, 'wallet') | K.HARDENED, BRANCH | K.HARDENED] + _path(site, number)
+    return _combine([K.derive(s, path)[0].to_bytes(32, 'big') for s in seeds])
+
+
+def list_key(branches) -> bytes:
+    """What the list of sites is sealed with."""
+    path = [i | K.HARDENED for i in K.name_words(LIST_TAG, '')]
+    return _combine([_below(b, path) for b in branches])
+
+
+def write(key: bytes, style: str = LONG) -> str:
+    """The password itself.  The digits of a hash in base 58, taken again until there is a capital, a small letter and a
+    digit, which many sites ask for."""
+    code, length = STYLES[style]
+    if len(key) != 32:
+        raise ValueError('bad key')
+    for attempt in range(256):
+        v, out = int.from_bytes(tagged_hash(TEXT_TAG, key + bytes([code, attempt])), 'big'), ''
+        for _ in range(length):
+            v, d = divmod(v, 58)
+            out = LETTERS[d] + out
+        if all(re.search(c, out) for c in ('[A-Z]', '[a-z]', '[0-9]')):
+            return out if style == PLAIN else '-'.join(out[i:i + 6] for i in range(0, length, 6))
+    raise ValueError('bad key')     # never: the chance is far below 2^-900

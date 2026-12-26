@@ -54,7 +54,8 @@ class Window(unittest.TestCase):
         self.model = window.Setup(self.fw, self.home, 'files', ports=lambda: list(self.found), install=self.install,
                                   **kw)
         self.key = window.Key(self.home, 'files', ports=lambda: list(self.found), **kw)
-        self.engine = window.open_window(self.model, self.key)
+        self.passwords = window.Passwords(self.home, 'files', self.key)
+        self.engine = window.open_window(self.model, self.key, self.passwords)
         self.win = self.engine.rootObjects()[0]
         self.addCleanup(self.close)
 

@@ -8,7 +8,9 @@
 //   m/P'/w'/0'/c0/c1/c2/c3        owner key for context c (non-hardened)
 //   m/P'/w'/1'/g'                 everyday branch, generation g (given to a computer)
 //   m/P'/w'/1'/g'/c0'/c1'/c2'/c3' everyday key for context c
-//   m/P'/w'/2'                    reserved: quantum switch pool
+//   m/P'/w'/2'/c0'/c1'/c2'/c3'    hash-based owner key for context c
+//   m/P'/w'/3'/s0'/s1'/s2'/s3'/n' password n for site s, never given to a computer but one at a time
+//   m/P'/w'/1'/g'/s0'/../s3'/n'   the same from the everyday branch, made by the computer (docs/PASSWORDS.md)
 //
 //   ci = be32(h[4i..4i+3]) & 0x7fffffff, h = tagged_hash("authority/v0/context", context)
 //
@@ -26,6 +28,7 @@
 #define AUTH_BRANCH_OWNER 0u
 #define AUTH_BRANCH_EVERYDAY 1u
 #define AUTH_BRANCH_HASH 2u // owner hash keys: m/P'/w'/2'/c0'/c1'/c2'/c3'
+#define AUTH_BRANCH_PASSWORD 3u
 
 // Domain-separation strings.  Changing any of these changes every key and
 // signature: they carry a version so a later format can live beside this one.
@@ -36,6 +39,8 @@
 #define AUTH_TAG_CHAIN "authority/v0/chain"
 #define AUTH_TAG_KEYSET "authority/v0/keyset"
 #define AUTH_TAG_EVERYDAY_MULTI "authority/v0/everyday-multi"
+#define AUTH_TAG_PASSWORD_SITE "authority/v0/password/site"
+#define AUTH_TAG_PASSWORD_MULTI "authority/v0/password/multi"
 // Anti-exfil tags: BIP340 part of the Avila Labs anti-exfil standard (0.21.0)
 #define AUTH_TAG_S2C_DATA "s2c/schnorr/data"
 #define AUTH_TAG_S2C_POINT "s2c/schnorr/point"
@@ -44,6 +49,8 @@
 #define AUTH_OWNER_PATH_LEN 7
 #define AUTH_EVERYDAY_PATH_LEN 8
 #define AUTH_HASH_PATH_LEN 7
+#define AUTH_PASSWORD_PATH_LEN 8
+#define AUTH_PASSWORD_NUMBER_MAX 1023u
 #define AUTH_PUBKEY_LEN 32
 #define AUTH_SIG_LEN 64
 #define AUTH_HASH_LEN 32
@@ -96,6 +103,14 @@ bool authority_signer_commit(uint8_t slot, bool old, uint32_t wallet, const char
 bool authority_sign(uint8_t slot, bool old, uint32_t wallet, const char* context, size_t context_len, const uint8_t hash[AUTH_HASH_LEN],
     const uint8_t host_commitment[AUTH_COMMITMENT_LEN], const uint8_t host_entropy[AUTH_ENTROPY_LEN],
     uint8_t sig[AUTH_SIG_LEN]);
+
+// The secret that the password for (wallet, site, number) is written from (docs/PASSWORDS.md): with one seed
+// its key at the path above, with more TH("authority/v0/password/multi", k_1 || ... || k_n).  A site is named
+// like a context, but by another tag, so no password shares a key with a sign-in.  'old': each slot that has an
+// old seed uses that one, for the password a site had before a seed was replaced.
+// Caller must SENSITIVE_PUSH the key.
+bool authority_password_key(bool old, uint32_t wallet, const char* site, size_t site_len, uint32_t number,
+    uint8_t key[AUTH_PRIVKEY_LEN]);
 
 // The owner's hash-based key for (wallet, context): the quantum path.
 // Caller must SENSITIVE_PUSH the key.

@@ -6,6 +6,8 @@ ApplicationWindow {
     id: win
     required property var model
     required property var key
+    required property var passwords
+    property string tab: 'device'
     readonly property bool setup: !key.shown
     property int point: 0       // which of the step's points the drawing shows
     visible: true
@@ -16,6 +18,7 @@ ApplicationWindow {
     font.pixelSize: 14
 
     onActiveChanged: if (active) win.key.look()
+    onTabChanged: { help.close(); if (tab === 'passwords') win.passwords.look(); else win.passwords.hide() }
     onClosing: (close) => {
         if (win.model.busy && win.model.name === 'install') {
             close.accepted = false
@@ -38,6 +41,28 @@ ApplicationWindow {
         spacing: 10
         Image { source: 'logo.svg'; sourceSize: Qt.size(22, 22); Accessible.ignored: true }
         Text { text: 'Allodial Key'; color: Theme.ink; font.pixelSize: 14; font.weight: 500 }
+        Item { implicitWidth: 14 }
+        Repeater {
+            model: win.setup ? [] : [['device', 'Device'], ['passwords', 'Passwords']]
+            AbstractButton {
+                id: tabButton
+                required property var modelData
+                text: modelData[1]
+                checked: win.tab === modelData[0]
+                padding: 7; leftPadding: 14; rightPadding: 14
+                font.pixelSize: 14
+                Accessible.role: Accessible.PageTab
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                onClicked: win.tab = modelData[0]
+                contentItem: Text { text: tabButton.text; font: tabButton.font; color: tabButton.checked ? Theme.ink : Theme.mid }
+                background: Rectangle {
+                    radius: height / 2
+                    color: tabButton.checked || tabButton.hovered ? Theme.on : 'transparent'
+                    border.width: tabButton.visualFocus ? 2 : 0
+                    border.color: Theme.dim
+                }
+            }
+        }
         Item { Layout.fillWidth: true }
         AbstractButton {
             id: ask
@@ -77,7 +102,7 @@ ApplicationWindow {
                         width: parent.width
                         spacing: 4
                         Repeater {
-                            model: win.setup ? win.model.help : win.key.help
+                            model: win.setup ? win.model.help : win.tab === 'passwords' ? win.passwords.help : win.key.help
                             ColumnLayout {
                                 required property var modelData
                                 required property int index
@@ -96,9 +121,16 @@ ApplicationWindow {
 
     DevicePage {
         key: win.key
-        visible: !win.setup
+        visible: !win.setup && win.tab === 'device'
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
         onSetUp: { help.close(); win.model.restart(); win.key.hide() }
+    }
+
+    PasswordsPage {
+        key: win.key
+        list: win.passwords
+        visible: !win.setup && win.tab === 'passwords'
+        anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
     }
 
     // -- the step

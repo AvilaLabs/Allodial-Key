@@ -14,6 +14,7 @@ import unittest
 from authority import hashsig
 from authority import keys as K
 from authority import message as M
+from authority import passwords as W
 from authority import protocol as P
 from authority.secp import schnorr_sign, xonly_pubkey
 from tests.test_device import connect
@@ -65,6 +66,17 @@ def account(words: list, threshold: int) -> dict:
     }
 
 
+def password(words: list, identity: int, generation: int, site: str, number: int) -> dict:
+    seeds = [K.bip39_seed(w) for w in words]
+    everyday = W.everyday_key([K.everyday_branch(s, identity, generation) for s in seeds], site, number)
+    device = W.device_key(seeds, identity, site, number)
+    return {
+        'words': words, 'identity': identity, 'generation': generation, 'site': site, 'number': number,
+        'everyday_key': everyday.hex(), 'everyday': W.write(everyday), 'everyday_plain': W.write(everyday, W.PLAIN),
+        'device_key': device.hex(), 'device': W.write(device), 'device_plain': W.write(device, W.PLAIN),
+    }
+
+
 def signatures() -> dict:
     seed = K.bip39_seed(ABANDON)
     key, digest = K.owner_hash_key(seed, 0, CONTEXT), M.message_hash(CONTEXT, 'hello')
@@ -91,6 +103,9 @@ def examples() -> dict:
         ],
         'accounts': [account([ABANDON], 1), account([ABANDON, LEGAL, ZOO], 2)],
         'signatures': signatures(),
+        'passwords': [password([ABANDON], 0, 0, CONTEXT, 0), password([ABANDON], 0, 0, CONTEXT, 1),
+                      password([ABANDON], 0, 1, CONTEXT, 0), password([ABANDON], 1, 0, 'mail.example', 0),
+                      password([ABANDON, LEGAL, ZOO], 0, 0, CONTEXT, 0)],
     }
 
 
@@ -122,6 +137,14 @@ class Examples(unittest.TestCase):
                 self.assertEqual([k.hex() for k in keys], [e['owner_key'], e['owner_hash_key']])
                 cc, k = dev.get_everyday(e['generation'], e['identity'])
                 self.assertEqual({'chain_code': cc.hex(), 'private_key': k.hex()}, e['everyday_branch'])
+            for e in self.file['passwords']:
+                dev.call('debug_clean_reset')
+                if len(e['words']) == 1:
+                    dev.debug_set_mnemonic(e['words'][0])
+                else:
+                    dev.debug_set_mnemonic(e['words'][0], mnemonics=e['words'][1:], threshold=2)
+                key = dev.get_password_key(e['site'], e['number'], e['identity'])
+                self.assertEqual((key.hex(), W.write(key)), (e['device_key'], e['device']))
             dev.call('debug_clean_reset')
 
 

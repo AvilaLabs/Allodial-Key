@@ -22,6 +22,10 @@ TERMS = {
     'keyring': "The computer's own locked store for passwords. It opens when you log in.",
     'pairing file': 'A small file with the unlock secret made for the other computer. It works once, and is erased when '
                     'the other computer opens it.',
+    'device only': 'Made on the device and handed over one at a time, each after an approval on its screen. A program that '
+                   'takes over this computer cannot get at the others.',
+    'sealed': 'Encrypted with a key that comes from the everyday key. The file is unreadable without it, and the device '
+              'can always give that key again.',
     'emergency copy': 'The same words on a second sheet, kept in another place, in case the first one burns or is lost.',
 }
 
@@ -40,6 +44,23 @@ HELP = {
                                           'the device up again from its seed words.'),
         ('I changed the PIN', 'Changing it on the device disconnects every computer but the one it was unlocked '
                               'with. Add the others again.'),
+    ],
+    'passwords': [
+        ('Where are the passwords kept?', 'Nowhere. Each one is worked out anew from the everyday key and the name of the '
+                                          'site, so there is no vault to steal or to lose.'),
+        ('What if the list is lost?', 'Add the same sites again and the same passwords come back. One that was changed '
+                                      'since comes back by choosing Change password until it fits. A saved copy '
+                                      'avoids that.'),
+        ('What if this computer is stolen?', 'Whoever gets past its login can make every password here but the device-only '
+                                             'ones. Replace the everyday key, and this page lists the sites to change.'),
+        ('Can a false site get a password?', 'Yes, if it is pasted there. Look at the address first. Only the '
+                                             'password of the site it was copied for is lost then.'),
+        ('A site refuses the password', 'Some allow no dashes, or no more than 16 characters. Choose Letters and digits '
+                                        'only for that site.'),
+        ('Two accounts at one site', 'Add the site twice, with a different name to sign in with. Each gets its own '
+                                     'password.'),
+        ('How long does a copied one stay?', '30 seconds. A few programs that keep a clipboard history may still '
+                                             'have it after that.'),
     ],
     'welcome': [
         ('What is this for?', 'Signing in and proving who you are, without a password and without a company in '
@@ -115,7 +136,17 @@ DEVICE = {      # the device's page, by what it finds
                                        '[[unlock secret]].'),
     'unlocked': ('The device is unlocked', 'It locks again by itself when it is left alone, or when it is unplugged.'),
 }
-EVERYDAY = 'The [[everyday key]] lets this computer sign in without the device.'
+PASSWORDS = {   # the passwords page, by its state
+    'looking': ('Passwords', ''),
+    'list': ('Passwords', 'Every site gets a strong one of its own, made from the [[seed]]. Only this list of names is '
+                          'kept, [[sealed]] on this computer.'),
+    'nokey': ('Passwords', 'They are made from the [[everyday key]], which is not on this computer yet.'),
+    'earlier': ('Passwords', 'This list was [[sealed]] with an earlier [[everyday key]]. The device can give it again.'),
+    'damaged': ('Passwords', 'The list on this computer cannot be opened.'),
+}
+DEVICE_ONLY = 'Make it [[device only]], for a bank and the like'
+CHANGE = 'Set the new password at the site, where it may ask for the old one too. Then come back and say it is done.'
+EVERYDAY = 'The [[everyday key]] lets this computer sign in without the device, and makes most passwords.'
 ADD = ('Connect another computer',
        'The device asks for the PIN, then this computer writes a [[pairing file]]. Take it to the other computer, open '
        'this app there with the device plugged in, and choose Open pairing file.')

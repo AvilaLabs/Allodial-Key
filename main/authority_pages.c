@@ -297,6 +297,17 @@ static void walk(walk_t* w, const auth_request_t* r)
         }
         emit(w, "Confirm", "It can sign as you\nuntil the key is\nreplaced.\nGive it?");
         return;
+    case AUTH_REQ_PASSWORD:
+        emit_value(w, "Site Password", "Password for", r->context, r->context_len);
+        emit_wallet(w, "Site Password", r->wallet);
+        if (r->sequence) {
+            emit(w, "Site Password", "Password number:\n#%u", (unsigned)r->sequence);
+        }
+        if (r->old) {
+            emit(w, "Site Password", "The one from before\na seed was\nreplaced");
+        }
+        emit(w, "Confirm", "This computer will\nsee the password.\nGive it?");
+        return;
     }
     w->overflow = true; // unknown kind
 }
@@ -355,6 +366,8 @@ static bool request_ok(const auth_request_t* r)
             return false;
         }
         break;
+    case AUTH_REQ_PASSWORD:
+        break;
     default:
         if (r->old) {
             return false;
@@ -367,6 +380,7 @@ static bool request_ok(const auth_request_t* r)
     case AUTH_REQ_SHARE_KEY:
     case AUTH_REQ_REPLACE:
     case AUTH_REQ_CHAIN:
+    case AUTH_REQ_PASSWORD:
         return r->context != NULL;
     case AUTH_REQ_SIGNUP:
         return r->context && r->challenge;

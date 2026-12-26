@@ -27,7 +27,8 @@ Python 3.10+, standard library only.  The design is in
 |---|---|
 | `inbox/server.py` | the server: a recognizer with one account, its addresses and its mail |
 | `inbox/smtp.py` | the SMTP receiver, which relays nothing |
-| `inbox/seal.py`, `inbox/aead.py` | sealing a message to the holder's key; ChaCha20-Poly1305, from OpenSSL or in Python |
+| `authority/passwords.py`, `authority/sites.py` | a password for each site from the seed, and the sealed list of sites ([docs/PASSWORDS.md](../docs/PASSWORDS.md)) |
+| `inbox/seal.py`, `authority/aead.py` | sealing a message to the holder's key; ChaCha20-Poly1305, from OpenSSL or in Python |
 | `inbox/store.py` | sealed messages on disk: open, held or deleted |
 | `inbox/rules.py` | the statements the owner signs for it |
 | `inbox/client.py` | the holder's side (`python3 -m inbox.client --help`) |
@@ -111,7 +112,10 @@ nothing without the device and the PIN.  Removing a computer does not stop its e
 The page looks at the device when a cable is moved, when the window is returned to and after each action, never on a
 clock, because any message counts as use and would keep the device from locking itself.
 
-The parts have each been run on a T-Display with a test build that approves by itself: installing (48 seconds), the
+The passwords page (`sites_page.py`) makes a password when it is asked for and keeps only the sealed list of sites.
+`clipboard.py` takes a copied one back after 30 seconds, also from GNOME, which keeps a copy of its own.
+
+The parts, the passwords page aside, have each been run on a T-Display with a test build that approves by itself: installing (48 seconds), the
 first seed and PIN, and two computers sharing the device.  Nobody has yet gone through the whole of it by hand.
 
 ## Protocol
@@ -182,6 +186,7 @@ python3 -m unittest tests.test_protocol   # the protocol: software holder, HTTP,
 python3 -m unittest tests.test_inbox      # the inbox: sealing, SMTP, attacks, a proxy; with DEVICE set, a device too
 python3 -m unittest tests.test_desktop    # the desktop app: flashing a made-up chip, the firmware file, the texts
 python3 -m unittest tests.test_desktop_window  # its window; with DEVICE set, the seed and PIN on an emulator too
+python3 -m unittest tests.test_passwords tests.test_desktop_passwords  # passwords, the list, and their page
 python3 -m unittest tests.test_desktop_key  # its page for a device with a key; with DEVICE set, two computers on an emulator
 python3 -m unittest tests.test_examples   # docs/examples.json, for other people's versions; with DEVICE set, the firmware too
 python3 -m unittest tests.test_crypto     # BIP340, BIP32, BIP39, anti-exfil vectors; the tree

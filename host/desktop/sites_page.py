@@ -1,0 +1,278 @@
+"""The passwords page: the list of sites, and each one's password for a moment (docs/PASSWORDS.md).
+
+The list is opened with the everyday key, which stays in this computer's keyring and is read anew for each thing done.
+A device-only password, or one from an everyday key this computer no longer has, is asked of the device."""
+
+import json
+import os
+
+from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
+
+from authority import passwords as W
+from authority import sites as S
+from authority.secret_store import everyday_record, get_everyday, make_store, put_everyday, record_branches
+
+from . import words
+from .clipboard import SECONDS, Clipboard
+from .page import Worker, shown
+
+IDENTITY = 0
+
+
+class NeedsKey(Exception):
+    """An everyday key of an earlier generation, which only the device can give again."""
+    def __init__(self, generation: int):
+        super().__init__(generation)
+        self.generation = generation
+
+
+class Passwords(QObject, Worker):
+    changed = Signal()
+    heard = Signal(str, float)
+    finished = Signal(str, str)
+    seen = Signal(str)          # JSON: what the page shows
+    made = Signal(str, str, str, str)       # a password: of which entry, now or before, copy or show, the text
+    wanted = Signal(int, str)   # a generation only the device can give, and what to do then
+    busy = Property(bool, lambda self: self._busy, notify=changed)
+    phase = Property(str, lambda self: self._phase, notify=changed)
+    error = Property(str, lambda self: self._error, notify=changed)
+
+    def __init__(self, home: str, store: str, key):
+        super().__init__()
+        self._start()
+        self._home, self._store_kind, self._key = home, store, key
+        self._state, self._list, self._chosen, self._note = 'looking', [], '', ''
+        self._copied, self._revealed = ('', ''), ('', '', '')
+        self._again = {}
+        self._clipboard = Clipboard(self, self._forgotten)
+        self._hide = QTimer(self, singleShot=True, interval=SECONDS * 1000, timeout=self.hide)
+        self.seen.connect(self._on_seen, Qt.QueuedConnection)
+        self.made.connect(self._on_made, Qt.QueuedConnection)
+        self.wanted.connect(self._on_wanted, Qt.QueuedConnection)
+
+    title = Property(str, lambda self: words.PASSWORDS[self._state][0], notify=changed)
+    text = Property('QVariantList', lambda self: shown(words.PASSWORDS[self._state][1]), notify=changed)
+    help = Property('QVariantList', lambda self: [{'ask': a, 'answer': b} for a, b in words.HELP['passwords']],
+                    constant=True)
+    deviceText = Property('QVariantList', lambda self: shown(words.DEVICE_ONLY), constant=True)
+    changeText = Property('QVariantList', lambda self: shown(words.CHANGE), constant=True)
+    state = Property(str, lambda self: self._state, notify=changed)
+    note = Property(str, lambda self: self._note, notify=changed)
+    sites = Property('QVariantList', lambda self: self._list, notify=changed)
+    due = Property(int, lambda self: sum(e['due'] == 'old' for e in self._list), notify=changed)
+    chosen = Property(str, lambda self: self._chosen, notify=changed)
+    copied = Property(str, lambda self: ' '.join(self._copied), notify=changed)
+    revealed = Property(str, lambda self: ' '.join(self._revealed[:2]), notify=changed)
+    revealedText = Property(str, lambda self: self._revealed[2], notify=changed)
+    seconds = Property(int, lambda self: SECONDS, constant=True)
+
+    # -- what the person does
+
+    @Slot()
+    def look(self):
+        self._do(lambda sites, generation: None, save=False)
+
+    @Slot(str)
+    def choose(self, entry_id: str):
+        self._chosen = '' if entry_id == self._chosen else entry_id
+        self._note = self._error = ''
+        self._key.clearError()
+        self.hide()
+
+    @Slot()
+    def hide(self):
+        self._hide.stop()
+        self._revealed = ('', '', '')
+        self.changed.emit()
+
+    @Slot(str, str, bool)
+    def add(self, typed: str, login: str, device_only: bool):
+        def work(sites, generation):
+            try:
+                site = W.site_name(typed)
+            except ValueError:
+                raise S.SitesError('Give the site\'s address, such as shop.example.') from None
+            return sites.add(site, generation, login, S.DEVICE if device_only else S.EVERYDAY)['id']
+        self._do(work, choose=True)
+
+    @Slot(str, str)
+    def copy(self, entry_id: str, which: str = 'now'):
+        self._make(entry_id, which, 'copy')
+
+    @Slot(str, str)
+    def show(self, entry_id: str, which: str = 'now'):
+        if self._revealed[:2] == (entry_id, which):
+            self.hide()
+        else:
+            self._make(entry_id, which, 'show')
+
+    @Slot(str)
+    def change(self, entry_id: str):
+        self._do(lambda sites, generation: sites.change(entry_id, generation))
+
+    @Slot(str, bool)
+    def setDeviceOnly(self, entry_id: str, on: bool):
+        self._do(lambda sites, generation: sites.change(entry_id, generation, kind=S.DEVICE if on else S.EVERYDAY))
+
+    @Slot(str, bool)
+    def setPlain(self, entry_id: str, on: bool):
+        self._do(lambda sites, generation: sites.change(entry_id, generation, style=W.PLAIN if on else W.LONG))
+
+    @Slot(str)
+    def done(self, entry_id: str):
+        self._do(lambda sites, generation: sites.done(entry_id))
+
+    @Slot(str)
+    def undo(self, entry_id: str):
+        self._do(lambda sites, generation: sites.undo(entry_id))
+
+    @Slot(str)
+    def remove(self, entry_id: str):
+        self._do(lambda sites, generation: sites.remove(entry_id))
+
+    @Slot(QUrl)
+    def saveCopy(self, file: QUrl):
+        path = file.toLocalFile()
+
+        def work(sites, generation):
+            raw = S.read(self._home)
+            if raw is None:
+                raise S.SitesError('There is no list to copy yet.')
+            S.write(path, raw)
+            return f'A copy is saved: {path}'
+        if path:
+            self._do(work, save=False, say=True)
+
+    @Slot(QUrl)
+    def openCopy(self, file: QUrl):
+        path = file.toLocalFile()
+        if path:
+            self._open_copy(path)
+
+    # -- underneath
+
+    def _open_copy(self, path: str):
+        def work(sites, generation):
+            with open(path, 'rb') as f:
+                raw = f.read(S.SIZE_MAX + 1)
+            store = make_store(self._store_kind, self._home)
+            n = sites.merge(self._opened(raw, store))
+            return 'Nothing in it was new.' if not n else f'{n} site{"s" if n > 1 else ""} added or brought up to date.'
+        self._do(work, say=True, again=lambda: self._open_copy(path))
+
+    @staticmethod
+    def _branches(store, generation: int):
+        for name in (IDENTITY, f'{IDENTITY}-{generation}'):
+            record = get_everyday(store, name)
+            if record and record['generation'] == generation:
+                return record_branches(record)
+        raise NeedsKey(generation)
+
+    def _opened(self, raw: bytes, store) -> S.Sites:
+        head = S.Sites.head(raw)
+        if head['identity'] != IDENTITY:
+            raise S.SitesError('That list belongs to another identity.')
+        generation = head['generation']
+        return S.Sites.open(raw, self._branches(store, generation), IDENTITY, generation)
+
+    def _do(self, act, save: bool = True, choose: bool = False, say: bool = False, again=None):
+        """Open the list, do something with it, and keep it.  `act` gets the list and the everyday key's generation."""
+        def work():
+            store = make_store(self._store_kind, self._home)
+            record = get_everyday(store, IDENTITY)
+            if not record:
+                self.seen.emit(json.dumps({'state': 'nokey', 'sites': []}))
+                return
+            generation, raw = record['generation'], S.read(self._home)
+            try:
+                sites = S.Sites() if raw is None else self._opened(raw, store)
+                out = act(sites, generation)
+            except NeedsKey as e:
+                self.wanted.emit(e.generation, name)
+                return
+            if save or (raw is not None and S.Sites.head(raw)['generation'] != generation):
+                S.write(os.path.join(self._home, S.NAME), sites.seal(record_branches(record), IDENTITY, generation))
+            self.seen.emit(json.dumps({'state': 'list', 'sites': [_row(e, generation) for e in sites.shown()],
+                                       **({'chosen': out} if choose else {}), **({'note': out} if say else {})}))
+        if self._busy:
+            return
+        name = os.urandom(4).hex()
+        self._again = {name: again or (lambda: self._do(act, save, choose, say))}
+        self._note = ''
+        self._key.clearError()
+        self._work(work, 'list')
+
+    def _make(self, entry_id: str, which: str, use: str):
+        """Make a password, here or on the device."""
+        def act(sites, generation):
+            e = sites.entries[entry_id]
+            how = e['before'] if which == 'before' else e['now']
+            if how['kind'] == S.DEVICE:
+                self.made.emit(entry_id, which, 'device ' + use, json.dumps([e['site'], how]))
+                return
+            branches = self._branches(make_store(self._store_kind, self._home), how['generation'])
+            self.made.emit(entry_id, which, use, W.write(W.everyday_key(branches, e['site'], how['number']), how['style']))
+        self._do(act, save=False)
+
+    @Slot(str, str, str, str)
+    def _on_made(self, entry_id: str, which: str, use: str, text: str):
+        if use.startswith('device '):
+            site, how = json.loads(text)
+
+            def ask(dev):
+                key = dev.get_password_key(site, how['number'], IDENTITY, how['old'])
+                self.made.emit(entry_id, which, use[7:], W.write(key, how['style']))
+            self._key.ask('password', ask)
+            return
+        if use == 'copy':
+            self._clipboard.copy(text)
+            self._copied = (entry_id, which)
+        else:
+            self._revealed = (entry_id, which, text)
+            self._hide.start()
+        self.changed.emit()
+
+    @Slot(int, str)
+    def _on_wanted(self, generation: int, name: str):
+        """Get an earlier everyday key from the device, keep it, and do again what needed it."""
+        again = self._again.get(name)
+
+        def ask(dev):
+            branches = dev.get_everyday_branches(generation, IDENTITY)
+            put_everyday(make_store(self._store_kind, self._home), f'{IDENTITY}-{generation}',
+                         everyday_record(IDENTITY, generation, branches))
+            self.wanted.emit(-1, name)
+        if generation >= 0:
+            if self._state == 'looking':
+                self._state = 'earlier'
+                self.changed.emit()
+            self._key.ask('earlier', ask)
+        elif again:
+            again()
+
+    def _forgotten(self):
+        self._copied = ('', '')
+        self.changed.emit()
+
+    @Slot(str)
+    def _on_seen(self, text: str):
+        out = json.loads(text)
+        self._state, self._list = out['state'], out['sites']
+        self._note = out.get('note', '')
+        if 'chosen' in out:
+            self._chosen = out['chosen']
+
+    @Slot(str, str)
+    def _on_finished(self, kind: str, text: str):
+        self._busy, self._phase = False, ''
+        self._error = text
+        if kind and self._state == 'looking':
+            self._state = 'damaged'
+        self.changed.emit()
+
+
+def _row(e: dict, generation: int) -> dict:
+    """An entry for the page: texts only, for Qt."""
+    now = e['now']
+    return {'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': now['kind'], 'style': now['style'],
+            'due': 'changing' if e['before'] else 'old' if S.Sites.is_due(e, generation) else ''}

@@ -22,8 +22,10 @@ Each line: what the attacker gets, and whether the signer's bar holds.
   unencrypted disk, and a copy or backup of the home folder carries neither.
 - With the login password, or a laptop taken while logged in and unlocked:
   the everyday key and the holder secret too.  With the everyday key they
-  sign in wherever it is registered, until it is replaced.
-- Does not get: the owner key, the seed, or the signer's PIN.
+  sign in wherever it is registered, until it is replaced, and make every
+  everyday password (PASSWORDS.md), until those are changed.
+- Does not get: the owner key, the seed, the signer's PIN, or a device-only
+  password.
 - Also learns: which account is the owner's at any site, since the
   watch-only and everyday keys give the public keys for every site.  Not a
   takeover; it is a privacy loss.

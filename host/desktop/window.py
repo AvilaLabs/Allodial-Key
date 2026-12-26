@@ -3,88 +3,29 @@ what they do in setup.py, on a thread of its own so that the window never waits.
 
 import json
 import os
-import threading
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
-from authority.device import USER_CANCELLED, Device, DeviceBusy, DeviceError
+from authority.device import Device, DeviceBusy
 from authority.holder_store import HolderFileError
 from authority.secret_store import (SecretStoreError, StoreHolder, everyday_record, get_everyday, make_store,
                                     put_everyday)
 
 from . import computers, setup, words
 from .bundle import Bundle, BundleError
+from .page import Worker, shown
+from .sites_page import Passwords
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UI = os.path.join(HERE, 'ui')
 FONT = os.path.join(HERE, '..', 'inbox', 'ui', 'inter.woff2')
 ORDER = list(words.STEPS)
 HOLDERS_MAX = 4         # as many computers as a device keeps
-HW_LOCKED = -32002      # the device's code for a request that needs it unlocked
 PHASES = {'connect': 'Connecting', 'erase': 'Erasing', 'write': 'Installing', 'check': 'Checking',
           'start': 'Starting the device'}
-
-
-def shown(text: str) -> list:
-    return [[{'text': t, 'meaning': m or ''} for t, m in word] for word in words.tokens(text)]
-
-
-class Worker:
-    """Does one thing at a time on a thread of its own, and says how it ended in words for the person.  Each page has
-    the signals and properties itself: Qt crashes on a page that inherits them from Python.  `heard` tells of a phase
-    and its share, `finished` of the end: '' or 'error' or 'key' or 'strange', with what to say."""
-
-    def _start(self):
-        self._busy, self._phase, self._share, self._error = False, '', 0.0, ''
-        self.heard.connect(self._on_heard, Qt.QueuedConnection)
-        self.finished.connect(self._on_finished, Qt.QueuedConnection)
-
-    def _work(self, work, phase: str = '') -> bool:
-        if self._busy:
-            return False
-        self._busy, self._error, self._phase, self._share = True, '', phase, 0.0
-        self.changed.emit()
-
-        def run():
-            self.finished.emit(*self._outcome(work))
-        threading.Thread(target=run, daemon=True).start()
-        return True
-
-    @staticmethod
-    def _outcome(work):
-        try:
-            work()
-        except setup.HasKey as e:
-            return 'key', str(e)
-        except HolderFileError:
-            return 'strange', 'This computer has no unlock secret for the device. No PIN try was used up.'
-        except (setup.SetupError, SecretStoreError) as e:
-            return 'error', str(e)
-        except BundleError as e:
-            return 'error', f'The software for this board cannot be used: {e}.'
-        except DeviceBusy:
-            return 'error', 'Another program is using the device. Finish there and try again.'
-        except DeviceError as e:
-            if e.code == USER_CANCELLED:
-                return 'error', 'Stopped on the device. Nothing was changed.'
-            if e.code == HW_LOCKED:
-                return 'error', 'The device has locked itself. Unlock it and try again.'
-            return 'error', f'The device refused: {e.message}.'
-        except PermissionError:
-            return 'error', words.DEVICE['denied'][1]
-        except (OSError, TimeoutError):
-            return 'error', 'The device was unplugged. Plug it in and try again.'
-        except Exception as e:      # never a page that waits for ever
-            return 'error', f'Something went wrong in the app: {type(e).__name__}: {e}'
-        return '', ''
-
-    def _on_heard(self, phase: str, share: float):
-        if phase != self._phase or share - self._share >= 0.005 or share >= 1:
-            self._phase, self._share = phase, share
-            self.changed.emit()
 
 
 class Setup(QObject, Worker):
@@ -300,6 +241,28 @@ class Key(QObject, Worker):
                 raise setup.SetupError('The device did not unlock. Three wrong PINs in a row erase it.')
         self._do('unlock', work)
 
+    def ask(self, phase: str, act):
+        """Do something another page needs the device for, unlocking it first if need be."""
+        def work(dev):
+            if dev.call('get_version_info', timeout=5).get('JADE_STATE') == 'LOCKED':
+                self.heard.emit('unlock', 0)
+                if not dev.auth_user(holder=StoreHolder(self._store())):
+                    raise setup.SetupError('The device did not unlock. Three wrong PINs in a row erase it.')
+                self.heard.emit(phase, 0)
+            return act(dev)
+        if self._port:
+            self._do(phase, work)
+        elif not self._busy:
+            self._error = 'Several devices are plugged in. Leave only one.' if self._ports else \
+                'This needs the device. Plug it in, then try again.'
+            self.changed.emit()
+
+    @Slot()
+    def clearError(self):
+        if self._error and not self._busy:
+            self._error = ''
+            self.changed.emit()
+
     @Slot()
     def lock(self):
         def work(dev):
@@ -347,7 +310,7 @@ class Key(QObject, Worker):
             generation = computers.Book(self._home).generation
             branches = dev.get_everyday_branches(generation, 0)
             put_everyday(self._store(), 0, everyday_record(0, generation, branches))
-        self._do('everyday', work)
+        self.ask('everyday', work)
 
     # -- underneath
 
@@ -452,9 +415,9 @@ def make_app(argv=()):
     return app
 
 
-def open_window(model: Setup, key: Key) -> QQmlApplicationEngine:
+def open_window(model: Setup, key: Key, passwords: Passwords) -> QQmlApplicationEngine:
     engine = QQmlApplicationEngine()
-    engine.setInitialProperties({'model': model, 'key': key})
+    engine.setInitialProperties({'model': model, 'key': key, 'passwords': passwords})
     engine.load(QUrl.fromLocalFile(os.path.join(UI, 'Main.qml')))
     if not engine.rootObjects():
         raise SystemExit('the window could not be made')

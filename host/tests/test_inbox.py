@@ -22,12 +22,12 @@ import time
 import unittest
 from email.message import EmailMessage
 
-from authority import browser
+from authority import aead, browser
 from authority import keys as K
 from authority import protocol as P
 from authority.holder import DeviceHolder, HolderError, SoftwareHolder
 from authority.secp import N, xonly_pubkey
-from inbox import aead, app, client, mail, rules, seal, transport, watch
+from inbox import app, client, mail, rules, seal, transport, watch
 from inbox.server import Certificate, Inbox, http_server
 from inbox.smtp import SmtpServer
 from inbox.store import KEEP_DELETED, Full, MailStore, clean_domain

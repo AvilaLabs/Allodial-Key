@@ -1,0 +1,182 @@
+"""Passwords made from the seed, and the sealed list of sites.
+
+  python3 -m unittest tests.test_passwords
+"""
+
+import os
+import re
+import tempfile
+import unittest
+
+from authority import keys as K
+from authority import passwords as W
+from authority import sites as S
+
+SEEDS = [K.bip39_seed(m) for m in ('abandon ' * 11 + 'about',
+                                   'legal winner thank year wave sausage worth useful legal winner thank yellow')]
+
+
+def branches(generation=0, identity=0, seeds=SEEDS[:1]):
+    return [K.everyday_branch(s, identity, generation) for s in seeds]
+
+
+class Names(unittest.TestCase):
+    def test_what_people_paste(self):
+        for text, site in {
+            'https://www.Shop.example/login?x=1#a': 'shop.example', 'shop.example': 'shop.example',
+            ' Shop.Example. ': 'shop.example', 'accounts.google.com': 'accounts.google.com',
+            'http://me:pw@shop.example:8443/': 'shop.example', 'shop.example/path': 'shop.example', 'www.com': 'www.com',
+            'localhost:3000': 'localhost', 'https://b\u00fccher.example': 'xn--bcher-kva.example', '10.0.0.7': '10.0.0.7',
+        }.items():
+            self.assertEqual(W.site_name(text), site, text)
+
+    def test_what_is_not_a_site(self):
+        for text in ('', '   ', 'my bank', 'https://', '/', 'a..b', '.', 'x' * 65, 'a/../b c', 'http://[::1', '\u2603.\x00',
+                     'shop!.example', 'me@', '\u00fc' * 70):
+            with self.assertRaises(ValueError, msg=text):
+                W.site_name(text)
+
+
+class Making(unittest.TestCase):
+    def test_every_part_of_the_name_changes_it(self):
+        seen = [W.everyday_key(branches(g, i), s, n) for g in (0, 1) for i in (0, 1)
+                for s in ('a.example', 'b.example') for n in (0, 1)]
+        seen += [W.device_key(SEEDS[:1], i, s, n) for i in (0, 1) for s in ('a.example', 'b.example') for n in (0, 1)]
+        seen += [W.everyday_key(branches(seeds=SEEDS), 'a.example'), W.device_key(SEEDS, 0, 'a.example'),
+                 W.list_key(branches()), W.list_key(branches(1)),
+                 K.everyday_seckey_from_branches(branches(), 'a.example')]      # and none is the sign-in key there
+        self.assertEqual(len(set(seen)), len(seen))
+
+    def test_the_text(self):
+        for i in range(400):
+            key = i.to_bytes(32, 'big')
+            a, b = W.write(key), W.write(key, W.PLAIN)
+            self.assertRegex(a, f'^[{W.LETTERS}]{{6}}(-[{W.LETTERS}]{{6}}){{2}}$')
+            self.assertRegex(b, f'^[{W.LETTERS}]{{16}}$')
+            for t in (a, b):
+                self.assertTrue(all(re.search(c, t) for c in ('[A-Z]', '[a-z]', '[0-9]')), t)
+            self.assertNotIn(b[:6], a)
+
+    def test_digits_by_hand(self):
+        """The first attempt written out another way: base 58, the last 18 digits."""
+        from authority.secp import tagged_hash
+        checked = 0
+        for i in range(50):
+            key = bytes([i]) * 32
+            v = int.from_bytes(tagged_hash('authority/v0/password/text', key + b'\0\0'), 'big') % 58 ** 18
+            text = ''.join(W.LETTERS[v // 58 ** (17 - j) % 58] for j in range(18))
+            if re.search('[0-9]', text) and re.search('[A-Z]', text) and re.search('[a-z]', text):
+                self.assertEqual(W.write(key).replace('-', ''), text)
+                checked += 1
+        self.assertGreater(checked, 30)
+
+    def test_bad_values(self):
+        for site, n in (('', 0), ('A.example', 0), ('a b', 0), ('a.example', -1), ('a.example', 1024), ('a.example', True)):
+            with self.assertRaises(ValueError):
+                W.everyday_key(branches(), site, n)
+            with self.assertRaises(ValueError):
+                W.device_key(SEEDS[:1], 0, site, n)
+        with self.assertRaises(ValueError):
+            W.everyday_key([], 'a.example')
+
+
+class Listing(unittest.TestCase):
+    def test_a_site_and_its_changes(self):
+        s = S.Sites()
+        e = s.add('shop.example', 0, ' me@mail.example ')
+        self.assertEqual((e['login'], e['now']['number'], e['before']), ('me@mail.example', 0, None))
+        with self.assertRaises(S.SitesError):
+            s.add('shop.example', 0, 'me@mail.example')
+        two = s.add('shop.example', 0, 'work')      # a second account there has a password of its own
+        self.assertEqual(two['now']['number'], 1)
+        c = s.change(e['id'], 0)
+        self.assertEqual((c['now']['number'], c['before']['number']), (2, 0))
+        self.assertGreater(c['changed'], e['changed'])
+        self.assertEqual(s.due(0), [c])
+        with self.assertRaises(S.SitesError):
+            s.change(e['id'], 0)
+        self.assertEqual(s.undo(e['id'])['now'], e['now'])
+        s.change(e['id'], 0, kind=S.DEVICE, style=W.PLAIN)
+        d = s.done(e['id'])
+        self.assertEqual((d['now']['kind'], d['now']['style'], d['now']['number'], d['before']), ('device', 'plain', 2, None))
+        s.remove(e['id'])
+        self.assertEqual([x['id'] for x in s.shown()], [two['id']])
+        self.assertEqual(s.add('shop.example', 0, 'again')['now']['number'], 3)     # never a number used before
+
+    def test_a_new_everyday_key_lists_what_to_change(self):
+        s = S.Sites()
+        a, b = s.add('a.example', 0), s.add('b.example', 0, kind=S.DEVICE)
+        self.assertEqual(s.due(0), [])
+        self.assertEqual([e['id'] for e in s.due(1)], [a['id']])
+        s.change(a['id'], 1)
+        self.assertEqual([e['id'] for e in s.due(1)], [a['id']])        # until the site has it
+        s.done(a['id'])
+        self.assertEqual(s.due(1), [])
+        self.assertEqual(s.entries[b['id']]['now']['generation'], 0)
+
+    def test_two_computers(self):
+        a = S.Sites()
+        e = a.add('a.example', 0)
+        b = S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0)
+        self.assertEqual(b.entries, a.entries)
+        b.change(e['id'], 0)
+        b.add('b.example', 0)
+        a.add('c.example', 0)
+        gone = a.add('d.example', 0)
+        self.assertEqual(b.merge(a), 2)
+        a.remove(gone['id'])
+        self.assertEqual(a.merge(b), 2)
+        self.assertEqual([x['site'] for x in a.shown()], ['a.example', 'b.example', 'c.example'])
+        self.assertIsNotNone(a.entries[e['id']]['before'])
+        self.assertEqual(b.merge(a), 1)
+        self.assertEqual(a.entries, b.entries)
+        self.assertEqual(a.merge(b), 0)
+        c = S.Sites()
+        c.add('a.example', 0)
+        d = S.Sites()
+        d.add('a.example', 0)
+        self.assertEqual((c.merge(d), len(c.shown())), (0, 1))
+
+    def test_the_file(self):
+        s = S.Sites()
+        s.add('secret-club.example', 0, 'someone')
+        raw = s.seal(branches(), 0, 0)
+        self.assertNotIn(b'secret-club', raw)
+        self.assertNotIn(b'someone', raw)
+        self.assertNotEqual(raw, s.seal(branches(), 0, 0))
+        for _ in range(12):
+            s.add(f's{_}.example', 0)
+        self.assertEqual(len(raw), len(s.seal(branches(), 0, 0)))       # its size says little
+        with self.assertRaises(S.OtherKey) as cm:
+            S.Sites.open(raw, branches(1), 0, 1)
+        self.assertEqual((cm.exception.identity, cm.exception.generation), (0, 0))
+        with self.assertRaises(S.SitesError):
+            S.Sites.open(raw, branches(seeds=SEEDS[1:]), 0, 0)
+        with self.assertRaises(S.SitesError):       # the numbers outside are sealed in too
+            S.Sites.open(raw.replace(b'"generation": 0', b'"generation": 1'), branches(), 0, 1)
+        for bad in (b'', b'{}', b'[' * 100_000, b'null', raw[:-40], raw.replace(b'sites 1', b'sites 2'), b'\xff'):
+            with self.assertRaises(S.SitesError):
+                S.Sites.open(bad, branches(), 0, 0)
+        i = raw.index(b'"sealed": "') + 40
+        with self.assertRaises(S.SitesError):
+            S.Sites.open(raw[:i] + (b'A' if raw[i:i + 1] != b'A' else b'B') + raw[i + 1:], branches(), 0, 0)
+
+    def test_what_is_inside_is_checked(self):
+        s = S.Sites()
+        good = s.add('a.example', 0)
+        for change in ({'site': 'A b'}, {'login': 'x\n'}, {'gone': 1}, {'changed': -1}, {'now': None}, {'before': {}},
+                       {'now': dict(good['now'], number=1024)}, {'now': dict(good['now'], kind='x')}, {'id': 7}, {'more': 1}):
+            s.entries = {'x': dict(good, **change)}
+            with self.assertRaises(S.SitesError, msg=change):
+                S.Sites.open(s.seal(branches(), 0, 0), branches(), 0, 0)
+
+    def test_on_the_disk(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(S.read(d))
+            S.write(os.path.join(d, S.NAME), b'x')
+            self.assertEqual((S.read(d), os.stat(os.path.join(d, S.NAME)).st_mode & 0o777), (b'x', 0o600))
+            self.assertEqual(os.listdir(d), [S.NAME])
+
+
+if __name__ == '__main__':
+    unittest.main()

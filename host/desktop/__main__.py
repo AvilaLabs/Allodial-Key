@@ -24,7 +24,8 @@ def main():
     key = window.Key(a.home, a.store)
     if key.connected_before():
         key.show()
-    engine = window.open_window(model, key)
+    passwords = window.Passwords(a.home, a.store, key)
+    engine = window.open_window(model, key, passwords)
     code = app.exec()
     del engine      # before the models it shows
     sys.exit(code)

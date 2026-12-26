@@ -1,0 +1,315 @@
+"""The desktop app's passwords page.
+
+  python3 -m unittest tests.test_desktop_passwords                              needs PySide6-Essentials, else skips
+  DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_desktop_passwords   and one from a device that approves by
+                                                                                itself: an emulator or a board
+PICTURES=dir saves the pages."""
+
+import os
+import unittest
+
+from authority import keys as K
+from authority import passwords as W
+from authority import sites as S
+from authority.device import DeviceError
+from authority.secret_store import FileStore, StoreHolder, everyday_record, get_everyday, put_everyday
+from tests import test_desktop_key as D
+from tests import test_desktop_window as V
+from tests.test_device import MNEMONIC, connect
+
+SEED = K.bip39_seed(MNEMONIC)
+
+
+def everyday(site, number=0, generation=0, style=W.LONG):
+    return W.write(W.everyday_key([K.everyday_branch(SEED, 0, generation)], site, number), style)
+
+
+def device(site, number=0, style=W.LONG):
+    return W.write(W.device_key([SEED], 0, site, number), style)
+
+
+class FakeDevice(D.FakeDevice):
+    def get_everyday_branches(self, generation, wallet=0):
+        self.calls.append(('everyday', generation))
+        return [K.everyday_branch(SEED, wallet, generation)]
+
+    def get_password_key(self, site, number, wallet, old):
+        self.calls.append(('password', site, number, old))
+        if self.fail:
+            raise self.fail
+        return W.device_key([SEED], wallet, site, number)
+
+
+@unittest.skipUnless(V.window, 'PySide6-Essentials is not installed')
+class Clipboard(unittest.TestCase):
+    def test_a_password_is_there_for_a_person_and_then_gone(self):
+        app = V.window.make_app()
+        from desktop import clipboard as C
+        gone = []
+        c = C.Clipboard(gone=lambda: gone.append(1), seconds=1.2)
+        board = app.clipboard()
+        c.copy('secret')
+        self.assertEqual(board.text(), '')              # a program that reads at once is not a person
+        V.QTest.qWait(700)
+        self.assertEqual((board.text(), gone), ('secret', []))
+        kept = board.mimeData()
+        V.QTest.qWait(800)
+        self.assertEqual((board.text(), gone, c._offer), ('', [1], None))
+        del kept
+        c.copy('secret')
+        board.setText('something else')     # copied by the person since: left alone
+        c.forget()
+        self.assertEqual(board.text(), 'something else')
+        c.copy('one')
+        one = c._offer
+        c.copy('two')
+        self.assertEqual((one.text, c._offer.text), ('', 'two'))
+        c.forget()
+
+
+@unittest.skipUnless(V.window, 'PySide6-Essentials is not installed')
+class Page(D.Page):
+    test_nothing_is_sent_while_nobody_does_anything = test_states = test_a_computer_that_is_not_connected = None
+    test_errors_in_words = test_add_remove_and_the_everyday_key = test_two_computers_with_one_device = None
+    test_page_words = None
+
+    def start(self, dev=None, generation=0):
+        self.store = FileStore(self.home)
+        if generation is not None:
+            put_everyday(self.store, 0, everyday_record(0, generation, [K.everyday_branch(SEED, 0, generation)]))
+        self.show(dev or FakeDevice([D.A]))
+        self.page = self.passwords
+        self.click('Passwords')
+        self.ready()
+
+    def click(self, text):
+        """Also the tabs, which are not pills."""
+        found = [b for b in self.shown('text', text) if b.property('plain') is not None or b.property('checked') is not None]
+        self.assertEqual(len(found), 1, text)
+        self.assertTrue(found[0].isEnabled(), text)
+        V.QTest.mouseClick(self.win, V.Qt.LeftButton, V.Qt.NoModifier, self.middle(found[0]))
+
+    def ready(self, seconds=20):
+        V.QTest.qWait(60)
+        self.until(lambda: not self.page.busy and not self.key.working, seconds)
+        V.QTest.qWait(60)
+        self.until(lambda: not self.page.busy and not self.key.working, seconds)
+
+    def text_copied(self):
+        return self.page._clipboard._offer.text if self.page._clipboard._offer else None
+
+    def add(self, site, login='', device_only=False):
+        self.page.add(site, login, device_only)
+        self.ready()
+        self.assertEqual(self.page.error, '')
+        return self.page.chosen
+
+    def row(self, entry_id):
+        return next(e for e in self.page.sites if e['id'] == entry_id)
+
+    def test_from_the_first_site_to_a_new_password(self):
+        self.start()
+        self.picture('passwords-empty')
+        self.assertIsNone(S.read(self.home))            # looking writes nothing
+        self.click('Add a site')
+        V.QTest.qWait(80)
+        site, login = self.shown('placeholderText')
+        self.assertFalse(self.shown('text', 'Add')[0].isEnabled())
+        site.setProperty('text', 'https://www.Shop.example/login')
+        login.setProperty('text', 'me@mail.example')
+        self.picture('passwords-adding')
+        self.click('Add')
+        self.ready()
+        (e,) = self.page.sites
+        self.assertEqual((e['site'], e['login'], e['due'], self.page.chosen), ('shop.example', 'me@mail.example', '', e['id']))
+        self.click('Copy')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('shop.example'))
+        self.click('Show')
+        self.ready()
+        self.assertTrue(self.shown('text', everyday('shop.example')))
+        self.picture('passwords-shown')
+        self.click('Hide')
+        V.QTest.qWait(50)
+        self.assertFalse(self.shown('text', everyday('shop.example')))
+        self.click('Change password')
+        self.ready()
+        self.picture('passwords-changing')
+        self.assertEqual(self.row(e['id'])['due'], 'changing')
+        self.page.copy(e['id'], 'before')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('shop.example'))
+        self.page.copy(e['id'], 'now')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('shop.example', 1))
+        self.click('The site has the new one')
+        self.ready()
+        self.click('Letters and digits only')
+        self.ready()
+        self.page.copy(e['id'], 'now')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('shop.example', 2, style=W.PLAIN))
+        self.click('Keep the old one')
+        self.ready()
+        self.click('Remove')
+        V.QTest.qWait(60)
+        self.assertEqual(len(self.page.sites), 1)       # asked first
+        self.click('Remove it from the list?')
+        self.ready()
+        self.assertEqual(self.page.sites, [])
+        self.assertNotIn(('password', 'shop.example', 0, False), self.dev.calls)
+        raw = S.read(self.home)
+        self.assertNotIn(b'shop', raw)
+        self.assertEqual([t for t in self.said if 'cannot' in t.lower()], [])
+
+    def test_what_is_typed_wrong(self):
+        self.start()
+        for typed in ('my bank', 'http://'):
+            self.page.add(typed, '', False)
+            self.ready()
+            self.assertIn('address', self.page.error)
+        self.add('a.example')
+        self.page.add('a.example', '', False)
+        self.ready()
+        self.assertIn('in the list already', self.page.error)
+        self.assertEqual(len(self.page.sites), 1)
+
+    def test_device_only(self):
+        self.start(FakeDevice([D.A], 'LOCKED'))
+        e = self.add('bank.example', device_only=True)
+        self.page.copy(e, 'now')
+        self.ready()
+        self.assertIn('auth_user', self.dev.calls)      # unlocked on the way
+        self.assertIn(('password', 'bank.example', 0, False), self.dev.calls)
+        self.assertEqual(self.text_copied(), device('bank.example'))
+        self.page._clipboard.forget()
+        self.dev.fail = DeviceError(-32000, 'x')
+        self.page.show(e, 'now')
+        self.ready()
+        self.assertIn('Stopped on the device', self.key.error)
+        self.assertTrue(self.shown('text', self.key.error))
+        self.assertEqual((self.text_copied(), self.page.revealedText), (None, ''))
+        self.page.choose(e)
+        self.page.choose(e)
+        self.assertEqual(self.key.error, '')
+        self.dev.fail = None
+        self.page.setDeviceOnly(e, False)
+        self.ready()
+        self.page.copy(e, 'before')
+        self.ready()
+        self.assertEqual(self.text_copied(), device('bank.example'))
+        self.page.copy(e, 'now')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('bank.example', 1))
+        self.found = []         # and without the device it says what to do
+        self.until(lambda: self.key.state == 'none')
+        self.page.copy(e, 'before')
+        self.ready()
+        self.assertIn('Plug it in', self.key.error)
+
+    def test_no_everyday_key_yet(self):
+        self.start(FakeDevice([D.A], 'LOCKED'), generation=None)
+        self.assertEqual(self.page.state, 'nokey')
+        self.picture('passwords-nokey')
+        self.click('Put it on this computer')
+        self.until(lambda: self.page.state == 'list')
+
+    def test_after_the_everyday_key_was_replaced(self):
+        self.start()
+        a, b, c = self.add('a.example'), self.add('b.example'), self.add('bank.example', device_only=True)
+        # as the command line does it: the old one is not kept
+        put_everyday(self.store, 0, everyday_record(0, 1, [K.everyday_branch(SEED, 0, 1)]))
+        self.page.look()
+        self.ready()            # the list needs the old key, and the device gives it
+        self.until(lambda: len(self.page.sites) == 3 and not self.page.busy)
+        self.assertIn(('everyday', 0), self.dev.calls)
+        self.assertEqual(S.Sites.head(S.read(self.home))['generation'], 1)      # and is sealed with the new one now
+        self.assertEqual(self.page.due, 2)
+        self.assertEqual([self.row(x)['due'] for x in (a, b, c)], ['old', 'old', ''])
+        self.picture('passwords-due')
+        self.page.copy(a, 'now')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('a.example'))     # what the site still has
+        self.page.change(a)
+        self.ready()
+        self.page.copy(a, 'now')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('a.example', 1, 1))
+        self.page.done(a)
+        self.ready()
+        self.assertEqual(self.page.due, 1)
+        self.assertEqual(self.dev.calls.count(('everyday', 0)), 1)
+
+    def test_a_saved_copy(self):
+        self.start()
+        self.add('a.example')
+        path = os.path.join(self.home, 'copy.sealed')
+        self.page.saveCopy(self.url(path))
+        self.ready()
+        self.assertIn(path, self.page.note)
+        self.add('b.example')
+        os.unlink(os.path.join(self.home, S.NAME))      # another computer, or this one after a loss
+        put_everyday(self.store, 0, everyday_record(0, 1, [K.everyday_branch(SEED, 0, 1)]))
+        self.page.look()
+        self.ready()
+        self.assertEqual(self.page.sites, [])
+        self.page.openCopy(self.url(path))
+        self.until(lambda: self.page.sites)
+        self.ready()
+        self.assertEqual(([e['site'] for e in self.page.sites], self.page.note), (['a.example'], '1 site added or brought up to date.'))
+        with open(path, 'wb') as f:
+            f.write(b'nonsense')
+        self.page.openCopy(self.url(path))
+        self.ready()
+        self.assertIn('not a list of sites', self.page.error)
+        self.assertEqual(len(self.page.sites), 1)
+
+    def test_many_sites(self):
+        self.start()
+        sites = S.Sites()
+        for i, n in enumerate(('github.com', 'bank.example', 'news.example', 'shop.example', 'forum.example', 'mail.example',
+                               'x' * 40 + '.example', 'travel.example', 'music.example', 'library.example', 'games.example')):
+            sites.add(n, 0, 'me@mail.example' if i % 2 else '', S.DEVICE if i == 1 else S.EVERYDAY)
+        S.write(os.path.join(self.home, S.NAME), sites.seal([K.everyday_branch(SEED, 0, 0)], 0, 0))
+        self.page.look()
+        self.ready()
+        self.picture('passwords-many')
+        self.page.choose(self.page.sites[1]['id'])
+        V.QTest.qWait(100)
+        self.picture('passwords-many-chosen')
+        (find,) = self.shown('placeholderText')
+        find.setProperty('text', 'BANK')
+        V.QTest.qWait(100)
+        self.assertEqual(len(self.shown('text', 'device only')), 1)
+        self.assertFalse(self.shown('text', 'github.com'))
+        self.win.contentItem()
+
+    @unittest.skipUnless(os.environ.get('DEVICE'), 'DEVICE is not set')
+    def test_with_a_device(self):
+        with connect() as dev:
+            dev.call('debug_clean_reset')
+            dev.debug_set_mnemonic(MNEMONIC)
+            dev.auth_user(holder=StoreHolder(FileStore(self.home)))
+            dev.call('logout')
+        self.found = ['/dev/ttyACM0']
+        self.open(open_device=lambda p: connect())
+        self.page = self.passwords
+        self.key.show()
+        self.settle('locked', 30)
+        self.win.setProperty('tab', 'passwords')
+        self.ready()
+        self.click('Put it on this computer')           # unlocks it first
+        self.until(lambda: self.page.state == 'list', 90)
+        e, d = self.add('shop.example'), self.add('bank.example', device_only=True)
+        self.page.copy(e, 'now')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('shop.example'))
+        self.page.copy(d, 'now')
+        self.ready(60)
+        self.assertEqual((self.key.error, self.text_copied()), ('', device('bank.example')))
+        with connect() as dev:
+            dev.call('debug_clean_reset')
+
+
+if __name__ == '__main__':
+    unittest.main()

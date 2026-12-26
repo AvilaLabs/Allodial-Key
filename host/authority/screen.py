@@ -72,7 +72,7 @@ def _value_pages(title: str, head: str, value: str) -> List[Tuple[str, str]]:
             return pages
 
 
-SHARE_KEY, SIGN, REPLACE, WATCHONLY, EVERYDAY, SIGNUP, CHAIN, CONTACT, SWAP = range(9)
+SHARE_KEY, SIGN, REPLACE, WATCHONLY, EVERYDAY, SIGNUP, CHAIN, CONTACT, SWAP, PASSWORD = range(10)
 
 
 def _wallet(wallet: int, title: str):
@@ -115,7 +115,8 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
     """The pages the device shows for a request, or None if it would refuse
     to show them (main/authority_pages.c, walk()).  `address` None removes the contact address.  `slots` (n),
     `threshold` (m), `slot` and `signers` are the key set: with one seed they are left out and nothing changes.
-    `old` are the signers (or, for SHARE_KEY, the slot) whose old seed is used."""
+    `old` are the signers (or, for SHARE_KEY, the slot) whose old seed is used.  For PASSWORD, `context` is the
+    site and `sequence` the number."""
     ident = hash32[:4].hex() if hash32 else '00000000'
     old = tuple(old)
     if kind in (SIGN, REPLACE, CHAIN, CONTACT, SWAP) and not _signers_ok(slots, threshold, signers, old):
@@ -126,12 +127,12 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
         return None
     if kind == SHARE_KEY and old and old != (slot,):
         return None
-    if kind not in (SIGN, REPLACE, SIGNUP, CHAIN, CONTACT, SWAP, SHARE_KEY) and old:
+    if kind not in (SIGN, REPLACE, SIGNUP, CHAIN, CONTACT, SWAP, SHARE_KEY, PASSWORD) and old:
         return None
     if kind == SWAP and not (slots >= 1 and 1 <= slot <= slots):
         return None
     try:
-        sg = _signers(slots, threshold, signers, old) if kind != SHARE_KEY else []
+        sg = _signers(slots, threshold, signers, old) if kind not in (SHARE_KEY, PASSWORD) else []
         if kind == SHARE_KEY:
             if old:
                 key_page = [('Share Key', f'Key of the old\nseed #{slot} of {slots}' if slots > 1
@@ -177,6 +178,11 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
                    *([('Everyday Key', f'{slots} keys, one for\neach seed: all\nare needed to\nsign as you')]
                      if slots > 1 else []),
                    ('Confirm', 'It can sign as you\nuntil the key is\nreplaced.\nGive it?')]
+        elif kind == PASSWORD:
+            out = _value_pages('Site Password', 'Password for', context) + _wallet(wallet, 'Site Password') \
+                + ([('Site Password', f'Password number:\n#{sequence}')] if sequence else []) \
+                + ([('Site Password', 'The one from before\na seed was\nreplaced')] if old else []) \
+                + [('Confirm', 'This computer will\nsee the password.\nGive it?')]
         else:
             return None
     except _Overflow:

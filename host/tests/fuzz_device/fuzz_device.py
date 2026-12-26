@@ -31,6 +31,7 @@ import time
 
 from authority import cbor
 from authority import keys as K
+from authority import passwords as W
 from authority.device import Device
 from authority.holder_store import HolderFile
 from authority.secp import ae_host_commit, ae_host_verify, xonly_pubkey
@@ -144,7 +145,7 @@ def ok_old(method, p):
         return None
     if v is None:
         return True
-    return v is False if method == 'authority_get_pubkey' else v == []
+    return v is False if method in ('authority_get_pubkey', 'authority_get_password') else v == []
 
 
 def ok_request(method, p):
@@ -157,8 +158,10 @@ def ok_request(method, p):
         return w
     if method == 'authority_get_everyday':
         return all_ok(w, ok_index(p, 'generation', True, GENERATION_MAX))
-    ctx = ok_context(p.get('context'))
     old = ok_old(method, p)
+    if method == 'authority_get_password':
+        return all_ok(w, ok_context(p.get('site')), ok_index(p, 'number', True, W.NUMBER_MAX), old)
+    ctx = ok_context(p.get('context'))
     if method == 'authority_get_pubkey':
         return all_ok(w, ctx, old)
     c = ok_bytes(p.get('ae_host_commitment'), 32)
@@ -315,7 +318,7 @@ class Fuzzer:
         twenty levels, before any handler runs: that is not counted as a finding, but the device must still answer
         the next request, and anything it does answer must be right."""
         r = self.rng
-        method = r.choice(['authority_get_pubkey', 'authority_get_watchonly', 'authority_get_everyday',
+        method = r.choice(['authority_get_pubkey', 'authority_get_watchonly', 'authority_get_everyday', 'authority_get_password',
                            'authority_sign', 'authority_replace'])
         p = self.valid_params(method)
         v = r.choice([1, b'', 'a', {}])
@@ -358,7 +361,9 @@ class Fuzzer:
             p['ae_host_commitment'] = ae_host_commit(r.randbytes(32))
             if r.random() < 0.2:
                 p['old'] = []
-        if method == 'authority_get_pubkey' and r.random() < 0.2:
+        if method == 'authority_get_password':
+            p.update(site=r.choice(['a', 'bank.example', 'x' * 64]), number=r.choice([0, 1, 9, W.NUMBER_MAX]))
+        if method in ('authority_get_pubkey', 'authority_get_password') and r.random() < 0.2:
             p['old'] = False
         return p
 
@@ -370,6 +375,8 @@ class Fuzzer:
                       and result['hash_pubkey'] == K.owner_hash_key(SEED, w, p['context']).public)
             elif method == 'authority_get_watchonly':
                 ok = (result['chain_code'], result['pubkey']) == tuple(K.watchonly_key(SEED, w))
+            elif method == 'authority_get_password':
+                ok = result['key'] == W.device_key([SEED], w, p['site'], p['number'])
             else:
                 return
         except (KeyError, TypeError):
@@ -388,7 +395,7 @@ class Fuzzer:
             elif want:
                 self.check_reference(method, p, v)
         elif kind == 'error' and want and v.get('message') != 'Request cannot be displayed' and method in ('authority_get_pubkey', 'authority_get_watchonly',
-                                                    'authority_get_everyday'):
+                                                    'authority_get_everyday', 'authority_get_password'):
             self.findings.add('wrong-refusal', f'{method} refused a valid request: {v}', self.last)
         if kind == 'error' and not isinstance(v, dict):
             self.findings.add('malformed-reply', repr(v)[:100], self.last)
@@ -713,7 +720,7 @@ class Fuzzer:
     def iteration(self):
         r = self.rng.random()
         if r < 0.40:
-            self.single(self.rng.choice(['authority_get_pubkey', 'authority_get_watchonly', 'authority_get_everyday']))
+            self.single(self.rng.choice(['authority_get_pubkey', 'authority_get_watchonly', 'authority_get_everyday', 'authority_get_password']))
         elif r < 0.50:
             self.single(self.rng.choice(['authority_sign', 'authority_replace']))
         elif r < 0.60:

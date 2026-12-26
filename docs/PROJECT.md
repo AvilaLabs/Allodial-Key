@@ -195,15 +195,12 @@ part of this repository that the key does not depend on.  The domain above it
 stays a weak point, which is why this is a side door and the protocol is still
 the aim.
 
-**Per-site secrets (parked).**  The device can also derive per-site
-secrets from the seed with hashing alone: passwords by BIP85 (a Bitcoin
-standard), and authenticator-code secrets (HMAC-SHA1; Bitcoin's script has
-SHA-1).  Restorable from the words, no curve involved.  A seed-derived
-password is 256 random bits and sites keep only its hash, so a leaked
-database cannot be reversed; an authenticator secret leaks usable, but alone
-it does not get in.  Phishing remains; the device shows the site's name
-before releasing anything.  A possible separate tool later, not part of
-the project's claim.  Not done: addresses derived from the seed at a mail
+**Passwords from the seed** ([PASSWORDS.md](PASSWORDS.md), built 26 December).
+For the sites that only know passwords: one for each, made anew from the
+everyday key or, for those that matter most, on the device.  No vault, and the
+words bring them back.  Phishing remains, so this is a side door too and not
+part of the project's claim.  Authenticator-code secrets could be made the same
+way (HMAC-SHA1; Bitcoin's script has SHA-1) and are parked.  Not done: addresses derived from the seed at a mail
 domain; that would make email the recovery root again.
 
 

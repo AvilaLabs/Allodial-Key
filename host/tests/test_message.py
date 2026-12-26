@@ -407,7 +407,9 @@ class KeySetScreens(unittest.TestCase):
                             (screen.SWAP, w, 0, c, None, 0, 0, n, m, 1, sg),
                             (screen.SHARE_KEY, w, 0, c, None, 0, 0, n, m, n, ()),
                             (screen.WATCHONLY, w, 0, None, None, 0, 0, n, m, 2, ()),
-                            (screen.EVERYDAY, w, 5, None, None, 0, 0, n, m, 1, ())]
+                            (screen.EVERYDAY, w, 5, None, None, 0, 0, n, m, 1, ()),
+                            (screen.PASSWORD, w, 0, c, None, 0, 0, n, m, 1, ()),
+                            (screen.PASSWORD, w, 0, c, None, 1023, 0, n, m, 1, (), (1,))]
         return out
 
     @staticmethod
@@ -445,6 +447,14 @@ class KeySetScreens(unittest.TestCase):
         req = (screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 15, 15, 1, tuple(range(1, 16)))
         bodies = [b for _, b in run_req_set([req])[0]['pages']]
         self.assertIn('15 of 15 seeds sign:\n1 2 3 4 5\n6 7 8 9 10\n11 12 13 14 15', bodies)
+
+    def test_a_password_names_its_site_and_number(self):
+        def bodies(w, number, old):
+            return [b for _, b in run_req_set([(screen.PASSWORD, w, 0, 'bank.example', None, number, 0, 1, 1, 1, (), old)])[0]['pages']]
+        end = 'This computer will\nsee the password.\nGive it?'
+        self.assertEqual(bodies(0, 0, ()), ['Password for:\nbank.example', end])
+        self.assertEqual(bodies(2, 7, (1,)), ['Password for:\nbank.example', 'In identity:\n#2', 'Password number:\n#7',
+                                             'The one from before\na seed was\nreplaced', end])
 
     def test_one_seed_reads_as_before(self):
         for req in [(screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 1, 1, 1, ()), (screen.SIGNUP, 0, 3, 'a', bytes(16), 0, 0, 1, 1, 1, ()),

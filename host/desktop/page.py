@@ -1,0 +1,74 @@
+"""What every page of the window shares."""
+
+import threading
+
+from PySide6.QtCore import Qt
+
+from authority.device import USER_CANCELLED, DeviceBusy, DeviceError
+from authority.holder_store import HolderFileError
+from authority.secret_store import SecretStoreError
+from authority.sites import SitesError
+
+from . import setup, words
+from .bundle import BundleError
+
+HW_LOCKED = -32002      # the device's code for a request that needs it unlocked
+
+
+def shown(text: str) -> list:
+    return [[{'text': t, 'meaning': m or ''} for t, m in word] for word in words.tokens(text)]
+
+
+class Worker:
+    """Does one thing at a time on a thread of its own, and says how it ended in words for the person.  Each page has
+    the signals and properties itself: Qt crashes on a page that inherits them from Python.  `heard` tells of a phase
+    and its share, `finished` of the end: '' or 'error' or 'key' or 'strange', with what to say."""
+
+    def _start(self):
+        self._busy, self._phase, self._share, self._error = False, '', 0.0, ''
+        self.heard.connect(self._on_heard, Qt.QueuedConnection)
+        self.finished.connect(self._on_finished, Qt.QueuedConnection)
+
+    def _work(self, work, phase: str = '') -> bool:
+        if self._busy:
+            return False
+        self._busy, self._error, self._phase, self._share = True, '', phase, 0.0
+        self.changed.emit()
+
+        def run():
+            self.finished.emit(*self._outcome(work))
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
+    @staticmethod
+    def _outcome(work):
+        try:
+            work()
+        except setup.HasKey as e:
+            return 'key', str(e)
+        except HolderFileError:
+            return 'strange', 'This computer has no unlock secret for the device. No PIN try was used up.'
+        except (setup.SetupError, SecretStoreError, SitesError) as e:
+            return 'error', str(e)
+        except BundleError as e:
+            return 'error', f'The software for this board cannot be used: {e}.'
+        except DeviceBusy:
+            return 'error', 'Another program is using the device. Finish there and try again.'
+        except DeviceError as e:
+            if e.code == USER_CANCELLED:
+                return 'error', 'Stopped on the device. Nothing was changed.'
+            if e.code == HW_LOCKED:
+                return 'error', 'The device has locked itself. Unlock it and try again.'
+            return 'error', f'The device refused: {e.message}.'
+        except PermissionError:
+            return 'error', words.DEVICE['denied'][1]
+        except (OSError, TimeoutError):
+            return 'error', 'The device was unplugged. Plug it in and try again.'
+        except Exception as e:      # never a page that waits for ever
+            return 'error', f'Something went wrong in the app: {type(e).__name__}: {e}'
+        return '', ''
+
+    def _on_heard(self, phase: str, share: float):
+        if phase != self._phase or share - self._share >= 0.005 or share >= 1:
+            self._phase, self._share = phase, share
+            self.changed.emit()

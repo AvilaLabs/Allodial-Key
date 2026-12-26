@@ -19,9 +19,8 @@ Points are x-only, as in BIP340.  The key is used once, so the nonce can be fixe
 
 import os
 
+from authority import aead
 from authority.secp import G, N, int_from, lift_x, point_add, point_mul, tagged_hash, xbytes
-
-from . import aead
 
 MAILKEY_TAG = 'authority/inbox/v0/mailkey'
 SEAL_TAG = 'authority/inbox/v0/seal'

@@ -30,13 +30,14 @@ typedef enum {
     AUTH_REQ_CHAIN, // owner signature registering a sign-in chain at context
     AUTH_REQ_CONTACT, // owner signature setting or removing the contact address at context
     AUTH_REQ_SWAP, // owner signature putting the keys of the seed now in a slot in place of its old ones at context
+    AUTH_REQ_PASSWORD, // the password of a site, by its number
 } auth_req_kind_t;
 
 typedef struct {
     auth_req_kind_t kind;
     uint32_t wallet;
     uint32_t generation; // REPLACE, EVERYDAY, SIGNUP, CHAIN
-    const char* context; // SHARE_KEY, SIGN, REPLACE, SIGNUP, CHAIN, CONTACT
+    const char* context; // SHARE_KEY, SIGN, REPLACE, SIGNUP, CHAIN, CONTACT; PASSWORD: the site
     size_t context_len;
     const char* message; // SIGN
     size_t message_len;
@@ -44,7 +45,7 @@ typedef struct {
     const uint8_t* challenge; // SIGNUP: AUTH_CHALLENGE_LEN bytes, shown in full
     uint32_t series; // CHAIN
     uint32_t length; // CHAIN
-    uint32_t sequence; // CONTACT
+    uint32_t sequence; // CONTACT; PASSWORD: its number
     const char* address; // CONTACT: NULL removes the contact address
     size_t address_len;
     // The key set (docs/DESIGN.md).  With 'slots' (n) 1 or 0 these are not shown and a request reads as it
@@ -57,7 +58,8 @@ typedef struct {
     uint8_t signer_count;
     // The old seeds (docs/DESIGN.md): bit slot - 1 is set for each signer whose old seed signs, and for SHARE_KEY
     // the slot's key is the old seed's.  A request with none reads as it always has; with one, a page says so
-    // (also for a single seed).  Always a subset of the signers, and none for a sign-up.
+    // (also for a single seed).  Always a subset of the signers, and none for a sign-up.  For PASSWORD: not zero if
+    // the old seeds are used.
     uint16_t old;
 } auth_request_t;
 

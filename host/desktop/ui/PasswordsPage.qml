@@ -1,0 +1,258 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import QtQuick.Layouts
+
+// The sites this person has passwords for.  A password is made when it is asked for, and shown or copied for a moment
+Item {
+    id: page
+    required property var key
+    required property var list
+    property bool adding: false
+    readonly property bool working: list.busy || key.working
+    readonly property bool ready: list.state === 'list'
+    readonly property string wait: !key.working ? '' : key.phase === 'unlock' ? 'Enter the PIN on the device.'
+        : key.phase === 'password' ? 'Approve it on the device.'
+        : key.phase === 'earlier' ? 'This needs an earlier everyday key. Approve it on the device.'
+        : key.phase === 'everyday' ? 'Approve it on the device.' : ''
+
+    Connections {
+        target: page.key
+        function onChanged() { if (page.visible && page.list.state === 'nokey' && page.key.everyday) page.list.look() }
+    }
+    Connections {
+        target: page.list
+        function onChosenChanged() { if (page.list.chosen !== '') { page.adding = false; find.text = '' } }
+    }
+
+    FileDialog {
+        id: save
+        title: 'Where to save the copy'
+        fileMode: FileDialog.SaveFile
+        nameFilters: ['List of sites (*.sealed)']
+        defaultSuffix: 'sealed'
+        onAccepted: page.list.saveCopy(selectedFile)
+    }
+    FileDialog {
+        id: open
+        title: 'Open a saved copy'
+        nameFilters: ['List of sites (*.sealed)', 'All files (*)']
+        onAccepted: page.list.openCopy(selectedFile)
+    }
+
+    component Said: Text { font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    component Field: TextField {
+        id: field
+        Layout.fillWidth: true
+        color: Theme.ink; placeholderTextColor: Theme.dim
+        font.pixelSize: 15
+        leftPadding: 14; rightPadding: 14; topPadding: 9; bottomPadding: 9
+        background: Rectangle { radius: height / 2; color: 'transparent'; border.color: field.activeFocus ? Theme.dim : Theme.line }
+    }
+    // One password of a site: covered, shown for a moment, or copied for a moment
+    component Password: RowLayout {
+        id: line
+        required property var site
+        property string which: 'now'
+        property string label
+        readonly property string name: site.id + ' ' + which
+        readonly property bool open: page.list.revealed === name
+        readonly property bool copied: page.list.copied === name
+        Layout.fillWidth: true
+        spacing: 4
+        Text { visible: line.label !== ''; text: line.label; color: Theme.mid; font.pixelSize: 14; Layout.preferredWidth: 44 }
+        Text {
+            text: line.open ? page.list.revealedText : line.copied ? 'Copied for ' + page.list.seconds + ' seconds' : '\u2022'.repeat(12)
+            textFormat: Text.PlainText
+            color: line.open ? Theme.ink : Theme.dim
+            font.pixelSize: line.open ? 17 : 14
+            font.family: line.open ? 'monospace' : Application.font.family
+            Layout.fillWidth: true
+            Accessible.name: line.open ? text.split('').join(' ') : 'Password, covered'
+        }
+        Pill { plain: true; text: line.open ? 'Hide' : 'Show'; enabled: !page.working; onClicked: page.list.show(line.site.id, line.which); Accessible.name: text + ' ' + line.label + ' password' }
+        Pill { soft: true; text: 'Copy'; enabled: !page.working; onClicked: page.list.copy(line.site.id, line.which); Accessible.name: 'Copy ' + line.label + ' password' }
+    }
+
+    ColumnLayout {
+        id: head
+        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: 30 }
+        spacing: 0
+        Text {
+            text: page.list.title
+            color: Theme.ink; font.pixelSize: 28; font.letterSpacing: -0.5
+            Layout.fillWidth: true
+            Accessible.role: Accessible.Heading
+        }
+        Words { words: page.list.text; Layout.fillWidth: true; Layout.topMargin: 10 }
+        Pill {
+            visible: page.list.state === 'nokey'
+            text: 'Put it on this computer'
+            enabled: !page.working
+            Layout.topMargin: 24
+            onClicked: page.key.addEveryday()
+        }
+        Pill {
+            visible: page.list.state === 'earlier'
+            text: 'Ask the device'
+            enabled: !page.working
+            Layout.topMargin: 24
+            onClicked: page.list.look()
+        }
+        Said { visible: page.list.due > 0; color: Theme.copper; Layout.topMargin: 14
+               text: (page.list.due === 1 ? 'One site still has' : page.list.due + ' sites still have') + ' a password from an everyday key that was replaced.' }
+        Said { visible: page.wait !== ''; text: page.wait; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
+        Said { visible: page.list.note !== ''; text: page.list.note; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
+        Said { visible: text !== ''; text: page.list.error || page.key.error; color: Theme.red; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
+
+        // -- finding and adding
+        RowLayout {
+            visible: page.ready && !page.adding
+            Layout.fillWidth: true
+            Layout.topMargin: 20
+            spacing: 8
+            Field { id: find; visible: page.list.sites.length > 0; placeholderText: 'Find a site'; Accessible.name: 'Find a site' }
+            Pill {
+                text: 'Add a site'
+                enabled: !page.working
+                onClicked: { site.text = find.text; login.text = ''; device.checked = false; page.adding = true; site.forceActiveFocus() }
+            }
+            Item { visible: page.list.sites.length === 0; Layout.fillWidth: true }
+        }
+        ColumnLayout {
+            visible: page.ready && page.adding
+            Layout.fillWidth: true
+            Layout.topMargin: 20
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Field { id: site; placeholderText: 'The site, such as shop.example'; maximumLength: 2000; Accessible.name: 'The site'; onAccepted: login.forceActiveFocus() }
+                Field { id: login; placeholderText: 'Signs in as (optional)'; maximumLength: 100; Accessible.name: 'The name it signs in with, optional'; onAccepted: if (add.enabled) add.clicked() }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                CheckBox { id: device; Accessible.name: 'Make it device only'; palette.windowText: Theme.ink; Layout.leftMargin: -2 }
+                Words { words: page.list.deviceText; Layout.fillWidth: true }
+                Pill { plain: true; text: 'Cancel'; enabled: !page.working; onClicked: page.adding = false }
+                Pill { id: add; text: 'Add'; enabled: !page.working && site.text.trim() !== ''; onClicked: page.list.add(site.text, login.text, device.checked) }
+            }
+        }
+    }
+
+    ListView {
+        id: rows
+        anchors { left: parent.left; right: parent.right; top: head.bottom; bottom: foot.top; topMargin: 14; bottomMargin: 8; leftMargin: -14; rightMargin: -14 }
+        visible: page.ready
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: rows.contentHeight > rows.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+        model: {
+            const want = find.text.trim().toLowerCase()
+            return page.list.sites.filter(s => !want || s.site.includes(want) || s.login.toLowerCase().includes(want))
+        }
+        delegate: Rectangle {
+            id: row
+            required property var modelData
+            readonly property bool chosen: page.list.chosen === modelData.id
+            readonly property bool changing: modelData.due === 'changing'
+            width: rows.width
+            implicitHeight: inside.implicitHeight + (chosen ? 28 : 8)
+            radius: 12
+            color: chosen ? Theme.side : 'transparent'
+            border.color: chosen ? Theme.line : 'transparent'
+            ColumnLayout {
+                id: inside
+                anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 14; rightMargin: 14; topMargin: row.chosen ? 8 : 4 }
+                spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    AbstractButton {
+                        id: line
+                        Layout.fillWidth: true
+                        implicitHeight: 36
+                        Accessible.name: row.modelData.site + ' ' + row.modelData.login
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        onClicked: page.list.choose(row.modelData.id)
+                        contentItem: RowLayout {
+                            spacing: 12
+                            Text { text: row.modelData.site; textFormat: Text.PlainText; color: Theme.ink; font.pixelSize: 15; font.weight: row.chosen ? 500 : 400; elide: Text.ElideMiddle; Layout.maximumWidth: 340 }
+                            Text { text: row.modelData.login; textFormat: Text.PlainText; color: Theme.dim; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+                            Text {
+                                text: row.changing ? 'being changed' : row.modelData.due === 'old' ? 'to change' : row.modelData.kind === 'device' ? 'device only' : ''
+                                color: row.modelData.due !== '' ? Theme.copper : Theme.dim
+                                font.pixelSize: 13
+                            }
+                        }
+                        background: Rectangle { color: 'transparent'; radius: 8; border.width: line.visualFocus ? 2 : 0; border.color: Theme.dim }
+                    }
+                    Pill {
+                        visible: !row.chosen
+                        soft: page.list.copied === row.modelData.id + ' now'
+                        plain: !soft
+                        text: soft ? 'Copied' : 'Copy'
+                        enabled: !page.working && !row.changing
+                        Accessible.name: 'Copy the password of ' + row.modelData.site
+                        onClicked: page.list.copy(row.modelData.id, 'now')
+                    }
+                }
+                ColumnLayout {
+                    visible: row.chosen
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Words { visible: row.changing; words: page.list.changeText; Layout.fillWidth: true }
+                    Password { visible: row.changing; site: row.modelData; which: 'before'; label: 'Old' }
+                    Password { site: row.modelData; label: row.changing ? 'New' : '' }
+                    RowLayout {
+                        visible: row.changing
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        spacing: 8
+                        Pill { text: 'The site has the new one'; enabled: !page.working; onClicked: page.list.done(row.modelData.id) }
+                        Pill { plain: true; text: 'Keep the old one'; enabled: !page.working; onClicked: page.list.undo(row.modelData.id) }
+                    }
+                    Flow {
+                        visible: !row.changing
+                        Layout.fillWidth: true
+                        Layout.leftMargin: -18
+                        spacing: 0
+                        Pill { plain: true; text: 'Change password'; enabled: !page.working; onClicked: page.list.change(row.modelData.id) }
+                        Pill {
+                            plain: true
+                            text: row.modelData.kind === 'device' ? 'Make it on this computer' : 'Make it device only'
+                            enabled: !page.working
+                            onClicked: page.list.setDeviceOnly(row.modelData.id, row.modelData.kind !== 'device')
+                        }
+                        Pill {
+                            plain: true
+                            text: row.modelData.style === 'plain' ? 'Longer, with dashes' : 'Letters and digits only'
+                            enabled: !page.working
+                            onClicked: page.list.setPlain(row.modelData.id, row.modelData.style !== 'plain')
+                        }
+                        Pill {
+                            property bool sure: false
+                            plain: !sure
+                            text: sure ? 'Remove it from the list?' : 'Remove'
+                            enabled: !page.working
+                            onVisibleChanged: sure = false
+                            onClicked: { if (sure) page.list.remove(row.modelData.id); else sure = true }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    RowLayout {
+        id: foot
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: 36
+        spacing: 0
+        visible: page.ready
+        Pill { plain: true; text: 'Save a copy of the list'; Layout.leftMargin: -18; enabled: !page.working && page.list.sites.length > 0; onClicked: save.open() }
+        Pill { plain: true; text: 'Open a saved copy'; enabled: !page.working; onClicked: open.open() }
+        Item { Layout.fillWidth: true }
+    }
+}

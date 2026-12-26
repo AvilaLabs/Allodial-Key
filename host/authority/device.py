@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 from . import cbor
 from .secp import ae_host_commit, ae_host_verify, is_xonly_pubkey, parse_compressed
-from . import hashsig, screen
+from . import hashsig, passwords, screen
 from . import protocol as P
 from .holder_store import HolderFileError
 from .keys import INDEX_MAX, key_set, replace_hash
@@ -463,6 +463,17 @@ class Device:
                                                          for cc, k in branches)):
             raise DeviceError(0, 'bad everyday reply')
         return branches
+
+    def get_password_key(self, site: str, number: int = 0, wallet: int = 0, old: bool = False) -> bytes:
+        """What a device-only password is written from (passwords.write).  `old`: as before a seed was replaced."""
+        if not context_valid(site) or not (isinstance(number, int) and 0 <= number <= passwords.NUMBER_MAX):
+            raise MessageError('invalid site or number')
+        r = self.call('authority_get_password', dict(self._base(wallet), site=site, number=number,
+                                                     **({'old': True} if old else {})))
+        key = r.get('key') if isinstance(r, dict) else None
+        if not isinstance(key, bytes) or len(key) != 32:
+            raise DeviceError(0, 'bad password reply')
+        return key
 
     def get_everyday(self, generation: int, wallet: int = 0):
         """The everyday branch of a generation for a device with one seed: (chain code, private key)."""

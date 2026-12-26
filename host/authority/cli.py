@@ -32,6 +32,8 @@ are printed here too, for a device whose screen you cannot read):
 No device needed:
   address CONTEXT                       owner key (from the watch-only key) and everyday key for CONTEXT
   sign-everyday CONTEXT MESSAGE         sign with the kept everyday branch
+  password SITE [--number N] [--plain]  the site's password, made from the everyday branch (docs/PASSWORDS.md); with
+                                        --device-only the one the device makes, which it asks about first
   verify PUBKEY CONTEXT MESSAGE SIG     check a signature
   verify-replace OWNER CONTEXT GENERATION NEWKEY SIG
                                         check a replacement
@@ -78,7 +80,7 @@ import os
 import sys
 
 from . import keys as K
-from . import screen
+from . import passwords, screen
 from .device import Device, DeviceError
 from .holder import AlreadySwapped, DeviceHolder, HolderError, SoftwareHolder
 from .holder_store import HolderFileError
@@ -461,6 +463,11 @@ def main(argv=None):
     s.add_argument('--account', metavar='HEX', help='take this account when several (or none matching every slot) '
                                                     'are found')
     sub.add_parser('address').add_argument('context')
+    s = sub.add_parser('password')
+    s.add_argument('site')
+    s.add_argument('--number', type=int, default=0, help='one more for each time it was changed (default 0)')
+    s.add_argument('--device-only', action='store_true', help='the one only the device can make')
+    s.add_argument('--plain', action='store_true', help='16 letters and digits, for a site that takes no more')
     s = sub.add_parser('sign-everyday')
     s.add_argument('context')
     s.add_argument('message')
@@ -519,6 +526,11 @@ def main(argv=None):
                       f'  (generation {g})')
             except SystemExit:
                 print('everyday  (no everyday branch kept)')
+            return 0
+        if a.cmd == 'password' and not a.device_only:
+            g, branches = everyday_all(store(), w)
+            key = passwords.everyday_key(branches, passwords.site_name(a.site), a.number)
+            print(passwords.write(key, passwords.PLAIN if a.plain else passwords.LONG))
             return 0
         if a.cmd == 'sign-everyday':
             g, bcc, bk = everyday(store(), w)
@@ -585,6 +597,11 @@ def main(argv=None):
                 put_everyday(store(), w, secret_everyday_record(w, a.generation,
                                                                 dev.get_everyday_branches(a.generation, w)))
                 print(f'kept in {store().describe()}: everyday branch of identity {w}, generation {a.generation}')
+            elif a.cmd == 'password':
+                site = passwords.site_name(a.site)
+                print('Approve on the device: the password for ' + site, file=sys.stderr)
+                key = dev.get_password_key(site, a.number, w)
+                print(passwords.write(key, passwords.PLAIN if a.plain else passwords.LONG))
             elif a.cmd == 'pubkey':
                 n, m = dev.key_set_info()[:2]
                 show(screen.pages(screen.SHARE_KEY, wallet=w, context=a.context, slots=n, slot=a.slot))

@@ -258,11 +258,12 @@ class Words(unittest.TestCase):
                 got = words.pieces(t)       # raises if a definition is missing
                 self.assertNotIn('[[', ''.join(shown for shown, _ in got))
                 used |= {m[2] or m[1] for m in words.MARK.finditer(t)}
-        for t in (words.EVERYDAY, words.ADD[1], *(text for _, text in words.DEVICE.values())):
+        for t in (words.EVERYDAY, words.ADD[1], words.DEVICE_ONLY, words.CHANGE,
+                  *(text for page in (words.DEVICE, words.PASSWORDS) for _, text in page.values())):
             self.assertNotIn('[[', ''.join(shown for shown, _ in words.pieces(t)))
             used |= {m[2] or m[1] for m in words.MARK.finditer(t)}
         self.assertEqual(set(words.TERMS) - used, {'passphrase'})      # for a step still to come
-        self.assertEqual(set(words.HELP), set(words.STEPS) | {'device'})
+        self.assertEqual(set(words.HELP), set(words.STEPS) | {'device', 'passwords'})
 
     def test_pieces(self):
         self.assertEqual(words.pieces('A [[seed]], and [[words|seed words]].'),

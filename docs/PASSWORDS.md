@@ -1,0 +1,124 @@
+# Passwords from the seed
+
+Most sites want a password, and will for a long time.  This makes one for each
+site from the seed, so that there is no vault to steal, sync or lose.  It is a
+side door, like [the inbox](INBOX.md): a password is still a secret the site
+sees at each sign-in, which is what [the protocol](PROTOCOL.md) does away with.
+
+Built 26 December 2026.  `host/authority/passwords.py`, `host/authority/sites.py`,
+`main/authority.c` (`authority_password_key`), the app's Passwords page, and
+`authority.cli password SITE`.
+
+
+## 1. Two kinds
+
+| | Made by | From | Someone in control of the computer |
+|---|---|---|---|
+| **everyday** | the computer | the everyday key | can make every one of them |
+| **device only** | the device, one at a time, each approved on its screen | a branch no computer is ever given | gets those released while they are in control |
+
+A bank, or anything else worth the walk to the drawer, is for the second kind.
+
+
+## 2. How one is made
+
+```
+m / P' / w' ├── 1' / g' / s0' / s1' / s2' / s3' / n'     everyday
+            └── 3' / s0' / s1' / s2' / s3' / n'          device only
+```
+
+- **s0..s3** come from the site's name as a context's words do ([DESIGN.md](DESIGN.md)
+  section 3), by a tag of their own, so that no password shares a key with a
+  sign-in: `h = TH("authority/v0/password/site", site)`,
+  `si = be32(h[4i..4i+3]) & 0x7fffffff`.
+- **n** is 0 at first, and one more each time the site gets a new password or a
+  second account.  At most 1023.
+- **k** is the 32-byte private key at the path.  With several seeds it is
+  `TH("authority/v0/password/multi", k1 || ... || kn)` over all of them in slot
+  order, so every seed is needed.
+- **The text**: read `TH("authority/v0/password/text", k || style || attempt)`
+  as a big-endian integer, and take its last digits in base 58, most significant
+  first, in Bitcoin's alphabet, which leaves out `0`, `O`, `I` and `l`.
+  `attempt` starts at 0 and goes up by one until the text has a capital, a small
+  letter and a digit.  `style` and `attempt` are one byte each.
+
+| Style | Looks like | Strength |
+|---|---|---|
+| 0, long | `YnHgHq-QgeQHi-m7Y1aY`, 18 digits in three groups | 105 bits |
+| 1, plain | `o4EdszPBwfnjiXjF`, 16 digits | 93 bits |
+
+Plain is for a site that takes no dashes or at most 16 characters.  A site that
+insists on something neither has cannot be served.
+
+A site's name is its address without a leading `www.`, in small letters, by the
+rules for a context.  Letters outside ASCII are written as DNS writes them
+(`xn--...`).
+
+[examples.json](examples.json) has examples of both kinds, with one seed and
+with three.
+
+**Why not BIP85**, Bitcoin's own standard for this?  It derives from the master
+key, so only the device could make a password, and it names one by number alone,
+so a lost list would leave nothing to go by.  It has no place for several seeds
+either.  Its idea is the one used here.
+
+
+## 3. The list of sites
+
+A site's name and a small number are all it takes to make its password again, so
+nothing has to be kept.  The app keeps a list all the same: the names, what each
+signs in with, the kind, the style and the number.
+
+It holds no password, but it says where someone has accounts.  So the file is
+sealed (ChaCha20-Poly1305) with a key from the everyday branch, at
+`m/P'/w'/1'/g'/l0'/l1'/l2'/l3'`, the words of `TH("authority/v0/password/list", "")`.
+The generation is written outside, in the clear, because it says which everyday
+key opens the file.  The file's size is rounded up, so that it says little.
+
+A saved copy is the same file.  On another computer it opens once that one has
+the everyday key; for an earlier generation the app asks the device.  Two lists
+merge, the later change of a site winning.
+
+**Without the list**, add the same sites again.  The first password of each
+comes back at once, and one that was changed since after as many steps.
+
+
+## 4. Changing one
+
+The app makes the next number's password and keeps the old one at hand until the
+site has the new one.  A number is never used twice at a site, even if the site
+was taken off the list and added again.
+
+When the everyday key is replaced, every everyday password is due for a change:
+whoever had the old key can still make the old ones.  The list shows which sites
+still have one.  Device-only passwords stay as they are.
+
+When a seed is replaced, both kinds change.  The device goes on giving the
+earlier device-only ones while it holds the old seed (`old` in the request, and
+its screen says so).
+
+
+## 5. The clipboard
+
+A copied password is offered for 30 seconds.  Then the app stops handing it over,
+whatever window is in front.  Emptying the clipboard is not enough: under Wayland
+a program may write to it only after a click, and GNOME keeps a copy of its own
+that comes back when the program closes.  That copy is taken at once, so for the
+first half second the app gives nothing.  Tried on GNOME 50 with the time running
+out, the app closing, another window in front, and the app killed.  Windows, Mac
+and other clipboard histories have not been tried.
+
+
+## 6. What it does not do
+
+- **A false site** gets the password pasted into it.  It is worth something at
+  one site only, but that one is lost until it is changed.  A browser extension
+  that fills only at the right address is planned.
+- **A stolen everyday key** makes every everyday password, those of sites added
+  later too, until it is replaced and the passwords changed.  A password vault
+  open on the same computer would be no better.
+- **A leaked password** says nothing about any other, or about the key: each is
+  behind hardened steps and a hash.
+- **Losing one seed of several** loses the passwords, both kinds, unless the seed
+  is still on the device: change them, or save them, before letting it go.
+- The passwords cannot be chosen, and a password from before cannot be put in.

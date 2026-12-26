@@ -71,8 +71,9 @@ m / P' / w'                                wallet w
          │    └── c0 / c1 / c2 / c3        owner key for context c   (non-hardened)
          ├── 1' / g'                       everyday branch, generation g: its xprv goes to a computer
          │    └── c0' / c1' / c2' / c3'    everyday key for context c (hardened)
-         └── 2'                            owner hash-based keys (section 8)
-              └── c0' / c1' / c2' / c3'    hash-based owner key for context c (hardened)
+         ├── 2'                            owner hash-based keys (section 8)
+         │    └── c0' / c1' / c2' / c3'    hash-based owner key for context c (hardened)
+         └── 3'                            passwords only the device makes (PASSWORDS.md)
 ```
 
 - **P'**: a purpose number of our own, so the tree never meets a Bitcoin

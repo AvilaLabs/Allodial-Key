@@ -37,18 +37,23 @@ static void reduce_mod_n(uint8_t x[32])
     memset(diff, 0, sizeof(diff));
 }
 
-void authority_context_words(const char* context, const size_t context_len, uint32_t words[4])
+static void name_words(const char* tag, const char* context, const size_t context_len, uint32_t words[4])
 {
     JADE_ASSERT(auth_context_valid(context, context_len));
     JADE_ASSERT(words);
 
     uint8_t h[SHA256_LEN];
-    JADE_WALLY_VERIFY(wally_bip340_tagged_hash((const unsigned char*)context, context_len, AUTH_TAG_CONTEXT, h, sizeof(h)));
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash((const unsigned char*)context, context_len, tag, h, sizeof(h)));
     for (size_t i = 0; i < 4; ++i) {
         const uint32_t v = ((uint32_t)h[4 * i] << 24) | ((uint32_t)h[4 * i + 1] << 16) | ((uint32_t)h[4 * i + 2] << 8)
             | (uint32_t)h[4 * i + 3];
         words[i] = v & AUTH_INDEX_MAX;
     }
+}
+
+void authority_context_words(const char* context, const size_t context_len, uint32_t words[4])
+{
+    name_words(AUTH_TAG_CONTEXT, context, context_len, words);
 }
 
 void authority_message_hash(const char* context, const size_t context_len, const char* message,
@@ -283,6 +288,45 @@ bool authority_chain_anchor(const uint32_t wallet, const uint32_t generation, co
     }
     SENSITIVE_POP(x);
     SENSITIVE_POP(seed_in);
+    return ok;
+}
+
+bool authority_password_key(const bool old, const uint32_t wallet, const char* site, const size_t site_len,
+    const uint32_t number, uint8_t key[AUTH_PRIVKEY_LEN])
+{
+    JADE_ASSERT(wallet <= AUTH_INDEX_MAX);
+    JADE_ASSERT(number <= AUTH_PASSWORD_NUMBER_MAX);
+    JADE_ASSERT(key);
+    uint32_t path[AUTH_PASSWORD_PATH_LEN];
+    path[0] = AUTH_PURPOSE;
+    path[1] = wallet;
+    path[2] = AUTH_BRANCH_PASSWORD;
+    name_words(AUTH_TAG_PASSWORD_SITE, site, site_len, path + 3);
+    path[7] = number;
+    for (size_t i = 0; i < AUTH_PASSWORD_PATH_LEN; ++i) {
+        path[i] |= BIP32_INITIAL_HARDENED_CHILD;
+    }
+
+    const uint8_t n = keychain_slot_count();
+    struct ext_key derived;
+    SENSITIVE_PUSH(&derived, sizeof(derived));
+    uint8_t keys[KEYCHAIN_SLOTS_MAX * AUTH_PRIVKEY_LEN];
+    SENSITIVE_PUSH(keys, sizeof(keys));
+    bool ok = true;
+    for (uint8_t slot = 1; ok && slot <= n; ++slot) {
+        ok = derive_from_master(slot, old && keychain_slot_has_old(slot), path, AUTH_PASSWORD_PATH_LEN, &derived);
+        if (ok) {
+            memcpy(keys + (size_t)(slot - 1) * AUTH_PRIVKEY_LEN, derived.priv_key + 1, AUTH_PRIVKEY_LEN);
+        }
+    }
+    if (ok && n == 1) {
+        memcpy(key, keys, AUTH_PRIVKEY_LEN);
+    } else if (ok) {
+        ok = wally_bip340_tagged_hash(keys, (size_t)n * AUTH_PRIVKEY_LEN, AUTH_TAG_PASSWORD_MULTI, key, AUTH_PRIVKEY_LEN)
+            == WALLY_OK;
+    }
+    SENSITIVE_POP(keys);
+    SENSITIVE_POP(&derived);
     return ok;
 }
 

@@ -22,6 +22,7 @@ import unittest
 
 from authority import keys as K
 from authority import hashsig as hs
+from authority import passwords as W
 from authority import screen
 from authority.device import Device, DeviceError, OwnerSignature
 from authority.holder_store import HolderFile, HolderFileError
@@ -148,6 +149,18 @@ class DeviceTests(unittest.TestCase):
                 ek = K.everyday_seckey_from_branch(cc, k, 'bank.example')
                 self.assertEqual(xonly_pubkey(ek), K.everyday_pubkey(SEED, w, g, 'bank.example'))
                 self.assertNotEqual(xonly_pubkey(ek), K.owner_pubkey(SEED, w, 'bank.example'))
+
+    def test_passwords_match_reference(self):
+        for w, site, n in [(0, 'bank.example', 0), (0, 'bank.example', 1), (3, 'x' * 64, 1023), (MAXI, 'a', 5)]:
+            with self.subTest(wallet=w, site=site, number=n):
+                self.assertEqual(self.dev.get_password_key(site, n, w), W.device_key([SEED], w, site, n))
+        good = {'site': 'bank.example', 'number': 0}
+        for bad in ({'site': 'Bank.example'}, {'site': ''}, {'site': 'x' * 65}, {'site': 'a\0b'}, {'site': 7}, {'number': 1024},
+                    {'number': -1}, {'number': 'x'}, {'number': None}, {'old': True}, {'old': 1}, {'wallet': 2**31}):
+            self.rpc_error('authority_get_password', dict(good, **bad), BAD_PARAMETERS)
+        self.rpc_error('authority_get_password', {'site': 'a'}, BAD_PARAMETERS)
+        self.assertEqual(self.dev.call('authority_get_password', dict(good, old=False))['key'],
+                         W.device_key([SEED], 0, 'bank.example'))
 
     def test_generations_above_1023_refused(self):
         """Counters stay far below any ceiling a recognizer could be driven to (docs/PROTOCOL.md section 5)."""
