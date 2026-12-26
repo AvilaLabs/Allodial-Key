@@ -50,7 +50,6 @@ typedef bool (*outbound_message_writer_fn_t)(const uint8_t*, size_t, void*);
 typedef enum {
     SOURCE_NONE,
     SOURCE_SERIAL,
-    SOURCE_QEMU_TCP,
     SOURCE_BLE
 #ifdef CONFIG_LIBJADE
     ,
@@ -91,7 +90,7 @@ void dump_mem_report(void);
 #endif
 
 WARN_UNUSED_RESULT bool jade_process_init(
-    TaskHandle_t** serial_handle, TaskHandle_t** ble_handle, TaskHandle_t** qemu_tcp_handle, TaskHandle_t** gui_handle);
+    TaskHandle_t** serial_handle, TaskHandle_t** ble_handle, TaskHandle_t** gui_handle);
 
 // Initialise and cleanup jade process structs
 void init_jade_process(jade_process_t* process_ptr);

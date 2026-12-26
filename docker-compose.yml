@@ -1,9 +1,0 @@
-services:
-  dev:
-    image: blockstream/jade_builder@sha256:cbf0aabee7513dc8cad8f1d69a5e00f5b73bcd0965a44254627c0de4bfc8c4f2
-    volumes:
-      - .:/host/jade/
-      - /dev/serial/by-id:/dev/serial/by-id
-    working_dir: /host/jade/
-    privileged: true
-    tty: true

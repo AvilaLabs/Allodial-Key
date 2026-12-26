@@ -1,4 +1,4 @@
-"""Talk to the device over USB serial, Bluetooth LE, or TCP (QEMU / libjade daemon).
+"""Talk to the device over USB serial, Bluetooth LE, or TCP (the libjade daemon).
 
 The wire format is the firmware's CBOR RPC: each request is a CBOR map
 {id, method, params}; each reply is {id, result} or {id, error}.  The

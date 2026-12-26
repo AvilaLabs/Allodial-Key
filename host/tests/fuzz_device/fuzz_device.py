@@ -1,4 +1,4 @@
-"""Structure-aware fuzzing of the device's authority_* messages (libjade daemon, QEMU or hardware).
+"""Structure-aware fuzzing of the device's authority_* messages (libjade daemon or hardware).
 
   DEVICE=tcp:127.0.0.1:30133 python3 -m tests.fuzz_device.fuzz_device --seconds 600 --seed 1
 

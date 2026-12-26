@@ -75,10 +75,6 @@ void __wrap_abort(void);
 #include "./process/keyset_setup.c"
 #include "./process/mnemonic.c"
 #include "./process/process_utils.c"
-#ifdef CONFIG_ETH_USE_OPENETH
-#include "./qemu/qemu_display.c"
-#include "./qemu/qemu_tcp.c"
-#endif // CONFIG_ETH_USE_OPENETH
 #ifdef CONFIG_HAS_CAMERA
 #include "./qrcode.c"
 #include "./qrscan.c"

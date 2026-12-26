@@ -114,12 +114,10 @@ set(COMMON_INCLUDES
   ${CMAKE_CURRENT_SOURCE_DIR}/../components/libwally-core/upstream/src/ccan
   ${CMAKE_CURRENT_SOURCE_DIR}/../components/libwally-core
   ${CMAKE_CURRENT_SOURCE_DIR}/../components/libwally-core/upstream/src/secp256k1/include
-  ${IDF_PATH}/components/http_parser
 )
 
 set(COMMON_SRC
   libjade.c
-  ${IDF_PATH}/components/http_parser/http_parser.c
 )
 
 # Jade does its own payload CBOR (TinyCBOR) - only the UR transport

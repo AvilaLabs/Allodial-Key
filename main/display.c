@@ -14,12 +14,6 @@
 #include <deflate.h>
 #endif
 
-#if defined(CONFIG_ETH_USE_OPENETH)
-#define BUF_N 1
-#if defined(CONFIG_QEMU_WEBDISPLAY)
-#include "qemu_display.h"
-#endif
-#else
 // if we have psram we want to have either 2 buffers or to wait for paint in flush
 #include "display_hw.h"
 #ifdef CONFIG_DISPLAY_FULL_FRAME_BUFFER
@@ -27,7 +21,6 @@
 #else
 /* we need at least two buffers if we don't use a full framebuffer */
 #define BUF_N 2
-#endif
 #endif
 
 #define BUF_LINES 1
@@ -39,7 +32,7 @@ static color_t _disp_buf[BUF_N][DISP_BUF_LEN];
 static color_t* disp_buf = _disp_buf[0];
 #endif
 
-#if !defined(CONFIG_ETH_USE_OPENETH) && BUF_N > 1
+#if BUF_N > 1
 static uint16_t buffer_selected = 0;
 static inline void switch_buffer(void)
 {
@@ -51,17 +44,11 @@ static inline void switch_buffer(void)
 static inline void draw_bitmap(int x, int y, int w, int h, const uint16_t* color_data)
 {
     // JADE_ASSERT(color_data == &_fg || color_data == disp_buf);
-#if defined(CONFIG_ETH_USE_OPENETH)
-#if defined(CONFIG_QEMU_WEBDISPLAY)
-    qemu_draw_bitmap(x, y, w, h, color_data);
-#endif
-#else
     display_hw_draw_bitmap(x, y, w, h, color_data);
 #if BUF_N > 1
     if (color_data != &_fg) {
         switch_buffer();
     }
-#endif
 #endif
 }
 
@@ -280,11 +267,6 @@ void display_init(TaskHandle_t* gui_h)
     JADE_ASSERT(power_screen_on() == ESP_OK);
     vTaskDelay(100 / portTICK_PERIOD_MS);
 
-#if defined(CONFIG_ETH_USE_OPENETH)
-#if defined(CONFIG_QEMU_WEBDISPLAY)
-    qemu_display_init();
-#endif
-#else
     JADE_ASSERT(gui_h);
     display_hw_init(gui_h);
 
@@ -292,7 +274,6 @@ void display_init(TaskHandle_t* gui_h)
     vTaskDelay(50 / portTICK_PERIOD_MS);
     display_touch_navbar_redraw();
     vTaskDelay(50 / portTICK_PERIOD_MS);
-#endif
 #endif
 
     display_clear();
@@ -305,12 +286,7 @@ void display_init(TaskHandle_t* gui_h)
 
 bool display_flip_orientation(const bool flipped_orientation)
 {
-#ifndef CONFIG_ETH_USE_OPENETH
     return display_hw_flip_orientation(flipped_orientation);
-#else
-    // Not supported for qemu
-    return false;
-#endif
 }
 
 typedef struct {
@@ -972,14 +948,8 @@ void display_picture(const Picture* imgbuf, int x, int y, const dispWin_t* cs)
 
 void display_flush(void)
 {
-#if defined(CONFIG_ETH_USE_OPENETH)
-#if defined(CONFIG_QEMU_WEBDISPLAY)
-    qemu_display_flush();
-#endif
-#else
 #ifdef CONFIG_DISPLAY_FULL_FRAME_BUFFER
     display_hw_flush();
-#endif
 #endif
 }
 #endif // AMALGAMATED_BUILD

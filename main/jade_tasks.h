@@ -4,7 +4,7 @@
 #include <sdkconfig.h>
 
 // Jade has primary and secondary cores, with certain tasks pinned to these cores
-// In a uni-core configuration (eg qemu) there is no second core
+// In a uni-core configuration there is no second core
 // NOTE: the main task is automatically started on core 0 (JADE_CORE_PRIMARY)
 #define JADE_CORE_PRIMARY 0
 

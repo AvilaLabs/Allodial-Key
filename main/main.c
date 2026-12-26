@@ -29,12 +29,6 @@
 #include "random.h"
 #include "sensitive.h"
 #include "serial.h"
-#ifdef CONFIG_ETH_USE_OPENETH
-#ifdef CONFIG_QEMU_WEBDISPLAY
-#include "qemu_display.h"
-#endif
-#include "qemu_tcp.h"
-#endif
 
 #include "ble/ble.h"
 #include "idletimer.h"
@@ -66,9 +60,6 @@ uint8_t macid[6];
 
 #ifdef CONFIG_LOG_CBOR
 int serial_logger(const char* message, va_list fmt);
-#endif
-#if defined(CONFIG_BOARD_TYPE_QEMU) && !defined(CONFIG_LOG_DEFAULT_LEVEL_NONE)
-int qemu_uart0_logger(const char* message, va_list fmt);
 #endif
 
 void offer_startup_options(void);
@@ -148,10 +139,9 @@ static void boot_process(void)
 {
     TaskHandle_t* serial_handle = NULL;
     TaskHandle_t* ble_handle = NULL;
-    TaskHandle_t* qemu_tcp_handle = NULL;
     TaskHandle_t* gui_handle = NULL;
 
-    if (!jade_process_init(&serial_handle, &ble_handle, &qemu_tcp_handle, &gui_handle)) {
+    if (!jade_process_init(&serial_handle, &ble_handle, &gui_handle)) {
         JADE_ABORT();
     }
 
@@ -161,8 +151,6 @@ static void boot_process(void)
 #ifndef CONFIG_LOG_DEFAULT_LEVEL_NONE
 #if defined(CONFIG_LOG_CBOR)
     esp_log_set_vprintf(serial_logger);
-#elif defined(CONFIG_BOARD_TYPE_QEMU)
-    esp_log_set_vprintf(qemu_uart0_logger);
 #endif
 #endif // CONFIG_LOG_DEFAULT_LEVEL_NONE
 
@@ -203,18 +191,6 @@ static void boot_process(void)
     JADE_ASSERT(event_data);
     gui_activity_register_event(splash, GUI_EVENT, GUI_FRONT_CLICK_EVENT, sync_wait_event_handler, event_data);
 
-#ifdef CONFIG_ETH_USE_OPENETH
-    if (!qemu_tcp_init(qemu_tcp_handle)) {
-        JADE_LOGI("Failed to start qemu tcp handler");
-        JADE_ABORT();
-    }
-#ifdef CONFIG_QEMU_WEBDISPLAY
-    if (!qemu_start_display_webserver()) {
-        JADE_LOGI("Failed to start qemu web display");
-        JADE_ABORT();
-    }
-#endif
-#endif
 
     sensitive_init();
 

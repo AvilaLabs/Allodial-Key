@@ -265,7 +265,7 @@ static void jade_camera_init(void)
     }
 
     const camera_config_t camera_config = {
-#if !defined(CONFIG_ETH_USE_OPENETH) && defined(ESP_PLATFORM)
+#if defined(ESP_PLATFORM)
         .pin_d0 = CONFIG_CAMERA_D0,
         .pin_d1 = CONFIG_CAMERA_D1,
         .pin_d2 = CONFIG_CAMERA_D2,
@@ -318,7 +318,7 @@ static void jade_camera_init(void)
         camera_post_exit_event_and_await_death();
     }
 
-#if !defined(CONFIG_ETH_USE_OPENETH) && defined(ESP_PLATFORM)
+#if defined(ESP_PLATFORM)
     sensor_t* camera_sensor = esp_camera_sensor_get();
     JADE_ASSERT(camera_sensor);
 
@@ -349,7 +349,7 @@ static void jade_camera_init(void)
             JADE_LOGE("Failed to set camera pll, returned: %d", pret);
         }
     }
-#endif // !defined(CONFIG_ETH_USE_OPENETH) && defined(ESP_PLATFORM)
+#endif // defined(ESP_PLATFORM)
 #if defined(CONFIG_DISPLAY_TOUCHSCREEN) && !defined(CONFIG_BOARD_TYPE_WS_TOUCH_LCD35)
     touchscreen_deinit();
     touchscreen_init();

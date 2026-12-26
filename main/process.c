@@ -23,8 +23,6 @@ static const char* get_interface_name_impl(const jade_msg_source_t source, const
     switch (source) {
     case SOURCE_SERIAL:
         return for_ui ? "USB" : "SERIAL";
-    case SOURCE_QEMU_TCP:
-        return "QEMU_TCP";
     case SOURCE_BLE:
         return "BLE";
 #ifdef CONFIG_LIBJADE
@@ -50,7 +48,6 @@ static RingbufHandle_t shared_in = NULL;
 static TaskHandle_t serial_handle = NULL;
 static RingbufHandle_t serial_out = NULL;
 static RingbufHandle_t ble_out = NULL;
-static RingbufHandle_t qemu_tcp_out = NULL;
 #ifdef CONFIG_LIBJADE
 static RingbufHandle_t libjade_out = NULL;
 #endif
@@ -66,9 +63,6 @@ static jade_msg_source_t last_message_source = SOURCE_NONE;
 static TaskHandle_t ble_handle;
 #endif
 
-#if defined(CONFIG_FREERTOS_UNICORE) && defined(CONFIG_ETH_USE_OPENETH)
-static TaskHandle_t qemu_tcp_handle;
-#endif
 
 // The mac-id, loaded at startup in main.c
 extern uint8_t macid[6];
@@ -94,9 +88,6 @@ bool write_serial(const uint8_t* msg, const size_t length, void* ignore);
 #ifdef CONFIG_BT_ENABLED
 bool write_ble(const uint8_t* msg, const size_t towrite, void* ignore);
 #endif
-#if defined(CONFIG_FREERTOS_UNICORE) && defined(CONFIG_ETH_USE_OPENETH)
-bool write_qemu_tcp(const uint8_t* msg, const size_t length, void* ignore);
-#endif
 #ifdef CONFIG_HAS_CAMERA
 bool airgap_take_reply(const uint8_t* msg, size_t len, void* ctx);
 #endif
@@ -109,9 +100,6 @@ static bool outbound_writer_is_allowed(const outbound_message_writer_fn_t writer
 #endif
 #ifdef CONFIG_BT_ENABLED
     is_allowed |= writer == write_ble;
-#endif
-#if defined(CONFIG_FREERTOS_UNICORE) && defined(CONFIG_ETH_USE_OPENETH)
-    is_allowed |= writer == write_qemu_tcp;
 #endif
 #ifdef CONFIG_HAS_CAMERA
     is_allowed |= writer == airgap_take_reply;
@@ -243,13 +231,12 @@ static void deduce_jade_id(void)
 // Get the device's serial number - eg: 'Allodial ABCDEF'
 const char* get_jade_id(void) { return jade_id; }
 
-bool jade_process_init(TaskHandle_t** serial_h, TaskHandle_t** ble_h, TaskHandle_t** qemu_tcp_h, TaskHandle_t** gui_h)
+bool jade_process_init(TaskHandle_t** serial_h, TaskHandle_t** ble_h, TaskHandle_t** gui_h)
 {
     JADE_INIT_OUT_PPTR(serial_h);
     JADE_INIT_OUT_PPTR(ble_h);
-    JADE_INIT_OUT_PPTR(qemu_tcp_h);
 
-    if (shared_in || serial_out || ble_out || qemu_tcp_out) {
+    if (shared_in || serial_out || ble_out) {
         return false;
     }
 
@@ -269,15 +256,10 @@ bool jade_process_init(TaskHandle_t** serial_h, TaskHandle_t** ble_h, TaskHandle
     // debug logging on, logging messages accumulate in the buffer before the
     // serial writer task starts running to clear them down.
 
-    // Serial/ble/qemu_tcp task handles
+    // Serial/ble task handles
     *serial_h = &serial_handle;
     serial_out = create_ringbuffer(2 * MAX_OUTPUT_MSG_SIZE + 32);
     JADE_ASSERT(serial_out);
-#if defined(CONFIG_FREERTOS_UNICORE) && defined(CONFIG_ETH_USE_OPENETH)
-    *qemu_tcp_h = &qemu_tcp_handle;
-    qemu_tcp_out = create_ringbuffer(2 * MAX_OUTPUT_MSG_SIZE + 32);
-    JADE_ASSERT(qemu_tcp_out);
-#endif
 #ifdef CONFIG_BT_ENABLED
     *ble_h = &ble_handle;
     ble_out = create_ringbuffer(2 * MAX_OUTPUT_MSG_SIZE + 32);
@@ -387,9 +369,7 @@ bool jade_process_push_in_message(const uint8_t* data, const size_t size)
 
 void jade_process_push_out_message(const uint8_t* data, const size_t size, const jade_msg_source_t source)
 {
-#if defined(CONFIG_FREERTOS_UNICORE) && defined(CONFIG_ETH_USE_OPENETH)
-    JADE_ASSERT(source == SOURCE_QEMU_TCP || source == SOURCE_SERIAL);
-#elif !defined(CONFIG_BT_ENABLED)
+#if !defined(CONFIG_BT_ENABLED)
     JADE_ASSERT(source == SOURCE_SERIAL
 #ifdef CONFIG_LIBJADE
         || source == SOURCE_LIBJADE
@@ -419,12 +399,6 @@ void jade_process_push_out_message(const uint8_t* data, const size_t size, const
     case SOURCE_BLE:
         ring = ble_out;
         handle = ble_handle;
-        break;
-#endif
-#if defined(CONFIG_FREERTOS_UNICORE) && defined(CONFIG_ETH_USE_OPENETH)
-    case SOURCE_QEMU_TCP:
-        ring = qemu_tcp_out;
-        handle = qemu_tcp_handle;
         break;
 #endif
 #ifdef CONFIG_LIBJADE
@@ -610,11 +584,6 @@ bool jade_process_get_out_message(outbound_message_writer_fn_t writer, const jad
 #ifdef CONFIG_BT_ENABLED
     case SOURCE_BLE:
         ring = ble_out;
-        break;
-#endif
-#if defined(CONFIG_FREERTOS_UNICORE) && defined(CONFIG_ETH_USE_OPENETH)
-    case SOURCE_QEMU_TCP:
-        ring = qemu_tcp_out;
         break;
 #endif
 #ifdef CONFIG_LIBJADE

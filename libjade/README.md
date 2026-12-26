@@ -36,41 +36,20 @@ See `libjade/libjade.h` for the exposed programmatic interface, and
 the function `process_libjade_request()` in `libjade/libjade.c` to
 see the available libjade-specific RPC calls available.
 
-The standard build above can be used with `test_jade.py` to run the jade
-tests from the root directory of this repo:
+The standard build is what the host's device tests run against, from the root of this repo:
 
 ```
-LD_LIBRARY_PATH=./build_linux/libjade:$LD_LIBRARY_PATH python test_jade.py --libjade
+build_linux/libjade/libjade_daemon --tcp 30121 &
+cd host && DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_device
 ```
-
-On MacOS replace `LD_LIBRARY_PATH` with `DYLD_LIBRARY_PATH`.
 
 Note that the standard build uses CI-mode, where the firmware auto-selects a
 default option (OK/continue) instead of waiting for user input. To provide
 your own user input programmatically, build with `--no-ci` (see `--help`).
 
-### From Python
-
-When the `libjade.so` shared library is available in LD_LIBRARY_PATH, the
-JadeAPI.create_libjade() function can be used to run libjade in-process.
-
-The separate daemon process `libjade_daemon` can be run to expose a serial,
-socket or tcp connection that the existing JadeAPI can connect to.
-
-### Desktop Testing
-
-An example GUI application is available in `libjade/gui.py`, allowing
-desktop interaction with a libjade instance for development and testing.
-GUI and NVS storage support are available, in addition to a
-python console that allows the jade to be programmatically manipulated.
-
-To build and run the example, use:
-
-```
-./libjade/run_libjade_gui.sh [--daemon] [Debug|Release|RelWithDebInfo|MinSizeRel|Sanitize]
-```
-
-Use `--help` to print other command line options.
+`libjade_daemon` exposes the emulated device over TCP, a socket or a pseudo serial port (`--help`), and
+`host/authority/device.py` talks to it exactly as to a board.  `host/tests/ui_driver.py` reads its screen and
+presses its buttons.
 
 ## Status
 

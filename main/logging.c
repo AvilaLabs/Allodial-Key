@@ -51,27 +51,9 @@ int serial_logger(const char* message, va_list fmt)
     const size_t towrite = cbor_encoder_get_buffer_size(&root_encoder, cbor_buff);
 
     jade_process_push_out_message((uint8_t*)cbor_buff, towrite, SOURCE_SERIAL);
-#if defined(CONFIG_FREERTOS_UNICORE) && defined(CONFIG_ETH_USE_OPENETH)
-    jade_process_push_out_message((uint8_t*)cbor_buff, towrite, SOURCE_QEMU_TCP);
-#endif
 
     return written;
 }
 
-#ifdef CONFIG_BOARD_TYPE_QEMU
-// TODO: I would have thought that this would be the default if
-// logging was enabled, perhaps we disabled it somewhere else?
-int qemu_uart0_logger(const char* message, va_list fmt)
-{
-    char buff[BUFFER_SIZE];
-    const int written = write_log_line(buff, sizeof(buff), message, fmt);
-
-    if (written > 0) {
-        uart_write_bytes(UART_NUM_0, buff, written);
-    }
-
-    return written;
-}
-#endif
 
 #endif // AMALGAMATED_BUILD

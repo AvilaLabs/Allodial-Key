@@ -148,8 +148,8 @@ static void idletimer_task(void* ignore)
                     continue;
                 }
 
-#if defined(CONFIG_DEBUG_UNATTENDED_CI) || defined(CONFIG_ETH_USE_OPENETH)
-                // Don't reboot or power-off in unattended/ci build or in emulator
+#if defined(CONFIG_DEBUG_UNATTENDED_CI)
+                // Don't reboot or power-off in an unattended/ci build
                 action = SCREEN_DIMMED;
 #endif
             }
