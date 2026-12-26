@@ -6,11 +6,13 @@ Needs a debug build, like test_device.  Takes about half a minute, most of it wa
 device to give up on an unfinished message.
 """
 
+import os
 import random
 import time
 import unittest
 
 from authority import cbor
+from authority.device import Device, DeviceError
 from tests.test_device import BAD_PARAMETERS, PROTOCOL_ERROR, connect
 
 INVALID_REQUEST = -32600
@@ -25,6 +27,66 @@ PREFIXES = ('fish inne face gin orc perm usef meth fen kidn chuc part fav suns d
 EXACT = ('recy wear club hurr indu floa cust gua ae plan scan carr elec reco acco stoc insp net ups can opt brie '
          'guid priv')
 AMBIGUOUS = PREFIXES.replace(' meth ', ' met ')     # metal or method
+
+
+class Damaged:
+    """A transport that changes the first byte of the first `times` writes, as the LilyGO's serial line once did."""
+    def __init__(self, inner, times=1):
+        self.inner, self.times, self.writes = inner, times, 0
+
+    def write(self, data: bytes):
+        self.writes += 1
+        self.inner.write(b'\xc5' + data[1:] if self.writes <= self.times else data)
+
+    def read(self, timeout: float) -> bytes:
+        return self.inner.read(timeout)
+
+
+class Board:
+    """Reads one request per write, as the firmware does: rejects what is not one, answers the rest."""
+    def __init__(self, before=b''):
+        self.out, self.done = before, 0
+
+    def write(self, data: bytes):
+        if data[0] == 0xc5:
+            self.out += rejected(len(data))
+        else:
+            self.done += 1
+            self.out += cbor.encode({'id': cbor.decode_prefix(data)[0]['id'], 'result': True})
+
+    def read(self, timeout: float) -> bytes:
+        out, self.out = self.out, b''
+        if not out:
+            time.sleep(min(timeout, 0.05))
+        return out
+
+
+def rejected(n: int) -> bytes:
+    return cbor.encode({'id': '00', 'error': {'code': INVALID_REQUEST, 'message': 'Invalid RPC Request message',
+                                              'data': str(n).encode()}})
+
+
+class DamagedRequests(unittest.TestCase):
+    """What the computer does when the device could not read its request.  No device needed."""
+
+    def test_sent_again_and_done_once(self):
+        for times in (0, 1, 2):
+            board = Board()
+            line = Damaged(board, times)
+            self.assertIs(Device(line).call('add_entropy', {'entropy': b'x'}, timeout=3), True)
+            self.assertEqual((line.writes, board.done), (times + 1, 1))
+
+    def test_gives_up(self):
+        line = Damaged(Board(), 9)
+        with self.assertRaisesRegex(DeviceError, 'damaged'):
+            Device(line).call('ping', timeout=1)
+        self.assertEqual(line.writes, 3)
+
+    def test_other_bytes_rejected_are_not_ours(self):
+        for n in (1, 5000):
+            board = Board(rejected(n))
+            self.assertIs(Device(board).call('ping', timeout=3), True)
+            self.assertEqual(board.done, 1)
 
 
 class WireTests(unittest.TestCase):
@@ -101,6 +163,15 @@ class WireTests(unittest.TestCase):
                 self.write(cbor.encode({'id': 'ent', 'method': 'add_entropy', 'params': {'entropy': b'noise'}}))
                 self.assertRejects(len(bad))
                 self.assertIs(self.read().get('result'), True)
+
+    @unittest.skipIf(os.environ.get('DEVICE', '').startswith('tcp'), 'the emulator only looks when bytes arrive')
+    def test_damaged_request_is_answered_unasked(self):
+        raw = cbor.encode({'id': 'ent', 'method': 'add_entropy', 'params': {'entropy': b'noise'}})
+        self.write(b'\xc5' + raw[1:])
+        self.assertRejects(len(raw))
+        line = Damaged(self.dev.t)
+        self.assertIs(Device(line).call('add_entropy', {'entropy': b'noise'}, timeout=15), True)
+        self.assertEqual(line.writes, 2)
 
     def test_random_bytes(self):
         noise = random.Random(12345678).randbytes(1024)

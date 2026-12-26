@@ -470,14 +470,22 @@ Each with why it is open and the next step:
   Bluetooth, CBOR RPC) is worth lifting, for a phone later.
 - **A hang on the LilyGO.**  First seen on 18 December 2026, when a run of the
   device tests over USB serial stopped waiting for replies that never came.
-  Caught on 26 December with every byte recorded.  The computer had sent one
-  whole request of 130 bytes; the board held 130 bytes and took them for a
-  message still incomplete, so each waited for the other.  The board itself
-  was well and answered the next request.  The same bytes sent 300 times more
-  were read correctly every time, so at least one byte was changed on that
-  occasion.  Not known: whether that was on the serial line, which carries no
-  checksum, or in the board's memory.  Next step: catch it again with a build
-  that prints what it received; no real seed on a board before then.
+  Caught twice on 26 December.  The second time the board printed what it had
+  received: of a request of 130 bytes, 129 were right and the first had
+  changed from `a3` to `c5`.  It was already wrong when the serial driver
+  handed it over, before any code here had touched it, so it happened on the
+  serial line, in its USB chip or in the ESP32's serial port.  Which of these
+  is not known.  That line has no checksum.  The board then waited for the
+  rest of a message that was complete, and the computer for a reply.
+- **What was changed.**  The board now rejects a partial request by itself
+  when nothing more has arrived for 3 seconds, and the computer sends it again
+  if the rejected bytes are exactly as many as it sent
+  (`discard_stale_data`, `main/wire.c`; `Device.call`,
+  `host/authority/device.py`).  Tried on the board by damaging a request on
+  purpose.  Not covered: a reply damaged on its way to the computer still
+  leaves it waiting, and a byte changed inside a value is not noticed on the
+  line (a signature over it fails the computer's check).  No real seed on a
+  board until the long device tests have run through with this in place.
 
 
 ## 10. Related work

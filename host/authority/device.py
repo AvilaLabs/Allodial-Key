@@ -73,6 +73,8 @@ class OwnerSignature(NamedTuple):
 
 
 USER_CANCELLED = -32000
+UNREAD_ID = '00'  # the id of the device's reply to bytes it could not read
+UNREAD_S = 5  # it gives up on a partial request after at most 3 seconds
 ONE_SEED = (1,)
 
 
@@ -221,9 +223,28 @@ class Device:
         req = {'id': rid, 'method': method}
         if params is not None:
             req['params'] = params
-        self.t.write(cbor.encode(req))
+        data, unread, again = cbor.encode(req), 0, 0
+        self.t.write(data)
+        deadline = time.monotonic() + timeout
         while True:
-            reply = self._read_message(timeout)
+            left = deadline - time.monotonic()
+            try:
+                reply = self._read_message(min(left, UNREAD_S) if unread else left)
+            except TimeoutError:
+                if unread:
+                    raise DeviceError(-32600, 'the request was damaged on its way to the device: try again') from None
+                raise
+            if reply.get('id') == UNREAD_ID and 'error' in reply:
+                # Bytes the device could not read as a request: the serial line has no checksum, and has been seen to
+                # change one.  If they are exactly ours then nothing was done with them, and they can be sent again.
+                n = reply['error'].get('data')
+                unread += int(n) if isinstance(n, bytes) and n.isdigit() else 0
+                if unread == len(data) and again < 2:
+                    unread, again = 0, again + 1
+                    self.t.write(data)
+                elif unread > len(data):
+                    unread = 0  # left over from something else
+                continue
             if reply.get('id') != rid:
                 continue  # stale reply to an earlier, abandoned request
             if 'error' in reply:
