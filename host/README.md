@@ -111,8 +111,8 @@ nothing without the device and the PIN.  Removing a computer does not stop its e
 The page looks at the device when a cable is moved, when the window is returned to and after each action, never on a
 clock, because any message counts as use and would keep the device from locking itself.
 
-The whole setup, with the flashing left out, and two computers sharing one device have been run against the emulator,
-and the flasher against a made-up chip.  None of it has been tried on a board yet.
+The parts have each been run on a T-Display with a test build that approves by itself: installing (48 seconds), the
+first seed and PIN, and two computers sharing the device.  Nobody has yet gone through the whole of it by hand.
 
 ## Protocol
 

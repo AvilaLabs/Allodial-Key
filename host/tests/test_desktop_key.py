@@ -1,8 +1,8 @@
 """The desktop app's page for a device that has a key, and the file that connects a second computer.
 
   python3 -m unittest tests.test_desktop_key                               the files; the page too if PySide6 is here
-  DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_desktop_key    and two computers with one emulator that
-                                                                           approves by itself
+  DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_desktop_key    and two computers with one device, which has
+                                                                           to approve by itself: an emulator or a board
 PICTURES=dir saves the pages."""
 
 import json
@@ -260,8 +260,8 @@ class Page(W.Window):
         self.assertTrue(self.key.everyday)
         self.assertIn(('everyday', 0), self.dev.calls)
 
-    @unittest.skipUnless(os.environ.get('DEVICE', '').startswith('tcp:'), 'needs an emulator')
-    def test_two_computers_on_the_emulator(self):
+    @unittest.skipUnless(os.environ.get('DEVICE'), 'DEVICE is not set')
+    def test_two_computers_with_one_device(self):
         first = os.path.join(self.home, 'first')
         with connect() as dev:
             dev.call('debug_clean_reset')

@@ -284,8 +284,8 @@ class Words(unittest.TestCase):
         self.assertEqual({n + '.png' for s in words.SCREENS.values() for n in s}, set(os.listdir(folder)))
 
 
-@unittest.skipUnless(os.environ.get('DEVICE', '').startswith('tcp:'), 'needs an unattended emulator')
-class OnTheEmulator(unittest.TestCase):
+@unittest.skipUnless(os.environ.get('DEVICE'), 'DEVICE is not set')      # one that approves by itself
+class FirstUnlock(unittest.TestCase):
     def test_first_unlock(self):
         with connect() as dev, tempfile.TemporaryDirectory() as tmp:
             dev.call('debug_clean_reset')

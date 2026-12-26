@@ -484,8 +484,10 @@ Each with why it is open and the next step:
   `host/authority/device.py`).  Tried on the board by damaging a request on
   purpose.  Not covered: a reply damaged on its way to the computer still
   leaves it waiting, and a byte changed inside a value is not noticed on the
-  line (a signature over it fails the computer's check).  No real seed on a
-  board until the long device tests have run through with this in place.
+  line (a signature over it fails the computer's check).  The long device
+  tests have since run three times over on the board, 87 minutes in all,
+  without a hang.  The damage did not happen in them either, so the only
+  repairs seen so far are of damage done on purpose.
 
 
 ## 10. Related work
