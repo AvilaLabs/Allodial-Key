@@ -136,10 +136,13 @@ class Sites:
         """A seed was replaced: the passwords the device makes come from the old one until they are changed, and
         everyday keys before this generation cannot be made again."""
         self.since = generation
-        for e in list(self.entries.values()):
-            if any(h and h['kind'] == DEVICE and not h['old'] for h in (e['now'], e['before'])):
-                old = {k: e[k] and dict(e[k], old=e[k]['old'] or e[k]['kind'] == DEVICE) for k in ('now', 'before')}
-                self._put(e, **old)
+        self.entries = {i: self._marked(e) for i, e in self.entries.items()}
+
+    def _marked(self, e: dict) -> dict:
+        """With what an old seed made marked so.  That follows from the numbers, wherever the entry comes from, and is
+        no change of the person's: one made on another computer meanwhile must not lose to it."""
+        return dict(e, **{k: h and dict(h, old=h['old'] or h['kind'] == DEVICE and h['generation'] < self.since)
+                          for k, h in (('now', e['now']), ('before', e['before']))})
 
     def rename(self, entry_id: str, login: str) -> dict:
         return self._put(self.entries[entry_id], login=clean_login(login))
@@ -149,9 +152,11 @@ class Sites:
 
     def merge(self, other: 'Sites') -> int:
         """Take what the other list has that this one has not, or has older.  How many sites that adds or changes."""
-        n, self.since = 0, max(self.since, other.since)
+        n = 0
+        self.seed_replaced(max(self.since, other.since))
         have = {(e['site'], e['login'], str(e['now'])) for e in self.shown()}
         for i, e in other.entries.items():
+            e = self._marked(e)
             mine = self.entries.get(i)
             if mine is None and not e['gone'] and (e['site'], e['login'], str(e['now'])) in have:
                 continue        # the same site, added on two computers

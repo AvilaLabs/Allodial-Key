@@ -140,6 +140,25 @@ class Listing(unittest.TestCase):
         d.add('a.example', 0)
         self.assertEqual((c.merge(d), len(c.shown())), (0, 1))
 
+    def test_a_seed_replaced_while_two_computers_were_apart(self):
+        a = S.Sites()
+        x, y = a.add('x.example', 0, kind=S.DEVICE), a.add('y.example', 0, kind=S.DEVICE)
+        b = S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0)
+        b.change(y['id'], 0, kind=S.DEVICE)         # before b has heard of it
+        a.seed_replaced(1)
+        a.change(x['id'], 1)
+        a.done(x['id'])
+        first, second = (S.Sites(s.entries.values(), s.since) for s in (a, b))
+        b.seed_replaced(1)          # b hears of it last, or not at all
+        for one, two in ((a, b), (first, second)):
+            one.merge(two)
+            two.merge(one)
+            self.assertEqual(one.entries, two.entries)
+            self.assertEqual((one.since, two.since), (1, 1))
+            self.assertEqual((one.entries[x['id']]['now']['generation'], one.entries[x['id']]['now']['old']), (1, False))
+            changed = one.entries[y['id']]
+            self.assertEqual((changed['now']['number'], changed['now']['old'], changed['before']['old']), (1, True, True))
+
     def test_the_file(self):
         s = S.Sites()
         s.add('secret-club.example', 0, 'someone')
