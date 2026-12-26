@@ -28,6 +28,29 @@ class Bip340Vectors(unittest.TestCase):
                 self.assertEqual(secp.schnorr_verify(msg, pk, sig), want)
 
 
+class Curve(unittest.TestCase):
+    """libsecp256k1 and the plain Python give the same."""
+
+    @unittest.skipUnless(secp.native(), 'curve/build.sh has not been run')
+    def test_the_same(self):
+        q = secp._point_mul(secp.G, 7)
+        for k in (1, 2, 3, secp.N - 1, secp.N - 2, 1 << 255, *(random.randrange(1, secp.N) for _ in range(20))):
+            for p in (secp.G, q, secp.point_neg(q)):
+                self.assertEqual(secp._curve.mul(p, k), secp._point_mul(p, k))
+            key, msg, aux = k.to_bytes(32, 'big'), os.urandom(32), os.urandom(32)
+            self.assertEqual(secp._curve.sign(msg, key, aux), secp._schnorr_sign(msg, key, aux))
+
+    def test_edges(self):
+        self.assertIsNone(secp.point_mul(secp.G, 0))
+        self.assertIsNone(secp.point_mul(secp.G, secp.N))
+        self.assertIsNone(secp.point_mul(None, 5))
+        for bad in (bytes(32), secp.N.to_bytes(32, 'big'), b'\xff' * 32):
+            with self.assertRaises(ValueError):
+                secp.schnorr_sign(bytes(32), bad, bytes(32))
+            with self.assertRaises(ValueError):
+                secp.xonly_pubkey(bad)
+
+
 class AntiExfil(unittest.TestCase):
     def setUp(self):
         self.sk = secp.tagged_hash('test', b'sk')

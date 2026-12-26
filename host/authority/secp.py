@@ -1,12 +1,18 @@
 """secp256k1, BIP340 Schnorr signatures, and the Schnorr anti-exfil protocol.
 
-Plain Python, written for clarity, not speed and not side-channel
-resistance: use it to verify, and for test or software keys only.
-The device holds the real keys.
+Whatever uses a secret key is done by libsecp256k1, the C library Bitcoin Core
+signs with, whose time does not depend on the key (curve/build.sh makes it
+from the device's own sources).  The plain Python here checks signatures, and
+the tests compare the two.  Without the library it does the rest too, which is
+for tests: how long it takes says something about the key.  native() tells,
+and the desktop app does not start without it.
 """
 
+import ctypes
 import hashlib
 import hmac
+import os
+import sys
 
 P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -75,6 +81,13 @@ def point_add(p, q):
 
 
 def point_mul(p, k: int):
+    k %= N
+    if _curve and p is not None and k:
+        return _curve.mul(p, k)
+    return _point_mul(p, k)
+
+
+def _point_mul(p, k: int):
     r = None
     a = _to_jac(p)
     k %= N
@@ -171,6 +184,15 @@ def _finish_sign(d: int, pk: bytes, msg: bytes, k0: int) -> bytes:
 def schnorr_sign(msg: bytes, seckey: bytes, aux: bytes) -> bytes:
     if len(aux) != 32:
         raise ValueError('aux must be 32 bytes')
+    if _curve and len(msg) == 32:
+        sig = _curve.sign(msg, seckey, aux)
+        if not schnorr_verify(msg, xonly_pubkey(seckey), sig):
+            raise RuntimeError('signature failed to verify')
+        return sig
+    return _schnorr_sign(msg, seckey, aux)
+
+
+def _schnorr_sign(msg: bytes, seckey: bytes, aux: bytes) -> bytes:
     d, pk = _signing_key(seckey)
     return _finish_sign(d, pk, msg, _bip340_nonce(d, pk, msg, aux))
 
@@ -258,6 +280,75 @@ def ae_host_verify(msg: bytes, pubkey: bytes, sig: bytes, rho: bytes, signer_com
     if w is None or xbytes(w) != sig[:32]:
         return False
     return schnorr_verify(msg, pubkey, sig)
+
+
+class _Curve:
+    """libsecp256k1, as far as it is used here."""
+    HASH = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_ubyte), ctypes.POINTER(ctypes.c_ubyte),
+                            ctypes.POINTER(ctypes.c_ubyte), ctypes.c_void_p)
+
+    def __init__(self, path: str):
+        self._lib = ctypes.CDLL(path)
+        for name in ('ec_pubkey_create', 'ec_pubkey_parse', 'ec_pubkey_serialize', 'ecdh', 'keypair_create',
+                     'schnorrsig_sign32', 'context_randomize', 'context_create'):
+            setattr(self, '_' + name, getattr(self._lib, 'secp256k1_' + name))
+        self._context_create.restype = ctypes.c_void_p
+        self._context_create.argtypes = [ctypes.c_uint]
+        self._ctx = ctypes.c_void_p(self._context_create(1))
+        if not self._ctx or not self._context_randomize(self._ctx, os.urandom(32)):
+            raise OSError('no context')
+        self._both = self.HASH(self._keep)      # kept: C holds on to it
+
+    @staticmethod
+    def _keep(out, x, y, _):
+        """In place of a hash: the point itself."""
+        ctypes.memmove(out, x, 32)
+        ctypes.memmove(ctypes.addressof(out.contents) + 32, y, 32)
+        return 1
+
+    def mul(self, p, k: int):
+        key, pub, out = k.to_bytes(32, 'big'), ctypes.create_string_buffer(64), ctypes.create_string_buffer(65)
+        if p == G:
+            size = ctypes.c_size_t(65)
+            if not self._ec_pubkey_create(self._ctx, pub, key) \
+                    or not self._ec_pubkey_serialize(self._ctx, out, ctypes.byref(size), pub, 2):
+                raise ValueError('bad secret key')
+            raw = out.raw[1:]
+        else:
+            point = b'\x04' + p[0].to_bytes(32, 'big') + p[1].to_bytes(32, 'big')
+            if not self._ec_pubkey_parse(self._ctx, pub, point, ctypes.c_size_t(65)):
+                raise ValueError('point not on curve')
+            if not self._ecdh(self._ctx, out, pub, key, self._both, None):
+                raise ValueError('bad secret key')
+            raw = out.raw[:64]
+        return int_from(raw[:32]), int_from(raw[32:])
+
+    def sign(self, msg: bytes, seckey: bytes, aux: bytes) -> bytes:
+        pair, sig = ctypes.create_string_buffer(96), ctypes.create_string_buffer(64)
+        if len(seckey) != 32 or not self._keypair_create(self._ctx, pair, seckey):
+            raise ValueError('bad secret key')
+        ok = self._schnorrsig_sign32(self._ctx, sig, msg, pair, aux)
+        ctypes.memset(pair, 0, 96)
+        if not ok:
+            raise RuntimeError('could not sign')
+        return sig.raw
+
+
+def _find_curve():
+    name = {'win32': 'curve.dll', 'darwin': 'libcurve.dylib'}.get(sys.platform, 'libcurve.so')
+    path = os.environ.get('CURVE_LIB') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build', name)
+    try:
+        return _Curve(path)
+    except (OSError, AttributeError):
+        return None
+
+
+_curve = _find_curve()
+
+
+def native() -> bool:
+    """Whether secret keys are used by libsecp256k1, and not by the plain Python here."""
+    return _curve is not None
 
 
 def hmac_sha512(key: bytes, data: bytes) -> bytes:
