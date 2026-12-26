@@ -37,6 +37,40 @@ only the key opens is in the works. It has no password, and mail is sealed to th
 key as it arrives. It's optional, and the key doesn't depend on it.
 
 
+## Devices
+
+Only the LilyGO T-Display has been tested by hand. The others carry over from Jade
+and their firmware builds, but nobody has tried this version on one yet. Prices are
+rough, from the makers' own shops in December 2026.
+
+**With a camera.** These are meant to work with no cable and no Bluetooth, passing QR
+codes back and forth with the computer. The device's side is built and the
+computer's webcam side isn't yet, so for now they connect like the rest.
+
+- LilyGO T-Display S3 Pro, with the GC0308 camera ($47)
+- M5Stack CoreS3, not the SE, which has no camera ($49)
+- Waveshare ESP32-S3-Touch-LCD-2, with camera ($24)
+- Waveshare ESP32-S3-Touch-LCD-3.5, with camera and case ($35)
+
+**Without a camera.** These connect by USB or Bluetooth.
+
+- LilyGO T-Display, the tested one ($8, or $12 with a case)
+- LilyGO T-Display S3 ($9, or $13 with a case)
+- M5Stack StickS3 ($22)
+- M5Stack Basic ($40)
+- LilyGO T-Watch S3 ($43)
+- M5Stack Fire ($50)
+
+**An old laptop.** Any laptop that never goes online again could hold the seed and
+use its own webcam and screen for the QR codes. It's a possibility, not something
+to use today, because the software for it isn't written. It's also bulkier, and
+being safe means opening it up. The Wi-Fi and Bluetooth card comes out, along with
+the drive, the microphone and the speakers, and it starts from a read-only stick.
+Some laptops have the Wi-Fi soldered on, which rules them out.
+
+[Building and flashing](docs/BUILDING.md) has the settings for each one.
+
+
 ## Status
 
 Early and experimental. It runs on a LilyGO T-Display and on a desktop emulator.

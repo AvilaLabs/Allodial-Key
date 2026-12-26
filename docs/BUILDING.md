@@ -16,8 +16,18 @@ A board is chosen by copying its file from `configs/`.
 |---|---|---|
 | `ttgo_tdisplay`, `ttgo_tdisplay_release` | esp32 | LilyGO T-Display.  The one tested by hand; the release build runs on every push |
 | `ttgo_tdisplays3procamera`, `..._release` | esp32s3 | LilyGO T-Display S3 Pro with camera, for the QR air gap.  Release build on every push |
-| `m5blackgray`, `m5core2`, `m5fire`, `m5stickcplus`, `m5stickcplus2` | esp32 | From Jade, not tried with this firmware |
-| `m5cores3`, `m5sticks3`, `ttgo_tdisplays3`, `ttgo_twatchs3`, `waveshares3_touch_lcd2`, `waveshares3_touch_lcd35` | esp32s3 | From Jade, not tried with this firmware |
+| `m5blackgray`, `m5core2`, `m5fire`, `m5stickcplus`, `m5stickcplus2` | esp32 | From Jade.  Built once with this firmware, on 26 December 2026; never run |
+| `m5cores3`, `m5sticks3`, `ttgo_tdisplays3`, `ttgo_twatchs3`, `waveshares3_touch_lcd2`, `waveshares3_touch_lcd35` | esp32s3 | The same |
+
+Before buying one:
+
+- The T-Display S3 Pro is sold with a GC0308 or an OV5640 camera.  Its
+  configuration has only the GC0308's driver.
+- The CoreS3 SE has no camera, and `m5cores3` expects one.
+- The Core2 sold now (v1.1) has a different power chip (AXP2101) from the one
+  `m5core2` drives (AXP192), so it is not expected to work.
+- The Core2, StickC Plus and StickC Plus2 are discontinued.
+- Both Waveshare boards are also sold without the camera.
 
 A file without `_release` is a **debug build**: the connected computer can load
 and replace the seed, and the home screen says "DEBUG BUILD".  Use it with the
