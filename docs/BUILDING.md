@@ -1,7 +1,6 @@
 # Building and flashing
 
-You can build the firmware for a board, the same firmware as an emulator that runs on your computer
-(`libjade`), and the app for Linux. You only need hardware for the first.
+This covers the firmware for a board, the emulator, and the app for Linux.
 
 **Never flash this onto an official Blockstream Jade.** Those have secure boot and their own keys,
 and we've removed the configurations for them.
@@ -18,22 +17,19 @@ To choose a board, you copy its file from `configs/`.
 | `m5blackgray`, `m5core2`, `m5fire`, `m5stickcplus`, `m5stickcplus2` | esp32 | From Jade. They build, but nobody has run this firmware on them yet |
 | `m5cores3`, `m5sticks3`, `ttgo_tdisplays3`, `ttgo_twatchs3`, `waveshares3_touch_lcd2`, `waveshares3_touch_lcd35` | esp32s3 | The same |
 
-Some things to know before you buy one:
-
-- The T-Display S3 Pro is sold with either a GC0308 or an OV5640 camera. The configuration only has
-  the driver for the GC0308.
-- `m5cores3` expects a camera, and the CoreS3 SE doesn't have one.
-- `m5core2` drives an AXP192 power chip. The Core2 they sell now (v1.1) has an AXP2101, so I
-  wouldn't expect it to work.
-- The Core2, StickC Plus and StickC Plus2 are discontinued.
-- Both Waveshare boards are also sold without the camera.
+The configuration for the T-Display S3 Pro only has the driver for the GC0308 camera, and the board
+is also sold with an OV5640. `m5cores3` expects a camera, which the CoreS3 SE doesn't have, and both
+Waveshare boards are also sold without one. `m5core2` drives an AXP192 power chip. The Core2 they
+sell now (v1.1) has an AXP2101, so I wouldn't expect it to work. The Core2, StickC Plus and StickC
+Plus2 are discontinued.
 
 A file without `_release` in its name makes a **debug build**. The computer it's connected to can
-then load and replace the seed, and the home screen says "DEBUG BUILD". Only use it with the public
-test seed. The release files turn debug mode off. They don't turn on flash encryption and secure
-boot, because those burn fuses in the chip that you can't change back. [THREATS.md](THREATS.md)
-section 2 says what you lose without them, and [DESIGN.md](DESIGN.md) section 9 has the choices.
-Don't put a real seed on any board yet.
+load and replace the seed, and the home screen says "DEBUG BUILD". Only use it with the public test
+seed. There's also a test build that approves every request by itself.
+
+The release files turn debug mode off. They don't turn on flash encryption and secure boot, because
+those burn fuses in the chip that you can't change back. [THREATS.md](THREATS.md) section 2 says
+what can happen without them. Don't put a real seed on any board yet.
 
 
 ## The firmware
@@ -78,16 +74,15 @@ host/packaging/linux/check.sh OUT/allodial-key-0.1.0-linux-x86_64.tar.xz
 ```
 
 `tdisplay.zip` is the firmware that the app will put on a board, made with `desktop.bundle`
-([host/README.md](../host/README.md)). You can leave it out, and then the app can't set up a new
-board.
+([host/README.md](../host/README.md)). Without it the app can't set up a new board.
 
 The package has its own copy of Qt, taken from the wheels named in `qt.txt` and checked by their
-hashes, with the parts we don't use removed. Python and OpenSSL are the system's, so they get their
-security updates from your distribution. You need Python 3.10 or later.
+hashes, with the parts we don't use removed. Python and OpenSSL come from your system, so they get
+their security updates from your distribution. You need Python 3.10 or later.
 
 `check.sh` installs the package for a made-up user in a temporary folder, starts it, runs the tests
-of the window on the installed copy, and removes it again. It needs `QT` set to a folder that has
-the whole PySide6, because the tests use a module that isn't in the package.
+of the window on the installed copy, and removes it again. Set `QT` to a folder that has the whole
+PySide6, because the tests use a module that isn't in the package.
 
 
 ## A release

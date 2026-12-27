@@ -1,8 +1,7 @@
 # The computer's side
 
-This is everything that runs on your computer, which is the command line, the desktop app, the
-browser extension, the inbox and the tests. You need Python 3.10 or later. The desktop app's window
-is the only part that needs a package.
+This is everything that runs on your computer. You need Python 3.10 or later. The desktop app's
+window is the only part that needs a package.
 
 
 ## Setting up
@@ -11,9 +10,9 @@ is the only part that needs a package.
 curve/build.sh        # once, with gcc: libsecp256k1, the signing library of Bitcoin Core
 ```
 
-That library handles everything that uses a secret key. Plain Python would take a slightly different
-time for each key, and someone who can measure it could learn something about the key. If the
-library is missing, the programs won't work with a real key.
+Everything that uses a secret key goes through that library. Plain Python would take a slightly
+different time for each key, and someone who can measure it could learn something about the key. If
+the library is missing, the programs won't work with a real key.
 
 
 ## The command line
@@ -98,22 +97,24 @@ python3 -m desktop --firmware fw.zip
 
 [BUILDING.md](../docs/BUILDING.md) says how to make a package that can be installed.
 
-- **Setting up a board** writes the firmware through the program in the chip's ROM and then does the
-  first unlock. You see the seed words and enter the PIN on the device, and the computer never has
-  them.
-- **If you start without a device,** the seed is kept on this computer, encrypted with a password.
-  The Device page then has a button that moves every account to a device.
-- **The Device page** is where you unlock and lock it, put the everyday key on this computer, add
-  and remove computers and phones, and replace keys. To connect another computer you take a pairing
-  file to it. The file is no use to anyone without the device and its PIN.
-- **When you replace a key,** you approve everything on the device in one go. The app then tells all
-  the sites at once, or one at a time over about a week while it's open. It can go through Tor, or
-  through Tor Browser if you have that open.
-- **Updates** don't touch the device's storage and are only accepted from a signed list. The app
-  checks for one when you tell it to, and never installs an older version.
-- **The Passwords page** makes a password when you ask for it and keeps the encrypted list of sites
-  ([PASSWORDS.md](../docs/PASSWORDS.md)).
-- **The Inbox page** is only there if you've added an inbox ([INBOX.md](../docs/INBOX.md)).
+To set up a board, the app writes the firmware through the program in the chip's ROM and then does
+the first unlock. You see the seed words and enter the PIN on the device, and the computer never has
+them. If you start without a device, the app keeps the seed on this computer, encrypted with a
+password, and the Device page has a button that moves every account to a device later.
+
+The Device page is where you unlock and lock it, put the everyday key on this computer, add and
+remove computers and phones, and replace keys. To connect another computer you take a pairing file
+to it. The file is no use to anyone without the device and its PIN. When you replace a key, you
+approve everything on the device in one go. The app then tells all the sites at once, or one at a
+time over about a week while it's open. It can go through Tor, or through Tor Browser if you have
+that open.
+
+Updates don't touch the device's storage and are only accepted from a signed list. The app checks
+for one when you tell it to, and never installs an older version.
+
+The Passwords page makes a password when you ask for it and keeps the encrypted list of sites
+([PASSWORDS.md](../docs/PASSWORDS.md)). The Inbox page is only there if you've added an inbox
+([INBOX.md](../docs/INBOX.md)).
 
 The app looks at the device when you move a cable, when you come back to its window and after each
 thing you do. It doesn't check on a timer, because the device counts any message as use, and then it
@@ -138,11 +139,10 @@ browsers based on it ([PASSKEYS.md](../docs/PASSKEYS.md)).
 I use the app with real boards on Linux. On macOS and Windows its tests run on every push, but
 nobody has connected a board there yet.
 
-- On Windows, a board with a CP210x or CH340 chip may need a driver from the chip's maker.
-- On macOS, Python from python.org doesn't trust any website until you've run its "Install
-  Certificates" step. The inbox needs that.
-- On macOS the app can't tell if it's another user of the same computer that's connecting to it
-  ([THREATS.md](../docs/THREATS.md) section 6).
+On Windows, a board with a CP210x or CH340 chip may need a driver from the chip's maker. On macOS,
+Python from python.org doesn't trust any website until you've run its "Install Certificates" step,
+which the inbox needs. The app also can't tell on macOS if it's another user of the same computer
+that's connecting to it ([THREATS.md](../docs/THREATS.md) section 6).
 
 
 ## Bluetooth

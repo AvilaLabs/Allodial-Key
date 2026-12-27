@@ -1,7 +1,7 @@
 # Security
 
-Allodial Key is early and has only been used for testing, so it isn't ready to hold anything that
-matters. If you've found a weakness I'd like to hear about it now, while nobody depends on it yet.
+Allodial Key isn't ready to hold anything that matters. If you've found a weakness I'd like to hear
+about it now, while nobody depends on it yet.
 
 
 ## Reporting
@@ -17,9 +17,8 @@ Don't put real seeds, private keys or personal data in a report. A test seed is 
 
 ## Scope
 
-Anything in this repository counts, which includes the firmware, the programs on the computer, and
-the protocol and its documents. [THREATS.md](docs/THREATS.md) lists what we already expect an
-attacker to try, so it's a good place to start.
+Anything in this repository counts, including the protocol and its documents.
+[THREATS.md](docs/THREATS.md) goes through the attacks we already know about.
 
 If the bug is also in Blockstream's Jade, please report it to Blockstream as well, through [Jade's
 own security policy](https://github.com/Blockstream/Jade/blob/master/SECURITY.md).
