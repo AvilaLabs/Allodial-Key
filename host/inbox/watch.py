@@ -8,7 +8,7 @@ HTTPS (RFC 8484), more than one, so that no single answer is believed: each must
 import struct
 import urllib.request
 
-from .transport import whole
+from authority.transport import whole
 
 RESOLVERS = ('https://cloudflare-dns.com/dns-query', 'https://dns.google/dns-query')
 A, NS, MX, AAAA = 1, 2, 15, 28

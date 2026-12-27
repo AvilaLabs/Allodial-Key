@@ -1,4 +1,4 @@
-"""The laptop's way out: HTTP directly, or through a SOCKS5 proxy such as Tor's.
+"""The way out to other computers: HTTP directly, or through a SOCKS5 proxy such as Tor's.
 
 With a proxy, everything goes through it, names included: nothing is looked up or sent any other way, and if
 the proxy is down the request fails.  Plain http is allowed only where the way is private already, to this
@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 
 TOR = 'socks5://127.0.0.1:9050'
+TOR_PORTS = (9050, 9150)       # Tor itself, and the one that Tor Browser runs while it is open
 _SOCKS_ERRORS = {1: 'failed', 2: 'not allowed', 3: 'network unreachable', 4: 'host unreachable', 5: 'refused',
                  6: 'timed out', 7: 'not supported', 8: 'address type not supported'}
 
@@ -28,6 +29,17 @@ def parse_proxy(proxy):
     if u.scheme not in ('socks5', 'socks5h') or not u.hostname or not u.port:
         raise ValueError('a proxy is "tor" or socks5://HOST:PORT')
     return u.hostname, u.port
+
+
+def running_tor():
+    """(host, port) of the Tor on this computer, or None."""
+    for port in TOR_PORTS:
+        try:
+            socket.create_connection(('127.0.0.1', port), 2).close()
+            return '127.0.0.1', port
+        except OSError:
+            continue
+    return None
 
 
 def _exactly(sock, n: int) -> bytes:
@@ -103,8 +115,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def opener(proxy=None) -> urllib.request.OpenerDirector:
-    """What to open requests with; proxy as parse_proxy gives it.  Each server is a purpose of its own there, so the
-    inbox and those who answer for the domain do not see one another's visitor.  No request says what program it is."""
+    """What to open requests with; proxy as parse_proxy gives it.  Each server is a purpose of its own there, so no two
+    of them see the same visitor.  No request says what program it is."""
     handlers = [urllib.request.ProxyHandler({}), _NoRedirect()]
     if proxy:
         class Http(http.client.HTTPConnection):

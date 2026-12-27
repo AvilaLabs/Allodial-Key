@@ -68,7 +68,8 @@ python3 -m authority.cli --device ... swap-all 2       # tell them all
 ```
 
 `swap-all` ends by naming every site that still lacks the new seed. The old one has to stay on
-the device until that list is empty.
+the device until that list is empty. It tells them one right after the other. `--proxy tor`
+before the command goes through Tor, and fails if Tor is not running.
 
 On a new computer, `find` gets the account from the keys the device holds.
 
@@ -89,6 +90,9 @@ python3 -m desktop --firmware fw.zip
 - **Device** unlocks and locks it, puts the everyday key on this computer, adds and removes
   computers and phones, and replaces keys. Another computer joins with a pairing file, which
   opens nothing without the device and its PIN.
+- **Telling sites about a new key** takes one round of approvals on the device. The app then sends
+  it to all of them at once, or one at a time over about a week while it is open. It can go
+  through Tor, or through Tor Browser while that is open.
 - **Updates** leave the device's storage alone and are only taken from a signed list. The app
   looks for one when told to, and never goes back to an older version.
 - **Passwords** makes a password when it is asked for and keeps the sealed list of sites

@@ -25,11 +25,12 @@ import time
 from http.server import BaseHTTPRequestHandler
 
 from authority import protocol as P
+from authority import transport
 from authority.browser import Server
 from authority.recognizer import Recognizer, Refuse
 from authority.system import sync_folder
 
-from . import dkim, rules, seal, transport
+from . import dkim, rules, seal
 from .lookup import Resolver
 from .smtp import Allowance, SmtpServer, TryLater
 from .store import Full, MailStore

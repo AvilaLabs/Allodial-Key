@@ -35,6 +35,7 @@ def main():
     inbox = window.Inbox(a.home, a.store, key)
     engine = window.open_window(model, key, passwords, approvals, inbox)
     inbox.start()
+    key.begin()
     code = app.exec()
     approvals.close()
     inbox.close()

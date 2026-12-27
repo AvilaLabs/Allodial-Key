@@ -20,7 +20,7 @@ from authority.holder import DeviceUnavailable, HolderError
 from authority.protocol import NO_CONTACT, ProtocolError
 from authority.secret_store import SecretStoreError, get_everyday, make_store
 
-from . import words
+from . import replace, words
 from .page import Worker, shown
 from .setup import SetupError
 
@@ -216,25 +216,26 @@ class Approvals(QObject, Worker):
         store, r = make_store(self._store_kind, self._home), q.request
         if not get_everyday(store, IDENTITY):
             raise SetupError('Put the everyday key on this computer first, on the Device page.')
-        a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=self._home, open_device=device)
-        holder, save = cli.open_holder(a, cli.Home(self._home), lambda: store)
-        info = {'context': r['context'], 'challenge': r['challenge'], 'cutoff': None}
-        try:
-            if r['action'] == 'signup':
-                body = holder.signup(info, r['context'])
-                holder.known[r['context']]['url'] = A.origin_of(r['return'])
-            elif r['action'] == 'signin':
-                body = holder.signin(info, r['context'])
-            else:
-                body = holder.set_contact(info, r['context'], r['address'], r['sequence'])
-            save()
-        except DeviceUnavailable:
-            if dev is not None:
-                raise
-            self.device.emit(q.id)
-            return
-        except (HolderError, ProtocolError, ValueError) as e:
-            raise SetupError(f'It could not be signed: {e}.') from None
+        with replace.STATE:
+            a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=self._home, open_device=device)
+            holder, save = cli.open_holder(a, cli.Home(self._home), lambda: store)
+            info = {'context': r['context'], 'challenge': r['challenge'], 'cutoff': None}
+            try:
+                if r['action'] == 'signup':
+                    body = holder.signup(info, r['context'])
+                    holder.known[r['context']]['url'] = A.origin_of(r['return'])
+                elif r['action'] == 'signin':
+                    body = holder.signin(info, r['context'])
+                else:
+                    body = holder.set_contact(info, r['context'], r['address'], r['sequence'])
+                save()
+            except DeviceUnavailable:
+                if dev is not None:
+                    raise
+                self.device.emit(q.id)
+                return
+            except (HolderError, ProtocolError, ValueError) as e:
+                raise SetupError(f'It could not be signed: {e}.') from None
         self._desk.answer(q.id, SIGNED, body)
 
     @Slot(str)

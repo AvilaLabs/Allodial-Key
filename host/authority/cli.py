@@ -81,7 +81,7 @@ import os
 import sys
 
 from . import keys as K
-from . import passwords, screen, secp, sites
+from . import passwords, screen, secp, sites, transport
 from .device import Device, DeviceError
 from .holder import AlreadySwapped, DeviceHolder, HolderError, SoftwareHolder
 from .holder_store import HolderFileError
@@ -188,6 +188,15 @@ def everyday_record(wallet: int, generation: int, cc: bytes, k: bytes) -> dict:
 
 PROTOCOL_COMMANDS = ('signup', 'signin', 'contact', 'chain', 'signin-chain', 'swap', 'swap-all', 'recognizers', 'find')
 LOCAL_COMMANDS = ('swap-all', 'recognizers')      # no --url: they use the list of recognizers
+
+
+def reach(a, url: str) -> Client:
+    """What reaches a site: directly, or through --proxy and never around it."""
+    if not getattr(a, 'proxy', None):
+        return Client(url)
+    proxy = transport.parse_proxy(a.proxy)
+    transport.check_url(url, proxy)
+    return Client(url, transport.opener(proxy))
 
 
 def swap_at(holder, client, context: str, slot: int, target: int) -> bool:
@@ -350,7 +359,7 @@ def run_protocol(a, home: Home, store) -> int:
             lacking = {}        # context -> why it still lacks the swap
             for context, url in todo:
                 try:
-                    if not swap_at(holder, Client(url), context, slot, target):
+                    if not swap_at(holder, reach(a, url), context, slot, target):
                         lacking[context] = 'refused'
                 except AlreadySwapped:
                     print(f'{context} already has the swap')
@@ -365,7 +374,7 @@ def run_protocol(a, home: Home, store) -> int:
                         lacking[context] = 'not tried: no url'
                 print_swap_summary(holder, slot, lacking)
             return 1 if lacking else 0
-        client = Client(a.url)
+        client = reach(a, a.url)
         info = client.info()
         if a.cmd == 'find':
             rec = find_account(holder, client, info, a.context, a.account)
@@ -426,6 +435,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog='authority', description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     holder_options(p)
+    p.add_argument('--proxy', help='go through it for the protocol commands: "tor", or socks5://HOST:PORT')
     p.add_argument('--url', help='recognizer server for the protocol commands, e.g. http://127.0.0.1:8080')
     sub = p.add_subparsers(dest='cmd', required=True)
     sub.add_parser('info')

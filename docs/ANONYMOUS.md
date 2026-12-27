@@ -111,8 +111,9 @@ python3 -m inbox.client claim DOMAIN CODE --url http://NAME.onion --proxy tor
 ```
 
 From then on everything of the inbox's goes through Tor.  If Tor is not running it
-fails, and never goes around.  This holds for the inbox only.  Sites are visited in Tor
-Browser.
+fails, and never goes around.  Sites are visited in Tor Browser.  When a key is
+replaced, the app tells the sites itself, and the Device page has its own Go through
+Tor for that.
 
 
 ## 7. Living with it

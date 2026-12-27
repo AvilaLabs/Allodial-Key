@@ -346,6 +346,10 @@ as the browser sees it, and a site serves over https.
 **Replacing a key.**  A site also answers `GET info`, `POST replace` and `POST
 swap` of section 8 directly, so that the holder's program can give it a new key
 with no browser.  Each carries the owner's signatures and needs nothing else.
+There is no challenge in them and they do not run out, so they can be signed in
+one go and sent later, through any network.  Sending them all at once lets sites
+that compare notes link the accounts by the time and the address.  When the
+answer to one is lost, `find` tells whether the site took it.
 
 **The fixed local port.**  The app listens on a fixed port, `127.0.0.1:47110`,
 which is what stands in for the person's own program when a site links to it.

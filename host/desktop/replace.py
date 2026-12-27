@@ -7,6 +7,7 @@ A seed is replaced on the device.  Then this computer does the same, and tells t
 the passwords that the device makes are due as well.  Until all is done the device keeps the old seed."""
 
 import os
+import threading
 import types
 
 from authority import cli
@@ -19,6 +20,7 @@ from .computers import Book
 from .setup import SetupError
 
 IDENTITY = 0
+STATE = threading.RLock()     # held from reading what is known of the accounts to writing it
 SAME, NEW, OTHER = 'same', 'new', 'other'
 
 
@@ -57,7 +59,7 @@ def move(dev, home: str, store, generation: int = None, branches=None):
         raise SetupError(f'This computer has number {now + 1} already.')
     seeds, old = dev.seed_marks()
     branches = branches or dev.get_everyday_branches(generation, IDENTITY)
-    with S.locked(home):
+    with STATE, S.locked(home):
         raw = S.read(home)
         head = S.Sites.head(raw) if raw else None
         have = head and (branches if head['generation'] == generation else earlier(store, head['generation']))
@@ -88,28 +90,30 @@ def told(home: str) -> list:
     return [(c, r.get('url', ''), r.get('generation', 0) >= newest) for c, r in sorted(known.items())]
 
 
-def tell(dev, home: str, store, context: str, client=cli.Client, place=None):
-    """Give one place the newest everyday key, and the keys of the seeds replaced since it was last told.  `place` is what
-    reaches it, when that is not its address."""
-    holder, save = _holder(dev, home, store)
-    url = holder.known[context].get('url')
-    if not url and not place:
-        raise SetupError(f'The address of {context} is not known here.')
-    place, newest = place or client(url), holder.generation
-    try:
-        for slot in dev.key_set_info()[3]:
-            keys = dev.get_owner_keys(context, IDENTITY, slot)
-            rec = holder.known[context]['keys'][slot - 1]
-            if (rec['curve'], rec['hash']) != tuple(k.hex() for k in keys):
-                body = holder.swap(_reach(context, place.info), context, slot)
-                _reach(context, place.post, 'swap', body)
-                holder.swap_applied(context, body)
+def steps(dev, holder, context: str, info):
+    """What the device signs for a place that has an earlier everyday key: ('swap', body) for each seed replaced since it was
+    last told, then ('replace', body).  Whoever gets a swap calls holder.swap_applied before asking for the next.
+    `info` gives what the place says of itself."""
+    for slot in dev.key_set_info()[3]:
+        keys = dev.get_owner_keys(context, IDENTITY, slot)
+        rec = holder.known[context]['keys'][slot - 1]
+        if (rec['curve'], rec['hash']) != tuple(k.hex() for k in keys):
+            yield 'swap', holder.swap(info(), context, slot)
+    yield 'replace', holder.replace(info(), context, holder.generation)
+
+
+def tell(dev, home: str, store, context: str, place):
+    """Give the inbox, which `place` reaches, the newest everyday key.  Everywhere else telling.py does it."""
+    with STATE:
+        holder, save = _holder(dev, home, store)
+        try:
+            for name, body in steps(dev, holder, context, lambda: _reach(context, place.info)):
+                _reach(context, place.post, name, body)
+                if name == 'swap':
+                    holder.swap_applied(context, body)
                 save()
-        body = holder.replace(_reach(context, place.info), context, newest)
-        _reach(context, place.post, 'replace', body)
-        save()
-    except (HolderError, ValueError) as e:
-        raise SetupError(f'{context}: {e}.') from None
+        except (HolderError, ValueError) as e:
+            raise SetupError(f'{context}: {e}.') from None
 
 
 def plain(text) -> str:

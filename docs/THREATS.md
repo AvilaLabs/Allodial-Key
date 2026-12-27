@@ -159,8 +159,11 @@ The keys are about control and not about hiding.
 - A site sees how many seeds an account has and how many must sign. An unusual arrangement
   stands out.
 - Replacing a seed or a key everywhere on one evening makes the same thing happen at every site
-  at the same time. The computer contacts each one from its own network address, and only the inbox
-  can go through Tor.
+  at the same time. The desktop app can spread it over about a week, and can go through Tor with a
+  separate route for each site. Neither is on by itself. Until a site is told it takes the old key,
+  so after a theft all of them should be told at once.
+- Passwords are changed by hand at each site, and that shows the same pattern. Sign-ins come from
+  the browser, with whatever address the browser has.
 - Any program that can talk to an unlocked device can ask for a mark of 8 bytes for each seed,
   without an approval. It says nothing about the seed, but it is always the same and so
   recognises the device.

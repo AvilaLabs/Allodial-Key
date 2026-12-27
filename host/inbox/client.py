@@ -39,6 +39,7 @@ import urllib.request
 
 from authority import cli
 from authority import protocol as P
+from authority import transport
 from authority.device import DeviceError
 from authority.holder import HolderError
 from authority.secp import xonly_pubkey
@@ -46,7 +47,7 @@ from authority.secret_store import SecretStoreError, make_store
 from authority.server import Client
 from authority.system import replace
 
-from . import mail, rules, seal, transport, upkeep, watch
+from . import mail, rules, seal, upkeep, watch
 from .store import ID_RE
 
 COPIES_KEPT = 10

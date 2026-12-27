@@ -154,23 +154,24 @@ def take(dev, home: str, store, program: Program, code: str):
     """Become the holder of a new inbox with its claim code, or without one find the account at an inbox that is this
     person's already."""
     domain = program.domain
-    holder, save = _holder(dev, home, store)
-    try:
-        info = program.info()
-        if code.strip():
-            reply = program.post('signup', holder.signup(info, domain) | {'claim': code.strip()})
-            if not reply.get('ok'):
-                raise SetupError(f'{domain} refused: {reply.get("error", "no reason given")}.')
-        else:
-            record = cli.find_account(holder, program, info, domain)
-            if record['generation'] not in holder.kept and record['generation'] <= holder.generation:
-                holder.kept[record['generation']] = dev.get_everyday_branches(record['generation'], IDENTITY)
-    except HolderError as e:
-        raise SetupError(f'{domain}: {e}.') from None
-    if holder.known[domain]['generation'] > holder.generation:
-        raise SetupError(f'The inbox has everyday key number {holder.known[domain]["generation"] + 1}, newer than the one here. '
-                         'Get that one first, on the Device page under Replace it.')
-    save()
+    with replace.STATE:
+        holder, save = _holder(dev, home, store)
+        try:
+            info = program.info()
+            if code.strip():
+                reply = program.post('signup', holder.signup(info, domain) | {'claim': code.strip()})
+                if not reply.get('ok'):
+                    raise SetupError(f'{domain} refused: {reply.get("error", "no reason given")}.')
+            else:
+                record = cli.find_account(holder, program, info, domain)
+                if record['generation'] not in holder.kept and record['generation'] <= holder.generation:
+                    holder.kept[record['generation']] = dev.get_everyday_branches(record['generation'], IDENTITY)
+        except HolderError as e:
+            raise SetupError(f'{domain}: {e}.') from None
+        if holder.known[domain]['generation'] > holder.generation:
+            raise SetupError(f'The inbox has everyday key number {holder.known[domain]["generation"] + 1}, newer than the one here. '
+                             'Get that one first, on the Device page under Replace it.')
+        save()
 
 
 def approve(dev, home: str, store, domain: str, statement: str) -> dict:

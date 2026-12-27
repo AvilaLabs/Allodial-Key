@@ -227,9 +227,15 @@ class Holder:
             self.known[context]['generation'] = new_generation
         if xonly_pubkey(self._everyday_seckey(context)) != new:
             raise HolderError('the new everyday branch does not match the replacement')
+        self.replaced(context, new_generation)
+        return body
+
+    def replaced(self, context: str, generation: int):
+        """Record that a recognizer has the everyday key of this generation."""
+        if context in self.known:
+            self.known[context]['generation'] = generation
         self._prune()
         self.chains.pop(context, None)   # a chain belongs to one generation
-        return body
 
     def _moved_to(self, generation: int):
         self.generation = generation

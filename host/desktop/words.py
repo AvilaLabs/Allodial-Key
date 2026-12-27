@@ -30,7 +30,7 @@ TERMS = {
                     'It cannot read what it keeps.',
     'claim code': 'The server prints it once, when it is first started. Whoever enters it first owns the inbox.',
     'Tor': 'A network that hides from the server where this computer is, and from the internet provider which server it '
-           'talks to. It has to be running on this computer already.',
+           'talks to. It has to be running on this computer already. Tor Browser will do, while it is open.',
     'emergency copy': 'The same words on a second sheet, kept in another place, in case the first one burns or is lost.',
 }
 
@@ -197,6 +197,10 @@ APPROVE = {     # what a site asks for: the question, and what it means
 REPLACE = ('This is for when a computer that had the [[everyday key]] was lost or broken into. The device makes a new one '
            'for this computer. Each place that takes the key is then told, and the passwords made with the old one are '
            'marked for changing.')
+TELL_TOR = 'Go through [[Tor]]'
+SPREAD = ('If somebody may have the old key, give them all the new one now. Otherwise spread it. Places told on the same '
+          'evening could work out that one person has an account at each. The device signs for all of them at once either '
+          'way, and each place takes the old key until it is told.')
 SEED_REPLACED = ('A [[seed]] was replaced on the device. This computer still uses a key made from the old one. Continue here for a '
                  'new [[everyday key]], and for the list of what else has to change. The old seed stays on the device '
                  'until that is done.')

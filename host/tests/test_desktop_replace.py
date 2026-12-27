@@ -17,7 +17,7 @@ from authority import passwords as W
 from authority import sites as S
 from authority.secret_store import FileStore, everyday_record, get_everyday, put_everyday
 from authority.server import Client, Recognizer, make_server
-from desktop import computers, replace, setup
+from desktop import computers, replace, setup, telling
 from tests import test_desktop_key as D
 from tests import test_desktop_passwords as P
 from tests import test_desktop_window as V
@@ -171,6 +171,10 @@ class WithADevice(unittest.TestCase):
         save()
         self.assertTrue(self.signs_in())
 
+    def tell(self):
+        telling.sign(self.dev, self.home, self.store, self.CTX)
+        telling.send(self.home, self.store, self.CTX)
+
     def test_both(self):
         self.dev.debug_set_mnemonic(MNEMONIC)
         self.sign_up()
@@ -178,7 +182,7 @@ class WithADevice(unittest.TestCase):
         replace.move(self.dev, self.home, self.store)
         self.assertEqual(replace.told(self.home), [(self.CTX, self.url, False)])
         self.assertTrue(self.signs_in())            # with the old key, until it is told
-        replace.tell(self.dev, self.home, self.store, self.CTX)
+        self.tell()
         self.assertEqual(replace.told(self.home), [(self.CTX, self.url, True)])
         self.assertTrue(self.signs_in())
         (account,) = self.rec.accounts.values()
@@ -189,7 +193,7 @@ class WithADevice(unittest.TestCase):
         self.assertEqual(replace.compare(computers.Book(self.home), now, old), replace.NEW)
         replace.move(self.dev, self.home, self.store)
         self.assertTrue(self.signs_in())
-        replace.tell(self.dev, self.home, self.store, self.CTX)
+        self.tell()
         (account,) = self.rec.accounts.values()
         self.assertEqual((account['generation'], account['swap_sequence']), (2, 1))
         self.assertTrue(self.signs_in())
@@ -199,7 +203,7 @@ class WithADevice(unittest.TestCase):
         replace.move(self.dev, self.home, self.store)
         self.down()
         with self.assertRaises(setup.SetupError) as e:
-            replace.tell(self.dev, self.home, self.store, self.CTX, lambda url: Client('http://127.0.0.1:9'))
+            self.tell()
         self.assertIn('could not be reached', str(e.exception))
         self.assertEqual(replace.told(self.home), [(self.CTX, self.url, False)])
 

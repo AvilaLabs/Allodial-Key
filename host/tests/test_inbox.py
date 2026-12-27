@@ -29,7 +29,8 @@ from authority import keys as K
 from authority import protocol as P
 from authority.holder import DeviceHolder, HolderError, SoftwareHolder
 from authority.secp import N, xonly_pubkey
-from inbox import app, client, mail, rules, seal, transport, watch
+from authority import transport
+from inbox import app, client, mail, rules, seal, watch
 from inbox.server import Certificate, Inbox, http_server
 from inbox.smtp import SmtpServer
 from inbox.store import KEEP_DELETED, Full, MailStore, clean_domain
@@ -692,7 +693,10 @@ class Socks(threading.Thread):
 
     def one(self, c):
         f = c.makefile('rb')
-        methods = f.read(f.read(2)[1])
+        head = f.read(2)
+        if not head:
+            return      # only to see whether somebody answers
+        methods = f.read(head[1])
         c.sendall(b'\x05\x02' if self.login and 2 in methods else b'\x05\x00')
         if self.login and 2 in methods:
             f.read(1)

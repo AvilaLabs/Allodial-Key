@@ -18,6 +18,8 @@ Item {
     property var removing: null         // the computer being removed
     readonly property bool unlocked: key.state === 'unlocked'
     readonly property bool working: key.working
+    readonly property int untold: key.places.filter(p => p.due === 'here' && !p.inbox).length
+    readonly property int signed: key.places.filter(p => p.due === 'waiting').length
 
     Connections {
         target: page.key
@@ -328,24 +330,59 @@ Item {
                                 Text { text: place.modelData.name; color: Theme.ink; font.pixelSize: 15; textFormat: Text.PlainText; elide: Text.ElideMiddle; Layout.maximumWidth: 260 }
                                 Text {
                                     textFormat: Text.PlainText
-                                    text: ({ here: 'has the old one', elsewhere: 'an inbox, not in this app' })[place.modelData.due] ?? 'up to date'
+                                    text: place.modelData.refused !== '' && place.modelData.due ? 'refused the new one'
+                                        : ({ here: 'has the old one', waiting: 'signed, not sent yet', elsewhere: 'an inbox, not in this app' })[place.modelData.due] ?? 'up to date'
                                     color: place.modelData.due ? Theme.copper : Theme.dim; font.pixelSize: 13
                                 }
                                 Item { Layout.fillWidth: true }
                                 Pill {
-                                    visible: place.modelData.due === 'here'
+                                    readonly property bool signed: place.modelData.due === 'waiting'
+                                    visible: signed || place.modelData.due === 'here'
                                     enabled: !page.working && !page.key.seedReplaced
                                     soft: true
-                                    text: 'Give it the new one'
-                                    Accessible.name: 'Give ' + place.modelData.name + ' the new key'
-                                    onClicked: page.key.tell(place.modelData.name)
+                                    text: signed ? 'Send it now' : 'Give it the new one'
+                                    Accessible.name: signed ? 'Send it to ' + place.modelData.name + ' now' : 'Give ' + place.modelData.name + ' the new key'
+                                    onClicked: if (signed) page.key.send(place.modelData.name); else page.key.tell(place.modelData.name)
                                 }
                             }
+                        }
+                        Said {
+                            visible: page.signed > 0
+                            text: 'What is signed goes out by itself, one place at a time, while this app is open.'
+                            color: Theme.mid; Layout.topMargin: 6
+                        }
+                        RowLayout {
+                            visible: page.untold > 0 || page.signed > 0
+                            Layout.topMargin: 10
+                            spacing: 6
+                            CheckBox {
+                                enabled: !page.working
+                                checked: page.key.throughTor
+                                onToggled: { page.key.setTor(checked); checked = Qt.binding(() => page.key.throughTor) }
+                                Accessible.name: 'Go through Tor'; palette.windowText: Theme.ink; Layout.leftMargin: -2
+                            }
+                            Words { words: page.key.torText; Layout.fillWidth: true }
+                        }
+                        RowLayout {
+                            visible: page.untold > 1 && !page.key.seedReplaced
+                            Layout.topMargin: 8
+                            spacing: 8
+                            Pill { text: 'Give it to all now'; enabled: !page.working; onClicked: page.key.tellAll(false) }
+                            Pill { soft: true; text: 'Spread over a week'; enabled: !page.working; onClicked: page.key.tellAll(true) }
                         }
                         Said {
                             visible: page.working && page.key.phase === 'tell'
                             text: 'Approve it on the device. It may ask more than once.'
                             color: Theme.ink; Layout.topMargin: 8
+                        }
+                        Said {
+                            visible: page.working && page.key.phase === 'send'
+                            text: 'Sending.' + (page.key.throughTor ? ' Through Tor this can take a minute.' : '')
+                            color: Theme.ink; Layout.topMargin: 8
+                        }
+                        Words {
+                            visible: page.untold > 1 && !page.key.seedReplaced
+                            words: page.key.spreadText; Layout.fillWidth: true; Layout.topMargin: 12
                         }
                     }
                     RowLayout {

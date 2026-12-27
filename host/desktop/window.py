@@ -4,6 +4,7 @@ what they do in setup.py, on a thread of its own so that the window never waits.
 import json
 import os
 import tempfile
+import threading
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon
@@ -17,7 +18,7 @@ from authority.protocol import GENERATION_MAX, REPLACE_STEP
 from authority.secret_store import SecretStoreError, StoreHolder, get_everyday, make_store
 from authority.sites import SitesError
 
-from . import carry, computers, qr, release, replace, setup, words
+from . import carry, computers, qr, release, replace, setup, telling, words
 from .approvals import Approvals
 from .bundle import Bundle, BundleError
 from .inbox_page import Inbox
@@ -165,6 +166,7 @@ class Key(QObject, Worker):
     seen = Signal(str)          # JSON: Qt cannot carry a dict with a bool in it between threads
     heard = Signal(str, float)
     finished = Signal(str, str)
+    told = Signal()             # a place was told of a new key, or was tried
     busy = Property(bool, lambda self: self._busy, notify=changed)
     phase = Property(str, lambda self: self._phase, notify=changed)
     error = Property(str, lambda self: self._error, notify=changed)
@@ -188,6 +190,10 @@ class Key(QObject, Worker):
         self.coded.connect(self._on_coded, Qt.QueuedConnection)
         self.offered.connect(self._on_offered, Qt.QueuedConnection)
         self._timer = QTimer(self, interval=700, timeout=self._cable)     # the list of ports, not the device
+        self.told.connect(self._on_told, Qt.QueuedConnection)
+        self._sending = False
+        self._post = QTimer(self, interval=20000, timeout=self._send_due)
+        self._through_tor = telling.load(home)['tor']
 
     shown = Property(bool, lambda self: self._shown, notify=changed)
     working = Property(bool, lambda self: self._busy and (self._phase not in QUIET or self._next is not None), notify=changed)
@@ -214,8 +220,10 @@ class Key(QObject, Worker):
     everydayNumber = Property(int, lambda self: self._info.get('number', 0), notify=changed)
     seedReplaced = Property(bool, lambda self: self._info.get('replaced', False), notify=changed)
     oldSeed = Property(bool, lambda self: self._info.get('old', False), notify=changed)
-    places = Property('QVariantList', lambda self: [{'name': c, 'due': '' if done else 'here' if url or (self.inbox and c == self.inbox.domain) else 'elsewhere'}
-                                                    for c, url, done in self._info.get('places', [])], notify=changed)
+    places = Property('QVariantList', lambda self: [self._place(*p) for p in self._info.get('places', [])], notify=changed)
+    throughTor = Property(bool, lambda self: self._through_tor, notify=changed)
+    torText = Property('QVariantList', lambda self: shown(words.TELL_TOR), constant=True)
+    spreadText = Property('QVariantList', lambda self: shown(words.SPREAD), constant=True)
     due = Property(int, lambda self: self._info.get('due', 0), notify=changed)
     replaceText = Property('QVariantList', lambda self: shown(words.REPLACE), constant=True)
     seedText = Property('QVariantList', lambda self: shown(words.OTHER_SEED if self._info.get('other') else
@@ -403,9 +411,94 @@ class Key(QObject, Worker):
     def tell(self, context: str):
         def act(dev):
             place, after = self.inbox.place(context) if self.inbox else (None, lambda: None)
-            replace.tell(dev, self._home, self._store(), context, place=place)
-            after()
+            if place:
+                replace.tell(dev, self._home, self._store(), context, place)
+                return after()
+            telling.ready(self._home)
+            telling.sign(dev, self._home, self._store(), context)
+            self.heard.emit('send', 0)
+            telling.send(self._home, self._store(), context)
         self.ask('tell', act)
+
+    @Slot(bool)
+    def tellAll(self, spread: bool):
+        """Every place but the inbox, which its own page looks after."""
+        todo = [p['name'] for p in self.places if p['due'] == 'here' and not p['inbox']]
+
+        def act(dev):
+            telling.ready(self._home)
+            signed, stopped = 0, None
+            for context in todo:
+                try:
+                    telling.sign(dev, self._home, self._store(), context)
+                    signed += 1
+                except DeviceError as e:
+                    stopped = e
+                    break
+            if stopped and not signed:
+                raise stopped
+            if spread:
+                telling.spread(self._home)
+            else:
+                self.heard.emit('send', 0)
+                telling.send_all(self._home, self._store())
+            if stopped:
+                raise setup.SetupError('Stopped on the device. ' + ('What was approved before that goes out over the next week.'
+                                                                    if spread else 'What was approved before that has gone out.'))
+        if todo:
+            self.ask('tell', act)
+
+    @Slot(str)
+    def send(self, context: str):
+        """One that waits, now.  The device has signed it already."""
+        def work():
+            try:
+                telling.send(self._home, self._store(), context)
+            finally:
+                self.told.emit()
+        self._work(work, 'send')
+
+    @Slot(bool)
+    def setTor(self, on: bool):
+        if not self._busy:
+            telling.set_tor(self._home, on)
+        self._through_tor = telling.load(self._home)['tor']
+        self.changed.emit()
+
+    def begin(self):
+        """Send what waits for its time, for as long as the app is open."""
+        telling.opened(self._home)
+        self._post.start()
+
+    def _send_due(self):
+        if self._sending or self._busy or not telling.due(self._home):
+            return
+        self._sending = True
+
+        def run():
+            try:
+                telling.send_due(self._home, self._store())
+            except (SecretStoreError, OSError, ValueError):
+                pass        # nothing is lost: it is tried again
+            finally:
+                self.told.emit()
+        threading.Thread(target=run, daemon=True).start()
+
+    @Slot()
+    def _on_told(self):
+        self._sending = False
+        if 'places' in self._info:
+            self._info |= self._told_so_far()
+            self.changed.emit()
+
+    def _told_so_far(self) -> dict:
+        return {'places': replace.told(self._home), 'waiting': telling.waiting(self._home)}
+
+    def _place(self, context: str, url: str, done: bool) -> dict:
+        inbox = bool(self.inbox) and context == self.inbox.domain
+        waiting = self._info.get('waiting', {}).get(context)
+        return {'name': context, 'inbox': 'yes' if inbox else '', 'refused': waiting or '',
+                'due': '' if done else 'waiting' if waiting == '' else 'here' if url or inbox else 'elsewhere'}
 
     @Slot()
     def lookForUpdate(self):
@@ -546,8 +639,8 @@ class Key(QObject, Worker):
                 self._came = 0
             out |= {'everyday': record is not None, 'number': record['generation'] + 1 if record else 0,
                     'replaced': seen != replace.SAME, 'other': seen == replace.OTHER, 'old': bool(old),
-                    'due': replace.unfinished(self._home, store) if record else 0,
-                    'places': replace.told(self._home) if record else []}
+                    'due': replace.unfinished(self._home, store) if record else 0}
+            out |= self._told_so_far() if record else {'places': []}
         self.seen.emit(json.dumps(out))
 
     @Slot(str)
