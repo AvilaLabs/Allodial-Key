@@ -1,61 +1,39 @@
 # Key tree design
 
-How one seed phrase turns into every key a person uses, who holds which
-part, and what still works when a part is lost.  Everything described is
-built (branches `key-tree` and `review-fixes`).
+How one seed phrase turns into every key a person uses, who holds which part, and what still
+works when a part is lost.
 
-Decided (15 Dec 2026):
+The design keeps to a few rules, with the reasons in [PROJECT.md](PROJECT.md) section 3.
 
-- secp256k1 and BIP32, BIP39 seeds;
-- **only primitives Bitcoin itself uses**: secp256k1 (BIP32, BIP340),
-  SHA-256, HMAC-SHA512, PBKDF2 for BIP39.  Post-quantum means hash-based;
-- post-quantum from the start: every owner signature is also a hash-based
-  signature of our own, on SHA-256 alone, and recognizers require both
-  (section 8);
-- no network: Bitcoin inspires the architecture and is not part of it;
-- signing only: encryption is not part of the foundation (a later use could
-  take an unused hardened branch without changing anything here);
-- companion on desktop first.
-- **no reset.**  The key is the thing, as with Bitcoin: nobody can restore
-  or reissue it.  Stronger holder setups (2-of-3 and the like) come later,
-  enforced by recognizers; not part of this phase.
-- **nothing requires anyone to run anything for someone else.**  Whoever
-  recognizes a key enforces the rules itself, on its own machine, from its
-  own record, the way a full node verifies the chain: no registry, directory,
-  relay or shared log that one party runs for others.  A shared record is
-  allowed only if every party verifies it for itself.
+- Keys are BIP32 on secp256k1, from a BIP39 seed.
+- Only primitives that Bitcoin uses. An answer to quantum computers is therefore
+  hash-based.
+- Every owner signature is also a hash-based one, on SHA-256 alone, and recognizers require
+  both (section 8).
+- There is no network. Bitcoin inspires the architecture and is not part of it.
+- The key tree is for signing. Encryption has branches of its own where it is used.
+- There is no reset. Nobody can restore or reissue a key.
+- Nobody has to run anything for anyone else. Whoever recognizes a key enforces the rules
+  from its own record, the way a full node verifies the chain. A shared record is allowed
+  only if every party verifies it for itself.
 
 
 ## 1. What this is for
 
-Bitcoin, as the biggest target there is, produced the strongest model we know
-for an ordinary person to hold a secret: a seed you generate yourself and back
-up as words, kept on a device that assumes everything around it is
-compromised, and structured so that one seed safely serves any number of uses
-at different levels of privilege.  Today that model protects one thing:
-coins.
-
-This project makes the model general: a Bitcoin-grade root that anything can
-be anchored to.  The proof of concept tests a capability, not a use: does the
-model carry over intact once the money is removed?  The device holds a seed,
-derives a general key tree, hands out lower-privilege keys while the root
-stays unreachable, survives a leak, has a hash-based answer to a quantum
-forger, contains no Bitcoin, and offers a plain interface any application
-could build on.
-
-What can be built on it follows from the design, as it did for Bitcoin.
-Uses are not part of this document.
+The device holds a seed, derives a general key tree and hands out keys of lower privilege,
+while the root stays out of reach. It survives the leak of any key it handed out, has a
+hash-based answer to a quantum forger, contains no Bitcoin, and offers a plain interface that
+any application could build on. Uses are not part of this document.
 
 
 ## 2. Words
 
-The Bitcoin names are kept for now, for clarity; better names are an open
-question (section 9).
+The names are Bitcoin's, for clarity.
 
 | Bitcoin | Here | Meaning |
 |---|---|---|
 | seed | **seed** | 12 or 24 BIP39 words. The only backup. |
-| account | **wallet** | A separate branch, called an identity on the screens. Wallets cannot be linked to each other. As many as you want. |
+| account | **wallet** | A separate branch, called an identity on the screens. Wallets cannot be linked to each other. As many as needed. |
 | address | **address** | The keys for one relationship, named by a short **context** string. One relationship never sees another's keys. |
 | xpub, watch-only wallet | **watch-only key** | Can make every owner key of a wallet and recognise its signatures. Cannot sign. |
 | hot wallet | **everyday branch** | A branch whose private key a computer holds, to sign day to day. Replaceable. |
@@ -80,13 +58,13 @@ m / P' / w'                                wallet w
   wallet's even on a shared seed.  There is no registry, only BIP-43's
   convention that the purpose equals a BIP number.  **P = 75698983**,
   "KEYS" in ASCII decimal, the same trick as BIP85's 83696968 ("SEED").
-  Final (17 December 2026).
+  It is final.
 - **w'**: wallets from 0 to 2^31-1.  Hardened, so nothing in one wallet says
   anything about another.
 - **c0..c3** come from the context name: `h = TH("authority/v0/context",
   context)`, `ci = be32(h[4i..4i+3]) & 0x7fffffff` (hardened where marked).
   `TH` is BIP340's tagged hash.  The name alone gives the path, so a seed
-  restores every address whose name you remember, with no list.
+  restores every address whose name is known, with no list.
 - Every key signs as an untweaked x-only BIP340 key.
 - **With several seeds** (section 6), each seed derives this same tree, and
   an account holds the owner keys of all of them.  The everyday key for a
@@ -94,7 +72,7 @@ m / P' / w'                                wallet w
   to `kn`: the integer `TH("authority/v0/everyday-multi", k1 || ... || kn)`
   modulo the curve order (refused if zero), so a thief needs every seed to
   sign in.  The holder's software is given every everyday branch and combines
-  them.  With one seed the everyday key is `k1`, as before.
+  them.  With one seed the everyday key is `k1`.
 
 Why the owner branch is non-hardened below `0'` and the everyday branch is
 hardened:
@@ -109,7 +87,7 @@ hardened:
   without exposing any other context.
 
 Context names: 1 to 64 characters from `a-z 0-9 . _ : / @ -`.  The device
-shows the name before using any key under it, so the name is what you approve.
+shows the name before using any key under it, so the name is what gets approved.
 
 
 ## 4. Who holds what
@@ -117,8 +95,8 @@ shows the name before using any key under it, so the name is what you approve.
 | Holder | Holds | Can | Cannot |
 |---|---|---|---|
 | Device | one seed or several (behind one PIN) | everything; owner signatures (curve and hash-based); issue everyday branches; replace everyday keys | — |
-| Computer | the watch-only key; an everyday branch, if given one | make owner keys for any context; sign day to day as the everyday key | owner signatures; replace keys |
-| Anything else | the watch-only key, or one context's everyday key | recognise your owner keys; or act for that one context | sign anywhere else |
+| Computer | the watch-only key; an everyday branch, if given one | make owner keys for any context; sign as the everyday key | owner signatures; replace keys |
+| Anything else | the watch-only key, or one context's everyday key | recognise the owner keys; or act for that one context | sign anywhere else |
 
 Every export is approved on the device.  The everyday export is the one with
 real consequences, and the screen says so.
@@ -126,7 +104,7 @@ real consequences, and the screen says so.
 
 ## 5. An address in use
 
-At sign-up with anything that will check your signatures, the computer
+At sign-up with anything that will check signatures, the computer
 registers:
 
 - the **everyday key**, which signs day to day;
@@ -146,7 +124,7 @@ side trusts in the end.
 | Lost or stolen | Effect | Recovery |
 |---|---|---|
 | Watch-only key | Privacy only: whoever has it can link that wallet's owner keys. Nobody can sign. | Same weakness as a leaked Bitcoin xpub. Separate wallets for things that must stay apart. |
-| Computer (everyday generation g) | The thief can sign as your everyday key until it is replaced. | The device signs, with each context's owner key, "the everyday key for this context is now the one from generation g+1" (`authority_replace`). |
+| Computer (everyday generation g) | The thief can sign as the everyday key until it is replaced. | The device signs, with each context's owner key, "the everyday key for this context is now the one from generation g+1" (`authority_replace`). |
 | Device | Nothing, if the PIN holds. | New device, same seed. |
 | Seed (one-seed setup) | Everything. | None, as with a stolen Bitcoin seed. |
 | One seed of a 2-of-3 set | Nothing alone. | The other two swap it out; see below. |
@@ -169,7 +147,7 @@ until they are done.  Marks that fit nothing known mean other words, or a
 mistyped passphrase, and the app says so before it makes a password from them.
 
 
-### Every Bitcoin arrangement
+### Bitcoin's arrangements
 
 Bitcoin has no fix once a lone seed leaks: whoever moves the coins first
 keeps them.  What it has instead is a set of arrangements that make one
@@ -185,7 +163,7 @@ general form is a key set of `n` seeds, 1 to 15, with a threshold `m`
 | SLIP-39 shares, Seed XOR | backup formats for any one seed; the recognizer cannot tell | planned, device only |
 | Multisig, m of n, up to 15 | the key set's threshold | built, with all the seeds on one device |
 | Each key on its own device | several devices sign one statement, the computer collecting signatures | planned, needs registration (below) |
-| Collaborative custody (a company or a friend holds one key) | one slot held by them | follows from several devices; a choice, never required (the rule at the top of this document) |
+| Collaborative custody (a company or a friend holds one key) | one slot held by them | follows from several devices; a choice, never required |
 | Timelocked recovery (Liana), decaying multisig, inheritance | recovery keys that count once the account has gone a set time with no owner action | planned, sketched below |
 | Vaults (BIP345, proposed, not active) | key changes wait a set time and can be cancelled | planned, sketched below |
 
@@ -234,8 +212,8 @@ Papers kept together are one seed.
 
 Cost.  Each extra signer adds a dual signature, about 9.5 KB of hash-based
 signature and the device time to make it, and sign-up makes one hash-based
-key per seed.  On the LilyGO over USB, in the self-approving test build and
-with its short pause on every screen (18 December 2026, one run each):
+key per seed.  On the LilyGO T-Display over USB, in the test build that approves by
+itself after a short pause on every screen, one run each:
 
 | Set | Sign-up | Owner action |
 |---|---|---|
@@ -264,8 +242,8 @@ of which recognizers have had the swap; the computer's list does.
   way is rebuilt by restoring the old set and replacing again, choosing to
   enter the new seed's words.
 
-The worst case, 15 seeds and 15 old ones, fits the LilyGO's 16 KB of storage
-and took a dozen rewrites in a row (18 December 2026).
+The worst case, 15 seeds and 15 old ones, fits the T-Display's 16 KB of storage
+and has been rewritten there a dozen times in a row.
 
 **A passphrase for each seed**, as Bitcoin allows for each key of a multisig.
 At setup, restore and replacement each seed that has words can have none, one
@@ -377,8 +355,9 @@ from several places, and checked at three points.
 
 ### The serial line
 
-A UART has no checksum of its own, and one has been seen to change a byte
-(section 9).  A wrong byte in a site's name or in a key would make a wrong
+A UART has no checksum of its own.  In testing one request of 130 bytes arrived with
+its first byte changed, somewhere between the computer and the ESP32's serial
+driver.  A wrong byte in a site's name or in a key would make a wrong
 password, so messages carry a checksum both ways (`main/wire.c`,
 `host/authority/device.py`).
 
@@ -392,6 +371,8 @@ password, so messages carry a checksum both ways (`main/wire.c`,
   its last reply for 10 seconds, no longer because it may hold a secret, and
   answers `false` if it has none.  So nothing is ever done twice, and nobody is
   asked twice on the screen.
+- **A request that arrives in part** is rejected once nothing more has come for 3
+  seconds, and the computer sends it again if the rejected bytes are as many as it sent.
 - It guards against accidents, not against somebody on the cable.  Bluetooth and
   the QR codes check what they carry themselves.
 
@@ -446,8 +427,8 @@ no cable and no radio.  Choose "Air gap (QR)" on the device's home screen.
   need more than one pass.
 - **The computer's side** is a page in the browser (`host/authority/webcam.py`):
   it shows the request and reads the answer with the webcam, through the
-  firmware's own decoder.  Tried with the emulator's screen as the webcam's
-  picture, not yet with a real webcam and board.
+  firmware's own decoder.  It has been tested with the emulator's screen as the
+  webcam's picture, and not yet with a real webcam and board.
 - **Not covered.**  A half-read request (the computer
   stopped showing it part way) is dropped by leaving the loop and entering it again: the scanner keeps waiting
   for the rest of the message it started.
@@ -516,71 +497,45 @@ signature on.
 
 ## 9. Open
 
-Each with why it is open and the next step:
+- **Locking a board to approved software.**  Boards are open.  Anyone who holds the device
+  for a few minutes can put other firmware on it, made to record the PIN and the seed the
+  next time it is used.  And whoever has both the device and the computer's secret can
+  read the flash chip and try PINs elsewhere ([THREATS.md](THREATS.md) section 2).  The
+  chips have an answer to each.  Secure boot runs only firmware signed with a chosen key,
+  and flash encryption makes the chip unreadable.  Both write fuses that cannot be undone.
+  There are three ways to go.
 
-- **Names.**  "Wallet" and "address" are Bitcoin's words and fit this project
-  only loosely.  Kept for clarity until better ones come.
-- **Shared or separate seed from a Bitcoin wallet.**  The purpose number keeps
-  the trees apart either way.  The owner's choice; nothing depends on it.
-- **Everyday signing once the curve is cut off.**  Until then everyday keys
-  are curve-only by design.  After a recognizer's cutoff, only owner
-  signatures count for it.  Next step: decide whether everyday keys get a
-  hash-based form, once real use shows how often they sign.
-- **Phone app.**  Built for Android ([PHONE.md](PHONE.md)).  It has been connected
-  on a real phone with a real device on the cable.  To try next: filling in with a
-  current Chrome.  Then a signing key for releases, with a backup.
-- **Locking a board to approved software.**  As it is, anyone who holds the device
-  for a few minutes can put other firmware on it, made to record the PIN and the
-  seed the next time it is used.  And whoever has both the device and the
-  computer's secret can read the flash chip and try PINs elsewhere (THREATS.md
-  section 2).  The chips have an answer to each: secure boot runs only firmware
-  signed with a chosen key, and flash encryption makes the chip unreadable.
-  Both write fuses that cannot be undone.  Three ways to go:
-  1. *Leave boards open.*  Anyone can load anything, their own changes
-     included.  The device must then be kept as carefully as the seed words.
-  2. *Lock to the project's key.*  Simple for the owner.  But then no one can run
-     firmware of their own on that board, whoever holds the key decides what
-     every board runs, and if the key is lost no board can be updated again.
-  3. *Lock to the owner's key as well.*  The ESP32-S3 has room for three keys, the
-     ESP32 for one, so an S3 board can take the project's releases and what the
-     owner has signed.
+  | | For | Against |
+  |---|---|---|
+  | Leave boards open | Anyone can load anything, their own changes included | The device has to be kept as carefully as the seed words |
+  | Lock to the project's key | Simple | Nobody can run firmware of their own, and a lost key ends all updates |
+  | Lock to the owner's key as well | Takes the project's releases and what the owner has signed | Needs an ESP32-S3, which has room for three keys.  The ESP32 has room for one |
 
-  Proposed: boards stay open unless the owner chooses otherwise, and the setup
-  offers the third way on S3 boards, with a page that says what cannot be undone.
-  Not on the LilyGO T-Display and other boards with the older ESP32.  Its
+  Proposed is that boards stay open unless the owner chooses otherwise, and that setup
+  offers the third way on S3 boards, with a page that says what cannot be undone.  It
+  does not make sense on the T-Display and other boards with the older ESP32, whose
   protections have been
   [broken](https://documentation.espressif.com/AR2023-005%20Security%20Advisory%20Concerning%20Bypassing%20Secure%20Boot%20and%20Flash%20Encryption%20Using%20EMFI%20EN.html)
-  with an electromagnetic pulse, and Espressif has fixed that only in later chips.
-  The S3's encryption may still be open to measuring its power use, which takes a
-  laboratory.  Next step: the owner of this project decides, then a release key, and
-  a first try on an S3 board that may be lost.
-- **Bluetooth** is off until it is turned on in the device's settings, and then
-  every device gives the same name, *Allodial Key*.  The noise source is checked at
-  every start, before the radio can be off.  Open: whether to leave it out of the
-  firmware altogether.
-- **A hang on the LilyGO.**  First seen on 18 December 2026, when a run of the
-  device tests over USB serial stopped waiting for replies that never came.
-  Caught twice on 26 December.  The second time the board printed what it had
-  received: of a request of 130 bytes, 129 were right and the first had
-  changed from `a3` to `c5`.  It was already wrong when the serial driver
-  handed it over, before any code here had touched it, so it happened on the
-  serial line, in its USB chip or in the ESP32's serial port.  Which of these
-  is not known.  That line has no checksum.  The board then waited for the
-  rest of a message that was complete, and the computer for a reply.
-- **What was changed.**  The board now rejects a partial request by itself
-  when nothing more has arrived for 3 seconds, and the computer sends it again
-  if the rejected bytes are exactly as many as it sent
-  (`discard_stale_data`, `main/wire.c`; `Device.call`,
-  `host/authority/device.py`).  Tried on the board by damaging a request on
-  purpose.  The long device tests have since run three times over on the
-  board, 87 minutes in all, without a hang.  The damage did not happen in them
-  either, so the only repairs seen so far are of damage done on purpose.  Both
-  directions now carry a checksum (section 7, "The serial line").
+  with an electromagnetic pulse.  Espressif has fixed that only in later chips.  The S3's
+  encryption may still be open to measuring its power use, which takes a laboratory.
+- **A device that proves itself.**  A computer or phone cannot tell a look-alike from the real
+  device before it sends its half of the unlock ([THREATS.md](THREATS.md) section 2).  The
+  answer is a device that first proves it knows the unlock secret.
+- **Release keys.**  Neither the firmware nor the Android app has one yet, so there are no
+  releases.
+- **Everyday signing once the curve is cut off.**  After a recognizer's cutoff only owner
+  signatures and sign-in chains count for it ([PROTOCOL.md](PROTOCOL.md) section 6).  Whether
+  everyday keys need a hash-based form of their own depends on how often they sign.
+- **Bluetooth** is off until it is turned on in the device's settings, and every device then
+  gives the same name, *Allodial Key*.  Whether it belongs in the firmware at all is open.
+- **One seed for this and a Bitcoin wallet.**  The purpose number keeps the two trees apart, so
+  nothing in the design depends on the choice.  Separate seeds limit what one loss costs.
 
 
 ## 10. Related work
 
-Arrived at independently; each supports a part of the design.
+Each of these was published before and supports a part of the design, which reached them
+independently.
 
 - **LNURL-auth (LUD-05)**: per-domain keys at `m/138'/l1/l2/l3/l4`, four
   non-hardened 32-bit indices from a hash of the domain.  The same shape as
@@ -591,7 +546,7 @@ Arrived at independently; each supports a part of the design.
   ePrint 2022/084): BIP32-derived FIDO2 keys with global revocation that works
   with existing servers.
 - **KERI**: pre-rotation, committing to the digest of the next key.
-- **QOP** (our own Bitcoin proposal): a hash-based key beside the Schnorr
+- **QOP** (a Bitcoin proposal by the same author): a hash-based key beside the Schnorr
   key, so that a quantum forger gets nothing, from the start.
 - **SPHINCS+** (Bernstein, Hülsing, Kölbl, Niederhagen, Rijneveld,
   Schwabe, CCS 2019): the stateless hash-based construction our signature

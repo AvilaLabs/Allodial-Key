@@ -4,10 +4,10 @@ An app for Android that makes the passwords of [PASSWORDS.md](PASSWORDS.md) on
 the phone and fills them in.  It has no permission to use the internet, needs
 Android 11 or later, and uses no library of Google's.  The code is in `phone/`.
 
-Built 26 December 2026.  It has run on an emulator with Android 15, and its code
-for the device against the software device.  On a real phone (a Pixel 10 Pro with
-Android 16) it has read the code from a screen and got the everyday key from a
-LilyGO T-Display over the cable.  The list has gone through the software device only.
+**State.**  It is tested on an emulator with Android 15 and against the software device.  On
+a Pixel 10 Pro with Android 16 it has been connected to a LilyGO T-Display over the
+cable.  Syncing the list and filling in have not been tested on a real phone, and there is
+no release.
 
 
 ## 1. Connecting it
@@ -65,14 +65,14 @@ Nothing about the list is said before the person unlocks it and picks an account
   That means believing the browser, so only those whose certificate was read from
   the maker's own copy are known.  For now that is Chrome.
 - Chrome has to be told to ask, in its settings under Autofill services, with
-  *Autofill using another service*.  Google says this works from version 135 on.
-  Version 124, the only one tried here, never asked.  In a page shown inside an app
-  by Android's own web view it has worked.
+  *Autofill using another service*.  Google says this works from version 135 on, and
+  version 124 never asked in a test.  It works in a page shown inside an app by
+  Android's own web view.
 
 **One gap that the desktop extension does not have.**  If a page holds a frame from
 another site, Android names only the outer page, and the frame's fields look like
 the page's own.  A password for the outer site, filled into such a frame, goes to the
-other site.  This was tried and it happens.  A site that shows strangers' frames
+other site.  A site that shows strangers' frames
 near its sign-in, an advertisement say, is where it would matter.  Copying from
 the app instead does not help, since it is the field that is false.
 
@@ -110,5 +110,4 @@ phone/build.sh debug           for trying it, never for real passwords
 
 With `KEYSTORE`, `KEY_ALIAS` and `KEYSTORE_PASS` (a file that holds the password)
 it signs the release.  Android takes an update only if the same key signed it, so
-losing that key means everyone has to install the app anew.  The key does not exist
-yet, and there is no release.
+losing that key means everyone has to install the app anew.

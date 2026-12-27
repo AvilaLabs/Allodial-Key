@@ -17,7 +17,7 @@ should UNDER NO CIRCUMSTANCES BE USED BEYOND DEVELOPMENT AND TESTING.
 ## Building and running
 
 libjade is built using cmake. You must have `IDF_PATH` set in your environment
-in the same way as when doing normal jade development. Note that the idf
+in the same way as when building the firmware. Note that the idf
 tooling is not used, but the idf-provided mbed-tls library is built natively.
 
 To build, run:
@@ -45,7 +45,7 @@ cd host && DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_device
 
 Note that the standard build uses CI-mode, where the firmware auto-selects a
 default option (OK/continue) instead of waiting for user input. To provide
-your own user input programmatically, build with `--no-ci` (see `--help`).
+user input programmatically, build with `--no-ci` (see `--help`).
 
 `libjade_daemon` exposes the emulated device over TCP, a socket or a pseudo serial port (`--help`), and
 `host/authority/device.py` talks to it exactly as to a board.  `host/tests/ui_driver.py` reads its screen and

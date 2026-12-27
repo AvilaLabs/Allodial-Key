@@ -2,11 +2,11 @@
 
 Most sites want a password, and will for a long time.  This makes one for each
 site from the seed, so that there is no vault to steal, sync or lose.  It is a
-side door, like [the inbox](INBOX.md): a password is still a secret the site
+part apart from the key, like [the inbox](INBOX.md).  A password is still a secret the site
 sees at each sign-in, which is what [the protocol](PROTOCOL.md) does away with.
 
-Built 26 December 2026.  `host/authority/passwords.py`, `host/authority/sites.py`,
-`main/authority.c` (`authority_password_key`), the app's Passwords page, and
+The code is in `host/authority/passwords.py`, `host/authority/sites.py` and `main/authority.c`
+(`authority_password_key`).  It is used from the app's Passwords page, or with
 `authority.cli password SITE`.
 
 
@@ -142,9 +142,8 @@ A copied password is offered for 30 seconds.  Then the app stops handing it over
 whatever window is in front.  Emptying the clipboard is not enough: under Wayland
 a program may write to it only after a click, and GNOME keeps a copy of its own
 that comes back when the program closes.  That copy is taken at once, so for the
-first half second the app gives nothing.  Tried on GNOME 50 with the time running
-out, the app closing, another window in front, and the app killed.  Windows, Mac
-and other clipboard histories have not been tried.
+first half second the app gives nothing.  This is tested on GNOME 50.  Windows, macOS and
+other clipboard histories are not.
 
 
 ## 6. In the browser
@@ -180,9 +179,9 @@ running as the same user, which can read the everyday key anyway.
 `python3 -m browser install`, in `host/`, connects it to the browsers it finds.
 Chrome, Chromium, Brave, Edge and Vivaldi then take the folder
 `host/browser/extension` through Load unpacked.  Firefox takes it as a temporary
-add-on that is gone after a restart, until Mozilla has signed it.  Tried in Brave
-149, Chrome for Testing 151 and Firefox 162 on Linux, against pages made to cheat
-it, and not yet at real sites.
+add-on that is gone after a restart, until Mozilla has signed it.  It is tested in Brave
+149, Chrome for Testing 151 and Firefox 162 on Linux, against pages made to cheat it, and
+not yet at real sites.
 
 On Android an app does this, with one gap the extension does not have
 ([PHONE.md](PHONE.md) section 3).

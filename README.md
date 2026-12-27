@@ -43,28 +43,26 @@ uses.
 
 ## The inbox
 
-Most sites will keep sending password resets by email, so an email inbox that
-only the key opens is in the works. It has no password, and mail is sealed to the
-key as it arrives. It's optional, and the key doesn't depend on it.
+Most sites will keep sending password resets by email, so there is an experimental
+inbox that only the key opens. It has no password, and mail is sealed to the key as
+it arrives. It's optional, and the key doesn't depend on it.
 
 
 ## The phone
 
 An Android app fills in the same passwords, and has no permission to use the
 internet. It gets its key from the device over a cable, and the device carries the
-list of sites back and forth. The cable works on a first real phone, a Pixel 10 Pro,
-and there's nothing to install yet.
+list of sites back and forth. There's no release to install yet.
 
 
 ## Devices
 
-Only the LilyGO T-Display has been tested by hand. The others carry over from Jade
-and their firmware builds, but nobody has tried this version on one yet. Prices are
-rough, from the makers' own shops in December 2026.
+The LilyGO T-Display is the tested one. The others carry over from Jade. Their
+firmware builds, but it hasn't been run on them yet. Prices are rough, from the makers'
+own shops in December 2026.
 
 **With a camera.** These can work with no cable and no Bluetooth, passing QR codes
-back and forth with the computer's webcam. Both sides are built, and so far that has
-only been tried on the emulator.
+back and forth with the computer's webcam. That is tested on the emulator only.
 
 - LilyGO T-Display S3 Pro, with the GC0308 camera ($47)
 - M5Stack CoreS3, not the SE, which has no camera ($49)
@@ -81,8 +79,8 @@ only been tried on the emulator.
 - M5Stack Fire ($50)
 
 **An old laptop.** Any laptop that never goes online again could hold the seed and
-use its own webcam and screen for the QR codes. It's a possibility, not something
-to use today, because the software for it isn't written. It's also bulkier, and
+use its own webcam and screen for the QR codes. The software for it isn't written,
+so it's a possibility and not something to use today. It's also bulkier, and
 being safe means opening it up. The Wi-Fi and Bluetooth card comes out, along with
 the drive, the microphone and the speakers, and it starts from a read-only stick.
 Some laptops have the Wi-Fi soldered on, which rules them out.
@@ -99,7 +97,7 @@ that matters.
 
 ## More
 
-- [The project](docs/PROJECT.md), what it's for and what's been decided
+- [The project](docs/PROJECT.md), what it's for and the rules it follows
 - [Design](docs/DESIGN.md) and [protocol](docs/PROTOCOL.md)
 - [Threats](docs/THREATS.md), who can do what
 - [The inbox](docs/INBOX.md)

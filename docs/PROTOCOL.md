@@ -146,7 +146,7 @@ device holds the seeds for them.
   sets where the recognizer may send notices (an email address, say), or
   `contact none sequence <n>` to remove it.  Accepted only if `n` is greater
   than the stored sequence and at most 1024 more.  Owner-signed, so a leaked
-  everyday key cannot redirect notices away from you.  The device composes it
+  everyday key cannot redirect notices away from the owner.  The device composes it
   from the address and the number (`authority_contact`) and shows "Set contact
   address at <context> to <address>" (or "Remove contact address") and
   "Sequence #n".
@@ -299,7 +299,7 @@ open to the public has to limit sign-ups and keep the accounts in a database.
 
 No browser extension and nothing from a browser vendor: the site sends the
 browser to the holder's own local app, the way sign-in with a provider sends
-it to the provider, except that the provider is your own computer.
+it to the provider, except that the provider is the holder's own computer.
 
 1. The site's page links to `http://127.0.0.1:47110/authorize` with the
    context, a fresh challenge, the action (`signin`, `signup` or `contact`,
@@ -322,8 +322,8 @@ it to the provider, except that the provider is your own computer.
    address (`/authority/v0/return/signin`, `.../signup`, `.../contact`).
 4. The site stores the posted body under a single-use token and redirects to
    its own page, which acts only if the challenge was tied to this browser's
-   cookie.  Someone else's signed answer pushed into your browser therefore
-   cannot sign you in to their account.
+   cookie.  A signed answer that somebody else pushes into the browser therefore
+   cannot sign the holder in to a stranger's account.
 
 A site that holds sessions should set its cookies so that no other origin can
 plant them: over https, with the `__Host-` prefix and `Secure; Path=/` and no

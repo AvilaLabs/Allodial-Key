@@ -14,9 +14,9 @@ A board is chosen by copying its file from `configs/`.
 
 | Configuration (`configs/sdkconfig_display_...`) | Chip | State |
 |---|---|---|
-| `ttgo_tdisplay`, `ttgo_tdisplay_release` | esp32 | LilyGO T-Display.  The one tested by hand; the release build runs on every push |
+| `ttgo_tdisplay`, `ttgo_tdisplay_release` | esp32 | LilyGO T-Display, the board everything is tested on.  Release build on every push |
 | `ttgo_tdisplays3procamera`, `..._release` | esp32s3 | LilyGO T-Display S3 Pro with camera, for the QR air gap.  Release build on every push |
-| `m5blackgray`, `m5core2`, `m5fire`, `m5stickcplus`, `m5stickcplus2` | esp32 | From Jade.  Built once with this firmware, on 26 December 2026; never run |
+| `m5blackgray`, `m5core2`, `m5fire`, `m5stickcplus`, `m5stickcplus2` | esp32 | From Jade.  They build, and have never been run with this firmware |
 | `m5cores3`, `m5sticks3`, `ttgo_tdisplays3`, `ttgo_twatchs3`, `waveshares3_touch_lcd2`, `waveshares3_touch_lcd35` | esp32s3 | The same |
 
 Before buying one:
@@ -32,10 +32,9 @@ Before buying one:
 A file without `_release` is a **debug build**: the connected computer can load
 and replace the seed, and the home screen says "DEBUG BUILD".  Use it with the
 public test seed only.  The release files turn debug mode off.  They leave flash
-encryption and secure boot off, because those burn one-time fuses in the chip and
-are the owner's decision ([THREATS.md](THREATS.md) section 2 says what is lost
-without them).  No board should hold a real seed yet: DESIGN.md section 9 has the
-reason.
+encryption and secure boot off, because those burn one-time fuses in the chip.
+[THREATS.md](THREATS.md) section 2 says what is lost without them, and
+[DESIGN.md](DESIGN.md) section 9 has the choices.  No board should hold a real seed yet.
 
 
 ## The firmware

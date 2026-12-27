@@ -1,8 +1,8 @@
 # An inbox without a name
 
 How to set up [the inbox](INBOX.md) so that nothing about it says whose it is.
-The software for this is built and was tried through a real Tor.  The buying and
-the living with it were not, so this is a plan to test and not a proven recipe.
+The software for this is built and tested through a real Tor.  The buying and the living
+with it are not, so this is a guide to test and not a proven recipe.
 
 
 ## 1. What it can and cannot do
@@ -39,8 +39,8 @@ The device needs a seed of its own.  Keys from one seed cannot be linked by thei
 looks, since every site gets another one, but one seed for both lives means that
 whoever finds the words finds both.
 
-Tails has not been tried with this software.  Whether the device's USB port and the
-page in the browser work there is the first thing to find out.
+This software has not been tested on Tails.  Whether the device's USB port and the page
+in the browser work there is the first thing to find out.
 
 
 ## 3. Paying
@@ -129,12 +129,11 @@ Browser.
   renewing is another payment that must not lead back.
 
 
-## 8. What was tried
+## 8. What is tested
 
 Claiming, fetching, releasing and an 8.6 MB message through a real Tor to an onion
 service on the same machine, with every connection watched.  Nothing went around,
 also with Tor stopped.
 
-Not tried are Tails, any of the companies, and this guide from beginning to end.
-Prices, terms and companies change, and what is said of Njalla is from December
-2026.
+Tails, the companies and this guide from beginning to end are not tested.  Terms and
+companies change, and what is said of Njalla is as of December 2026.

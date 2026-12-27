@@ -4,8 +4,7 @@
 opens.  It lives in `host/inbox/`, apart from the key: the key never depends on
 it, and leaving it out changes nothing else.
 
-Decided on 25 and 26 December 2026.  Section 9 says what is built
-and what is not.
+Section 9 says what is built and what is not.
 
 
 ## 1. Why
@@ -36,8 +35,8 @@ Everyone runs their own.  Nobody runs an inbox for anyone else, so the rule in
   the inbox over at the start, adding or closing an address, letting out mail
   that is held, and replacing a lost computer's key.
 
-It has no password to reset, no web mail, and no support desk.  Lost
-everything?  The seed words bring back the key, and the key opens the inbox.
+It has no password to reset, no web mail, and no support desk.  If everything else is
+lost, the seed words bring back the key, and the key opens the inbox.
 
 It only receives.  Replies, when they are needed, go out through a sending
 service, which has nothing to do with who can open the inbox.
@@ -56,10 +55,10 @@ So the accounts that matter are signed up with a held address, `keys@...` say.
 Someone at an unlocked laptop can then ask GitHub for a password reset and see
 that it came, but not read it.
 
-This was first planned as spotting messages that look like password resets.
-Choosing by address is better: it is exact, and there is nothing to fool.
+Holding by address is exact.  Spotting messages that look like password resets would be a
+guess, and guesses can be fooled.
 
-Three limits.  The server enforces the wait; the mail is sealed to the everyday
+There are three limits.  The server enforces the wait; the mail is sealed to the everyday
 key like the rest, so someone with both that key and the server's disk can read
 it.  The domain on the screen is the one the sender gave, which nobody has
 checked.  And it stays readable on the server's disk until the message is
@@ -81,9 +80,8 @@ M = P + TH("authority/inbox/v0/mailkey", P) * G
 ```
 
 The holder makes the matching secret the same way from the everyday secret.  So
-there is no message that says "seal my mail to this key", hence none to forge,
-the device needed no new firmware, and a replacement moves the mail to the new
-key by itself.  `TH` is BIP340's tagged hash.
+there is no request to change the sealing key, hence none to forge, and a replacement
+moves the mail to the new key by itself.  `TH` is BIP340's tagged hash.
 
 Each message:
 
@@ -260,9 +258,8 @@ compared.  The device's screen is the one to believe.
 
 A message is shown as text.  Its own layout can be shown too, in a frame where no
 script runs and nothing is fetched, so its sender doesn't learn that it was
-opened.  In Chromium, a message with 17 ways to call home called home by none of
-them.  Tags that can make a browser look up or connect to a name early are also
-defused, but that part has not been seen to matter in a test.  Links work in the
+opened.  A test message with 17 ways to call home reached nobody in Chromium.  Tags that
+can make a browser look up or connect to a name early are defused too.  Links work in the
 text and not in the layout, where they could say one thing and go to another.
 
 The program prints a link with a key in it, and answers nobody who hasn't got that
@@ -328,8 +325,7 @@ fetches mail and checks them from then on.
 
 ## 8. Private and anonymous use
 
-Development isn't anonymous and doesn't try to be: the test server and its domain
-carry a name.  What the design does is leave the way open.
+The design leaves the way open for an inbox that names nobody.
 
 - `--proxy tor` at `claim` sends everything through Tor from then on, name
   lookups included.  If Tor is down it fails; it never goes around.  The server
@@ -342,15 +338,16 @@ carry a name.  What the design does is leave the way open.
   hours, through the proxy when there is one.  Its requests name no program.
 - It fetches at irregular times, so that the hours alone do not make a pattern.
 
-It was tried with a real Tor and the server behind an onion service: claiming took
-6 seconds, fetching 6, releasing 9, and a message of 8.6 MB 74.  Every connection
-went to Tor and no name was looked up outside it.  With Tor stopped, everything
-failed and nothing went around.
+In a test with a real Tor and the server behind an onion service, claiming took 6
+seconds, fetching 6, releasing 9, and a message of 8.6 MB 74.  Every connection went to
+Tor and no name was looked up outside it.  With Tor stopped, everything failed and
+nothing went around.
 
 An anonymous inbox is mostly how it is bought and set up, and any one slip ties
 it to a name: a domain and a server paid for without one, from two companies,
-reached only through Tor, with an SSH key used for nothing else.  Nobody has
-tried this here.  [ANONYMOUS.md](ANONYMOUS.md) is the plan for it.
+reached only through Tor, with an SSH key used for nothing else.
+[ANONYMOUS.md](ANONYMOUS.md) describes the steps, which have not been tested from
+beginning to end.
 
 The server can also be a machine at home, with a rented one passing the
 connections through, so that the hosting company sees less.  Mail is then
@@ -359,25 +356,23 @@ decrypted at home.  This is a later option.
 
 ## 9. State
 
-Built and tested on one machine:
+Built and tested:
 
-- the server: receiving, sealing, addresses, holding, sessions, STARTTLS
-- the client: claiming, fetching, reading as plain text, releasing, replacing a
-  lost computer, SOCKS proxy, domain watch
+- the server, with receiving, sealing, addresses, holding, sessions and STARTTLS
+- the client, with claiming, fetching, reading, releasing, replacing a lost computer, a
+  SOCKS proxy and the domain watch
 - the window in the browser, and the inbox in the desktop app
-- senders' signatures, checked against 80 real messages and the examples of the
-  standard, and against another program on 26,000 damaged ones, twice
-- warnings before the domain or the certificate runs out, and copies of the
-  server's settings
+- senders' signatures, against 80 real messages, the examples of the standard, and another
+  program on 26,000 damaged ones
+- warnings before the domain or the certificate runs out, and copies of the server's
+  settings
 - all of it through a real Tor
-- both encryption paths checked against each other and against RFC 8439
+- both encryption paths, against each other and against RFC 8439
+- a test server on the internet, which takes mail from outside providers
 
-Not built, in the order it matters:
+Open:
 
-1. Real mail.  A server with a domain has been running since 26 December 2026, and
-   takes mail from outside.  The first messages from a real provider came
-   through it that day.  It has not run for long.
-2. The pass-through to a home machine.
-3. Sending, now and then, through a service.
-
-Nobody outside the project has reviewed any of it.
+- **Time.**  The test server has run only briefly, with throwaway accounts.
+- **Passing through to a machine at home** is not built.
+- **Sending,** now and then and through a service, is not built.
+- Nobody outside the project has reviewed any of it.
