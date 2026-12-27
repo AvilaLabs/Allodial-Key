@@ -11,6 +11,7 @@
 #define HOLDER_ID_LEN 16
 #define HOLDER_SECRET_LEN 32
 #define HOLDER_TAG_LEN 32
+#define HOLDER_NONCE_LEN 32
 
 // The second factor for unlocking: a long random secret kept by one of the
 // user's own computers (a "holder"), combined here with the PIN.  Up to
@@ -19,7 +20,10 @@
 // The keychain is stored under a random wallet key K.  Each holder's record
 // keeps K wrapped under a key made from the PIN and that holder's secret.
 // Nothing else is kept on the device: the secrets are never stored here, only
-// a tag to tell whether a secret is the right one.  See holder.c.
+// a tag to tell whether a secret is the right one.  The holder can make the same
+// tag, and nobody else can.  With it the device proves to the holder that it is
+// the right one (authority_prove), and the secret comes back masked by it, so it
+// is of no use to whoever stands in between.  See holder.c.
 
 // What an unlock finds out about the holder that answered
 typedef struct {
@@ -29,7 +33,7 @@ typedef struct {
     uint8_t wrap[HOLDER_WRAP_LEN]; // K, wrapped under aeskey
 } holder_unlock_t;
 
-// Unlock: offer the host the recorded ids, take the id and secret it answers with
+// Unlock: offer the host the recorded ids, take the id and masked secret it answers with
 // and derive the key that unwraps the wallet key.  A wrong id or secret is refused
 // here, before the keychain is touched, so it never costs a PIN attempt.
 // Replies to the message itself on failure; silent if the host cancelled.

@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from authority.device import DeviceError
-from authority.holder_store import HolderFile
+from authority.holder_store import HolderFile, NotOurDevice
 from tests.test_device import MNEMONIC, connect
 from tests.test_device_keyset import MNEMONICS
 from tests.ui_driver import nvs_build, nvs_parse
@@ -43,9 +43,10 @@ class Hostile(unittest.TestCase):
         now = d.put_list(kept, bytes(32))
         d.call('logout')
         d.debug_set_mnemonic('zoo ' * 11 + 'wrong', temporary=True)
-        self.assertTrue(d.auth_user())
-        for ask in (d.get_list, d.list_holders, lambda: d.remove_holder(second), lambda: d.put_list(b'x', now)):
-            with self.assertRaises(DeviceError):
+        self.assertTrue(d.call('auth_user', {'network': 'mainnet'}))
+        (first,) = self.A.ids()
+        for ask in (lambda: d.prove(self.A), lambda: d.call('authority_prove', {'id': first, 'nonce': bytes(32)}), d.get_list, d.list_holders, lambda: d.remove_holder(second), lambda: d.put_list(b'x', now)):
+            with self.assertRaises((DeviceError, NotOurDevice)):
                 ask()
         d.call('logout')
         self.assertTrue(d.auth_user(holder=self.A))

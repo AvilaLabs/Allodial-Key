@@ -25,7 +25,7 @@ from authority import hashsig as hs
 from authority import passwords as W
 from authority import screen
 from authority.device import Device, DeviceError, OwnerSignature
-from authority.holder_store import HolderFile, HolderFileError
+from authority.holder_store import HolderFile, HolderFileError, NotOurDevice, masked
 from authority.message import (MessageError, context_valid, message_hash, message_valid, verify, verify_owner_message,
                                verify_owner_replace, verify_replace)
 from authority.secp import ae_host_commit, ae_host_verify, ae_sign, ae_signer_commit, schnorr_sign, xonly_pubkey
@@ -39,6 +39,12 @@ HW_LOCKED = -32002
 MAXI = 2**31 - 1
 
 INTERACTIVE = os.environ.get('INTERACTIVE') == '1'
+
+
+def answer(asked, hid, secret, **change):
+    """What a holder answers to the device's holder_get, or not quite that."""
+    nonce = os.urandom(32)
+    return {'id': hid, 'nonce': nonce, 'secret': masked(secret, hid, asked['nonce'], nonce), **change}
 
 
 def connect():
@@ -425,10 +431,11 @@ class HolderBase(unittest.TestCase):
         return self.dev.version_info()['JADE_PIN_ATTEMPTS']
 
     def holder_request(self):
-        """Start an unlock and return the device's holder_get request."""
+        """Start an unlock and return the id in the device's holder_get request, which stays in self.asked."""
         r = self.dev.call('auth_user', {'network': 'mainnet', 'epoch': 1700000000})
         self.assertEqual(list(r), ['holder_get'])
-        (hid,) = r['holder_get']['ids']
+        self.asked = r['holder_get']
+        (hid,) = self.asked['ids']
         return hid
 
     def assert_unlocks_with_right_keys(self, holder=None):
@@ -457,22 +464,22 @@ class HolderTests(HolderBase):
         (hid,) = self.holder.ids()
         with open(self.path, 'w') as f:
             json.dump({hid.hex(): os.urandom(32).hex()}, f)
-        with self.assertRaises(DeviceError) as cm:
+        with self.assertRaises(NotOurDevice):       # which is not told apart from a wrong device
             self.dev.auth_user(holder=self.holder)
-        self.assertEqual(cm.exception.code, BAD_PARAMETERS)
-        self.assertIn('secret', cm.exception.message)
-        self.assertEqual(self.state(), 'LOCKED')
-        self.assertEqual(self.attempts(), 3)
         for _ in range(5):  # a hostile computer cannot burn the attempts
-            with self.assertRaises(DeviceError):
-                self.dev.auth_user(holder=self.holder)
+            self.assertEqual(self.holder_request(), hid)
+            with self.assertRaises(DeviceError) as cm:
+                self.dev.call('authority_holder', answer(self.asked, hid, self.holder.get(hid)))
+            self.assertEqual(cm.exception.code, BAD_PARAMETERS)
+            self.assertIn('secret', cm.exception.message)
+            self.assertEqual(self.state(), 'LOCKED')
         self.assertEqual(self.attempts(), 3)
 
     def test_missing_secret_is_a_clear_host_error(self):
         os.unlink(self.path)
         with self.assertRaises(HolderFileError) as cm:
             self.dev.auth_user(holder=self.holder)
-        self.assertIn('seed words', str(cm.exception))
+        self.assertIn('no unlock secret', str(cm.exception))
         with self.assertRaises(HolderFileError):
             self.dev.auth_user()  # no holder file at all
         self.assertEqual(self.state(), 'LOCKED')
@@ -484,16 +491,21 @@ class HolderTests(HolderBase):
     def test_wrong_id_and_malformed_answers_refused(self):
         (hid,) = self.holder.ids()
         secret = self.holder.get(hid)
-        for params in ({'id': bytes(16), 'secret': secret},       # wrong id
-                       {'id': hid, 'secret': secret[:31]},        # short secret
-                       {'id': hid, 'secret': secret + b'\0'},     # long secret
-                       {'id': hid},                               # no secret
-                       {'id': hid[:15], 'secret': secret},        # short id
-                       {'id': hid, 'secret': 'x' * 32}):          # text, not bytes
+        for change in (lambda a: {'id': bytes(16)},                         # wrong id
+                       lambda a: {'id': hid[:15]}, lambda a: {'id': hid + b'\0'}, lambda a: {'id': None},
+                       lambda a: {'secret': a['secret'][:31]}, lambda a: {'secret': a['secret'] + b'\0'},
+                       lambda a: {'secret': None}, lambda a: {'secret': 'x' * 32},     # text, not bytes
+                       lambda a: {'secret': secret},                                  # in the clear
+                       lambda a: {'secret': bytes(32)},
+                       lambda a: {'secret': bytes([a['secret'][0] ^ 1]) + a['secret'][1:]},
+                       lambda a: {'nonce': bytes(32)}, lambda a: {'nonce': a['nonce'][:31]},
+                       lambda a: {'nonce': a['nonce'] + b'\0'}, lambda a: {'nonce': None}, lambda a: {'nonce': 'x' * 32}):
+            self.assertEqual(self.holder_request(), hid)
+            params = answer(self.asked, hid, secret)
+            params.update(change(params))
             with self.subTest(params=params):
-                self.assertEqual(self.holder_request(), hid)
                 with self.assertRaises(DeviceError) as cm:
-                    self.dev.call('authority_holder', params)
+                    self.dev.call('authority_holder', {k: v for k, v in params.items() if v is not None})
                 self.assertEqual(cm.exception.code, BAD_PARAMETERS)
                 self.assertEqual(self.attempts(), 3)
         # another method where the answer should be
@@ -651,15 +663,15 @@ class MultiHolderTests(HolderBase):
         (first,) = self.holder.ids()
         self.dev.call('logout')
         self.holder_request_ids = lambda: self.dev.call('auth_user', {'network': 'mainnet', 'epoch': 1700000000})
-        for answer in ({'id': new, 'secret': os.urandom(32)},                          # tampered secret
-                       {'id': new, 'secret': self.holder.get(first)},                  # the other holder's secret
-                       {'id': first, 'secret': self.holder2.get(new)},
-                       {'id': os.urandom(16), 'secret': self.holder.get(first)}):      # unknown id
-            with self.subTest(answer=answer):
+        for hid, secret in ((new, os.urandom(32)),                          # tampered secret
+                            (new, self.holder.get(first)),                  # the other holder's secret
+                            (first, self.holder2.get(new)),
+                            (os.urandom(16), self.holder.get(first))):      # unknown id
+            with self.subTest(hid=hid, secret=secret):
                 r = self.holder_request_ids()
                 self.assertEqual(sorted(r['holder_get']['ids']), sorted([first, new]))
                 with self.assertRaises(DeviceError) as cm:
-                    self.dev.call('authority_holder', answer)
+                    self.dev.call('authority_holder', answer(r['holder_get'], hid, secret))
                 self.assertEqual(cm.exception.code, BAD_PARAMETERS)
                 self.assertEqual(self.attempts(), 3)
         self.assert_unlocks_with_right_keys(self.holder2)
@@ -699,11 +711,11 @@ class MultiHolderTests(HolderBase):
 
     def test_add_needs_the_host_to_confirm(self):
         self.assert_unlocks_with_right_keys()
-        for answer in (lambda hid: {'id': hid, 'stored': False}, lambda hid: {'id': bytes(16), 'stored': True},
+        for said in (lambda hid: {'id': hid, 'stored': False}, lambda hid: {'id': bytes(16), 'stored': True},
                        lambda hid: {'id': hid}):
             hid = self.dev.call('authority_add_holder')['holder_store']['id']
             with self.assertRaises(DeviceError):
-                self.dev.call('authority_holder', answer(hid))
+                self.dev.call('authority_holder', said(hid))
             self.assertEqual(len(self.dev.list_holders()), 1)
         self.dev.call('authority_add_holder')
         self.dev._cancel_holder()  # a host that goes away

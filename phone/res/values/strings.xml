@@ -241,6 +241,7 @@
     <string name="trouble_refused">The device refused. It says: %1$s</string>
     <string name="trouble_stopped">It was turned down on the device.</string>
     <string name="trouble_locked_itself">The device locked itself. Try again and enter the PIN.</string>
+    <string name="trouble_not_ours">This phone does not know that device. Do not enter a PIN on it. If it is yours, it may have been set up anew. Then connect the phone again with the computer.</string>
     <string name="trouble_no_secret">The device does not know this phone. It may have been set up anew. Connect the phone again with the computer.</string>
     <string name="trouble_not_unlocked">The PIN was wrong, or the device stayed locked.</string>
     <string name="trouble_not_set_up">The device is not ready. If it was never set up, do that with the computer.</string>
@@ -255,6 +256,7 @@
     <string name="trouble_old_software">The device\'s software is too old to carry the list.</string>
     <string name="trouble_newer_app">The list on the device is from a newer version of this app.</string>
     <string name="trouble_too_long">The list is too long for the device to carry.</string>
+    <string name="trouble_later">The device takes no more changes to its list for now. Nothing is lost. Sync again in ten minutes.</string>
     <string name="trouble_not_synced">The list was not synced. %1$s</string>
     <string name="trouble_have_key">This phone has that key already.</string>
     <string name="trouble_no_screen_lock">This phone has no screen lock. The lock is what keeps the passwords safe if someone else picks the phone up, so turn one on in Android\'s settings first.</string>

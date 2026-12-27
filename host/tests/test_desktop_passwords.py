@@ -14,6 +14,7 @@ from authority import passwords as W
 from authority import sites as S
 from authority.device import DeviceError
 from authority.secret_store import FileStore, StoreHolder, everyday_record, get_everyday, put_everyday
+from desktop import words
 from tests import test_desktop_key as D
 from tests import test_desktop_window as V
 from tests.test_device import MNEMONIC, connect
@@ -301,6 +302,29 @@ class Page(D.Page):
         self.click('Sync')
         self.ready()
         self.assertEqual((dev.calls.count('put'), self.page.carried), (puts, 'same'))      # nothing to do
+
+    def test_the_device_takes_no_more_for_now(self):
+        dev = FakeDevice([D.A])
+        dev.carried = b''
+        self.start(dev)
+        self.add('shop.example')
+        self.until(lambda: self.page.carried == 'same')
+        had, dev.often = dev.carried, True
+        self.add('bank.example')
+        self.until(lambda: self.page.carried == 'later')        # by itself: nothing that looks like an error
+        self.ready()
+        self.assertEqual((self.key.error, self.page.error, dev.carried), ('', '', had))
+        self.assertTrue(self.shown('text', words.CARRIED['later']))
+        self.picture('passwords-later')
+        self.click('Sync')                                      # asked for: it is said
+        self.ready()
+        self.assertEqual((self.key.error, dev.carried), (words.SYNC_LATER, had))
+        self.assertEqual(len(self.page.sites), 2)
+        dev.often = False
+        self.click('Sync')
+        self.until(lambda: self.page.carried == 'same')
+        self.ready()
+        self.assertEqual((self.key.error, len(self.on_the_device().shown())), ('', 2))
 
     def test_lists_the_device_cannot_give(self):
         dev = FakeDevice([D.A])

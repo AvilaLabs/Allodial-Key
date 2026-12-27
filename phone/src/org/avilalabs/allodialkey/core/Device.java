@@ -1,6 +1,7 @@
 package org.avilalabs.allodialkey.core;
 
 import java.io.IOException;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,7 +16,7 @@ import org.avilalabs.allodialkey.core.Trouble.What;
  * them.
  * For one thread, but for cancel(). */
 public final class Device implements AutoCloseable {
-    public static final int STOPPED = -32000, LOCKED = -32002, UNKNOWN_METHOD = -32601;
+    public static final int STOPPED = -32000, LOCKED = -32002, TOO_OFTEN = -32004, UNKNOWN_METHOD = -32601;
     static final int LIST_PART = 2048, LIST_MAX = 28608;     // of the list it carries (main/list_store.h)
     // ids: of its reply to bytes it could not read, and of ours
     private static final String UNREAD = "00", AGAIN = "again-";
@@ -260,9 +261,34 @@ public final class Device implements AutoCloseable {
         return (List<?>) o;
     }
 
-    /** Wait until it answers, which takes a moment after it was plugged in, and unlock it if need be.  `unlocking`
-     * hears
-     * when the person has to enter the PIN. */
+    /** What only this phone and the device can make: a hash over the tag of the secret, which the device keeps and
+     * neither of them sends. */
+    static byte[] shared(String what, byte[] id, byte[] secret, byte[] first, byte[] second) {
+        byte[] tag = Bytes.tagged("authority/v0/holder/tag", secret);
+        try {
+            return Bytes.tagged("authority/v0/holder/" + what, tag, id, first, second);
+        } finally {
+            Bytes.wipe(tag);
+        }
+    }
+
+    /** Have it prove that it made this phone's secret, before anybody enters a PIN on it or anything it says is
+     * believed.  A look-alike cannot, whatever it claims to be. */
+    private void prove(byte[] id, byte[] secret) throws IOException, Trouble {
+        byte[] nonce = randomBytes(32);
+        try {
+            Map<?, ?> r = map(call("authority_prove", with("id", id, "nonce", nonce), 10_000));
+            byte[] proof = shared("proof", id, secret, nonce, bytes(r.get("nonce"), 32));
+            if (MessageDigest.isEqual(proof, bytes(r.get("proof"), 32))) return;
+        } catch (Refusal e) {       // it does not know this phone, or it says so
+        } catch (Trouble t) {
+            if (t.what != What.BAD_ANSWER) throw t;
+        }
+        throw new Trouble(What.NOT_OURS);
+    }
+
+    /** Wait until it answers, which takes a moment after it was plugged in, make sure that it is ours, and unlock it if
+     * need be.  `unlocking` hears when the person has to enter the PIN. */
     public void open(byte[] id, byte[] secret, Runnable unlocking) throws IOException, Trouble, Refusal {
         Object state = null;
         for (int tries = 0; state == null; tries++) {
@@ -274,8 +300,10 @@ public final class Device implements AutoCloseable {
             }
             if (tries == 11 && state == null) throw new Trouble(What.SILENT);
         }
-        if (state.equals("READY")) return;
-        if (!state.equals("LOCKED")) throw new Trouble(What.NOT_SET_UP);
+        boolean ready = state.equals("READY");
+        if (!ready && !state.equals("LOCKED")) throw new Trouble(What.NOT_SET_UP);
+        prove(id, secret);
+        if (ready) return;
         unlocking.run();
         Object r = call("auth_user", with("network", "mainnet", "epoch", System.currentTimeMillis() / 1000), WAIT_MS);
         if (r instanceof Map) {
@@ -289,7 +317,10 @@ public final class Device implements AutoCloseable {
                 sayCancel();
                 throw new Trouble(What.NO_SECRET);
             }
-            r = call("authority_holder", with("id", id, "secret", secret), WAIT_MS);
+            byte[] theirs = bytes(((Map<?, ?>) get).get("nonce"), 32), nonce = randomBytes(32);
+            byte[] masked = shared("mask", id, secret, theirs, nonce);
+            for (int i = 0; i < 32; i++) masked[i] ^= secret[i];
+            r = call("authority_holder", with("id", id, "nonce", nonce, "secret", masked), WAIT_MS);
         }
         if (!Boolean.TRUE.equals(r)) throw new Trouble(What.NOT_UNLOCKED);
     }
@@ -386,6 +417,7 @@ public final class Device implements AutoCloseable {
                     "data", Arrays.copyOfRange(raw, at, Math.min(raw.length, at + LIST_PART))), LIST_MS);
             } catch (Refusal e) {
                 if (at == 0 && "The list has changed".equals(e.getMessage())) return null;
+                if (e.code == TOO_OFTEN) throw new Trouble(What.LATER);
                 throw e;
             }
         }

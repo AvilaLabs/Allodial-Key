@@ -286,6 +286,8 @@ class Key(QObject, Worker):
     def sync(self):
         def act(dev):
             self._came = carry.sync(dev, self._home, self._store(), ask=lambda: self.heard.emit('earlier', 0))
+            if carry.state(self._home)[0] == carry.LATER:
+                raise setup.SetupError(words.SYNC_LATER)
         self.ask('sync', act)
 
     @Slot()
@@ -294,16 +296,15 @@ class Key(QObject, Worker):
             holder = StoreHolder(self._store())
             if not holder.ids():
                 raise HolderFileError('none')
-            if not dev.auth_user(holder=holder):
+            if not dev.auth_user(holder=holder, asking=lambda: self.heard.emit('unlock', 0)):
                 raise setup.SetupError('The device did not unlock. Three wrong PINs in a row erase it.')
-        self._do('unlock', work)
+        self._do('prove', work)
 
     def ask(self, phase: str, act):
         """Do something another page needs the device for, unlocking it first if need be."""
         def work(dev):
             if dev.call('get_version_info', timeout=5).get('JADE_STATE') == 'LOCKED':
-                self.heard.emit('unlock', 0)
-                if not dev.auth_user(holder=StoreHolder(self._store())):
+                if not dev.auth_user(holder=StoreHolder(self._store()), asking=lambda: self.heard.emit('unlock', 0)):
                     raise setup.SetupError('The device did not unlock. Three wrong PINs in a row erase it.')
                 self.heard.emit(phase, 0)
             return act(dev)
@@ -358,14 +359,13 @@ class Key(QObject, Worker):
 
         def work(dev):
             store = self._store()
-            erased = computers.accept(path, store, computers.Book(self._home))
-            self.heard.emit('unlock', 0)
+            erased = computers.accept(path, store, computers.Book(self._home), dev)
             note = '' if erased else f'The pairing file could not be erased. Delete it: {path}'
-            if not dev.auth_user(holder=StoreHolder(store)):
+            if not dev.auth_user(holder=StoreHolder(store), asking=lambda: self.heard.emit('unlock', 0)):
                 raise setup.SetupError('This computer now has its secret, but the device did not unlock. ' + note)
             return 'This computer is connected. ' + (note or 'The pairing file has been erased.')
         if path:
-            self._do('open', work)
+            self._do('prove', work)
 
     @Slot(str)
     def remove(self, holder_id: str):
@@ -398,6 +398,8 @@ class Key(QObject, Worker):
                 _, branches = carry.newer(dev, generation, generation) or (None, None)
                 if not branches:
                     carry.sync(dev, self._home, store, damaged=True)
+                    if carry.state(self._home)[0] == carry.LATER:
+                        raise setup.SetupError('The list on the device is damaged. ' + words.SYNC_LATER)
                     raise setup.SetupError('The list on the device was damaged. The one here has taken its place, and '
                                            'nothing else was changed.')
             replace.move(dev, self._home, store, generation, branches)
@@ -540,6 +542,7 @@ class Key(QObject, Worker):
             finally:
                 try:
                     with self._open(port) as dev:
+                        dev.expect(StoreHolder(self._store()))
                         self._see(dev, note)
                 except (DeviceBusy, OSError):
                     self.seen.emit(json.dumps({'state': 'silent'}))
@@ -587,7 +590,9 @@ class Key(QObject, Worker):
 
         def work():
             try:
+                holder = StoreHolder(self._store())
                 with self._open(port) as dev:
+                    dev.expect(holder)      # whatever is asked of it, it proves first that it is ours
                     try:
                         note = act(dev)
                     except BaseException:
@@ -619,8 +624,14 @@ class Key(QObject, Worker):
                'test': 'JADE_FREE_HEAP' in info,       # sent by debug builds only
                'board': info.get('BOARD_TYPE', ''), 'newer': self._newer(info)}
         store = self._store()
-        if state == 'locked' and not StoreHolder(store).ids():
-            out['state'] = 'strange'
+        try:
+            if state != 'blank':
+                dev.prove(timeout=3)
+        except HolderFileError:
+            state = out['state'] = 'strange'
+        except TimeoutError:
+            if state != 'locked':       # one that is locked may be busy, and is asked again before the PIN is
+                raise
         if state == 'unlocked':
             n, m = dev.key_set_info()[:2]
             out['seeds'] = 'One seed' if n == 1 else f'{m} of {n} seeds'

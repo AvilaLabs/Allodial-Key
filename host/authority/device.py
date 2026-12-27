@@ -11,6 +11,7 @@ uses a kernel L2CAP socket (Linux only, authority/ble.py).
 
 import errno
 import hashlib
+import hmac
 import os
 import select
 import socket
@@ -22,7 +23,7 @@ from . import cbor
 from .secp import ae_host_commit, ae_host_verify, is_xonly_pubkey, parse_compressed
 from . import hashsig, passwords, screen
 from . import protocol as P
-from .holder_store import HolderFileError
+from .holder_store import HolderFileError, NotOurDevice, masked, proof
 from .keys import INDEX_MAX, key_set, replace_hash
 from .message import MessageError, check, context_valid, message_hash
 
@@ -80,6 +81,11 @@ class OwnerSignature(NamedTuple):
 
 
 USER_CANCELLED = -32000
+TOO_OFTEN = -32004      # the list was rewritten so many times that it has to wait (main/write_limit.h)
+DAMAGED = -32600
+# What may be asked of a device that has not proved itself: nothing in the answers is relied on.  auth_user() and
+# _holder_exchange() look after their own messages.
+UNPROVED = ('get_version_info', 'add_entropy', 'logout', 'cancel', 'auth_user', 'authority_holder', 'authority_prove')
 UNREAD_ID = '00'  # the id of the device's reply to bytes it could not read
 UNREAD_S = 5  # it gives up on a partial request after at most 3 seconds
 REPEAT_ID = 'again-'
@@ -227,6 +233,9 @@ class Device:
         self.repeats = self.repeat_sent = 0
         self.on_log = on_log
         self.on_noise = on_noise
+        # A message over QR is two codes held up by hand, so the proof is left out there.  The secret is masked anyway.
+        self.by_hand = getattr(transport, 'by_hand', False)
+        self.holder, self.proved = None, False
 
     @classmethod
     def serial(cls, path: str = '/dev/ttyUSB0', **kw):
@@ -352,6 +361,8 @@ class Device:
         return data
 
     def call(self, method: str, params=None, timeout: float = 600):
+        if self.holder is not None and not self.proved and method not in UNPROVED:
+            self.prove()
         self.next_id += 1
         rid = str(self.next_id)
         unread, again = 0, 0
@@ -390,23 +401,68 @@ class Device:
 
     # -- device methods -------------------------------------------------
 
+    def expect(self, holder):
+        """From now on this has to be a device that made one of the secrets in `holder` (a HolderFile): it is made to
+        prove that before anything of it is believed, once for this connection and again before a PIN is entered."""
+        self.holder, self.proved = holder, False
+        return self
+
+    def prove(self, holder=None, timeout: float = 10):
+        """Have the device prove that it knows a secret in `holder` (default: the one it was opened with).  A look-alike
+        cannot, whatever it claims to be: NotOurDevice.  HolderFileError if there is no secret here to ask with."""
+        holder = holder if holder is not None else self.holder
+        if self.by_hand:
+            self.proved = True
+            return
+        self.proved = False
+        ids = holder.ids() if holder is not None else []
+        if not ids:
+            raise HolderFileError('this computer has no unlock secret for the device: do not enter a PIN on it')
+        for hid in ids:
+            secret, nonce = holder.get(hid), os.urandom(32)
+            if secret is None:
+                continue
+            try:
+                r = self.call('authority_prove', {'id': hid, 'nonce': nonce}, timeout)
+            except DeviceError as e:
+                if e.code == DAMAGED:
+                    raise
+                continue        # it does not know this one, or it says so
+            theirs, shown = (r.get('nonce'), r.get('proof')) if isinstance(r, dict) else (None, None)
+            if isinstance(theirs, bytes) and len(theirs) == 32 and isinstance(shown, bytes) \
+                    and hmac.compare_digest(shown, proof(secret, hid, nonce, theirs)):
+                self.proved = True
+                return
+        raise NotOurDevice
+
     def version_info(self):
         return self.call('get_version_info', timeout=10)
 
     def add_entropy(self, entropy: bytes):
         return self.call('add_entropy', {'entropy': entropy})
 
-    def auth_user(self, network: str = 'mainnet', epoch=None, holder=None, timeout: float = 600):
+    def auth_user(self, network: str = 'mainnet', epoch=None, holder=None, timeout: float = 600, new: bool = False,
+                  asking=lambda: None):
         """Unlock the device (PIN on the device), or set its PIN the first time.
 
         'holder' is a HolderFile: the device's second factor, a secret kept
         here.  When a PIN is set the device sends a new secret, which is saved
         to the file BEFORE the device is told it is stored; at unlock the device
         offers its holders' ids and is sent the secret of one this computer
-        holds.  The device checks it
+        holds, masked.  The device checks it
         before it counts a PIN attempt, so nothing this computer sends can use
         up the user's attempts.  Returns the final result, as the device
-        replies to the last message of the exchange."""
+        replies to the last message of the exchange.
+
+        The device has to prove itself first (prove), or nobody is asked for a
+        PIN: `asking` is called once it has.  Only one that has no PIN yet
+        cannot.  It is taken for new if this computer has no secret at all, and
+        otherwise only with `new`, as a look-alike would claim to be new too."""
+        if not new and (holder is None or holder.ids() or self.by_hand or self.version_info().get('JADE_HAS_PIN')):
+            self.prove(holder)
+        else:
+            self.proved = False
+        asking()
         result = self.call('auth_user', {'network': network, 'epoch': int(time.time()) if epoch is None else epoch},
                            timeout)
         return self._holder_exchange(result, holder, timeout)
@@ -429,9 +485,13 @@ class Device:
                 holder.save(hid, secret)  # on disk before the device is told
                 result = self.call('authority_holder', {'id': hid, 'stored': True}, timeout)
             else:
+                if not self.proved:     # it was taken for a new one, and wants the secret of one that is not
+                    self._cancel_holder()
+                    raise NotOurDevice
                 req = result['holder_get']
-                ids = req.get('ids') if isinstance(req, dict) else None
-                if not (isinstance(ids, list) and ids and all(isinstance(i, bytes) and len(i) == 16 for i in ids)):
+                ids, theirs = (req.get('ids'), req.get('nonce')) if isinstance(req, dict) else (None, None)
+                if not (isinstance(ids, list) and ids and all(isinstance(i, bytes) and len(i) == 16 for i in ids)
+                        and isinstance(theirs, bytes) and len(theirs) == 32):
                     self._cancel_holder()
                     raise DeviceError(0, 'bad holder_get request')
                 for hid in ids:  # the first holder we hold a secret for
@@ -444,7 +504,9 @@ class Device:
                         f'no secret in {holder.path} for any of this device\'s holders '
                         f'({", ".join(i.hex() for i in ids)}): this computer cannot unlock it.  Use another holder, '
                         'or restore the device from its seed words (and set a new PIN).')
-                result = self.call('authority_holder', {'id': hid, 'secret': secret}, timeout)
+                nonce = os.urandom(32)
+                result = self.call('authority_holder', {'id': hid, 'nonce': nonce,
+                                                        'secret': masked(secret, hid, theirs, nonce)}, timeout)
         return result
 
     def add_holder(self, holder, timeout: float = 600):

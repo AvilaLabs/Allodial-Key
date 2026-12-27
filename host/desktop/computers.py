@@ -10,6 +10,7 @@ import os
 import re
 
 from authority import protocol as P
+from authority.holder_store import NotOurDevice, OneHolder
 from authority.secret_store import StoreHolder
 from authority.sites import write
 
@@ -152,9 +153,9 @@ def add(dev, path: str, name: str, store, book: Book) -> str:
     return new
 
 
-def accept(path: str, store, book: Book) -> bool:
+def accept(path: str, store, book: Book, dev) -> bool:
     """Take the secret in a pairing file into this computer's store, then erase the file.  False if it could not be
-    erased, and the person has to."""
+    erased, and the person has to.  The device in front of us has to prove first that the secret is one of its own."""
     try:
         with open(path, 'rb') as f:
             raw = f.read(SIZE_MAX + 1)
@@ -173,6 +174,11 @@ def accept(path: str, store, book: Book) -> bool:
     holder = StoreHolder(store)
     if holder.get(holder_id) not in (None, secret):
         raise SetupError('This file has another secret for a device this computer can unlock already. Nothing was changed.')
+    try:
+        dev.prove(OneHolder(holder_id, secret))
+    except NotOurDevice:
+        raise SetupError('The device does not know this pairing file. Do not enter a PIN on it. The file is unchanged.') \
+            from None
     holder.save(holder_id, secret)
     if holder.get(holder_id) != secret:
         raise SetupError('The secret could not be kept on this computer. The file is unchanged.')

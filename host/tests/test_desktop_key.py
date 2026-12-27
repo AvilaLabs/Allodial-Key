@@ -18,14 +18,19 @@ try:
 except ImportError:
     pty = None          # Windows
 
-from authority.device import Device, DeviceBusy, DeviceError
-from authority.secret_store import FileStore, StoreHolder, get_everyday
+from authority.device import TOO_OFTEN, Device, DeviceBusy, DeviceError
+from authority.holder_store import HolderFileError, NotOurDevice
+from authority.secret_store import FileStore, StoreHolder, everyday_record, get_everyday, put_everyday
 from desktop import computers, setup, words
 from tests import FILE
 from tests import test_desktop_window as W
 from tests.test_device import MNEMONIC, connect
 
 A, B, C = '0a' * 16, '0b' * 16, '0c' * 16
+
+
+def not_ours(*a, **kw):
+    raise NotOurDevice
 
 
 class FakeDevice:
@@ -50,6 +55,7 @@ class FakeDevice:
         self.calls.append('list')
         return list(self.ids)
 
+    often = False       # it takes no more lists for now
     carried = None      # the list on it, or None for software that cannot carry one
 
     def get_list(self, unless=None):
@@ -62,6 +68,8 @@ class FakeDevice:
         digest = self.get_list()[0]
         if was != digest:
             raise DeviceError(-32602, 'The list has changed')
+        if self.often:
+            raise DeviceError(TOO_OFTEN, 'Too many changes to the list for now')
         self.calls.append('put')
         self.carried = raw
         return self.get_list()[0]
@@ -74,7 +82,22 @@ class FakeDevice:
     def seed_marks(self):
         return self.marks, self.old_marks
 
-    def auth_user(self, holder=None):
+    holder, false = None, False
+
+    def expect(self, holder):
+        self.holder = holder
+        return self
+
+    def prove(self, holder=None, timeout=10):
+        self.calls.append('prove')
+        if not (holder or self.holder).ids():
+            raise HolderFileError('none')
+        if self.false:
+            raise NotOurDevice
+
+    def auth_user(self, holder=None, asking=lambda: None):
+        self.prove(holder)
+        asking()
         self.calls.append('auth_user')
         self.state = 'READY'
         return True
@@ -98,6 +121,12 @@ class FakeDevice:
         return [(b'c' * 32, b'k' * 32)]
 
 
+class LookAlike(FakeDevice):
+    """Cannot prove itself, so that the real Device sends it nothing else either (tests/test_holder.py)."""
+    false = True
+    list_holders = get_list = put_list = key_set_info = seed_marks = add_holder = remove_holder = get_everyday_branches = not_ours
+
+
 class Files(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -118,7 +147,7 @@ class Files(unittest.TestCase):
         self.assertEqual(self.add(dev, '  My   laptop '), C)
         self.assertEqual(os.stat(self.path).st_mode & 0o777, FILE)
         self.assertEqual(StoreHolder(self.stores[0]).ids(), [bytes.fromhex(A)])     # it keeps nothing of the other's
-        self.assertTrue(computers.accept(self.path, self.stores[1], computers.Book(self.homes[1])))
+        self.assertTrue(computers.accept(self.path, self.stores[1], computers.Book(self.homes[1]), dev))
         self.assertFalse(os.path.exists(self.path))
         self.assertEqual(StoreHolder(self.stores[1]).get(bytes.fromhex(C)), b's' * 32)
         self.assertEqual(computers.Book(self.homes[1]).generation, 3)
@@ -161,7 +190,7 @@ class Files(unittest.TestCase):
             with open(self.path, 'wb') as f:
                 f.write(raw)
             with self.assertRaisesRegex(setup.SetupError, 'not a pairing file'):
-                computers.accept(self.path, self.stores[1], computers.Book(self.homes[1]))
+                computers.accept(self.path, self.stores[1], computers.Book(self.homes[1]), FakeDevice([A]))
             self.assertTrue(os.path.exists(self.path))
         self.assertEqual(StoreHolder(self.stores[1]).ids(), [])
 
@@ -175,12 +204,20 @@ class Files(unittest.TestCase):
         def accept(**change):
             with open(self.path, 'w') as f:
                 json.dump(dict(good, **change), f)
-            return computers.accept(self.path, store, book)
+            return computers.accept(self.path, store, book, FakeDevice([A]))
         with self.assertRaisesRegex(setup.SetupError, 'Nothing was changed'):       # another secret for a device it has
             accept(id=A, secret='11' * 32)
         self.assertEqual(StoreHolder(store).get(bytes.fromhex(A)), b'a' * 32)
         accept(names={B: 'Not the desk', C: 'New'}, generation=1023)
         self.assertEqual((book.names[B], book.names[C], book.generation), ('Desk', 'New', 3))
+
+    def test_a_file_the_device_in_front_does_not_know(self):
+        self.add(FakeDevice([A]))
+        dev = LookAlike([A])
+        with self.assertRaisesRegex(setup.SetupError, 'Do not enter a PIN'):
+            computers.accept(self.path, self.stores[1], computers.Book(self.homes[1]), dev)
+        self.assertTrue(os.path.exists(self.path))
+        self.assertEqual(StoreHolder(self.stores[1]).ids(), [])
 
     def test_a_damaged_name_book_is_an_empty_one(self):
         os.makedirs(self.homes[1])
@@ -282,6 +319,27 @@ class Page(W.Window):
         self.settle('strange')
         self.assertNotIn('auth_user', self.dev.calls)       # nobody is asked for a PIN in vain
 
+    def look_alike(self, state):
+        """It is not believed, and nobody is asked for a PIN."""
+        dev, said = LookAlike([A], state), []
+        put_everyday(FileStore(self.home), 0, everyday_record(0, 0, [(bytes(32), bytes(32))]))
+        self.show(dev)
+        self.assertEqual(self.key.state, 'strange')
+        self.assertIn('Do not enter a PIN', words.DEVICE['strange'][1])
+        self.key.changed.connect(lambda: said.append(self.key.phase))
+        for act in (self.key.unlock, self.key.sync, self.key.addEveryday, lambda: self.key.ask('site', lambda d: d.key_set_info())):
+            act()
+            self.settle('strange')
+            self.assertIn('Do not enter a PIN', self.key.error)
+        self.assertNotIn('unlock', said)
+        self.assertEqual(set(map(str, dev.calls)) - {'prove', 'get_version_info'}, set())
+
+    def test_a_look_alike_that_is_locked(self):
+        self.look_alike('LOCKED')
+
+    def test_a_look_alike_that_is_not(self):
+        self.look_alike('READY')
+
     def test_errors_in_words(self):
         self.show(FakeDevice([A]))
         for error, said in ((DeviceError(-32000, 'x'), 'Stopped on the device'),
@@ -368,7 +426,7 @@ class Page(W.Window):
 
         self.key = one
         one.look()
-        self.settle('locked')
+        self.settle('strange')      # the device does not know it any more
         one.unlock()
         self.settle('strange', 60)
         with connect() as dev:

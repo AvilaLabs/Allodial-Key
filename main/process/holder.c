@@ -21,6 +21,8 @@
 
 #define HOLDER_TAG_TAG "authority/v0/holder/tag"
 #define HOLDER_TAG_SALT "authority/v0/holder/salt"
+#define HOLDER_TAG_PROOF "authority/v0/holder/proof"
+#define HOLDER_TAG_MASK "authority/v0/holder/mask"
 
 // Stretching rounds for the final key.  The strength is in the secret (256
 // random bits), not here: this only slows a PIN search for someone holding
@@ -28,12 +30,13 @@
 #define HOLDER_PBKDF2_ROUNDS 2048
 
 // What we send the host: {name: {id, secret}} for "holder_store" (the new secret),
-// or {"holder_get": {ids: [id, ...]}}: the holders it may answer for
+// or {"holder_get": {ids: [id, ...], nonce}}: the holders it may answer for, and what to mask the secret with
 typedef struct {
     const char* name;
     const uint8_t* ids; // id(s), packed
     size_t n_ids;
     const uint8_t* secret; // NULL for holder_get
+    const uint8_t* nonce; // for holder_get only
 } holder_request_t;
 
 _Static_assert(HOLDER_WRAP_LEN == AES_ENCRYPTED_LEN(KEYCHAIN_WALLET_KEY_LEN) + HMAC_SHA256_LEN, "wrapped key length");
@@ -58,6 +61,7 @@ void holder_request_reply(const void* ctx, CborEncoder* container)
     JADE_ASSERT(ctx);
     const holder_request_t* const r = (const holder_request_t*)ctx;
     JADE_ASSERT(r->name && r->ids && r->n_ids);
+    JADE_ASSERT(!r->secret != !r->nonce);
 
     CborEncoder root;
     CborError cberr = cbor_encoder_create_map(container, &root, 1);
@@ -66,7 +70,7 @@ void holder_request_reply(const void* ctx, CborEncoder* container)
     JADE_ASSERT(cberr == CborNoError);
 
     CborEncoder inner;
-    cberr = cbor_encoder_create_map(&root, &inner, 1 + (r->secret ? 1 : 0));
+    cberr = cbor_encoder_create_map(&root, &inner, 2);
     JADE_ASSERT(cberr == CborNoError);
     if (r->secret) {
         JADE_ASSERT(r->n_ids == 1);
@@ -74,6 +78,7 @@ void holder_request_reply(const void* ctx, CborEncoder* container)
         add_bytes_to_map(&inner, "secret", r->secret, HOLDER_SECRET_LEN);
     } else {
         add_ids_to_map(&inner, r->ids, r->n_ids);
+        add_bytes_to_map(&inner, "nonce", r->nonce, HOLDER_NONCE_LEN);
     }
     cberr = cbor_encoder_close_container(&root, &inner);
     JADE_ASSERT(cberr == CborNoError);
@@ -100,11 +105,9 @@ void holder_ids_reply(const void* ctx, CborEncoder* container)
     JADE_ASSERT(cberr == CborNoError);
 }
 
-static void send_request(
-    jade_process_t* process, const char* name, const uint8_t* ids, const size_t n_ids, const uint8_t* secret)
+static void send_request(jade_process_t* process, const holder_request_t request)
 {
-    const holder_request_t request = { .name = name, .ids = ids, .n_ids = n_ids, .secret = secret };
-    uint8_t buf[192]; // sufficient
+    uint8_t buf[256]; // sufficient
     SENSITIVE_PUSH(buf, sizeof(buf));
     jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), &request, holder_request_reply);
     SENSITIVE_POP(buf);
@@ -165,6 +168,29 @@ static void holder_tag(const uint8_t* secret, uint8_t* tag)
 {
     JADE_WALLY_VERIFY(
         wally_bip340_tagged_hash(secret, HOLDER_SECRET_LEN, HOLDER_TAG_TAG, tag, HOLDER_TAG_LEN));
+}
+
+// What both sides of a connection make from the tag, which neither of them ever sends:
+//   the proof that the device has it: tagged_hash("authority/v0/holder/proof", tag || id || host nonce || device nonce)
+//   the mask over the secret:         tagged_hash("authority/v0/holder/mask",  tag || id || device nonce || host nonce)
+static void holder_shared(const char* what, const uint8_t* tag, const uint8_t* id, const uint8_t* first,
+    const uint8_t* second, uint8_t* out, const size_t out_len)
+{
+    JADE_ASSERT(what && tag && id && first && second);
+    JADE_ASSERT(out && out_len == SHA256_LEN);
+
+    uint8_t buf[HOLDER_TAG_LEN + HOLDER_ID_LEN + 2 * HOLDER_NONCE_LEN];
+    SENSITIVE_PUSH(buf, sizeof(buf));
+    uint8_t* p = buf;
+    memcpy(p, tag, HOLDER_TAG_LEN);
+    p += HOLDER_TAG_LEN;
+    memcpy(p, id, HOLDER_ID_LEN);
+    p += HOLDER_ID_LEN;
+    memcpy(p, first, HOLDER_NONCE_LEN);
+    p += HOLDER_NONCE_LEN;
+    memcpy(p, second, HOLDER_NONCE_LEN);
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash(buf, sizeof(buf), what, out, out_len));
+    SENSITIVE_POP(buf);
 }
 
 // aeskey = first 32 bytes of PBKDF2-HMAC-SHA512(pin, tagged_hash("authority/v0/holder/salt", id || secret), 2048)
@@ -271,7 +297,7 @@ bool holder_new(jade_process_t* process, uint8_t* id, uint8_t* secret)
 
     // Hand the secret to the host; nothing is recorded by the caller until it confirms
     // it has stored it (else the wallet could be locked behind a secret nobody has)
-    send_request(process, "holder_store", id, 1, secret);
+    send_request(process, (holder_request_t) { .name = "holder_store", .ids = id, .n_ids = 1, .secret = secret });
 
     CborValue params;
     if (!await_holder_message(process, &params)) {
@@ -303,7 +329,9 @@ bool holder_get(jade_process_t* process, const uint8_t* pin, const size_t pin_le
     }
     uint8_t ids[HOLDERS_MAX * HOLDER_ID_LEN];
     get_ids(&records, ids);
-    send_request(process, "holder_get", ids, records.n, NULL);
+    uint8_t nonce[HOLDER_NONCE_LEN];
+    get_random(nonce, sizeof(nonce));
+    send_request(process, (holder_request_t) { .name = "holder_get", .ids = ids, .n_ids = records.n, .nonce = nonce });
 
     CborValue params;
     if (!await_holder_message(process, &params)) {
@@ -314,34 +342,106 @@ bool holder_get(jade_process_t* process, const uint8_t* pin, const size_t pin_le
     // everything is checked here, and the keychain (which counts attempts) is not
     // touched unless the id is one recorded and the secret is the one recorded for it.
     bool ok = false;
-    const uint8_t* id = NULL;
-    size_t id_len = 0;
-    rpc_get_bytes_ptr("id", &params, &id, &id_len);
-    const int idx = (id && id_len == HOLDER_ID_LEN) ? find_record(&records, id) : -1;
-    const uint8_t* secret = NULL;
-    size_t secret_len = 0;
-    rpc_get_bytes_ptr("secret", &params, &secret, &secret_len);
-    uint8_t check[HOLDER_TAG_LEN] = { 0 };
-    if (secret && secret_len == HOLDER_SECRET_LEN) {
-        holder_tag(secret, check);
-    }
+    uint8_t id[HOLDER_ID_LEN];
+    uint8_t host_nonce[HOLDER_NONCE_LEN];
+    uint8_t check[HOLDER_TAG_LEN];
+    uint8_t secret[HOLDER_SECRET_LEN];
+    SENSITIVE_PUSH(secret, sizeof(secret));
+    uint8_t mask[SHA256_LEN];
+    SENSITIVE_PUSH(mask, sizeof(mask));
+    const int idx = rpc_get_n_bytes("id", &params, sizeof(id), id) ? find_record(&records, id) : -1;
     if (idx < 0) {
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Wrong holder id");
-    } else if (!secret || secret_len != HOLDER_SECRET_LEN) {
-        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Holder secret must be 32 bytes");
-    } else if (sodium_memcmp(check, record_at(&records, idx) + HOLDER_ID_LEN, sizeof(check))) {
-        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Wrong holder secret");
-    } else {
-        memcpy(out->id, id, HOLDER_ID_LEN);
-        memcpy(out->secret, secret, HOLDER_SECRET_LEN);
-        memcpy(out->wrap, record_at(&records, idx) + HOLDER_ID_LEN + HOLDER_TAG_LEN, HOLDER_WRAP_LEN);
-        holder_derive_aeskey(pin, pin_len, id, secret, out->aeskey, sizeof(out->aeskey));
-        ok = true;
+        goto cleanup;
     }
+    if (!rpc_get_n_bytes("secret", &params, sizeof(secret), secret)
+        || !rpc_get_n_bytes("nonce", &params, sizeof(host_nonce), host_nonce)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Holder secret and nonce must be 32 bytes each");
+        goto cleanup;
+    }
+
+    // It comes masked with what only the holder and this device can make, so that a device in between has no use for it
+    _Static_assert(sizeof(mask) == sizeof(secret), "mask length");
+    const uint8_t* const tag = record_at(&records, idx) + HOLDER_ID_LEN;
+    holder_shared(HOLDER_TAG_MASK, tag, id, nonce, host_nonce, mask, sizeof(mask));
+    for (size_t i = 0; i < sizeof(secret); ++i) {
+        secret[i] ^= mask[i];
+    }
+    holder_tag(secret, check);
+    if (sodium_memcmp(check, tag, sizeof(check))) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Wrong holder secret");
+        goto cleanup;
+    }
+    memcpy(out->id, id, HOLDER_ID_LEN);
+    memcpy(out->secret, secret, HOLDER_SECRET_LEN);
+    memcpy(out->wrap, tag + HOLDER_TAG_LEN, HOLDER_WRAP_LEN);
+    holder_derive_aeskey(pin, pin_len, id, secret, out->aeskey, sizeof(out->aeskey));
+    ok = true;
+
+cleanup:
+    SENSITIVE_POP(mask);
+    SENSITIVE_POP(secret);
     if (!ok) {
         await_error_2("Computer's secret", "not accepted");
     }
     return ok;
+}
+
+// The result of authority_prove
+typedef struct {
+    uint8_t nonce[HOLDER_NONCE_LEN];
+    uint8_t proof[SHA256_LEN];
+} holder_proof_t;
+
+void holder_proof_reply(const void* ctx, CborEncoder* container)
+{
+    JADE_ASSERT(ctx);
+    const holder_proof_t* const r = (const holder_proof_t*)ctx;
+
+    CborEncoder root;
+    CborError cberr = cbor_encoder_create_map(container, &root, 2);
+    JADE_ASSERT(cberr == CborNoError);
+    add_bytes_to_map(&root, "nonce", r->nonce, sizeof(r->nonce));
+    add_bytes_to_map(&root, "proof", r->proof, sizeof(r->proof));
+    cberr = cbor_encoder_close_container(container, &root);
+    JADE_ASSERT(cberr == CborNoError);
+}
+
+// Show a holder that this is the device that made its secret, before anybody enters a PIN here.  Asked for while the
+// device is locked, and of any connection: the answer is of no use to one that does not know the secret itself, and
+// says no more than that this device has this id, which auth_user tells too.
+void authority_prove_process(void* process_ptr)
+{
+    jade_process_t* process = process_ptr;
+    ASSERT_CURRENT_MESSAGE(process, "authority_prove");
+    if (keychain_has_temporary()) {
+        jade_process_reject_message(process, CBOR_RPC_HW_LOCKED, "Not with the temporary signer");
+        return;
+    }
+    GET_MSG_PARAMS(process);
+
+    uint8_t id[HOLDER_ID_LEN];
+    uint8_t host_nonce[HOLDER_NONCE_LEN];
+    if (!rpc_get_n_bytes("id", &params, sizeof(id), id)
+        || !rpc_get_n_bytes("nonce", &params, sizeof(host_nonce), host_nonce)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid holder id or nonce");
+        goto cleanup;
+    }
+    holder_records_t records;
+    const int idx = load_records(&records) ? find_record(&records, id) : -1;
+    if (idx < 0) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Unknown holder");
+        goto cleanup;
+    }
+    holder_proof_t reply;
+    get_random(reply.nonce, sizeof(reply.nonce));
+    holder_shared(HOLDER_TAG_PROOF, record_at(&records, idx) + HOLDER_ID_LEN, id, host_nonce, reply.nonce, reply.proof,
+        sizeof(reply.proof));
+    uint8_t buf[192]; // sufficient
+    jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), &reply, holder_proof_reply);
+
+cleanup:
+    return;
 }
 
 void authority_list_holders_process(void* process_ptr)

@@ -33,8 +33,8 @@ import time
 from authority import cbor
 from authority import keys as K
 from authority import passwords as W
-from authority.device import LIST_MAX, LIST_PART, Device
-from authority.holder_store import HolderFile
+from authority.device import LIST_MAX, LIST_PART, TOO_OFTEN, Device
+from authority.holder_store import HolderFile, masked, proof, tag
 from authority.secp import ae_host_commit, ae_host_verify, xonly_pubkey
 
 MNEMONIC = 'abandon ' * 11 + 'about'
@@ -615,6 +615,7 @@ class Fuzzer:
             secret = holder.get(hid)
             self.dev.call('logout')
             self.count('holder:scenarios')
+            self.holder_answers = []
             for _ in range(r.randrange(3, 8)):
                 self.holder_round(holder, hid, secret)
             # leave the device with the test seed loaded and no PIN
@@ -634,16 +635,19 @@ class Fuzzer:
 
     def holder_round(self, holder, hid, secret):
         r = self.rng
-        what = r.choice(['unlock', 'unlock', 'locked', 'list', 'remove', 'add'])
+        what = r.choice(['unlock', 'unlock', 'prove', 'locked', 'list', 'remove', 'add'])
         if what == 'unlock':
             kind, v = self.rpc('auth_user', {'network': 'mainnet', 'epoch': 1700000000})
             if kind != 'result' or not (isinstance(v, dict) and 'holder_get' in v):
                 self.findings.add('wrong-result', f'unlock did not ask for a holder: {kind} {v!r}'[:200], self.last)
                 return self.resync()
-            ans = {'id': hid, 'secret': secret} if r.random() < 0.15 else mutate(r, {'id': hid, 'secret': secret})
-            # right id and secret, whatever else is in the map
-            good = isinstance(ans, dict) and ans.get('id') == hid and ans.get('secret') == secret and all(
-                type(ans.get(k)) is bytes for k in ('id', 'secret'))
+            asked, nonce = v['holder_get']['nonce'], r.randbytes(32)
+            right = {'id': hid, 'nonce': nonce, 'secret': masked(secret, hid, asked, nonce)}
+            self.holder_answers.append(right)
+            ans = r.choice([right, right, mutate(r, right), mutate(r, right), mutate(r, right), {**right, 'secret': secret},
+                            {**right, 'secret': tag(secret)}, r.choice(self.holder_answers[:-1] or [mutate(r, right)])])
+            # exactly these, whatever else is in the map
+            good = isinstance(ans, dict) and all(type(ans.get(k)) is bytes and ans[k] == right[k] for k in right)
             method = 'authority_holder' if r.random() < 0.85 else r.choice(
                 ['authority_signature', 'authority_sign', 'authority_list_holders', 'get_version_info', 'logout', ''])
             has_params = r.random() >= 0.05
@@ -666,6 +670,20 @@ class Fuzzer:
                 st, _ = self.attempts()
                 if st == 'READY':
                     self.dev.call('logout')
+        elif what == 'prove':
+            if r.random() < 0.5:
+                self.dev.auth_user(holder=holder)
+            before = self.attempts()
+            p = {'id': hid, 'nonce': r.randbytes(32)}
+            ans = p if r.random() < 0.3 else mutate(r, p)
+            good = isinstance(ans, dict) and ans.get('id') == hid and all(type(ans.get(k)) is bytes for k in p) and len(ans['nonce']) == 32
+            kind, v = self.rpc('authority_prove', ans)
+            if (kind == 'result') != good or good and v.get('proof') != proof(secret, hid, ans['nonce'], v['nonce']):
+                self.findings.add('wrong-result', f'authority_prove: {kind} {v!r}'[:200], self.last)
+            if self.attempts() != before:
+                self.findings.add('state-changed', 'authority_prove changed what the device says of itself', self.last)
+            if before[0] == 'READY':
+                self.dev.call('logout')
         elif what == 'locked':  # holder methods on a locked device must refuse
             m = r.choice(['authority_add_holder', 'authority_list_holders', 'authority_remove_holder', 'authority_holder'])
             kind, v = self.rpc(m, mutate(r, {'id': hid, 'secret': secret, 'stored': True}))
@@ -740,6 +758,9 @@ class Fuzzer:
                     q[r.choice(['size', 'part'])] = r.choice([0, 1, i + 1, len(new) - 1, len(new) + 1, LIST_MAX + 1, 2**32 - 1, 2**31])
             right = isinstance(q, dict) and all(type(q.get(k)) is type(p[k]) and q[k] == p[k] for k in p)
             kind, v = self.rpc('authority_put_list', q)
+            if kind == 'error' and v.get('code') == TOO_OFTEN:
+                self.count('list:too-often')        # 20 new lists, and then one in ten minutes
+                break
             self.count(f'list:put-{kind}')
             if kind == 'result' and not right:
                 clean = False       # it may take a part whose bytes differ: the hash decides at the end

@@ -10,7 +10,7 @@ import os
 
 from authority import protocol as P
 from authority import sites as S
-from authority.device import DeviceError
+from authority.device import TOO_OFTEN, DeviceError
 from authority.secret_store import get_everyday, record_branches
 
 from . import replace
@@ -18,8 +18,8 @@ from .setup import SetupError
 
 IDENTITY = 0
 NAME = 'carried.json'
-NEVER, SAME, CHANGED, OLD_SOFTWARE, NEWER_KEY, EARLIER_KEY, NEWER_APP, TOO_LONG = \
-    'never', 'same', 'changed', 'software', 'newer', 'earlier', 'app', 'long'
+NEVER, SAME, CHANGED, OLD_SOFTWARE, NEWER_KEY, EARLIER_KEY, NEWER_APP, TOO_LONG, LATER = \
+    'never', 'same', 'changed', 'software', 'newer', 'earlier', 'app', 'long', 'later'
 
 
 def _hash(raw) -> str:
@@ -137,7 +137,13 @@ def _sync(dev, home: str, store, ask, damaged: bool) -> int:
         if len(carried) > S.CARRIED_MAX:
             _note(home, state=TOO_LONG)
             return n
-        digest = dev.put_list(carried, digest)
+        try:
+            digest = dev.put_list(carried, digest)
+        except DeviceError as e:
+            if e.code != TOO_OFTEN:
+                raise
+            _note(home, state=LATER)        # it still has the list it had, and the next sync tries again
+            return n
     _note(home, state=SAME, device=digest.hex(), file=_hash(file))
     return n
 

@@ -749,6 +749,90 @@ public final class Main {
         }
     }
 
+    /** The other side of an unlock: whoever answers, with the secret or without it, and what it was told. */
+    static final class Opened {
+        final Fake fake;
+        final byte[] id = new byte[16], secret = Bytes.sha256(utf8("secret")), nonce = Bytes.sha256(utf8("nonce"));
+        final List<Map<?, ?>> proofs = new ArrayList<>();
+        String state = "LOCKED";
+        byte[] knows = secret;      // what it makes its proof with
+        Object says;                // or what it answers instead
+        int pins;
+
+        Opened() {
+            fake = new Fake(m -> {
+                Map<?, ?> p = (Map<?, ?>) m.get("params");
+                Object r;
+                switch ((String) m.get("method")) {
+                    case "get_version_info": r = map("JADE_STATE", state); break;
+                    case "authority_prove":
+                        proofs.add(p);
+                        r = says != null ? says : map("nonce", nonce, "proof", Device.shared("proof", id, knows,
+                            (byte[]) p.get("nonce"), nonce));
+                        break;
+                    case "auth_user": r = map("holder_get", map("ids", List.of(id), "nonce", nonce)); break;
+                    default: r = true;
+                }
+                return new Object[] {map("id", m.get("id"), r instanceof Map && ((Map<?, ?>) r).containsKey("code")
+                    ? "error" : "result", r)};
+            });
+        }
+
+        void open() throws Exception { new Device(fake).open(id, secret, () -> pins++); }
+
+        boolean heard(String method) {
+            for (Map<?, ?> m : fake.asked) if (method.equals(m.get("method"))) return true;
+            return false;
+        }
+    }
+
+    // the same in host/tests/test_holder.py
+    static final String PROOF = "e9dfac65f7722b92071f6a6a403ca590aa331d6cfd6f6f32703ec5093881db46",
+        MASK = "556d6a3b9745de48e39779c05147216177781637aebf59116fb1fea1bab6c00d";
+
+    static void opening() throws Exception {
+        // what the computer makes too
+        byte[] id = new byte[16], a = new byte[32], b = new byte[32];
+        Arrays.fill(id, (byte) 1);
+        Arrays.fill(a, (byte) 2);
+        Arrays.fill(b, (byte) 3);
+        same(Bytes.hex(Device.shared("proof", id, new byte[32], a, b)), PROOF, "the proof");
+        same(Bytes.hex(Device.shared("mask", id, new byte[32], a, b)), MASK, "the mask");
+
+        Opened real = new Opened();
+        real.open();
+        same(real.pins, 1, "the PIN is asked for");
+        Map<?, ?> sent = (Map<?, ?>) real.fake.asked.get(real.fake.asked.size() - 1).get("params");
+        byte[] mask = Device.shared("mask", real.id, real.secret, real.nonce, (byte[]) sent.get("nonce"));
+        byte[] got = ((byte[]) sent.get("secret")).clone();
+        check(!Arrays.equals(got, real.secret), "not in the clear");
+        for (int i = 0; i < 32; i++) got[i] ^= mask[i];
+        check(Arrays.equals(got, real.secret), "for the device only");
+        real.open();
+        check(!Arrays.equals((byte[]) real.proofs.get(0).get("nonce"), (byte[]) real.proofs.get(1).get("nonce")),
+            "asked anew each time");
+
+        // a look-alike, whatever it says: no PIN, and nothing sent
+        Object replayed = map("nonce", real.nonce, "proof", Device.shared("proof", real.id, real.secret,
+            (byte[]) real.proofs.get(0).get("nonce"), real.nonce));
+        for (String state : new String[] {"LOCKED", "READY"}) {
+            for (Object says : new Object[] {null, replayed, true, map(), map("nonce", new byte[32]),
+                map("nonce", new byte[31], "proof", new byte[32]), map("nonce", new byte[32], "proof", "x".repeat(32)),
+                map("code", -32602, "message", "Unknown holder"), map("code", -32601, "message", "Unknown method")}) {
+                Opened false_ = new Opened();
+                false_.state = state;
+                false_.knows = new byte[32];
+                false_.says = says;
+                trouble(What.NOT_OURS, false_::open);
+                check(false_.pins == 0 && !false_.heard("auth_user") && !false_.heard("authority_holder"), "no PIN");
+            }
+        }
+        Opened open = new Opened();
+        open.state = "READY";
+        open.open();
+        check(open.pins == 0 && open.proofs.size() == 1, "one that is unlocked proves it too");
+    }
+
     /** A device with its marks, for what a phone does when a seed is replaced. */
     static Device device(int now, Integer old, List<Integer> asked) { return device(now, old, asked, new Carrier()); }
 
@@ -756,7 +840,7 @@ public final class Main {
     static final class Carrier {
         byte[] raw = {}, due;
         int part, gets, puts, stopAt = -1;      // stopAt: the part that is not taken
-        boolean tooOld;
+        boolean tooOld, often;     // often: no more lists for now
         byte[] swap;        // another list, there once the first one was read
 
         byte[] hash() { return raw.length == 0 ? new byte[32] : Bytes.sha256(raw); }
@@ -781,6 +865,7 @@ public final class Main {
             if (n == 0) {
                 if (!Arrays.equals((byte[]) p.get("was"), hash()))
                     return map("code", -32602, "message", "The list has changed");
+                if (often) return map("code", -32004, "message", "Too many changes to the list for now");
                 due = new byte[size];
                 part = 0;
             }
@@ -980,6 +1065,18 @@ public final class Main {
         check(c.raw != had && pc.state() == State.SAME, "whole");
         same(sync(phone, c, asked), 300, "all of them");
         check(c.raw.length > 2 * 2048, "in several parts");
+
+        // no more lists for now: both keep what they have, and next time all is well
+        pc.sites().add("later.example", 1, "", false);
+        byte[] ours = pc.sealedList();
+        had = c.raw;
+        c.often = true;
+        trouble(What.LATER, () -> sync(pc, c, asked));
+        check(c.raw == had && pc.state() == State.CHANGED && Arrays.equals(pc.sealedList(), ours), "nothing is lost");
+        c.often = false;
+        sync(pc, c, asked);
+        check(c.raw != had && pc.state() == State.SAME, "it has it now");
+        same(sync(phone, c, asked), 1, "and so has the phone");
 
         // another list comes while ours is under way: it is read too
         Carrier two = new Carrier();
@@ -1337,7 +1434,7 @@ public final class Main {
                 Main::pairing,
             "addresses", (Act) () -> addresses(repo.resolve("phone/assets/public_suffix_list.dat")), "forms", (Act)
                 Main::forms,
-            "carrying", (Act) Main::carrying, "links", (Act) Main::links, "cbor", (Act) Main::cbor, "wire", (Act) Main::wire, "keeping", (Act)
+            "carrying", (Act) Main::carrying, "links", (Act) Main::links, "cbor", (Act) Main::cbor, "wire", (Act) Main::wire, "opening", (Act) Main::opening, "keeping", (Act)
                 Main::keeping, "syncing", (Act) Main::syncing, "numbers", (Act)
                 Main::numbers, "hostile", (Act) Main::hostile, "reading", (Act) Main::reading};
         int bad = 0;

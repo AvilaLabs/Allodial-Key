@@ -9,17 +9,59 @@ can only be restored from the seed words.
 The file is 0600 in a directory made 0700, and every write replaces it
 atomically (temp file, fsync, rename, fsync of the directory), because the
 device is told the secret is safe only after save() returns.
+
+The device keeps a tag of the secret, which this computer can make too and nobody else can.  With it the device
+proves that it is the right one before anybody enters a PIN on it, and the secret goes back to it masked, so that
+a device that only passes messages on cannot read it (docs/DESIGN.md section 7).
 """
 
 import json
 import os
 import tempfile
 
+from .secp import tagged_hash
 from .system import replace, sync_folder
 
 
 class HolderFileError(Exception):
     pass
+
+
+class NotOurDevice(HolderFileError):
+    """The device did not prove that it made one of the secrets kept here.  Nothing was given to it."""
+
+    def __init__(self):
+        super().__init__('this is not a device this computer knows: do not enter a PIN on it.  If it is yours, it was '
+                         'set up again or this computer was removed from it.  Then connect this computer again, or '
+                         'restore the device from its seed words')
+
+
+def tag(secret: bytes) -> bytes:
+    return tagged_hash('authority/v0/holder/tag', secret)
+
+
+def proof(secret: bytes, holder_id: bytes, host_nonce: bytes, device_nonce: bytes) -> bytes:
+    """What the device answers to authority_prove."""
+    return tagged_hash('authority/v0/holder/proof', tag(secret) + holder_id + host_nonce + device_nonce)
+
+
+def masked(secret: bytes, holder_id: bytes, device_nonce: bytes, host_nonce: bytes) -> bytes:
+    """The secret as it goes to the device at an unlock."""
+    mask = tagged_hash('authority/v0/holder/mask', tag(secret) + holder_id + device_nonce + host_nonce)
+    return bytes(a ^ b for a, b in zip(secret, mask, strict=True))
+
+
+class OneHolder:
+    """A single secret, as the device client expects a holder file: ids(), get(id)."""
+
+    def __init__(self, holder_id: bytes, secret: bytes):
+        self._id, self._secret = holder_id, secret
+
+    def ids(self) -> list:
+        return [self._id]
+
+    def get(self, holder_id: bytes):
+        return self._secret if holder_id == self._id else None
 
 
 class HolderFile:

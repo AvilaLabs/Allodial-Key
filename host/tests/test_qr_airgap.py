@@ -28,7 +28,7 @@ from authority.holder_store import HolderFile
 from authority.message import message_hash, verify_owner_message, verify_owner_replace
 from authority.recognizer import Recognizer
 from authority.secp import ae_host_commit, ae_host_verify
-from tests.test_device import BAD_PARAMETERS, MNEMONIC, PROTOCOL_ERROR, SEED, connect
+from tests.test_device import BAD_PARAMETERS, MNEMONIC, PROTOCOL_ERROR, SEED, answer, connect
 from tests.ui_driver import HIGHLIGHT
 
 CTX = 'bank.example'
@@ -223,7 +223,7 @@ class QrTests(QrBase):
         self.assertEqual(r['holder_get']['ids'], [hid])
         for _ in range(3):
             with self.assertRaises(DeviceError) as cm:
-                self.qdev.call('authority_holder', {'id': hid, 'secret': os.urandom(32)})
+                self.qdev.call('authority_holder', {'id': hid, 'nonce': bytes(32), 'secret': os.urandom(32)})
             self.assertEqual(cm.exception.code, BAD_PARAMETERS)
             self.assertEqual(self.state(), 'LOCKED')
             self.assertEqual(self.attempts(), 3)
@@ -286,6 +286,7 @@ class ExchangeSources(QrBase):
         # the camera tries to finish it, and to start something of its own
         for method, params in (('authority_signature', {'ae_host_entropy': os.urandom(32)}),
                                ('authority_hash_signature', {'part': 0}), ('get_version_info', None),
+                               ('authority_prove', {'id': self.holder.ids()[0], 'nonce': bytes(32)}),
                                ('cancel', None)):
             with self.subTest(method=method):
                 with self.assertRaises(DeviceError) as cm:
@@ -319,13 +320,14 @@ class ExchangeSources(QrBase):
         r = self.ctl.call('auth_user', {'network': 'mainnet', 'epoch': 1700000000})
         self.assertEqual(r['holder_get']['ids'], [hid])
         # the right answer, from the other source: refused, and no attempt is counted
-        for params in ({'id': hid, 'secret': secret}, {'id': hid, 'secret': os.urandom(32)}):
+        right = answer(r['holder_get'], hid, secret)
+        for params in (right, {'id': hid, 'nonce': bytes(32), 'secret': os.urandom(32)}):
             with self.assertRaises(DeviceError) as cm:
                 self.qdev.call('authority_holder', params)
             self.assertEqual(cm.exception.code, PROTOCOL_ERROR)
         # (a question to USB would itself end the exchange: it is checked after) the exchange was not ended,
         # and USB still answers it; the keychain is USB's, not the camera's
-        self.assertTrue(self.ctl.call('authority_holder', {'id': hid, 'secret': secret}))
+        self.assertTrue(self.ctl.call('authority_holder', right))
         self.assertEqual(self.state(), 'READY')
         self.assertEqual(self.attempts(), 3)
         self.assertEqual(self.ctl.get_pubkey(CTX), OWNER_PUBKEY)
@@ -337,7 +339,7 @@ class ExchangeSources(QrBase):
         (hid,) = self.holder.ids()
         self.ctl.call('auth_user', {'network': 'mainnet', 'epoch': 1700000000})
         with self.assertRaises(DeviceError):
-            self.qdev.call('authority_holder', {'id': hid, 'secret': os.urandom(32)})
+            self.qdev.call('authority_holder', {'id': hid, 'nonce': bytes(32), 'secret': os.urandom(32)})
         self.ctl._cancel_holder()                      # USB gives up: the exchange ends, with no reply
         self.assertEqual(self.attempts(), 3)
         self.assertEqual(self.state(), 'LOCKED')

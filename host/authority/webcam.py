@@ -262,6 +262,8 @@ class Page:
 class WebcamTransport:
     """A Device transport (device.py) over the page."""
 
+    by_hand = True
+
     def __init__(self, exchange: Exchange):
         self.exchange = exchange
 

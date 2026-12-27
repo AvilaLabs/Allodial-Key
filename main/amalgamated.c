@@ -94,6 +94,7 @@ void __wrap_abort(void);
 #endif // CONFIG_LIBJADE
 #include "./list_store.c"
 #include "./storage.c"
+#include "./write_limit.c"
 #include "./ui/authority.c"
 #include "./ui/ble_confirm.c"
 #ifdef CONFIG_HAS_CAMERA

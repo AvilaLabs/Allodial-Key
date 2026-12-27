@@ -161,8 +161,9 @@ DEVICE = {      # the device's page, by what it finds
                                              'plugged in again.'),
     'blank': ('This device has no key yet', 'Set it up to make a [[seed]], or to restore one from its '
                                             '[[seed words]].'),
-    'strange': ('This computer is not connected to the device',
-                'A connected computer can add this one. It makes a [[pairing file]] to bring here.'),
+    'strange': ('This computer does not know the device',
+                'Do not enter a PIN on it now. If it is yours, a connected computer can add this one. It makes a '
+                '[[pairing file]] to bring here.'),
     'locked': ('The device is locked', 'It opens with the [[PIN]], entered on the device, and this computer\'s '
                                        '[[unlock secret]].'),
     'unlocked': ('The device is unlocked', 'It locks again by itself when it is left alone, or when it is unplugged.'),
@@ -224,7 +225,9 @@ CARRIED = {     # the list here and the one the device carries
     'earlier': 'The list on the device needs an earlier everyday key.',
     'app': 'The list on the device is from a newer version of this app.',
     'long': 'The list is too long for the device to carry.',
+    'later': 'The device takes no more changes for now. Sync again in ten minutes.',
 }
+SYNC_LATER = 'The device takes no more changes to its list for now. Nothing is lost. Sync again in ten minutes.'
 
 MARK = re.compile(r'\[\[([^\]|]+)(?:\|([^\]]+))?\]\]')
 

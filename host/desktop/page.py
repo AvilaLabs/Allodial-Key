@@ -6,7 +6,7 @@ import threading
 from PySide6.QtCore import Qt
 
 from authority.device import USER_CANCELLED, DeviceBusy, DeviceError
-from authority.holder_store import HolderFileError
+from authority.holder_store import HolderFileError, NotOurDevice
 from authority.secret_store import SecretStoreError
 from authority.sites import SitesError
 
@@ -54,6 +54,8 @@ class Worker:
             work()
         except setup.HasKey as e:
             return 'key', str(e)
+        except NotOurDevice:
+            return 'strange', 'This is not a device this computer knows. Do not enter a PIN on it.'
         except HolderFileError:
             return 'strange', 'This computer has no unlock secret for the device. No PIN try was used up.'
         except (setup.SetupError, SecretStoreError, SitesError, ReleaseError) as e:

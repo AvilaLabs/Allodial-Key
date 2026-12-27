@@ -117,6 +117,7 @@ void authority_chain_process(void* process_ptr);
 void authority_contact_process(void* process_ptr);
 void authority_swap_process(void* process_ptr);
 void authority_get_keyset_process(void* process_ptr);
+void authority_prove_process(void* process_ptr);
 void authority_add_holder_process(void* process_ptr);
 void authority_remove_holder_process(void* process_ptr);
 void authority_list_holders_process(void* process_ptr);
@@ -357,6 +358,9 @@ static void dispatch_message(jade_process_t* process)
     } else if (IS_METHOD("auth_user")) {
         JADE_LOGD("Received auth-user request");
         task_function = auth_user_process;
+    } else if (IS_METHOD("authority_prove")) {
+        // Before the unlock, so that a computer can tell a look-alike before anybody enters a PIN on it
+        task_function = authority_prove_process;
     } else if (IS_METHOD("cancel")) {
         // 'cancel' is completely ignored (as nothing is 'in-progress' to cancel)
         JADE_LOGD("Received 'cancel' request - no-op");

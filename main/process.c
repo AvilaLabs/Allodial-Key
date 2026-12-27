@@ -139,6 +139,7 @@ void cbor_result_uint64_cb(const void* ctx, CborEncoder* container);
 void build_version_info_reply(const void* ctx, CborEncoder* container);
 void holder_request_reply(const void* ctx, CborEncoder* container);
 void holder_ids_reply(const void* ctx, CborEncoder* container);
+void holder_proof_reply(const void* ctx, CborEncoder* container);
 void site_list_reply(const void* ctx, CborEncoder* container);
 void authority_commit_reply(const void* ctx, CborEncoder* container);
 void authority_branch_reply(const void* ctx, CborEncoder* container);
@@ -155,7 +156,7 @@ static bool reply_fn_is_allowed(const cbor_encoder_fn_t fn)
 {
     return fn == cbor_result_boolean_cb || fn == cbor_result_bytes_cb || fn == cbor_result_string_cb
         || fn == cbor_result_uint64_cb || fn == build_version_info_reply || fn == holder_request_reply
-        || fn == holder_ids_reply || fn == site_list_reply
+        || fn == holder_ids_reply || fn == holder_proof_reply || fn == site_list_reply
         || fn == authority_commit_reply || fn == authority_branch_reply || fn == authority_branches_reply || fn == authority_password_reply || fn == authority_keyset_reply || fn == authority_owner_keys_reply
         || fn == authority_signature_reply
 #ifdef CONFIG_LIBJADE

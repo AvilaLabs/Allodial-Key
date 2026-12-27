@@ -14,7 +14,8 @@ is unavailable the command stops and says so, it never falls back to files.
 Device commands (each is shown on the device and needs your accept; the pages
 are printed here too, for a device whose screen you cannot read):
   info                                  firmware version and state
-  unlock [--network mainnet]            PIN unlock, with this computer's holder secret (from the store, see --store)
+  unlock [--network mainnet] [--new]    PIN unlock, with this computer's holder secret (from the store, see --store).
+                                        --new: the device has no PIN yet, though this computer knows another one
   holders                               the ids of the holders that can unlock the device (unlocked)
   add-holder [--holder-home DIR]        add a holder: its secret is kept in the store; with --holder-home it is a file
                                         in DIR (put it on other media, or another computer, for a second holder).
@@ -70,7 +71,9 @@ the everyday key needs every seed.  --name keeps the state file after a seed is 
 
   new-test-seed                         print a fresh 12-word mnemonic (TEST ONLY)
 
-Every device command takes --identity N (default 0).
+Every device command takes --identity N (default 0).  Before anything else the device has to prove that it gave this
+computer its unlock secret, so that a look-alike gets no PIN and is not believed.  A temporary signer and a debug
+build's test seed cannot do that: --unproved takes any device, for tests.
 """
 
 import argparse
@@ -116,6 +119,12 @@ def connect(spec: str, home: str = 'authority-home') -> Device:
             raise SystemExit(str(e))
         return Device.ble(addr, atype, on_log=lambda m: print(f'  device: {m}', file=sys.stderr))
     raise SystemExit(f'bad --device {spec!r}')
+
+
+def connect_known(a, store) -> Device:
+    """The device in the options, which has to prove that it is one this computer knows before it is used."""
+    dev = connect(a.device, a.home)
+    return dev if a.unproved else dev.expect(StoreHolder(store()))
 
 
 def show(pages):
@@ -285,7 +294,7 @@ def open_holder(a, home: Home, store):
         g, branches = everyday_all(store(), w)
         wo = home.watchonly(w) if os.path.exists(home._file(f'watchonly-{w}.json')) else None
         holder, stored = DeviceHolder(
-            getattr(a, 'open_device', None) or (lambda: connect(a.device, a.home)), g, branches, w, wo), [g]
+            getattr(a, 'open_device', None) or (lambda: connect_known(a, store)), g, branches, w, wo), [g]
         # the branches kept for the generations the recognizers are at (a replaced seed leaves them)
         for kg in state.get('kept_generations', []):
             d = get_everyday(store(), f'{w}-{kg}')
@@ -420,6 +429,8 @@ def holder_options(p):
     p.add_argument('--store', choices=('keyring', 'files'), default=os.environ.get('AUTHORITY_STORE', 'keyring'),
                    help='where the everyday key and holder secrets are kept: the OS login keyring (default) or '
                         'files in --home (env AUTHORITY_STORE)')
+    p.add_argument('--unproved', action='store_true',
+                   help='take a device that cannot prove it is yours: a temporary signer or a test seed (tests only)')
     p.add_argument('--identity', '--wallet', dest='wallet', type=int, default=0)
     p.add_argument('--software-seed', metavar='MNEMONIC', action='append',
                    help='protocol commands in software, from this mnemonic (tests only); once per seed, '
@@ -439,7 +450,9 @@ def main(argv=None):
     p.add_argument('--url', help='recognizer server for the protocol commands, e.g. http://127.0.0.1:8080')
     sub = p.add_subparsers(dest='cmd', required=True)
     sub.add_parser('info')
-    sub.add_parser('unlock').add_argument('--network', default='mainnet')
+    s = sub.add_parser('unlock')
+    s.add_argument('--network', default='mainnet')
+    s.add_argument('--new', action='store_true', help='the device has no PIN yet: set it up for this computer')
     sub.add_parser('holders')
     sub.add_parser('add-holder').add_argument('--holder-home', metavar='DIR',
                                               help='where the new holder\'s secret is kept (default --home)')
@@ -569,14 +582,13 @@ def main(argv=None):
             (FileStore(a.holder_home) if a.cmd == 'add-holder' and a.holder_home else store()).names('holder')
         elif a.cmd == 'everyday':
             store().names('everyday')   # fail before the device asks for an approval, not after
-        with connect(a.device, a.home) as dev:
+        with connect(a.device, a.home) if a.cmd in ('info', 'test-seed') else connect_known(a, store) as dev:
             if a.cmd == 'info':
                 for k, v in sorted(dev.version_info().items()):
                     print(f'{k:24} {v}')
             elif a.cmd == 'unlock':
-                print('Enter your PIN on the device...')
-                holders = StoreHolder(store())
-                print('unlocked' if dev.auth_user(a.network, holder=holders) else 'not unlocked')
+                print('unlocked' if dev.auth_user(a.network, holder=StoreHolder(store()), new=a.new, asking=lambda: print(
+                    'Enter your PIN on the device...')) else 'not unlocked')
             elif a.cmd == 'holders':
                 held = set(StoreHolder(store()).ids())
                 for hid in dev.list_holders():

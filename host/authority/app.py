@@ -345,7 +345,7 @@ def device_app(spec: str, home: str, wallet: int = 0, store=None) -> HolderApp:
     """The app on a device.  `store` keeps the everyday key (default: files in `home`)."""
     from .cli import Home, connect, everyday_all, safe_signing
     from .holder import DeviceHolder
-    from .secret_store import FileStore
+    from .secret_store import FileStore, StoreHolder
     safe_signing()
     h = Home(home)
     store = store or FileStore(home)
@@ -355,7 +355,7 @@ def device_app(spec: str, home: str, wallet: int = 0, store=None) -> HolderApp:
     def make():
         g, branches = everyday_all(store, wallet)
         wo = h.watchonly(wallet) if os.path.exists(h._file(f'watchonly-{wallet}.json')) else None
-        holder = DeviceHolder(lambda: connect(spec, home), g, branches, wallet, wo)
+        holder = DeviceHolder(lambda: connect(spec, home).expect(StoreHolder(store)), g, branches, wallet, wo)
         holder.known = h.load_optional(name).get('recognizers', {})
 
         def close():

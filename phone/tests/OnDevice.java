@@ -71,7 +71,7 @@ public final class OnDevice {
             Main.same(spoken(() -> d.getList(null)).what, What.LOCKED_ITSELF, "nor its list");
             Main.same(spoken(() -> d.putList(new byte[9], new byte[32])).what, What.LOCKED_ITSELF, "nor takes one");
             // a phone the device does not know: no PIN is asked for, and it is still there for others
-            Main.trouble(What.NO_SECRET, () -> d.open(new byte[16], new byte[32], () -> { }));
+            Main.trouble(What.NOT_OURS, () -> d.open(new byte[16], new byte[32], () -> { }));
         }
         try (Device d = new Device(new TcpLine("127.0.0.1", port))) {
             phone.unlock(d, () -> asked[0]++);

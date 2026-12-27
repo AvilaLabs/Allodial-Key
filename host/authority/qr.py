@@ -204,6 +204,7 @@ class QrTransport:
     returned as the CBOR bytes of the message."""
 
     FRAME_PAUSE = 0.06  # seconds a frame stays in the camera
+    by_hand = True
     BUTTON = 'click'  # the device's 'done' button is the selected one when the code is shown
 
     def __init__(self, control: Device, pace: float = None):

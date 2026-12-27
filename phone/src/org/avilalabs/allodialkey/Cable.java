@@ -150,7 +150,8 @@ final class Cable extends Page {
         then.run();
         Page p = on.top();
         if (unsynced != null && (p instanceof Pages.Ready || unsynced.what != What.OLD_SOFTWARE
-            && unsynced.what != What.NEWER_APP && unsynced.what != What.TOO_LONG))      // the list's page says those
+            && unsynced.what != What.NEWER_APP && unsynced.what != What.TOO_LONG
+            && unsynced.what != What.LATER))      // the list's page says those
             p.trouble(new Trouble(What.NOT_SYNCED, on.words(unsynced).toString()));
         else if (Vault.keep.damaged()) p.note(on.getText(R.string.synced_damaged));
         else if (work == null)

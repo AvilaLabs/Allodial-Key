@@ -17,6 +17,7 @@ import urllib.parse
 from unittest import mock
 
 from authority import keys as K
+from authority.holder_store import NotOurDevice
 from authority import passwords as W
 from authority import protocol as P
 from authority import sites as S
@@ -63,7 +64,13 @@ class FileDevice:
         self.calls.append(method)
         return {'JADE_STATE': 'LOCKED' if self.locked else 'READY'}
 
-    def auth_user(self, holder=None):
+    def expect(self, holder):
+        return self
+
+    def auth_user(self, holder=None, asking=lambda: None):
+        if self._has('false'):
+            raise NotOurDevice
+        asking()
         self.calls.append('auth_user')
         self.locked = False
         return not self._has('wrong')
@@ -232,6 +239,10 @@ class Helper(unittest.TestCase):
             self.flag(flag)
             self.assertIn(said, self.password(a, 'bank.example')['text'])
             os.unlink(os.path.join(self.home, flag))
+        self.flag('false')      # a look-alike: nobody is asked for a PIN
+        out = self.talk({'ask': 'password', 'address': 'https://bank.example', 'id': a, 'which': 'now'})
+        self.assertEqual([m['is'] for m in out], ['error'])
+        self.assertIn('Do not enter a PIN', out[0]['text'])
         for found, said in (([], 'Plug it in'), (['a', 'b'], 'Leave only one')):
             self.found = found
             self.assertIn(said, self.password(a, 'bank.example')['text'])

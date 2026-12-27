@@ -9,7 +9,7 @@ from authority import passwords as W
 from authority import sites as S
 from authority.device import USER_CANCELLED, Device, DeviceBusy, DeviceError
 from authority.holder import DeviceUnavailable
-from authority.holder_store import HolderFileError
+from authority.holder_store import HolderFileError, NotOurDevice
 from authority.protocol import ProtocolError
 from authority.secret_store import (SecretStoreError, StoreHolder, everyday_record, get_everyday, make_store,
                                     put_everyday, record_branches)
@@ -115,10 +115,11 @@ class Vault:
         if len(found) != 1:
             raise S.SitesError('Several devices are plugged in. Leave only one.' if found else
                                'This needs the device. Plug it in, then try again.')
+        holder = StoreHolder(self._store())
         with self._open(found[0]) as dev:
+            dev.expect(holder)
             if dev.call('get_version_info', timeout=5).get('JADE_STATE') == 'LOCKED':
-                self._say('unlock')
-                if not dev.auth_user(holder=StoreHolder(self._store())):
+                if not dev.auth_user(holder=holder, asking=lambda: self._say('unlock')):
                     raise S.SitesError('The device did not unlock. Three wrong PINs in a row erase it.')
             self._say(phase)
             return act(dev)
@@ -130,6 +131,8 @@ def spoken(e: Exception) -> str:
         return 'Passwords are filled in only at an https address.'
     if isinstance(e, (S.SitesError, SecretStoreError, setup.SetupError)):
         return str(e)
+    if isinstance(e, NotOurDevice):
+        return 'This is not a device this computer knows. Do not enter a PIN on it.'
     if isinstance(e, HolderFileError):
         return 'This computer has no unlock secret for the device. No PIN try was used up.'
     if isinstance(e, DeviceBusy):

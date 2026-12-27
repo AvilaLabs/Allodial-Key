@@ -152,7 +152,7 @@ Item {
                 }
                 Said {
                     visible: page.working && !page.unlocked && !page.key.updating
-                    text: page.key.phase === 'unlock' || page.key.phase === 'open' ? 'Enter the PIN on the device.' : 'Waiting for the device.'
+                    text: page.key.phase === 'unlock' ? 'Enter the PIN on the device.' : 'Waiting for the device.'
                     color: Theme.dim; Layout.topMargin: 24
                 }
 
@@ -432,7 +432,7 @@ Item {
         }
         Board {
             visible: !page.unlocked || page.working
-            screen: ['unlock', 'open', 'add'].includes(page.key.phase) ? 'pin' : ''
+            screen: ['unlock', 'add'].includes(page.key.phase) ? 'pin' : ''
             Layout.alignment: Qt.AlignVCenter
         }
     }
