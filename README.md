@@ -5,18 +5,19 @@
   </picture>
 </h1>
 
-Allodial Key is open source software for signing in to online accounts with a key of your own
-instead of a password.
+Allodial Key is an online identity that you own, made to replace the email address your accounts
+depend on now.
 
 When you sign up for a site today, it takes your email address and uses that to let you back in if
 you forget your password. If someone gets into your email, they can do the same thing and take the
 account. A long password or a passkey doesn't help much if the site will still send a reset link to
-that mailbox.
+that mailbox. The address isn't really yours either, since the company that runs it can close it.
 
-With Allodial Key, the site stores a public key when you sign up, and it takes a signature from the
-matching private key to change who owns the account. All of your keys are made from one seed, which
-you write down as 12 or 24 words. If you lose everything else, the words bring the keys back, so the
-site doesn't need to have a way of resetting your account.
+With Allodial Key, you give the site a public key when you sign up, and it takes a signature from
+the matching private key to change who owns the account. You make the keys yourself. They all come
+from one seed, which you write down as 12 or 24 words, and if you lose everything else you can get
+the same keys back from the words. The site doesn't have to reset anything for you, so nobody can
+talk it into resetting your account for them.
 
 You can keep the seed on your computer, and that's enough to try it out. The trouble is that malware
 on the computer could copy the seed and take all of your accounts for good. Bitcoin users have the

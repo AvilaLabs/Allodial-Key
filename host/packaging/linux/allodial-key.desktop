@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Allodial Key
-Comment=Sign in with your own keys
+Comment=An online identity that you own
 Exec=allodial-key
 Icon=allodial-key
 Terminal=false
