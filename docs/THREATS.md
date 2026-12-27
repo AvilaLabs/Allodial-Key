@@ -2,9 +2,10 @@
 
 This goes through who might attack you, what they'd get and what they wouldn't.
 
-The device is meant to be as hard to rob as a Bitcoin hardware wallet. We assume the computer it's
-plugged into is controlled by the attacker, and even then they must not get an owner key, or an
-owner signature on anything you didn't see and approve on the device's own screen.
+The signing device, which is the board that holds your seed, is meant to be as hard to rob as a
+Bitcoin hardware wallet. We assume the computer it's plugged into is controlled by the attacker, and
+even then they must not get an owner key, or an owner signature on anything you didn't see and
+approve on the device's own screen.
 
 The everyday key on your computer or phone isn't held to that, because it has to be there to be
 useful, and malware can take it. What has to hold is that losing it doesn't lead to the owner keys,
@@ -224,8 +225,8 @@ This is about controlling your accounts. It doesn't hide you.
 - Any program that can talk to an unlocked device can get an 8-byte mark for each seed without your
   approval. It doesn't tell them anything about the seed, but it's always the same, so it can be
   used to recognize the device. They can also ask whether a passkey was made by this device.
-- With Bluetooth on, anyone nearby can tell that there's an Allodial Key around. They can't tell
-  from the name which one. It's off unless you turn it on.
+- With Bluetooth on, anyone nearby can tell that there's a device with this software around. They
+  can't tell from the name which one. It's off unless you turn it on.
 - While your app is running, a web page may be able to tell that something is listening on its port.
 
 

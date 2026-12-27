@@ -5,27 +5,33 @@
   </picture>
 </h1>
 
-Allodial Key is an open source device for signing in to online accounts. It runs on an $8 board and
-holds the seed for your keys, so you can sign in without a password and get an account back without
-email.
+Allodial Key is open source software for signing in to online accounts with a key of your own
+instead of a password.
 
 When you sign up for a site today, it takes your email address and uses that to let you back in if
 you forget your password. If someone gets into your email, they can do the same thing and take the
 account. A long password or a passkey doesn't help much if the site will still send a reset link to
 that mailbox.
 
-With Allodial Key, the site stores a public key when you sign up. The private key comes from a seed
-generated on the device, and you write the seed down as words in case the device is lost or breaks.
-To change who owns the account, the site needs a signature from that key. The device shows you what
-it's about to sign and waits for you to press the button.
+With Allodial Key, the site stores a public key when you sign up, and it takes a signature from the
+matching private key to change who owns the account. All of your keys are made from one seed, which
+you write down as 12 or 24 words. If you lose everything else, the words bring the keys back, so the
+site doesn't need to have a way of resetting your account.
+
+You can keep the seed on your computer, and that's enough to try it out. The trouble is that malware
+on the computer could copy the seed and take all of your accounts for good. Bitcoin users have the
+same problem, and they solve it by keeping the seed on a signing device, which is a small separate
+computer that doesn't do anything else. You can make one for this from an $8 board. The seed stays
+on the board, and when something has to be signed, the board shows you what it is on its own screen
+and waits for you to press a button.
 
 It would be a nuisance to get the device out every time you sign in, so your computer has a second
 key that can sign in but can't change the owner. If the computer is stolen, you use the device to
 replace that key, and the site stops accepting the old one. Someone could still use your accounts
 until you do that, but they can't keep them.
 
-Sites have to add support for this and none have yet. In the meantime the device can make passwords
-from the same seed, and it can be your passkey in Chrome and Brave.
+Sites have to add support for this and none have yet. In the meantime you can use the same seed to
+make passwords for the sites you have now, and the device can be your passkey in Chrome and Brave.
 
 The software is new and nobody outside the project has reviewed it, so don't use it for anything
 important yet.
@@ -33,9 +39,9 @@ important yet.
 
 ## How it works
 
-It's the way a Bitcoin hardware wallet works, used for accounts instead of coins. Every key comes
-from the one seed. The owner keys stay on the device, and the everyday key goes to your computer and
-your phone.
+Every key comes from the one seed. The owner keys are the ones that can change an account, and they
+stay on the device. The everyday key is the one that signs in, and it goes to your computer and your
+phone.
 
 ![One seed gives every key. Owner keys and device-only passwords stay on the device. The everyday key goes to the computer and the phone.](docs/drawings/keys.svg)
 
@@ -61,10 +67,9 @@ and replace it.
 
 ## Without a device
 
-You can try it before you have a board. The app will make the seed on your computer and lock it with
-a password. This is a lot less safe, because malware that gets the seed can take every account for
-good, and there's no separate screen to check what you're signing. The app tells you so before it
-starts.
+If you don't have a board yet, the app can make the seed on your computer and lock it with a
+password. Besides the malware, there's no separate screen to check what you're signing, so you have
+to believe what the computer shows you. The app tells you about this before it starts.
 
 When you get a device, it makes a new seed and the app moves your accounts over to it. After the
 last one has moved you can erase the seed on the computer.

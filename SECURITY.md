@@ -1,7 +1,7 @@
 # Security
 
-Allodial Key is early and only runs on test boards, so it isn't ready to hold anything that matters.
-If you've found a weakness I'd like to hear about it now, while nobody depends on it yet.
+Allodial Key is early and has only been used for testing, so it isn't ready to hold anything that
+matters. If you've found a weakness I'd like to hear about it now, while nobody depends on it yet.
 
 
 ## Reporting

@@ -148,9 +148,9 @@ HELP = {
 }
 
 STEPS = {
-    'welcome': ('Set up an Allodial Key',
-                'It holds an identity the way a Bitcoin wallet holds coins. Every key comes from one [[seed]], held '
-                'only by its owner.',
+    'welcome': ('Set up a signing device',
+                'It holds your keys the way a Bitcoin hardware wallet does. They all come from one [[seed]], and '
+                'nobody has it but you.',
                 ['A supported [[board]] and its USB cable', 'A pen and paper', 'Somewhere private, with no camera on '
                                                                                'the paper']),
     'board': ('Connect the board', 'Choose the [[board]], then plug it into this computer.', []),
@@ -175,8 +175,8 @@ DEVICE = {      # the device's page, by what it finds
     'denied': ('This user may not use the port',
                'On Linux the port belongs to a group, often called dialout. Add this user to it, then log out and in '
                'again.'),
-    'silent': ('The device does not answer', 'It may not be an Allodial Key yet, or it may need to be unplugged and '
-                                             'plugged in again.'),
+    'silent': ('The device does not answer', 'It may not have the software on it yet, or it may need to be unplugged '
+                                             'and plugged in again.'),
     'blank': ('This device has no key yet', 'Set it up to make a [[seed]], or to restore one from its '
                                             '[[seed words]].'),
     'strange': ('This computer does not know the device',

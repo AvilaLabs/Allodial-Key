@@ -7,7 +7,8 @@ Depends: python3 (>= 3.10), libc6 (>= 2.34), libssl3t64 | libssl3, libegl1, libg
 Section: utils
 Priority: optional
 Homepage: https://github.com/Connoravila1/Allodial-Key
-Description: sets up and looks after an Allodial Key
- An Allodial Key is a small device that holds the seed of a person's keys, as a
- hardware wallet does. This puts the software on a board, and uses the device for
- passwords, passkeys and signing in.
+Description: signing in to online accounts with your own keys
+ All of a person's keys are made from one seed, which is written down as words.
+ The seed can be kept on this computer or, more safely, on a small board that
+ this app sets up as a signing device. It is used for passwords, passkeys and
+ signing in.

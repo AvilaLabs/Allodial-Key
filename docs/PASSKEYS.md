@@ -1,8 +1,8 @@
 # Passkeys
 
 A lot of sites accept passkeys, and most of them will never support [the protocol](PROTOCOL.md). The
-device can make passkeys for those and sign in with them. Like [the passwords](PASSWORDS.md), this
-is kept apart from the main keys.
+signing device, which is the board that holds your seed, can make passkeys for those and sign in
+with them. Like [the passwords](PASSWORDS.md), this is kept apart from the main keys.
 
 A passkey can't be phished, and there's nothing for the site to leak. It's still the site that
 decides who gets back in after losing one, and most sites do that by email.

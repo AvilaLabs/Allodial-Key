@@ -10,7 +10,7 @@ from authority.system import data_folder
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
-    p = argparse.ArgumentParser(prog='python3 -m desktop', description='Set up and look after an Allodial Key.')
+    p = argparse.ArgumentParser(prog='python3 -m desktop', description='Sign in to online accounts with your own keys.')
     p.add_argument('--firmware', default=os.path.join(here, 'firmware', 'tdisplay.zip'),
                    help='the software for the board (desktop/bundle.py makes one)')
     p.add_argument('--home', default=data_folder(), help='where the app keeps its files')

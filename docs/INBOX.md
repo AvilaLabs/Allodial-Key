@@ -1,8 +1,7 @@
 # The inbox
 
-**Experimental.** This is an email inbox without a password that only your Allodial Key can open.
-It's in `host/inbox/`. The key doesn't depend on it, so you can leave it out and nothing else
-changes.
+**Experimental.** This is an email inbox without a password that only your own key can open. It's in
+`host/inbox/`. The key doesn't depend on it, so you can leave it out and nothing else changes.
 
 Section 9 says what's built and what isn't.
 

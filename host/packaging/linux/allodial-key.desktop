@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Allodial Key
-Comment=Set up and look after an Allodial Key
+Comment=Sign in with your own keys
 Exec=allodial-key
 Icon=allodial-key
 Terminal=false
