@@ -12,10 +12,6 @@ what it's about to sign, and the key never leaves it. Bitcoin hardware wallets
 guard coins this way. This one guards identity and recovery, the two jobs email
 does for almost every account today.
 
-Allodial land is held outright, with no lord above it. Most accounts sit under an
-email provider, and whoever controls the mailbox can reset everything behind it.
-An allodial key has nothing above it. The seed words are the only way back in.
-
 
 ## How it works
 
