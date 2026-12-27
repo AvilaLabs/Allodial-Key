@@ -909,6 +909,7 @@ class Page(A.Page):
         request = {'action': 'signup', 'context': ctx, 'challenge': self.shop.rec.info()['challenge'], 'return': self.base + '/x',
                    'address': None, 'sequence': None}
         q = self.approvals._desk.ask(request)
+        q.watched = 1
         self.until(lambda: self.approvals.asking)
         self.assertIn('password of the seed', self.says())
         V.QTest.qWait(900)
@@ -934,6 +935,7 @@ class Page(A.Page):
         self.nowhere_in_the_window(PASSWORD)
         # one that is given up: the question stays, and is denied for itself
         q = self.approvals._desk.ask(dict(request, action='contact', address='me@mail.example', sequence=1))
+        q.watched = 1           # its page is open, or it would be over after four seconds
         self.until(lambda: self.approvals.asking)
         self.approvals.approve(self.approvals.question)
         self.until(lambda: self.hot.asking)
