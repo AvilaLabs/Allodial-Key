@@ -1,251 +1,142 @@
 # Threats
 
-This goes through who might attack you, what they'd get and what they wouldn't.
+This goes through what happens if something of yours is stolen, or if somebody gets into your
+computer.
 
-The signing device, which is the board that holds your seed, is meant to be as hard to rob as a
-Bitcoin hardware wallet. We assume the computer it's plugged into is controlled by the attacker, and
-even then they must not get an owner key, or an owner signature on anything you didn't see and
-approve on the device's own screen.
+There are two kinds of keys. The owner keys decide who an account belongs to. They come from your
+seed and stay on the signing device, a small board that isn't used for anything else. The everyday
+key is on your computer and phone, and all it can do is sign you in. If somebody gets the everyday
+key, you use the device to replace it. If they get the seed, they can take your accounts.
 
-The everyday key on your computer or phone isn't held to that, because it has to be there to be
-useful, and malware can take it. What has to hold is that losing it doesn't lead to the owner keys,
-and that you can always replace it.
-
-If you started with a seed on the computer and no device, there's no such protection. Section 3 says
-what that means.
-
-Nobody outside the project has reviewed any of this.
+Nobody outside the project has reviewed any of this yet. The inbox is covered separately in
+[INBOX.md](INBOX.md) section 4.
 
 
-## 1. A stolen computer or phone
+## 1. Stolen computer
 
-**If the computer was off or locked,** the everyday key and the secret that helps unlock the device
-are in the system's keyring, encrypted with your login password. The thief doesn't get them, and
-they aren't in a copy or backup of your home folder either, except in encrypted form. If you chose
-`--store files` they're in plain files, and anyone who can read the disk can read them.
+Say someone steals your laptop. If it was off or locked, the everyday key is encrypted with your
+login password, so they have to get past that first.
 
-**If it was unlocked, or the thief knows your password,** they have the everyday key and the unlock
-secret. They can sign in wherever that key is registered and make every one of your everyday
-passwords ([PASSWORDS.md](PASSWORDS.md)). That goes on until you replace the key and change the
-passwords.
+If it was unlocked, they can sign in as you. At a site that uses the key they can't take the account
+away from you, because that needs the device. You use the device to give the site a new everyday
+key, and it stops accepting the old one. They can also make the passwords that come from the
+everyday key, and somebody who has your password to a site can usually change it, so change those as
+soon as you can. It's the same with a phone.
 
-**In both cases** some files aren't encrypted. The watch-only key shows which accounts are yours,
-and `protocol-N.json` names every place you've used the key with. If you have an inbox, its domain
-is there and so are the time and size of each message. You need disk encryption to hide that.
-
-**A phone** gives nothing away while it's locked. What the app keeps is encrypted with a key that
-Android only hands out after the lock was opened. If the thief knows your lock code, or takes the
-phone while the app is open, they get the everyday key, the unlock secret and the list of sites.
-
-They don't get an owner key, the seed, the device's PIN or a device-only password in any of these
-cases.
-
-**If the computer holds the seed itself,** the thief gets it encrypted with your password. Each
-guess costs them 1.2 million rounds of PBKDF2, which slows them down, but a short or common password
-will still be found. If they made a copy of your home folder earlier, they still have the encrypted
-seed after the app has erased it from the computer.
-
-**Memory** is another way it can get out. While keys and passwords are in use they're in the app's
-memory, and the system may write that to swap or into a crash report. The app can't prevent it, so
-again it's best to encrypt the disk.
+Even from a locked laptop they can find out which sites you use, since that list isn't encrypted. A
+key could also end up on the disk if the app crashes, or if the system runs short of memory while
+the key is in use. Encrypting the whole disk covers both. If you told the app to keep its keys in
+plain files (`--store files`), then disk encryption is the only thing protecting them.
 
 
-## 2. A stolen or false device
+## 2. Stolen device
 
-**If someone takes only the device,** it won't even check a PIN for them without the unlock secret
-from your computer or phone. If they have that too, three wrong PINs wipe it. They can see the size
-of the encrypted list of sites it carries, in steps of 512 bytes, and nothing else about it.
+Say someone steals your device. They need the PIN to use it, and it erases itself after three wrong
+ones. It also won't check a PIN until it gets a secret that's stored on your computer, so with only
+the device they can't even start guessing.
 
-**If they take the device and an unlocked computer,** the PIN is all that's left.
+It's different if they take your computer too, and it was unlocked. Now they have the secret. They
+still only get three tries on the device itself, but someone who knows how could copy the contents
+of its memory chip to another machine, where nothing counts the tries. A six-digit PIN only has a
+million possibilities. A computer can go through all of them in about half an hour.
 
-- They can't guess it on the device, as long as it isn't also the PIN of your computer.
-- If they know how to read the flash chip, it won't hold. With the unlock secret they can try every
-  six-digit PIN on another machine in about half an hour.
-- If they can write to the flash chip, they can put an earlier copy back. That resets the count of
-  wrong PINs, and it could bring back a seed you've replaced since.
-- Flash encryption and secure boot would stop both. They burn fuses in the chip that can never be
-  changed back, so they aren't turned on ([DESIGN.md](DESIGN.md) section 9).
-
-**Other firmware can be loaded** by anyone who has the device to themselves for a few minutes,
-because the boards are open. They could give it back to you with firmware that records your PIN and
-seed the next time you use it.
-
-**They could swap it for one that looks the same.** To catch that, your computer has the device
-prove that it made their shared unlock secret, and it does so before it tells you to enter a PIN and
-before it believes anything the device says. A fake can't do it, so it gets nothing and the app
-tells you. The secret is also masked when it's sent, with something only the two of them can work
-out. There are still ways around it.
-
-- You might type the PIN anyway. A fake can show the same PIN screen, and the app's warning is on
-  the computer, so you have to look there first.
-- The fake could pass every message on to your real device, which the thief is holding. The proof
-  then checks out, the thief learns your PIN as you type it, and the real device unlocks for them
-  that one time.
-- Someone who has read the flash chip knows what the proof is made from.
-- The first time you set it up there's nothing to compare with yet. The secret also goes over the
-  cable unmasked that one time, and again when you add a computer.
-- Over QR codes there's no proof, because each message is two codes you'd have to hold up by hand.
-  The secret is still masked. A fake that says it's already unlocked won't be noticed. It can't
-  leave a secret of its own on your computer to use later though, since the computer only accepts
-  one during a setup.
+The chip can encrypt its memory, which would prevent this. Once that's turned on it can never be
+turned off, so we've left it off for now ([DESIGN.md](DESIGN.md) section 9). If you lose both at
+once, assume they'll get your seed, and replace it before they do.
 
 
-## 3. Malware on the computer
+## 3. Tampered device
 
-Malware gets everything the computer has, including the everyday key, the unlock secret and whatever
-you type. The keyring doesn't help here, since any program running as you can ask it for an item
-once it's open.
+Suppose someone has your device for a few minutes and then gives it back. The boards are open, so
+anybody can put their own software on one. It would look the same as before, and it could save your
+PIN and seed the next time you use it. We don't have a way to detect that yet.
 
-It can ask the device for anything it likes. The owner's signatures, the owner's keys and the
-everyday key all wait for you to approve them on the device's screen though, so the question is
-whether it could get you to approve something you didn't mean. These rules are there to stop that.
+They could also give you a different board that looks like yours. Your computer can catch that one.
+When you set up the device, it made a secret that it shares with the computer, and now it has to
+prove that it knows the secret before the app tells you to enter your PIN. A fake can't, so the app
+warns you. The fake can still show you a PIN screen, so look at the computer first.
 
-- **The device writes any statement that has a key in it.** For a sign-up, a seed swap, a sign-in
-  chain or a contact change, it makes the statement itself from its own keys and shows it in words.
-  It refuses to sign ordinary text that starts like one of those. Otherwise malware could put its
-  own key into your sign-up, and you'd have no way to notice, since one key looks like another.
-- **Numbers have limits.** The device won't sign a generation above 1023 or a sequence above 2^20,
-  and sites only accept small steps. Without that, malware could get you to sign the highest number
-  there is, and you could never go past it. The app and the phone apply the same limits to numbers
-  they read from lists and files.
-- **An exchange belongs to the connection that started it.** If a message comes from another one,
-  it's refused and the exchange goes on.
-- **Adding a computer uses up a PIN attempt** if the PIN is wrong, the same as unlocking does.
-- **Signatures can't be used to leak the seed.** A signature has a random part, and dishonest
-  firmware could hide pieces of the seed in it. Your computer has a say in that randomness for both
-  owner signatures, so it can tell. The standard for passkeys leaves no room to do this, so there
-  you have to trust the firmware.
-- **Secret keys are handled by libsecp256k1,** which takes the same time whatever the key is. The
-  desktop app won't start without it.
-
-If the device is unlocked for it, malware can also erase the list of sites the device carries, put
-back an old one, or keep rewriting it. The next sync brings back whatever your other computers know.
-The device takes 20 new lists right away and after that only one every ten minutes, so it can't be
-made to wear out its flash.
-
-**If the seed is on the computer** and there's no device, none of that helps you. Malware waits for
-you to type the password, and then it has the seed and every account with it, for good. The only
-screen that shows what you're signing is the one it controls. The app tells you this before it makes
-such a seed and for as long as it's there.
-
-Moving to a device fixes that for any account that hasn't been taken yet. If somebody already has a
-copy of the seed, it's a race, since the first move to reach the site is the one that counts. The
-device has to have new words for this to do any good, so the app refuses a device with the same
-seed. It can only move the accounts it knows of. Any others stay with the old words.
+Somebody determined can get around this. If they still have your real device, the fake can pass the
+question on to it and pass the answer back. They could also have copied the secret from the memory
+chip. There's no check the first time you set up a device, because there's no secret yet, and none
+when you use QR codes in place of a cable, because you'd have to hold up extra codes every time.
+Keep the device somewhere other people can't get to it, like the paper with your words.
 
 
-## 4. A breached site
+## 4. Malware
 
-Someone who copies a site's database gets public keys, their generation numbers, sign-in chain
-values that have already been used, and contact addresses. They can't sign in with any of that
-([PROTOCOL.md](PROTOCOL.md) section 7).
+Malware on your computer gets the everyday key and anything you type. It can't get the owner keys,
+because the device never gives them out. What it can do is ask the device to sign something and hope
+that you press the button.
 
+That's why the device has its own screen. It shows you what you're about to sign, and malware on the
+computer can't change what it says. The one thing you couldn't check that way is a key. If you
+signed up for a site and the malware put its own key in place of yours, all you'd see is a different
+long number. So the device doesn't take keys from the computer. It writes the whole message itself
+and puts its own keys in.
 
-## 5. A malicious site, or someone in between
+You do have to trust the software on the device. Every signature has a random number in it, and
+dishonest software could use that to give away the seed a little at a time. When the owner signs,
+the computer helps choose the number, so it would notice. Passkeys don't allow for that.
 
-- A signature is made for one site's name, and your app only sends it to `https://<that
-  name>/authority/v0/return/<action>`. A phishing site can ask you to sign in to some other site,
-  but the answer goes to the other site and the phisher never sees it.
-- A site ties each challenge to the browser that asked for it. If an attacker starts a sign-in and
-  gets you to approve it, their browser still isn't signed in.
-- Someone relaying a sign-up can't change the keys in it, because the signatures cover both owner
-  keys and the everyday key.
-- When you replace the everyday key, the sessions that were started with the old one end. Cookies
-  are set in a way that a neighboring name can't plant its own.
-- Your app doesn't answer programs run by another user of the same computer. macOS has no way to
-  check that, so there you only have the approval window.
-- The app listens on a fixed local port. On a computer you share, someone else's program could take
-  the port first and get the request instead. That hasn't been solved for sign-ins by the link. The
-  browser extension doesn't use a port.
-- The extension asks you in the browser. If the whole browser has been taken over, it could sign in
-  with the everyday key without asking, but then it could also read all your everyday passwords.
-  Anything that needs the device still does.
-- The passkey extension answers any page that asks for one, and it learns from the browser which
-  page that is. The site has to belong to that address, and the device shows you the site before it
-  signs.
+If you don't have a device and keep the seed on your computer, malware only has to wait until you
+type the password. Then it has the seed and all of your accounts. You can move to a device later,
+and the app makes sure it has new words. If somebody already has the old ones, it comes down to
+which of you gets to each site first.
 
 
-## 6. The QR air gap
+## 5. Stolen or lost seed
 
-- The codes only go between your computer and your device. The device accepts unlocking and the key
-  messages this way and nothing else, and it locks again when you leave that mode.
-- If you ask for an everyday key over QR, it's shown on the screen as a code, so a camera in the
-  room could copy it.
-- The computer reads the codes in a page in your browser. The page is only served to that computer
-  and needs the link it was opened with. It keeps no pictures and turns the camera off at the end.
+Somebody who has your seed can do everything you can. You'd replace it with a new one at each site,
+and you have to get there before they do. It's the same as when someone finds the words for your
+Bitcoin wallet.
 
+You can use several seeds so that you don't depend on one, for example three where any two can act
+as the owner. Someone who finds one of them can see which accounts are yours, but that's all, and
+you have time to replace it. For this to help you have to keep them apart. If all three are on one
+device, somebody who breaks into it has all three.
 
-## 7. Things that get lost
+A site doesn't know that you've replaced a seed until you tell it, and it keeps accepting the old
+one until then. Keep the old seed on the device until you've told every site, or you could lose the
+account at one you missed. The computer has the list, and `swap-all` shows you which are left.
 
-| Lost | What then |
-|---|---|
-| The PIN, or the device | Your words bring back every key on a new device |
-| The words, while the device still works | Replace the seed on the device. It keeps the old one to sign with until every site knows the new one |
-| The computer, after you replaced a seed | A site can find your account from one of your current keys ([PROTOCOL.md](PROTOCOL.md) section 5) |
-| A passphrase | The same as losing the seed. If you mistype one you get different keys and no error, as in Bitcoin |
-| One seed of a set | The others replace it, if there are enough of them |
-| The device, after you added seeds | The words of all the seeds bring it back. A site you haven't told yet still accepts the first ones alone |
-| The only seed, and the device | It's gone, as in Bitcoin |
-
-If you remove an old seed before every site has been told about the new one, you can lose the
-account at a site that hasn't. The device has no way of knowing which ones those are. The computer
-does, `swap-all` lists them, and the device asks you before it removes anything.
+If you lose the device, you can get everything back from the words. If you lose the words, replace
+the seed while the device still works. If you lose both, the accounts are gone and nobody can reset
+them for you. If you use a passphrase, forgetting it is the same as losing the words. Typing it
+wrong doesn't give you an error, just different keys.
 
 
-## 8. A stolen seed
+## 6. Sites
 
-- **If it's your only one,** the thief can do everything you can, and it's a race, as it is in
-  Bitcoin.
-- **If it's one of a set** and they don't have enough of them, they can't sign as the owner. They
-  can't sign in either, because the everyday key is made from all of the seeds. They do learn that
-  seed's public key at every site, so they can tell which accounts are yours.
-- **If you added seeds and a site hasn't been told,** it still accepts the first ones alone, so
-  someone who has those can act there. The app lists the sites that are left.
-- **If you replaced the stolen seed and a site hasn't been told,** it still counts the stolen one.
-  That isn't enough by itself unless more are stolen.
-- **If the seeds are all on one device,** they're behind one PIN. Whoever breaks into it gets every
-  one of them, old ones included. The exception is a seed with a passphrase that the device asks for
-  each time you unlock it.
+A site that uses the key only has your public keys, so someone who copies its database can't sign in
+as you. If you gave the site an address for notices, they get that.
 
+A phishing site doesn't get anything it can use either. Each signature is made for one site's name,
+and the app only sends it to that site. Passkeys work the same way. Passwords don't, and you can
+still be tricked into giving one to the wrong site. With both of them, if the site resets accounts
+by email, someone who gets into your email can get in anyway.
 
-## 9. Privacy
-
-This is about controlling your accounts. It doesn't hide you.
-
-- Each site gets a different key, and there's nothing in two of them to show they belong together.
-  Your IP address, your browser, or giving both sites the same email address still can.
-- A site can see how many seeds the account has and how many have to sign. If you use an unusual
-  arrangement you'll stand out.
-- If you replace a key everywhere in one evening, the same thing happens at all of your sites at
-  about the same time, and sites that compare notes can link the accounts. The app can spread it
-  over about a week and send each one over its own Tor route. You have to turn those on. Until a
-  site is told, it accepts the old key, so if the key was stolen you should tell them all at once.
-- Passwords have to be changed by hand at each site, which leaves the same pattern. When you sign
-  in, the site sees whatever address your browser has.
-- Any program that can talk to an unlocked device can get an 8-byte mark for each seed without your
-  approval. It doesn't tell them anything about the seed, but it's always the same, so it can be
-  used to recognize the device. They can also ask whether a passkey was made by this device.
-- With Bluetooth on, anyone nearby can tell that there's a device with this software around. They
-  can't tell from the name which one. It's off unless you turn it on.
-- While your app is running, a web page may be able to tell that something is listening on its port.
+There's a problem with sign-in links that we haven't solved. The link sends your browser to the app,
+at an address on your computer that's always the same. If you share the computer, somebody else's
+program could be waiting there and get the request. It can't sign it, but it can see where you're
+signing in, or show you a page of its own. The browser extension doesn't use that address, so it's
+the better choice on a shared computer. It does rely on the browser, and a browser that's been taken
+over could sign you in without asking. On a Mac, the app also can't tell when a request comes from
+another user, so read what it says before you approve it.
 
 
-## 10. The inbox, the passwords and the passkeys
+## 7. Privacy
 
-The inbox has its own list in [INBOX.md](INBOX.md) section 4. The short of it is that whoever has
-the domain can get your next message, the server sees mail as it arrives, and someone who can log in
-to the server gets around the rest. They still don't get an owner key.
+Two sites can't tell from your keys that you're the same person, because each one gets a different
+key. They might still be able to tell from your IP address, or because you gave them both the same
+email address.
 
-You can be tricked into giving a password to the wrong site, and on Android one can end up in a
-frame that belongs to another site ([PHONE.md](PHONE.md) section 3).
+The timing can give it away too. If you replace your key at twenty sites in one evening and those
+sites compare notes, it's not hard to guess that the twenty accounts belong together. The app can
+spread it over about a week and use a separate Tor route for each site. If the key was stolen you
+don't have a week, so tell them all at once.
 
-That doesn't work with a passkey. If the site resets accounts by email, someone who has your mailbox
-gets in anyway. If P-256 is ever broken then so are all of your passkeys
-([PASSKEYS.md](PASSKEYS.md)). The other keys aren't affected by either.
-
-
-## 11. Debug builds
-
-A debug build lets the computer load and replace the seed, and the test build also approves every
-request by itself. The home screen says "DEBUG BUILD". Never put a real seed on one. For real use
-you need a release build ([BUILDING.md](BUILDING.md)).
+Bluetooth is off unless you turn it on. While it's on, anyone nearby can tell that you have a
+device. A program on your computer can recognize your device while it's unlocked, and a web page may
+be able to tell that the app is running. If you move your everyday key by QR code, it's shown on the
+screen, where a camera could pick it up.

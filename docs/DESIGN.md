@@ -104,7 +104,7 @@ whoever has that key can sign as you, and the screen says so.
 
 The desktop app can make the 24 words itself and keep the seed on your computer, like a hot wallet
 does. That's the easy way to start, and it gives up everything you'd get a device for
-([THREATS.md](THREATS.md) sections 1 and 3).
+([THREATS.md](THREATS.md) section 4).
 
 - **It's kept encrypted** with ChaCha20-Poly1305, under a key made from your password with 1.2
   million rounds of PBKDF2-HMAC-SHA512, in the same store as the computer's other secrets. You have
@@ -523,9 +523,11 @@ A stolen seed is still a stolen seed, as in Bitcoin (section 6).
 - **Locking a board to approved software.** The boards are open, so anyone who has your device for a
   few minutes can put other firmware on it that records your PIN and seed the next time you use it.
   Someone who has the device and the computer's secret can also read the flash chip and try PINs on
-  another machine ([THREATS.md](THREATS.md) section 2). The chips have something against both.
-  Secure boot only runs firmware signed with a chosen key, and flash encryption makes the chip
-  unreadable. They both burn fuses that you can't change back. There are three things we could do.
+  another machine ([THREATS.md](THREATS.md) section 2). Someone who can write to the chip can put
+  back an earlier copy, which resets the count of wrong PINs and can bring back a seed you've
+  replaced since. The chips have something against both. Secure boot only runs firmware signed with
+  a chosen key, and flash encryption makes the chip unreadable. They both burn fuses that you can't
+  change back. There are three things we could do.
 
   | | For | Against |
   |---|---|---|

@@ -142,7 +142,7 @@ nobody has connected a board there yet.
 - On macOS, Python from python.org doesn't trust any website until you've run its "Install
   Certificates" step. The inbox needs that.
 - On macOS the app can't tell if it's another user of the same computer that's connecting to it
-  ([THREATS.md](../docs/THREATS.md) section 5).
+  ([THREATS.md](../docs/THREATS.md) section 6).
 
 
 ## Bluetooth
