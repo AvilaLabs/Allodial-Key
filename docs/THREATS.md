@@ -164,6 +164,7 @@ contact addresses. None of it signs or signs in ([PROTOCOL.md](PROTOCOL.md) sect
 | The computer, after a seed was replaced | A site finds the account from a current key ([PROTOCOL.md](PROTOCOL.md) section 5) |
 | A passphrase | The same as a lost seed. A mistyped one gives other keys and no error, as in Bitcoin |
 | One seed of a set | The rest replace it, if they reach the threshold |
+| The device, after seeds were added | The words of all of them restore it. A site that was not told yet still takes the first ones alone |
 | The only seed, and the device | Nothing comes back, as in Bitcoin |
 
 **Removing an old seed too soon** can lose an account at a site that has not been told of the
@@ -177,6 +178,8 @@ names them, and the device asks before it removes anything.
 - **One of a set, below the threshold.** There is no owner action and no sign-in, since the
   everyday key is made from every seed. The thief does learn that seed's public key at every
   site, and so which accounts are the owner's.
+- **A site that was not told of added seeds** still takes the first ones alone, so whoever has
+  those can act there. The app lists the sites that are left.
 - **A site that has not been told of the replacement** still counts the stolen seed, which stays
   short of the threshold until more are stolen.
 - **The device holds the whole set behind one PIN.** Whoever breaks it open gets every seed, old

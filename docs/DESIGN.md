@@ -266,6 +266,25 @@ of which recognizers have had the swap; the computer's list does.
 The worst case, 15 seeds and 15 old ones, fits the T-Display's 16 KB of storage
 and has been rewritten there a dozen times in a row.
 
+**Adding seeds.**  A device that began with one seed can get more later, under
+Settings.  The seeds it has keep their slots and are not shown again, the new
+ones are made or entered as at setup, and the holder chooses how many sign from
+then on.  The written-down seeds must still reach the threshold without the
+device.  It is refused while a replaced seed is kept, since a recognizer takes
+that swap from the old threshold only.
+
+- **Every account has to be moved** (PROTOCOL.md section 5), because each site
+  still counts only the first seeds.  Until then those act alone there, exactly
+  as before, so a thief with the first seed can still take that account.
+- **One approval covers both halves.**  The seeds the account has and the new
+  set sign the same statement, and a seed that is in both signs once.
+- **The everyday key changes with the move,** since it is made from all the
+  seeds.  The computer keeps the old one for the accounts that have not moved.
+- **Device-only passwords** made before are still made from the first seeds.  The
+  request says how many, and the screen shows it.
+- `authority_move` is refused for a seed that is only loaded for the moment, and
+  while a replaced seed is kept.
+
 **A passphrase for each seed**, as Bitcoin allows for each key of a multisig.
 At setup, restore and replacement each seed that has words can have none, one
 the device asks for at every unlock and never stores, or one that stays on the
@@ -296,6 +315,7 @@ hash-based keys have no public derivation.
 | `authority_chain {wallet, context, generation, series, length, ae_host_commitment}` | "Register a sign-in chain at" the context, series, length, generation, ID | the anchor it computed, commitments, then both signatures |
 | `authority_contact {wallet, context, address, sequence, ae_host_commitment}` | "Set contact address at" the context, the address, "Sequence #n" (or "Remove contact address"), ID | commitments, then both signatures |
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
+| `authority_move {wallet, context, generation, sequence, slots, old_slots, ae_host_commitments}` | "Move to this device the account at" the context, how many seeds and how many are needed if there are several, generation, sequence, which seeds sign for the new keys and which for the old, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
 | `authority_get_list {part}` | nothing; it needs an unlocked device | the sealed list of sites it carries, 2048 bytes at a time, with the size and SHA-256 of the whole |
 | `authority_put_list {was, size, hash, part, data}` | nothing; the same | done, or refused if the list it replaces is no longer the one whose hash is `was`, or if there were too many: 20 at once, then one more every 10 minutes |
 
@@ -312,8 +332,9 @@ the messages are as in the table.
   context || message)`.
 - **The device builds the statements that name keys.**  A sign-up statement
   names the account's key set and everyday key, a swap names the new seed's
-  owner key pair, and a chain statement names an anchor.  `authority_signup`,
-  `authority_swap` and `authority_chain` derive those themselves (the everyday
+  owner key pair, a move names a whole new key set and everyday key, and a chain
+  statement names an anchor.  `authority_signup`, `authority_swap`,
+  `authority_move` and `authority_chain` derive those themselves (the everyday
   key for the generation and context, the owner keys, the chain from the everyday key as docs/PROTOCOL.md section 6 gives it),
   compose the statement the recognizer expects and sign it; `authority_contact`
   composes the contact statement from an address and a number.  The host
