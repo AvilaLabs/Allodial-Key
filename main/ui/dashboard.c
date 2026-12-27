@@ -241,10 +241,11 @@ gui_activity_t* make_prefs_settings_activity(const bool initialised_and_locked)
 
     btn_data_t menubtns[] = { { .txt = "Display", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_DISPLAY },
         { .txt = "Idle Timeout", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_IDLE_TIMEOUT },
+        { .txt = "Bluetooth", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_BLUETOOTH },
         { .txt = "Change PIN", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_CHANGE_PIN } };
 
     // If Jade is initialised and locked, show the 'change_pin' option.
-    return make_menu_activity("Settings", hdrbtns, 2, menubtns, initialised_and_locked ? 3 : 2);
+    return make_menu_activity("Settings", hdrbtns, 2, menubtns, initialised_and_locked ? 4 : 3);
 }
 
 gui_activity_t* make_display_settings_activity(void)

@@ -13,6 +13,7 @@ bool ble_connected(void);
 
 void ble_start(void);
 void ble_stop(void);
+void ble_forget(void);
 
 bool ble_remove_all_devices(void);
 
@@ -29,6 +30,7 @@ static inline bool ble_connected(void) { return false; }
 
 static inline void ble_start(void) { JADE_ASSERT(false); }
 static inline void ble_stop(void) { return; }
+static inline void ble_forget(void) { return; }
 
 static inline bool ble_remove_all_devices(void) { JADE_ASSERT(false); }
 #endif /* CONFIG_BT_ENABLED */

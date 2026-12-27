@@ -111,6 +111,9 @@ static void idletimer_task(void* ignore)
     while (true) {
         // Always fetch the timeout period, in case the user has changed it
         uint16_t timeout_secs = storage_get_idle_timeout();
+        if (!timeout_secs) {
+            timeout_secs = DEFAULT_IDLE_TIMEOUT_SECS; // the settings were wiped since the start
+        }
         if (timeout_secs < min_timeout_override_secs) {
             timeout_secs = min_timeout_override_secs;
         }

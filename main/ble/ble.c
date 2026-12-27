@@ -8,6 +8,7 @@
 #include "../jade_wally_verify.h"
 #include "../process.h"
 #include "../random.h"
+#include "../storage.h"
 #include "../utils/malloc_ext.h"
 #include "../utils/wally_ext.h"
 #include "../wire.h"
@@ -250,7 +251,7 @@ static void ble_start_advertising(void)
     int rc;
 
     // The advertising packet (31 bytes max.) holds the service id (128bit - 16bytes) and 2 bytes of
-    // overhead (type, length) per field.  The device name ('Allodial abcdef' - 15 bytes) does not fit
+    // overhead (type, length) per field.  The device name does not fit
     // beside it, so it goes in the scan response, which scanning clients request automatically.
     name = ble_svc_gap_device_name();
 
@@ -472,9 +473,15 @@ bool ble_init(TaskHandle_t* ble_handle)
     ble_writer_shutdown_done = xSemaphoreCreateBinary();
     JADE_ASSERT(ble_writer_shutdown_done);
 
-    // Always start (and advertise) at boot - this fork has no persisted enable flag or settings menu
-    JADE_LOGI("Starting BLE at boot");
-    ble_start();
+#ifdef CONFIG_DEBUG_UNATTENDED_CI
+    const bool on = true;
+#else
+    const bool on = storage_get_ble();
+#endif
+    if (on) {
+        JADE_LOGI("Starting BLE at boot");
+        ble_start();
+    }
 
     return true;
 }
@@ -521,9 +528,9 @@ void ble_start(void)
     int rc = gatt_svr_init();
     JADE_ASSERT(rc == 0);
 
-    const char* device_name = get_jade_id();
-    JADE_ASSERT(device_name);
-    rc = ble_svc_gap_device_name_set(device_name);
+    // The same name for every device: with a number in it, anyone near could tell this one from others, whatever
+    // address it uses
+    rc = ble_svc_gap_device_name_set("Allodial Key");
     JADE_ASSERT(rc == 0);
 
     ble_store_config_init();
@@ -576,6 +583,14 @@ void ble_stop(void)
 
     wally_bzero(full_ble_data_in + 1, ble_read);
     ble_read = 0;
+}
+
+// Every pairing, also those in memory
+void ble_forget(void)
+{
+    if (ble_is_enabled) {
+        ble_store_clear();
+    }
 }
 
 bool ble_enabled(void) { return ble_is_enabled; }

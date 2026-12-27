@@ -60,7 +60,7 @@ static void list_look(void)
         list_header_t h;
         uint8_t hash[LIST_HASH_LEN];
         if (esp_partition_read(p, slot * LIST_SLOT_LEN, &h, sizeof(h)) == ESP_OK && h.magic == LIST_MAGIC && h.size
-            && h.size <= LIST_MAX_LEN && (list_kept.slot < 0 || h.turn > list_kept.header.turn)
+            && h.size <= LIST_MAX_LEN && (list_kept.slot < 0 || (int32_t)(h.turn - list_kept.header.turn) > 0)
             && list_hash(p, slot, h.size, hash) && !memcmp(hash, h.hash, sizeof(hash))) {
             list_kept.slot = slot;
             list_kept.header = h;

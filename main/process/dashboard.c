@@ -555,6 +555,26 @@ static void handle_change_pin(void)
     set_request_change_pin(change_pin);
 }
 
+// Off unless it was turned on here: while it is on, anyone near can tell that there is a device like this
+static void handle_bluetooth(void)
+{
+#ifdef CONFIG_BT_ENABLED
+    const char* message[] = { "Connect with no cable?", "While it is on, anyone", "near can see that this", "device is here." };
+    const bool on = await_yesno_activity("Bluetooth", message, 4, ble_enabled());
+    if (!storage_set_ble(on)) {
+        await_error("Not saved");
+        return;
+    }
+    if (on) {
+        ble_start();
+    } else {
+        ble_stop();
+    }
+#else
+    await_message_2("This firmware has", "no Bluetooth");
+#endif
+}
+
 static void set_wallet_erase_pin(void)
 {
     JADE_LOGI("Requesting wallet-erase PIN");
@@ -604,6 +624,11 @@ static void set_wallet_erase_pin(void)
 
 static void handle_wallet_erase_pin(void)
 {
+    if (keychain_has_temporary()) {
+        // It would show the erase PIN of the wallet that is locked
+        await_message_2("Not with the", "temporary signer");
+        return;
+    }
     gui_activity_t* act_info = make_wallet_erase_pin_info_activity();
 
     gui_view_node_t* pin_text = NULL;
@@ -1125,6 +1150,10 @@ static void handle_settings(const bool startup_menu)
 
         case BTN_SETTINGS_IDLE_TIMEOUT:
             handle_idle_timeout();
+            break;
+
+        case BTN_SETTINGS_BLUETOOTH:
+            handle_bluetooth();
             break;
 
         case BTN_SETTINGS_CHANGE_PIN:

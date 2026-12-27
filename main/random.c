@@ -56,6 +56,7 @@ extern uint8_t macid[6];
 
 static uint8_t entropy_state[SHA256_LEN];
 static uint32_t rnd_counter = 0;
+static bool noise_checked = false; // the noise read at the start looked like noise
 static SemaphoreHandle_t rnd_mutex = NULL;
 
 #ifdef CONFIG_IDF_TARGET_ESP32
@@ -280,6 +281,32 @@ static void strengthen(const int64_t ms)
     mbedtls_sha512_free(&ctx_inner);
 }
 
+// NOISE_WORDS raw words: whether they look like noise.  They go straight into the state, with no sensor readings,
+// as nothing else may use the converter while the source is on.
+static bool take_noise(void)
+{
+    uint32_t* const words = JADE_MALLOC(NOISE_WORDS * sizeof(uint32_t));
+    for (size_t i = 0; i < NOISE_WORDS; ++i) {
+        words[i] = esp_random();
+    }
+    const bool ok = noise_looks_right(words, NOISE_WORDS);
+
+    mbedtls_sha512_context ctx;
+    mbedtls_sha512_init(&ctx);
+    uint8_t hash[SHA512_LEN];
+    hasherstart(ctx);
+    add_bytes_to_hasher(ctx, entropy_state, sizeof(entropy_state));
+    add_bytes_to_hasher(ctx, words, NOISE_WORDS * sizeof(uint32_t));
+    hasherfinish(ctx, hash);
+    mbedtls_sha512_free(&ctx);
+    memcpy(entropy_state, hash, sizeof(entropy_state));
+
+    JADE_WALLY_VERIFY(wally_bzero(hash, sizeof(hash)));
+    JADE_WALLY_VERIFY(wally_bzero(words, NOISE_WORDS * sizeof(uint32_t)));
+    free(words);
+    return ok;
+}
+
 void random_start_collecting(void)
 {
     // from https://docs.espressif.com/projects/esp-idf/en/release-v4.1/api-reference/system/system.html
@@ -299,6 +326,9 @@ void random_start_collecting(void)
         memcpy(entropy_state + i * sizeof(uint32_t), &word, sizeof(word));
         vTaskDelay(1 / portTICK_PERIOD_MS);
     }
+    // Then the check, while the source is sure to be on: after this the radio may be off, and what is read from the
+    // same register is weaker.  All of it goes into the state.
+    noise_checked = take_noise();
     bootloader_random_disable();
 
     JADE_ASSERT(!rnd_mutex);
@@ -318,7 +348,7 @@ bool random_test_noise(void)
     for (size_t i = 0; i < NOISE_WORDS; ++i) {
         words[i] = esp_random();
     }
-    const bool ok = noise_looks_right(words, NOISE_WORDS);
+    const bool ok = noise_checked && noise_looks_right(words, NOISE_WORDS);
     refeed_entropy(words, NOISE_WORDS * sizeof(uint32_t)); // never hurts
     JADE_WALLY_VERIFY(wally_bzero(words, NOISE_WORDS * sizeof(uint32_t)));
     free(words);

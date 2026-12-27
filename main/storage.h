@@ -28,6 +28,7 @@
 
 WARN_UNUSED_RESULT bool storage_init(void);
 bool storage_erase(void);
+bool storage_wipe(void);
 bool storage_get_stats(size_t* entries_used, size_t* entries_free);
 bool storage_key_name_valid(const char* name);
 void storage_key_name_make_valid(char* name);
@@ -62,6 +63,10 @@ uint16_t storage_get_idle_timeout(void);
 
 bool storage_set_brightness(uint8_t brightness);
 uint8_t storage_get_brightness(void);
+
+// Whether Bluetooth is on
+bool storage_set_ble(bool on);
+bool storage_get_ble(void);
 
 bool storage_set_gui_flags(uint8_t color);
 uint8_t storage_get_gui_flags(void);

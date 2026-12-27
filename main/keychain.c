@@ -1,6 +1,7 @@
 #ifndef AMALGAMATED_BUILD
 #include "keychain.h"
 #include "aes.h"
+#include "ble/ble.h"
 #include "jade_assert.h"
 #include "jade_wally_verify.h"
 #include "random.h"
@@ -16,6 +17,7 @@
 
 // Size of the serialized keydata_t - just the ext-key
 #define SERIALIZED_KEY_LEN BIP32_SERIALIZED_LEN
+#define MAIN_BLOB_MAX_LEN (SERIALIZED_KEY_LEN + 1) // and the byte that says there are other seeds
 
 // Encrypted length plus hmac (input length given)
 #define ENCRYPTED_DATA_LEN(len) (AES_ENCRYPTED_LEN(len) + HMAC_SHA256_LEN)
@@ -70,6 +72,11 @@ static slots_t kset = { .n = 1, .m = 1 };
 #define SLOT_RECORDS_MAX (2 * KEYCHAIN_SLOTS_MAX - 1)
 #define SLOTS_BLOB_MAX_LEN                                                                                             \
     (SLOTS_BLOB_HEADER_LEN + SLOT_RECORDS_MAX * (SLOT_RECORD_HEADER_LEN + KEYCHAIN_SLOT_SEED_LEN))
+
+// What the main blob holds (entropy or the serialized keychain) is followed by this byte if there is a seeds blob
+// beside it.  The main blob is authenticated, so that a seeds blob somebody took away is missed, and a set of seeds
+// is not taken for a wallet of one.
+#define MAIN_HAS_SLOTS 1
 
 static void clear_keychain(void);
 static void clear_slots(void);
@@ -477,14 +484,14 @@ static bool keychain_encrypt_and_save_blob(
     if (!aeskey || aeslen != AES_KEY_LEN_256) {
         return false;
     }
-    if (!cleartext_blob || blob_len > SERIALIZED_KEY_LEN) {
+    if (!cleartext_blob || blob_len > MAIN_BLOB_MAX_LEN) {
         // Invalid cleartext blob
         return false;
     }
 
     // This buffer is sized for deserialising the extended key structure
     // If instead we are storing mnemonic entropy, the buffer is of ample size.
-    uint8_t encrypted[ENCRYPTED_DATA_LEN(SERIALIZED_KEY_LEN)];
+    uint8_t encrypted[ENCRYPTED_DATA_LEN(MAIN_BLOB_MAX_LEN)];
 
     // 1. Get as encrypted blob
     const size_t encrypted_data_len = ENCRYPTED_DATA_LEN(blob_len);
@@ -505,7 +512,7 @@ static bool keychain_encrypt_and_save_blob(
 static bool keychain_load_and_decrypt_blob(
     const uint8_t* aeskey, const size_t aeslen, uint8_t* cleartext_blob, const size_t blob_len, size_t* written)
 {
-    if (!aeskey || aeslen != AES_KEY_LEN_256 || !cleartext_blob || blob_len < AES_PADDED_LEN(SERIALIZED_KEY_LEN)
+    if (!aeskey || aeslen != AES_KEY_LEN_256 || !cleartext_blob || blob_len < AES_PADDED_LEN(MAIN_BLOB_MAX_LEN)
         || !written) {
         return false;
     }
@@ -516,7 +523,7 @@ static bool keychain_load_and_decrypt_blob(
 
     // This buffer is sized for deserialising the extended key structure
     // If instead we are storing mnemonic entropy, the buffer is of ample size.
-    uint8_t encrypted[ENCRYPTED_DATA_LEN(SERIALIZED_KEY_LEN)];
+    uint8_t encrypted[ENCRYPTED_DATA_LEN(MAIN_BLOB_MAX_LEN)];
 
     // 1. Load from flash storage
     size_t encrypted_data_len = 0;
@@ -697,6 +704,48 @@ static void slots_discard(slots_t* snap)
     free(snap);
 }
 
+// Whether a decrypted main blob says that there are other seeds; takes the byte that says so off its length
+static bool main_has_slots(const uint8_t* clear, size_t* len)
+{
+    JADE_ASSERT(clear);
+    JADE_ASSERT(len);
+    const size_t n = *len;
+    if ((n != BIP39_ENTROPY_LEN_128 + 1 && n != BIP39_ENTROPY_LEN_256 + 1 && n != SERIALIZED_KEY_LEN + 1)
+        || clear[n - 1] != MAIN_HAS_SLOTS) {
+        return false;
+    }
+    --*len;
+    return true;
+}
+
+static bool slots_needed(void)
+{
+    bool any_old = false;
+    for (uint8_t i = 0; i < kset.n; ++i) {
+        any_old = any_old || kset.old[i].present;
+    }
+    return kset.n > 1 || any_old;
+}
+
+// Have the stored main blob say whether there are other seeds
+static bool mark_main(const uint8_t* aeskey, const size_t aeslen, const bool has_slots)
+{
+    uint8_t enc[ENCRYPTED_DATA_LEN(MAIN_BLOB_MAX_LEN)];
+    uint8_t clear[AES_PADDED_LEN(MAIN_BLOB_MAX_LEN)];
+    size_t enc_len = 0, len = 0;
+    SENSITIVE_PUSH(clear, sizeof(clear));
+    bool ok = storage_get_encrypted_blob(enc, sizeof(enc), &enc_len) && enc_len > HMAC_SHA256_LEN
+        && get_decrypted_payload(aeskey, aeslen, enc, enc_len, clear, sizeof(clear), &len);
+    if (ok && main_has_slots(clear, &len) != has_slots) {
+        if (has_slots) {
+            clear[len++] = MAIN_HAS_SLOTS;
+        }
+        ok = keychain_encrypt_and_save_blob(aeskey, aeslen, clear, len);
+    }
+    SENSITIVE_POP(clear);
+    return ok;
+}
+
 // Serialize the key set (version 2) into 'out' (SLOTS_BLOB_MAX_LEN bytes), returning its length
 static size_t serialize_slots(uint8_t* out)
 {
@@ -731,13 +780,9 @@ static size_t serialize_slots(uint8_t* out)
 }
 
 // Encrypt and save the seeds blob, or remove it when there is one seed and no old seed
-static bool keychain_encrypt_and_save_slots(const uint8_t* aeskey, const size_t aeslen)
+static bool save_slots(const uint8_t* aeskey, const size_t aeslen)
 {
-    bool any_old = false;
-    for (uint8_t i = 0; i < kset.n; ++i) {
-        any_old = any_old || kset.old[i].present;
-    }
-    if (kset.n == 1 && !any_old) {
+    if (!slots_needed()) {
         return storage_erase_seeds_blob(); // (true if there is none)
     }
     uint8_t* const clear = JADE_MALLOC(SLOTS_BLOB_MAX_LEN);
@@ -751,6 +796,14 @@ static bool keychain_encrypt_and_save_slots(const uint8_t* aeskey, const size_t 
     free(clear);
     free(enc);
     return ok;
+}
+
+// The same, for a main blob that is stored already and stays.  In either order an interruption leaves a seeds blob
+// that the main one does not speak of, which loads; never one that is missed.
+static bool keychain_encrypt_and_save_slots(const uint8_t* aeskey, const size_t aeslen)
+{
+    return slots_needed() ? save_slots(aeskey, aeslen) && mark_main(aeskey, aeslen, true)
+                          : mark_main(aeskey, aeslen, false) && save_slots(aeskey, aeslen);
 }
 
 bool keychain_store_slots(const uint8_t* aeskey, const size_t aeslen)
@@ -869,14 +922,17 @@ static bool keychain_load_slots(const uint8_t* clear, const size_t clear_len)
 // keychain itself (passphrase kept on the device) -> the master key.
 static bool retire_first(const uint8_t* aeskey, const size_t aeslen, keychain_seed_t* out)
 {
-    uint8_t enc[ENCRYPTED_DATA_LEN(SERIALIZED_KEY_LEN)];
-    uint8_t clear[AES_PADDED_LEN(SERIALIZED_KEY_LEN)];
+    uint8_t enc[ENCRYPTED_DATA_LEN(MAIN_BLOB_MAX_LEN)];
+    uint8_t clear[AES_PADDED_LEN(MAIN_BLOB_MAX_LEN)];
     size_t enc_len = 0, len = 0;
     SENSITIVE_PUSH(clear, sizeof(clear));
     bool ok = keychain_data && storage_get_encrypted_blob(enc, sizeof(enc), &enc_len) && enc_len > HMAC_SHA256_LEN
         && get_decrypted_payload(aeskey, aeslen, enc, enc_len, clear, sizeof(clear), &len);
     memset(out, 0, sizeof(*out));
     out->present = out->ready = true;
+    if (ok) {
+        main_has_slots(clear, &len);
+    }
     if (ok && (len == BIP39_ENTROPY_LEN_128 || len == BIP39_ENTROPY_LEN_256)) {
         uint8_t seed[KEYCHAIN_SLOT_SEED_LEN];
         struct ext_key master;
@@ -1023,10 +1079,9 @@ static bool keychain_store_main(const uint8_t* aeskey, const size_t aeslen)
 
     // This buffer is sized for deserialising the extended key structure
     // If instead we are storing mnemonic entropy, the buffer is of ample size.
-    uint8_t serialized[SERIALIZED_KEY_LEN];
+    uint8_t serialized[MAIN_BLOB_MAX_LEN];
     SENSITIVE_PUSH(serialized, sizeof(serialized));
 
-    uint8_t* p_serialized_data;
     size_t serialized_data_len;
 
     // 1. Get serialised data to encrypt/persist
@@ -1036,17 +1091,19 @@ static bool keychain_store_main(const uint8_t* aeskey, const size_t aeslen)
         JADE_ASSERT(mnemonic_entropy_len == BIP39_ENTROPY_LEN_128 || mnemonic_entropy_len == BIP39_ENTROPY_LEN_256);
         JADE_ASSERT(mnemonic_entropy_len <= sizeof(mnemonic_entropy));
         JADE_ASSERT(mnemonic_entropy_len < sizeof(serialized));
-        p_serialized_data = mnemonic_entropy;
+        memcpy(serialized, mnemonic_entropy, mnemonic_entropy_len);
         serialized_data_len = mnemonic_entropy_len;
     } else {
         // Use serialised keychain
-        serialize(serialized, sizeof(serialized), keychain_data);
-        p_serialized_data = serialized;
-        serialized_data_len = sizeof(serialized);
+        serialize(serialized, SERIALIZED_KEY_LEN, keychain_data);
+        serialized_data_len = SERIALIZED_KEY_LEN;
+    }
+    if (slots_needed()) {
+        serialized[serialized_data_len++] = MAIN_HAS_SLOTS;
     }
 
     // 2. Get as encrypted blob and save into storage
-    const bool ok = keychain_encrypt_and_save_blob(aeskey, aeslen, p_serialized_data, serialized_data_len);
+    const bool ok = keychain_encrypt_and_save_blob(aeskey, aeslen, serialized, serialized_data_len);
     SENSITIVE_POP(serialized);
     if (!ok) {
         JADE_LOGE("Failed to encrypt and save key data");
@@ -1056,12 +1113,11 @@ static bool keychain_store_main(const uint8_t* aeskey, const size_t aeslen)
 
 bool keychain_store(const uint8_t* aeskey, const size_t aeslen)
 {
-    if (!keychain_store_main(aeskey, aeslen)) {
-        return false;
-    }
-
-    // 2b. The other seeds of the key set, if there are any (a lone seed with no old seed removes a stale blob)
-    if (!keychain_encrypt_and_save_slots(aeskey, aeslen)) {
+    // The other seeds of the key set go first, if there are any: the main blob then speaks of what is there.  A lone
+    // seed with no old seed removes a stale blob, after.
+    const bool first = slots_needed();
+    if ((first && !save_slots(aeskey, aeslen)) || !keychain_store_main(aeskey, aeslen)
+        || (!first && !save_slots(aeskey, aeslen))) {
         JADE_LOGE("Failed to encrypt and save the key set");
         return false;
     }
@@ -1142,7 +1198,7 @@ bool keychain_load(const uint8_t* aeskey, const size_t aeslen)
     // This buffer is sized for deserialising the extended key structure
     // If instead we are storing mnemonic entropy, the buffer is of ample size.
     size_t serialized_data_len = 0;
-    uint8_t serialized[AES_PADDED_LEN(SERIALIZED_KEY_LEN)];
+    uint8_t serialized[AES_PADDED_LEN(MAIN_BLOB_MAX_LEN)];
     SENSITIVE_PUSH(serialized, sizeof(serialized));
 
     // 1. Load from flash storage and decrypt
@@ -1158,8 +1214,9 @@ bool keychain_load(const uint8_t* aeskey, const size_t aeslen)
         SENSITIVE_PUSH(sclear, AES_PADDED_LEN(SLOTS_BLOB_MAX_LEN));
         size_t sclear_len = 0;
         bool present = false;
+        const bool due = main_has_slots(serialized, &serialized_data_len);
         const bool ok = keychain_read_slots_blob(aeskey, aeslen, sclear, AES_PADDED_LEN(SLOTS_BLOB_MAX_LEN), &sclear_len, &present)
-            && (!present || keychain_load_slots(sclear, sclear_len));
+            && (present ? keychain_load_slots(sclear, sclear_len) : !due);
         SENSITIVE_POP(sclear);
         free(sclear);
         if (!ok) {
@@ -1170,6 +1227,8 @@ bool keychain_load(const uint8_t* aeskey, const size_t aeslen)
         }
         if (!present) {
             clear_slots();
+        } else if (!due) {
+            mark_main(aeskey, aeslen, true); // stored before there was a mark (failure makes nothing worse)
         }
     }
 
@@ -1209,7 +1268,7 @@ bool keychain_reencrypt(
 
     // This buffer is sized for deserialising the extended key structure
     // If instead we are storing mnemonic entropy, the buffer is of ample size.
-    uint8_t serialized[AES_PADDED_LEN(SERIALIZED_KEY_LEN)];
+    uint8_t serialized[AES_PADDED_LEN(MAIN_BLOB_MAX_LEN)];
     SENSITIVE_PUSH(serialized, sizeof(serialized));
     size_t serialized_data_len = 0;
 
@@ -1377,6 +1436,10 @@ void keychain_erase_encrypted(void)
     storage_erase_holders();
     keychain_clear_network_type_restriction();
     has_encrypted_blob = false;
+
+    // The keys are gone.  Then everything else, as a factory reset does.
+    ble_forget();
+    storage_wipe();
 }
 
 void keychain_init_cache(void)

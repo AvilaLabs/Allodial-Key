@@ -71,9 +71,9 @@ void build_version_info_reply(const void* ctx, CborEncoder* container)
     const jade_msg_source_t* const source = (const jade_msg_source_t*)ctx;
 
 #ifdef CONFIG_DEBUG_MODE
-    const uint8_t num_version_fields = 22;
+    const uint8_t num_version_fields = 21;
 #else
-    const uint8_t num_version_fields = 14;
+    const uint8_t num_version_fields = 13;
 #endif
 
     CborEncoder map_encoder;
@@ -101,11 +101,6 @@ void build_version_info_reply(const void* ctx, CborEncoder* container)
     char* hexstr = NULL;
     JADE_WALLY_VERIFY(wally_hex_from_bytes((uint8_t*)&chip_info.features, 4, &hexstr));
     add_string_to_map(&map_encoder, "CHIP_FEATURES", hexstr);
-    JADE_WALLY_VERIFY(wally_free_string(hexstr));
-
-    JADE_WALLY_VERIFY(wally_hex_from_bytes(macid, 6, &hexstr));
-    map_string(hexstr, safe_toupper);
-    add_string_to_map(&map_encoder, "EFUSEMAC", hexstr);
     JADE_WALLY_VERIFY(wally_free_string(hexstr));
 
     // Battery level

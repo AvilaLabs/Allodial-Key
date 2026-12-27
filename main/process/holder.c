@@ -348,6 +348,10 @@ void authority_list_holders_process(void* process_ptr)
 {
     jade_process_t* process = process_ptr;
     ASSERT_CURRENT_MESSAGE(process, "authority_list_holders");
+    if (keychain_has_temporary()) {
+        jade_process_reject_message(process, CBOR_RPC_HW_LOCKED, "Not with the temporary signer");
+        return;
+    }
 
     holder_records_t records;
     if (!load_records(&records)) {
@@ -365,6 +369,10 @@ void authority_remove_holder_process(void* process_ptr)
 {
     jade_process_t* process = process_ptr;
     ASSERT_CURRENT_MESSAGE(process, "authority_remove_holder");
+    if (keychain_has_temporary()) {
+        jade_process_reject_message(process, CBOR_RPC_HW_LOCKED, "Not with the temporary signer");
+        return;
+    }
     GET_MSG_PARAMS(process);
 
     uint8_t id[HOLDER_ID_LEN];

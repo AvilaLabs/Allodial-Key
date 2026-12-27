@@ -22,6 +22,7 @@ The device's state is left as a loaded test seed.  Findings are printed with
 a reproducer (the raw request bytes in hex) and returned from run().
 """
 import argparse
+import hashlib
 import os
 import random
 import socket
@@ -32,7 +33,7 @@ import time
 from authority import cbor
 from authority import keys as K
 from authority import passwords as W
-from authority.device import Device
+from authority.device import LIST_MAX, LIST_PART, Device
 from authority.holder_store import HolderFile
 from authority.secp import ae_host_commit, ae_host_verify, xonly_pubkey
 
@@ -715,6 +716,67 @@ class Fuzzer:
             self.rpc('authority_remove_holder', {'id': nid})  # tidy up if it did get in (and was approved)
             self.resync()
 
+    # -- the list of sites, and requests with no oracle of their own -----------------------------------------
+
+    def list_round(self):
+        """Parts of a new list in any order and shape.  Afterwards the device has the old one or the new one, whole."""
+        r = self.rng
+        kind, v = self.rpc('authority_get_list', {'part': 0})
+        if kind != 'result':
+            self.findings.add('wrong-refusal', f'authority_get_list: {v}', self.last)
+            return
+        was, before = self.dev.get_list()
+        new = r.randbytes(r.choice([1, 100, LIST_PART - 1, LIST_PART, LIST_PART + 1, 3 * LIST_PART, r.randrange(1, LIST_MAX + 1), LIST_MAX]))
+        digest = hashlib.sha256(new).digest()
+        parts = list(range((len(new) + LIST_PART - 1) // LIST_PART))
+        spoil = r.random() < 0.7
+        given, clean = 0, True      # how many right parts in a row the device has taken
+        for i in parts:
+            p = {'was': was, 'size': len(new), 'hash': digest, 'part': i, 'data': new[i * LIST_PART:(i + 1) * LIST_PART]}
+            q = p
+            if spoil and r.random() < 0.3:
+                q = mutate(r, p)
+                if isinstance(q, dict) and r.random() < 0.4:
+                    q[r.choice(['size', 'part'])] = r.choice([0, 1, i + 1, len(new) - 1, len(new) + 1, LIST_MAX + 1, 2**32 - 1, 2**31])
+            right = isinstance(q, dict) and all(type(q.get(k)) is type(p[k]) and q[k] == p[k] for k in p)
+            kind, v = self.rpc('authority_put_list', q)
+            self.count(f'list:put-{kind}')
+            if kind == 'result' and not right:
+                clean = False       # it may take a part whose bytes differ: the hash decides at the end
+            if right and clean and given == i and kind == 'error':
+                self.findings.add('wrong-refusal', f'part {i} of {len(parts)} of a list: {v}', self.last)
+            if kind == 'error':
+                clean = False
+            given += kind == 'result'
+            if not right and r.random() < 0.5:
+                break
+            if spoil and r.random() < 0.1:
+                self.rpc(*r.choice([('get_version_info', {}), ('authority_get_list', {'part': 0}), ('authority_get_list', mutate(r, {'part': i})),
+                                    ('authority_get_pubkey', {'context': 'a'})]))
+        self.resync()
+        now, after = self.dev.get_list()
+        if after not in (before, new) or now != (hashlib.sha256(after).digest() if after else bytes(32)):
+            self.findings.add('list-damaged', f'{len(before)} bytes, {len(new)} offered, {len(after)} now', self.last)
+        if clean and given == len(parts) and after != new:
+            self.findings.add('wrong-result', 'a list that was taken whole is not there', self.last)
+        self.count('list:new' if after == new else 'list:kept')
+
+    def blind(self):
+        """Only that the device lives and answers."""
+        r = self.rng
+        full = {'wallet': 0, 'context': 'a.example', 'generation': 1, 'challenge': bytes(16), 'series': 1, 'length': r.choice([1, 2, 50]),
+                'address': 'me@mail.example', 'sequence': 1, 'slot': 1, 'signers': r.choice([[1], [1, 1], [0], [2], [1, 2], list(range(300))]),
+                'ae_host_commitment': r.choice([ae_host_commit(bytes(32)), [ae_host_commit(bytes(32))] * r.choice([1, 2, 20])]), 'part': 0}
+        method = r.choice(['authority_signup', 'authority_chain', 'authority_contact', 'authority_swap', 'authority_get_keyset',
+                           'authority_get_watchonly', 'authority_sign', 'authority_replace', 'authority_get_list'])
+        if r.random() < 0.5:
+            full.pop('signers')
+        kind, _ = self.rpc(method, mutate(r, full))
+        self.count(f'blind:{method}:{kind}')
+        if kind == 'result' and r.random() < 0.5:
+            self.rpc('authority_signature', mutate(r, {'ae_host_entropy': r.choice([bytes(32), [bytes(32)]])}))
+        self.resync()
+
     # -- loop ----------------------------------------------------------------------------------------
 
     def iteration(self):
@@ -725,6 +787,10 @@ class Fuzzer:
             self.single(self.rng.choice(['authority_sign', 'authority_replace']))
         elif r < 0.60:
             self.deep()
+        elif r < 0.68:
+            self.list_round()
+        elif r < 0.78:
+            self.blind()
         elif r < 0.93:
             self.exchange()
         elif r < 0.98:

@@ -49,12 +49,17 @@ static size_t part_len(const size_t size, const size_t part)
     return left < LIST_PART_LEN ? left : LIST_PART_LEN;
 }
 
-// No approval is asked for either of these: what goes over is sealed, and the computer has it anyway
+// No approval is asked for either of these: what goes over is sealed, and the computer has it anyway.  Anyone can
+// load a temporary wallet, with no PIN: it has nothing to do with the list.
 void authority_get_list_process(void* process_ptr)
 {
     jade_process_t* process = process_ptr;
     ASSERT_CURRENT_MESSAGE(process, "authority_get_list");
     ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    if (keychain_has_temporary()) {
+        jade_process_reject_message(process, CBOR_RPC_HW_LOCKED, "Not with the temporary signer");
+        return;
+    }
     list_part_t* const r = JADE_CALLOC(1, sizeof(list_part_t));
     jade_process_free_on_exit(process, r);
     uint8_t* const buf = JADE_MALLOC(LIST_PART_LEN + 256);
@@ -83,6 +88,10 @@ void authority_put_list_process(void* process_ptr)
     jade_process_t* process = process_ptr;
     ASSERT_CURRENT_MESSAGE(process, "authority_put_list");
     ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    if (keychain_has_temporary()) {
+        jade_process_reject_message(process, CBOR_RPC_HW_LOCKED, "Not with the temporary signer");
+        return;
+    }
     GET_MSG_PARAMS(process);
 
     uint32_t size, part;

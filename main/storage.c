@@ -29,6 +29,7 @@ static const char* NETWORK_TYPE_FIELD = "networktype";
 static const char* IDLE_TIMEOUT_FIELD = "idletimeout";
 static const char* BRIGHTNESS_FIELD = "brightness";
 static const char* GUI_FLAGS_FIELD = "guiflags";
+static const char* BLE_FIELD = "bluetooth";
 
 // Deprecated/removed keys
 static const char* CLICK_EVENT_FIELD = "clickevent";
@@ -381,6 +382,21 @@ bool storage_erase(void)
     return true;
 }
 
+// Erase flash, and go on.  Removing single entries only marks them as gone, and leaves the settings, the erase PIN
+// and the Bluetooth pairings.
+bool storage_wipe(void)
+{
+    if (!storage_erase()) {
+        return false;
+    }
+    const esp_err_t err = init_nvs_flash();
+    if (err != ESP_OK) {
+        JADE_LOGE("Init after a wipe failed: %u", err);
+        return false;
+    }
+    return true;
+}
+
 bool storage_get_stats(size_t* entries_used, size_t* entries_free)
 {
     JADE_ASSERT(entries_used);
@@ -550,6 +566,18 @@ uint8_t storage_get_brightness(void)
 {
     uint8_t brightness = 0;
     return read_blob_fixed(DEFAULT_NAMESPACE, BRIGHTNESS_FIELD, &brightness, sizeof(brightness)) ? brightness : 0;
+}
+
+bool storage_set_ble(const bool on)
+{
+    const uint8_t flag = on;
+    return store_blob(DEFAULT_NAMESPACE, BLE_FIELD, &flag, sizeof(flag));
+}
+
+bool storage_get_ble(void)
+{
+    uint8_t flag = 0;
+    return read_blob_fixed(DEFAULT_NAMESPACE, BLE_FIELD, &flag, sizeof(flag)) && flag == 1;
 }
 
 bool storage_set_gui_flags(uint8_t gui_flags)
