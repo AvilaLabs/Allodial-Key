@@ -167,9 +167,11 @@ class Window(unittest.TestCase):
             for term in marked:
                 QTest.mouseMove(self.win, self.middle(term))
                 self.until(lambda t=term: t.property('shown'))
-                QTest.qWait(120)
-                (text,) = [x for x in items(self.win.contentItem().parentItem() or self.win.contentItem())
-                           if x.property('text') == term.property('meaning') and x.isVisible()]
+                popped = lambda t=term: [x for x in items(self.win.contentItem().parentItem() or self.win.contentItem())
+                                         if x.property('text') == t.property('meaning') and x.isVisible()]
+                self.until(popped)
+                QTest.qWait(120)        # it moves to its place
+                (text,) = popped()
                 bottom = text.mapToScene(QPointF(0, text.height())).y()
                 self.assertLessEqual(bottom, term.mapToScene(QPointF(0, 0)).y())
                 self.assertGreaterEqual(text.mapToScene(QPointF(0, 0)).x(), 0)

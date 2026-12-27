@@ -32,7 +32,10 @@ class SlowWay(Running):
                 threading.Thread(target=pump, args=(c, up, 0, None), daemon=True).start()
                 pump(up, c, pause, stop_after)
                 for s in (c, up):
-                    s.shutdown(socket.SHUT_RDWR)
+                    try:
+                        s.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass            # the other side has gone already
 
         def pump(a, b, pause, left):
             try:
