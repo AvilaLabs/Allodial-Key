@@ -70,10 +70,11 @@ whole stack is open source, and everyday sign-ins don't need the device at all.
 
 - **Only the cryptography Bitcoin uses.** That is secp256k1 (BIP32, BIP340), SHA-256,
   HMAC-SHA512, ChaCha20-Poly1305 and BIP39 seeds. It has the most value resting on it and
-  the longest public record of holding. NIST's P-256 curve is left out because its
-  constants come from seeds that were never explained. The one exception is checking the RSA
-  signatures that mail servers put on messages ([INBOX.md](INBOX.md) section 4), where
-  no key of the owner is involved.
+  the longest public record of holding. None of its keys use NIST's P-256 curve, because
+  that curve's constants come from seeds that were never explained.
+- **Two exceptions, neither used to make a key.** Mail servers sign messages with RSA, and the
+  inbox checks those signatures ([INBOX.md](INBOX.md) section 4). Bluetooth pairing and HTTPS
+  connections use what their own standards ask for, which includes P-256.
 - **No reset.** Nobody can restore or reissue a key. Protection against loss comes from
   the arrangements Bitcoin has, such as passphrases and sets of seeds.
 - **Nobody runs anything for anyone else.** Each recognizer, be it a site, a program or a
