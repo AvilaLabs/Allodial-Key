@@ -133,6 +133,12 @@ def told(home: str) -> list:
     return [(c, r.get('url', ''), r.get('generation', 0) >= newest) for c, r in sorted(known.items())]
 
 
+def fewer(home: str, store) -> list:
+    """The places where the account still answers to fewer seeds than this computer's everyday key is made from."""
+    known, record = cli.Home(home).load_optional(f'protocol-{IDENTITY}.json').get('recognizers', {}), get_everyday(store, IDENTITY)
+    return sorted(c for c, r in known.items() if record and len(r['keys']) < len(record_branches(record)))
+
+
 def steps(dev, holder, context: str, info, seed: hot.Seed = None):
     """What the device signs for a place that has an earlier everyday key: ('swap', body) for each seed replaced since it was
     last told, then ('replace', body).  Whoever gets a swap calls holder.swap_applied before asking for the next.

@@ -42,6 +42,12 @@ ColumnLayout {
         }
     }
     Said {
+        visible: key.places.some(p => p.fewer)
+        text: 'Seeds were added, and ' + (key.places.filter(p => p.fewer).length > 1 ? 'some places know' : 'one place knows')
+              + ' only the first ones. Finish these before a seed on the device is replaced: after that they could not be told any more.'
+        color: Theme.ink; Layout.topMargin: 6
+    }
+    Said {
         visible: places.signed > 0
         text: 'What is signed goes out by itself, one place at a time, while this app is open.'
         color: Theme.mid; Layout.topMargin: 6

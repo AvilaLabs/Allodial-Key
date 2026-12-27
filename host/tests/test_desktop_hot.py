@@ -1039,12 +1039,15 @@ class Page(A.Page):
         self.picture('more-seeds')
         self.click('Continue with all the seeds')
         self.settle('unlocked')
+        self.assertIn('Finish these before a seed on the device is replaced', self.says())
+        self.picture('more-seeds-left')
         self.key.tellAll(False)
         self.settle()
         self.assertEqual((self.key.error, {p['due'] for p in self.key.places}, self.hot.asking), ('', {''}, False))
         self.assertTrue(all(self.signs_in(n) for n in NAMES))
         (a,) = self.sites['a.example'].accounts.values()
         self.assertEqual((len(a['keys']), a['threshold']), (3, 2))
+        self.assertNotIn('Finish these', self.says())
 
 
 @unittest.skipUnless(os.environ.get('DEVICE'), 'DEVICE is not set')

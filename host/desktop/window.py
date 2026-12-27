@@ -533,13 +533,13 @@ class Key(QObject, Worker):
             self.changed.emit()
 
     def _told_so_far(self) -> dict:
-        return {'places': replace.told(self._home), 'waiting': telling.waiting(self._home)}
+        return {'places': replace.told(self._home), 'waiting': telling.waiting(self._home), 'fewer': replace.fewer(self._home, self._store())}
 
     def _place(self, context: str, url: str, done: bool) -> dict:
         inbox = bool(self.inbox) and context == self.inbox.domain
         waiting = self._info.get('waiting', {}).get(context)
         lost = self.hot.state == hot.NONE and context in self.hot.behind        # with the seed that was erased
-        return {'name': context, 'inbox': 'yes' if inbox else '', 'refused': waiting or '',
+        return {'name': context, 'fewer': 'yes' if context in self._info.get('fewer', []) else '', 'inbox': 'yes' if inbox else '', 'refused': waiting or '',
                 'due': '' if done else 'lost' if lost else 'waiting' if waiting == '' else
                 'here' if url or inbox else 'elsewhere'}
 

@@ -283,7 +283,10 @@ that swap from the old threshold only.
 - **Device-only passwords** made before are still made from the first seeds.  The
   request says how many, and the screen shows it.
 - `authority_move` is refused for a seed that is only loaded for the moment, and
-  while a replaced seed is kept.
+  while a replaced seed is kept.  An account that still counts only the first
+  seeds has to be moved before one of those is replaced.  The app says so for
+  as long as there is one; after a replacement such an account needs a device
+  set up with the old words.
 
 **A passphrase for each seed**, as Bitcoin allows for each key of a multisig.
 At setup, restore and replacement each seed that has words can have none, one
