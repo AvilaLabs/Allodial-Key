@@ -263,6 +263,13 @@ static bool serial_init_internal(void)
     if (err != ESP_OK) {
         return false;
     }
+
+    // The driver empties the 128 byte hardware buffer when it holds 120.  That leaves the interrupt 0.7ms,
+    // and now and then it comes later than that and bytes of a request are lost.  At 32 it has 8ms.
+    err = uart_set_rx_full_threshold(UART_NUM_0, 32);
+    if (err != ESP_OK) {
+        return false;
+    }
 #endif // IDF_TARGET_ESP32
 
     // The tasks run while this flag is set
