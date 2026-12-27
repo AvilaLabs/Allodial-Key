@@ -1,0 +1,323 @@
+{
+ "examples": {
+  "one_seed 1": "6b35a1943d4e47f768111ea471ad9f6500537bacf0d1b90f974ca58c415d2e34",
+  "one_seed 2": "868e365304b85401e3207b0561f19aabf6745b3d5d08f7aedb94d05a26b83ff9",
+  "one_seed 3": "8fbba0a80b0f02dfbdf22e19fc93aff6dcda765dd922f233eb46b9badfa100d5",
+  "one_seed 4": "031ea0eeebcd798588f64e51b4989b59143ea2dfc0b836316e943c0786b79013",
+  "one_seed 5": "ad44d77884af8eabcb86574b92fb2628b008441275ae3b8a8dbe8724eb6469a9",
+  "one_seed 6": "399a0eb8c3ed35e2513fada960cfe7a3c204eeedaae039d0ca38d2580a6f991e",
+  "accounts 1": "64c4bdb516873f028c04946c98a04aaff3422f7594674317d9bfbc6d0b74b70e",
+  "accounts 2": "caa0dc45bbada1765a080e764e995daf583d4e00a84438049ca4fb2c9e9e5da4",
+  "passwords 1": "0f408ab437bd8a4a5753cc1f42f0b3a79d4ff6049de7e6456ed292d09d4f541f",
+  "passwords 2": "6d0cacb8576b69402407187a883c14ce1306ba7c87803db0c49578ba53d54709",
+  "passwords 3": "a762fedddef402563c3ed3c4f4f758d04c2dce90821aa951982308bc19e238e9",
+  "passwords 4": "6a5caf4610acdc238be2d8a45e7667a9ebb83a90efea602ad1306b678ba0ceb4",
+  "passwords 5": "d4e087ab73fab546f5c75192fcb04c2ba0f29d77b87c1339c6aae4db4a72afa4",
+  "passkeys 1": "dcd25a5b9a84bd8dea5faa67b4652dd0cb0c0c6d047e46af2167064837c72a8e",
+  "passkeys 2": "b0dee409b6deefaff596df560f70c1f73e94c1cba8de03af20eccfb588e4800a",
+  "passkeys 3": "1d4ddb520505a16ff258c243c1495c7c3f84e993da7dd4e19ab7c2d40937a75f",
+  "signatures": "5209f780d3e690caeb41eeeae6e482e346abe9aa804d55006abe195f3103ac34"
+ },
+ "many": {
+  "keys": "14030bf83e06c61267b31cd0fce50067d2133e41d14af38b7f80389a556fdc3f",
+  "passwords": "9bac6d009c973e39ed884a0c90f2db3664a6cc2a8ef47fdca447ea6cdf22578c",
+  "passkeys": "391c406be82a537cb3a92d61824d1da44f9f527732fe2d7d31c08c67aa4e586c"
+ },
+ "partitions": [
+  [
+   "nvs",
+   "data",
+   "nvs",
+   "0xA000",
+   "0x4000",
+   ""
+  ],
+  [
+   "otadata",
+   "data",
+   "ota",
+   "0xE000",
+   "0x2000",
+   "encrypted"
+  ],
+  [
+   "ota_0",
+   "app",
+   "ota_0",
+   "",
+   "1984K",
+   ""
+  ],
+  [
+   "ota_1",
+   "app",
+   "ota_1",
+   "",
+   "1984K",
+   ""
+  ],
+  [
+   "nvs_key",
+   "data",
+   "nvs_keys",
+   "",
+   "4K",
+   "encrypted"
+  ],
+  [
+   "list",
+   "data",
+   "0x40",
+   "",
+   "56K",
+   ""
+  ]
+ ],
+ "holders": {
+  "912ef13b15e963f48635da3b95ccbcc1": "a72aa60147051a5638b0fded39afd02bbae2aa3026ac25b6a339c97426805d61"
+ },
+ "paired": {
+  "c49d6d1da42104a4c7ce4bbdd0dd7239": "b35da7745530a4ed2d7d6d8ec3710fa8780513722116c7a83dd9fa3a7557ea8f"
+ },
+ "book": [
+  {
+   "c49d6d1da42104a4c7ce4bbdd0dd7239": "Laptop"
+  },
+  0,
+  [
+   "0b64ebfc287ba56f"
+  ]
+ ],
+ "list": {
+  "sites": [
+   {
+    "id": "05eba9ac71bbdbb6",
+    "site": "a.b.c.example",
+    "login": "me@mail.example",
+    "now": {
+     "kind": "device",
+     "style": "long",
+     "generation": 0,
+     "number": 1,
+     "old": false,
+     "seeds": 1
+    },
+    "before": null,
+    "gone": false,
+    "changed": 1798407483
+   },
+   {
+    "id": "25a8e67da0c06e90",
+    "site": "bank.example",
+    "login": "",
+    "now": {
+     "kind": "everyday",
+     "style": "plain",
+     "generation": 0,
+     "number": 0,
+     "old": false,
+     "seeds": 1
+    },
+    "before": null,
+    "gone": false,
+    "changed": 1798407483
+   },
+   {
+    "id": "298103a435c287c7",
+    "site": "a.b.c.example",
+    "login": "",
+    "now": {
+     "kind": "everyday",
+     "style": "long",
+     "generation": 0,
+     "number": 2,
+     "old": false,
+     "seeds": 1
+    },
+    "before": {
+     "kind": "everyday",
+     "style": "long",
+     "generation": 0,
+     "number": 0,
+     "old": false,
+     "seeds": 1
+    },
+    "gone": false,
+    "changed": 1798407484
+   },
+   {
+    "id": "5702f9fb45608432",
+    "site": "bank.example",
+    "login": "me@mail.example",
+    "now": {
+     "kind": "device",
+     "style": "plain",
+     "generation": 0,
+     "number": 1,
+     "old": false,
+     "seeds": 1
+    },
+    "before": null,
+    "gone": false,
+    "changed": 1798407483
+   },
+   {
+    "id": "6a0b62d61dcbd757",
+    "site": "shop.example",
+    "login": "me@mail.example",
+    "now": {
+     "kind": "device",
+     "style": "long",
+     "generation": 0,
+     "number": 1,
+     "old": false,
+     "seeds": 1
+    },
+    "before": null,
+    "gone": false,
+    "changed": 1798407483
+   },
+   {
+    "id": "c9c606efc989e0d0",
+    "site": "shop.example",
+    "login": "",
+    "now": {
+     "kind": "everyday",
+     "style": "long",
+     "generation": 0,
+     "number": 0,
+     "old": false,
+     "seeds": 1
+    },
+    "before": null,
+    "gone": false,
+    "changed": 1798407483
+   },
+   {
+    "id": "ed6181bc9f1975d6",
+    "site": "xn--bcher-kva.example",
+    "login": "",
+    "now": {
+     "kind": "device",
+     "style": "symbol",
+     "generation": 0,
+     "number": 1,
+     "old": false,
+     "seeds": 1
+    },
+    "before": null,
+    "gone": true,
+    "changed": 1798407484
+   },
+   {
+    "id": "f8fc5203310dd879",
+    "site": "xn--bcher-kva.example",
+    "login": "",
+    "now": {
+     "kind": "everyday",
+     "style": "symbol",
+     "generation": 0,
+     "number": 0,
+     "old": false,
+     "seeds": 1
+    },
+    "before": null,
+    "gone": false,
+    "changed": 1798407483
+   }
+  ],
+  "passkeys": [
+   {
+    "id": "05be55af508c5555d806d5bd5490f5e2f8aa3a7a141be91835ce748c6a9dff24",
+    "site": "bank.example",
+    "user": "01010101010101010101010101010101",
+    "login": "me",
+    "generation": 0,
+    "seeds": 1,
+    "changed": 1798407483,
+    "gone": false
+   },
+   {
+    "id": "0f59463c606c5b0e5d3da81f36e3f7c1bd44c0c5951bfc50be70148e9a584b5a",
+    "site": "shop.example",
+    "user": "01010101010101010101010101010101",
+    "login": "me",
+    "generation": 0,
+    "seeds": 1,
+    "changed": 1798407483,
+    "gone": false
+   }
+  ]
+ },
+ "shown": {
+  "passwords": {
+   "298103a435c287c7": [
+    "KsQ9Ks-bvJ17K-EqoTQN",
+    "LHoe9m-8FpKPJ-vKa2fK"
+   ],
+   "05eba9ac71bbdbb6": [
+    "1dtQDv-bXbzSS-cMwJKu"
+   ],
+   "25a8e67da0c06e90": [
+    "JW4Ut1zhjdby5Edn"
+   ],
+   "5702f9fb45608432": [
+    "FpU6xzxsjtEyauoS"
+   ],
+   "c9c606efc989e0d0": [
+    "YnHgHq-QgeQHi-m7Y1aY"
+   ],
+   "6a0b62d61dcbd757": [
+    "HQmFFd-JyVsrU-3jEWKT"
+   ],
+   "f8fc5203310dd879": [
+    "TkqCDPBfKL1UgHZ!"
+   ]
+  },
+  "passkeys": {
+   "05be55af508c5555d806d5bd5490f5e2f8aa3a7a141be91835ce748c6a9dff24": "ef97ed9ddcae544fa87b6cc9ca6cc5c1073299212c092878411dcdef948ef9a327b5b84f174e905e9c66a95255f40adf7520be5c3a621b958cb92482678179ba",
+   "0f59463c606c5b0e5d3da81f36e3f7c1bd44c0c5951bfc50be70148e9a584b5a": "fb389346e90afbb87da3d6cafd2983bfc76fde116a18880c59a7721cfe2953aca4325aee25124fc9bdf0ada302caaa654669a2dd87516b87649cd7a6d3906ce3"
+  }
+ },
+ "account": "428ba78141167bb602201612561cc338a1a341dbbaa6feaf231f2986652516f0",
+ "everyday_key": "b13b1d779079a561a36301b174c6e9bf3c0d52a8c4c4eb4309409afd4d3cef98",
+ "device": {
+  "seeds": [
+   3,
+   2,
+   [
+    3
+   ],
+   []
+  ],
+  "owner": [
+   [
+    "9010efa4bd4b895a833584a85f022daccf3ebb98db627ab4100aa78a5fabeff9",
+    "8d07e8b15fa1e9eb51a2b5c6afaa8fbdeab7d79d5989b667405f15cf9ebc8abd"
+   ],
+   [
+    "b3fe4f8768052287c9e12ba639c552ceca08189d87759e2ae0d8adebdd0e3e9e",
+    "0559f5572f98d97e38277b59066fd838f622e2d4ed9385a4f1f35da4a5ef506e"
+   ],
+   [
+    "b9b09f67455f2093dd9a2b0cb93283cbeac4dc9ab6a469f2a459919e782d69dc",
+    "bd30701e7cc4c53a4833270c7c4aff8efbe3fcfcff82f86c6f31ca4d4d752143"
+   ]
+  ],
+  "everyday": [
+   [
+    "893bf96447c8bcea58c4fb29bce2bc99834e31a0ddb449599069793e5e20813a",
+    "7c771859e203840ed25b234158e80900570c203ae189a681574765678ff8e5fb"
+   ],
+   [
+    "e28d7c7c45c7b25b8e9c35033aef897065e92506b8f07af28d8dc81f5b0104f5",
+    "45720c7c9476e905fe691c0aaaf07045b456b29ecd8841871fd5a49d4488cf51"
+   ],
+   [
+    "cbd01124fe9e4848421dc221ce23bd256af6ce77beec211336a917b5ba9bb7bd",
+    "8949c84baaa133409db2f26777556a3ebf0b00e60fea284f75d1c0c9d5ce2f39"
+   ]
+  ],
+  "password": "uy9hyL-xPohds-dHv15f"
+ }
+}

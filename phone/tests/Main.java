@@ -123,6 +123,41 @@ public final class Main {
         check(n >= 8, "there are examples");
     }
 
+    /** What released versions wrote, host/tests/test_kept.py. */
+    static void kept(Path folder) throws Exception {
+        List<Path> versions = new ArrayList<>();
+        try (java.util.stream.Stream<Path> all = Files.list(folder)) { all.forEach(versions::add); }
+        check(!versions.isEmpty(), "there are versions");
+        for (Path v : versions) {
+            Map<?, ?> expect = (Map<?, ?>) Json.read(Files.readAllBytes(v.resolve("expect.json")));
+            Keep k = Keep.read(Files.readAllBytes(v.resolve("phone-secrets")));
+            Pairing p = Pairing.read(Files.readAllBytes(v.resolve("pairing.json")));
+            Map<?, ?> again = (Map<?, ?>) Cbor.decode(k.secrets());
+            check(Arrays.equals((byte[]) again.get("id"), p.id) && Arrays.equals((byte[]) again.get("secret"), p.secret)
+                && k.generation() == 0 && k.apps().equals(Map.of("org.example.shop", "shop.example")), "the phone's secrets");
+            k.load(Files.readAllBytes(v.resolve("computer/sites.sealed")));
+            Map<?, ?> shown = (Map<?, ?>) expect.get("shown"), passwords = (Map<?, ?>) shown.get("passwords");
+            same(k.sites().shown().size(), passwords.size(), "the sites");
+            for (Sites.Entry e : k.sites().shown()) {
+                List<?> now = (List<?>) passwords.get(e.id);
+                if (!e.now.device) same(k.password(e, false), now.get(0), "the password");
+                if (e.before != null && !e.before.device) same(k.password(e, true), now.get(1), "the one before");
+            }
+            List<Branch> key = List.of(step(master("abandon ".repeat(11) + "about"), P, 0, 1, 0));
+            same(json(Sites.carried(Files.readAllBytes(v.resolve("carried")), key)), json(k.sites()), "as the device carries it");
+        }
+    }
+
+    /** The secrets as this version writes them, for the folder of a version that host/tests/test_kept.py has just made. */
+    static void keep(Path v) throws Exception {
+        Pairing p = Pairing.read(Files.readAllBytes(v.resolve("pairing.json")));
+        Branch b = step(master("abandon ".repeat(11) + "about"), P, 0, 1, 0);
+        Keep k = Keep.read(Cbor.encode(map("version", 1, "id", p.id, "secret", p.secret, "wanted", 0, "generation", 0, "keys",
+            List.of(List.of(0, List.of(b.chain, b.key))), "seeds", List.of(new byte[8]), "apps",
+            map("org.example.shop", "shop.example"))));
+        Files.write(v.resolve("phone-secrets"), k.secrets(), java.nio.file.StandardOpenOption.CREATE_NEW);
+    }
+
     // -- against the Python code
 
     static void names() throws Exception {
@@ -1544,8 +1579,13 @@ public final class Main {
 
     public static void main(String[] args) throws Exception {
         files = Path.of(args[0]);
+        if (args[1].equals("keep")) {
+            keep(files);
+            return;
+        }
         Path repo = Path.of(args[1]);
-        Object[] all = {"examples", (Act) () -> examples(repo.resolve("docs/examples.json")), "names", (Act)
+        Object[] all = {"examples", (Act) () -> examples(repo.resolve("docs/examples.json")),
+            "kept", (Act) () -> kept(repo.resolve("host/tests/kept")), "names", (Act)
             Main::names, "passwords", (Act) Main::passwords,
             "lists", (Act) Main::lists, "changes", (Act) Main::changes, "codes", (Act) Main::codes, "pairing", (Act)
                 Main::pairing,

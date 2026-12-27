@@ -1,0 +1,18 @@
+{
+ "chains": {},
+ "recognizers": {
+  "shop.example": {
+   "account": "428ba78141167bb602201612561cc338a1a341dbbaa6feaf231f2986652516f0",
+   "threshold": 1,
+   "keys": [
+    {
+     "curve": "b9b09f67455f2093dd9a2b0cb93283cbeac4dc9ab6a469f2a459919e782d69dc",
+     "hash": "bd30701e7cc4c53a4833270c7c4aff8efbe3fcfcff82f86c6f31ca4d4d752143"
+    }
+   ],
+   "swap_sequence": 0,
+   "generation": 0,
+   "url": "https://shop.example"
+  }
+ }
+}
