@@ -1,147 +1,140 @@
 # An inbox without a name
 
-How to set up [the inbox](INBOX.md) so that nothing about it says whose it is.
-The software for this is built and tested through a real Tor.  The buying and the living
-with it are not, so this is a guide to test and not a proven recipe.
+This is about setting up [the inbox](INBOX.md) so that nothing about it says it's yours. The
+software for it is built and has been tested over the real Tor network. Nobody has yet gone out and
+bought the domain and server this way and lived with it for a while, so test this guide before you
+trust it.
 
 
 ## 1. What it can and cannot do
 
-It can keep a name out of the records.  The domain company, the server company,
-the sites and the internet provider each see a part, and no part has the name in
-it.
+Your name won't be in anyone's records. The domain company, the server company, the sites and your
+internet provider each see one piece of it.
 
 | Who | What they see |
 |---|---|
-| the domain company | how the domain was paid for, and that it is managed through Tor |
+| the domain company | how the domain was paid for, and that it's managed through Tor |
 | the server company | mail as it arrives, and Tor collecting it |
-| a site | the address, and what is done there |
-| the internet provider at home | that Tor is used, and when |
+| a site | the address, and what you do there |
+| your internet provider at home | that you use Tor, and when |
 
-It cannot undo a slip.  One visit without Tor, one coin that leads back to a
-person, or one reused password, name or SSH key ties everything to that person,
-past and future.  Most people who were found were found that way.
+It can't undo a mistake. If you visit once without Tor, pay with a coin that leads back to you, or
+use a password, name or SSH key you've used before, then everything is connected to you, including
+what you did before. Most people who've been found were found that way.
 
-It also cannot hide what ordinary email shows.  The sender's provider has a copy of
-each message, and the server company could read a new one before it is sealed.
-People who need to talk should use a messenger made for that, and keep the inbox
-for sites.
+It also can't make email itself private. The sender's provider has a copy of every message, and the
+server company could read a new one before it's encrypted. If you need to talk to someone, use a
+messenger that's made for it, and keep the inbox for sites.
 
 
 ## 2. A place to work from
 
-A computer used for this and nothing else, or a USB stick with
-[Tails](https://tails.net), which sends everything through Tor and forgets it all
-when it is turned off.  Nothing from another life goes on it, no account, no
-file and no browser that is signed in somewhere.
+Use a computer that's only for this, or a USB stick with [Tails](https://tails.net), which sends
+everything through Tor and forgets it when you turn it off. Don't put anything from the rest of your
+life on it, and don't sign in to any of your other accounts there.
 
-The device needs a seed of its own.  Keys from one seed cannot be linked by their
-looks, since every site gets another one, but one seed for both lives means that
-whoever finds the words finds both.
+Use a separate seed on the device. The keys for different sites can't be connected by looking at
+them, but if you use one seed for both and someone finds the words, they've found both.
 
-This software has not been tested on Tails.  Whether the device's USB port and the page
-in the browser work there is the first thing to find out.
+The software hasn't been tested on Tails yet. The first things to find out are whether the device's
+USB port works there, and whether the page in the browser does.
 
 
 ## 3. Paying
 
-Cash and coins bought from a person leave the least behind.  Bitcoin bought at an
-exchange with an identity card leads straight back through the public record of
-payments, and sending it through a few more addresses does not change that.
-Monero hides sender and amount by design, though the exchange still knows who
-bought it and when.
+Cash, or coins you bought from a person, leave the least behind. If you bought bitcoins at an
+exchange that has your ID, the public record of payments leads straight back to it, and sending them
+through a few more addresses doesn't change that. Monero hides the sender and the amount, although
+the exchange still knows who bought it and when.
 
-The domain and the server should not be paid for from the same coins.
+Don't pay for the domain and the server with the same coins, or you've connected the two.
 
 
 ## 4. The domain
 
-Registering one normally asks for a name and an address, and giving false ones is
-a reason to lose it.  The way around is a company that registers the domain in its
-own name and lets the customer use it.  Njalla is the best known.  It takes
-an email address or a chat address, and Bitcoin or Monero.
+To register a domain you normally have to give a name and address, and if you give a false one
+that's a reason to take the domain away. The way around it is a company that registers the domain in
+its own name and lets you use it. The best known is Njalla. It only asks for an email or chat
+address, and takes Bitcoin or Monero.
 
-The price of this is control.  The company is the owner on paper, can drop a
-customer, and is reported to have done so.  Losing the domain loses the address, and whoever has
-it next gets the mail that comes after.
+The trouble is that the company is then the owner on paper. It can drop you as a customer, and there
+are reports that it has done that to people. If you lose the domain you lose the address, and
+whoever gets it next gets your mail.
 
-Anything tied to the address should have another way in where the site offers one, such
-as recovery codes written on paper.
+So if a site offers another way in, such as recovery codes, write those down on paper.
 
 
 ## 5. The server
 
-The smallest one that any company rents out is enough.  It should be another company
-than the domain's, so that one letter does not reach both, and it has to
-allow incoming connections on port 25, which is worth asking before paying.
+The smallest one a company rents out is enough. Use a different company than for the domain, so that
+one letter to one company doesn't get someone both. It has to allow incoming connections on port 25,
+so ask before you pay.
 
-It is only ever reached through Tor, with an SSH key made for it alone.
+Only ever connect to it through Tor, with an SSH key you've made just for it.
 
 ```
 ssh-keygen -t ed25519 -C '' -f ~/.ssh/box
 ssh -i ~/.ssh/box -o IdentitiesOnly=yes -o ProxyCommand='nc -X 5 -x 127.0.0.1:9050 %h %p' root@SERVER
 ```
 
-The empty `-C ''` matters.  Without it the key carries the user's and the
-computer's name.
+Don't leave out the empty `-C ''`. Without it, the key has your user name and your computer's name
+in it.
 
-Then the inbox goes on it as in [INBOX.md](INBOX.md) section 7, with an onion
-service in place of a web address.  In `/etc/tor/torrc` on the server:
+Then put the inbox on it as in [INBOX.md](INBOX.md) section 7, with an onion service in place of a
+web address. In `/etc/tor/torrc` on the server:
 
 ```
 HiddenServiceDir /var/lib/tor/inbox
 HiddenServicePort 80 127.0.0.1:8025
 ```
 
-After Tor is restarted, `/var/lib/tor/inbox/hostname` has the address, a long name
-that ends in `.onion`.  The holder's side then needs no web server and no
-certificate, and the domain gives away nothing but where the mail goes in.
+After you restart Tor, the address is in `/var/lib/tor/inbox/hostname`. It's a long name that ends
+in `.onion`. You don't need a web server or a certificate for your side of it, and all the domain
+gives away is where the mail goes in.
 
-Two DNS records do that, an `A` record for the server and an `MX` record that names
-it.
+That takes two DNS records, an `A` record for the server and an `MX` record that names it.
 
 
 ## 6. Claiming it
 
-In the app, Add an inbox takes the domain, the claim code and the onion address,
-with Go through Tor ticked.  Or in a terminal:
+In the app, choose Add an inbox, enter the domain, the claim code and the onion address, and tick Go
+through Tor. You can also do it in a terminal:
 
 ```
 python3 -m inbox.client claim DOMAIN CODE --url http://NAME.onion --proxy tor
 ```
 
-From then on everything of the inbox's goes through Tor.  If Tor is not running it
-fails, and never goes around.  When a key is replaced, the app tells the sites
-itself, and the Device page has its own Go through Tor for that.
+From then on, everything the inbox does goes through Tor. If Tor isn't running it fails, and it
+never connects directly instead. Replacing a key is separate, because there the app contacts the
+sites itself. The Device page has its own Go through Tor for that.
 
-Sites are visited in Tor Browser, with passwords copied over from the app.  Tor Browser
-lets no page reach a program on the same computer, which also keeps sites from finding
-out that the app is there.  Signing in with the key itself needs the browser extension
-([PASSWORDS.md](PASSWORDS.md) section 6).  The Tor Project advises against any added
-extension, since it can make one Tor Browser stand out from the others, so whoever needs
-to stay unknown should leave it out.  In another browser the site sees the computer's own
-address.
+Visit sites in Tor Browser and copy the passwords over from the app. Tor Browser doesn't let a page
+reach programs on your computer, so sites can't find out that you have the app. To sign in with the
+key itself you'd need the browser extension ([PASSWORDS.md](PASSWORDS.md) section 6). The Tor
+Project advises against adding any extension, since it can make your Tor Browser stand out from the
+others, so leave it out if you need to stay unknown. If you use another browser, the site sees your
+computer's real address.
 
 
 ## 7. Living with it
 
-- The laptop is not left on.  A computer that is taken while it runs is open,
-  and the hours when an address goes quiet say something about where it is.
-- Mail is fetched at irregular times, between 15 and 45 minutes apart through Tor.
-  The server still sees when the computer is on at all.
-- Two public resolvers are asked about the domain every few hours, through Tor.
-- The folder on the computer names the domain, and says when mail came.  Its disk
-  has to be encrypted.
-- The way someone writes is a trace too, and so are the hours they are awake.
-- The domain and the server run out.  The inbox warns ahead of the domain's date, and
-  renewing is another payment that must not lead back.
+- Don't leave the laptop on. If someone takes it while it's running, it's open to them. The hours
+  when an address goes quiet also say something about where you are.
+- Mail is fetched at irregular times, 15 to 45 minutes apart through Tor. The server can still see
+  when your computer is on at all.
+- It asks two public resolvers about the domain every few hours, through Tor.
+- The folder on your computer names the domain and says when mail came, so the disk has to be
+  encrypted.
+- How you write can give you away, and so can the hours you're awake.
+- The domain and the server have to be renewed. You're warned before the domain's date. Each renewal
+  is another payment that must not lead back to you.
 
 
 ## 8. What is tested
 
-Claiming, fetching, releasing and an 8.6 MB message through a real Tor to an onion
-service on the same machine, with every connection watched.  Nothing went around,
-also with Tor stopped.
+We've tested claiming, fetching, releasing and an 8.6 MB message over the real Tor network, to an
+onion service on the same machine, while watching every connection. Nothing went around Tor, and
+nothing did when we stopped Tor either.
 
-Tails, the companies and this guide from beginning to end are not tested.  Terms and
-companies change, and what is said of Njalla is as of December 2026.
+We haven't tested Tails, any of the companies, or this guide from beginning to end. Companies change
+their terms, and what it says about Njalla is as of December 2026.

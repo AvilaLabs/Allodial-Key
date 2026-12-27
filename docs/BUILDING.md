@@ -1,53 +1,52 @@
 # Building and flashing
 
-Three things can be built from this repository: the firmware for a board, the
-firmware as a desktop emulator (`libjade`), and the C drivers the host tests
-use.  Only the first needs hardware.
+You can build the firmware for a board, the same firmware as an emulator that runs on your computer
+(`libjade`), and the app for Linux. You only need hardware for the first.
 
-**Never flash this onto an official Blockstream Jade.**  Those units have
-secure boot and their own keys, and the configurations for them were removed.
+**Never flash this onto an official Blockstream Jade.** Those have secure boot and their own keys,
+and we've removed the configurations for them.
 
 
 ## Boards
 
-A board is chosen by copying its file from `configs/`.
+To choose a board, you copy its file from `configs/`.
 
 | Configuration (`configs/sdkconfig_display_...`) | Chip | State |
 |---|---|---|
-| `ttgo_tdisplay`, `ttgo_tdisplay_release` | esp32 | LilyGO T-Display, the board everything is tested on.  Release build on every push |
-| `ttgo_tdisplays3procamera`, `..._release` | esp32s3 | LilyGO T-Display S3 Pro with camera, for the QR air gap.  Release build on every push |
-| `m5blackgray`, `m5core2`, `m5fire`, `m5stickcplus`, `m5stickcplus2` | esp32 | From Jade.  They build, and have never been run with this firmware |
+| `ttgo_tdisplay`, `ttgo_tdisplay_release` | esp32 | LilyGO T-Display, the board everything is tested on. A release build is made on every push |
+| `ttgo_tdisplays3procamera`, `..._release` | esp32s3 | LilyGO T-Display S3 Pro with camera, for the QR air gap. A release build is made on every push |
+| `m5blackgray`, `m5core2`, `m5fire`, `m5stickcplus`, `m5stickcplus2` | esp32 | From Jade. They build, but nobody has run this firmware on them yet |
 | `m5cores3`, `m5sticks3`, `ttgo_tdisplays3`, `ttgo_twatchs3`, `waveshares3_touch_lcd2`, `waveshares3_touch_lcd35` | esp32s3 | The same |
 
-Before buying one:
+Some things to know before you buy one:
 
-- The T-Display S3 Pro is sold with a GC0308 or an OV5640 camera.  Its
-  configuration has only the GC0308's driver.
-- The CoreS3 SE has no camera, and `m5cores3` expects one.
-- The Core2 sold now (v1.1) has a different power chip (AXP2101) from the one
-  `m5core2` drives (AXP192), so it is not expected to work.
+- The T-Display S3 Pro is sold with either a GC0308 or an OV5640 camera. The configuration only has
+  the driver for the GC0308.
+- `m5cores3` expects a camera, and the CoreS3 SE doesn't have one.
+- `m5core2` drives an AXP192 power chip. The Core2 they sell now (v1.1) has an AXP2101, so I
+  wouldn't expect it to work.
 - The Core2, StickC Plus and StickC Plus2 are discontinued.
 - Both Waveshare boards are also sold without the camera.
 
-A file without `_release` is a **debug build**: the connected computer can load
-and replace the seed, and the home screen says "DEBUG BUILD".  Use it with the
-public test seed only.  The release files turn debug mode off.  They leave flash
-encryption and secure boot off, because those burn one-time fuses in the chip.
-[THREATS.md](THREATS.md) section 2 says what is lost without them, and
-[DESIGN.md](DESIGN.md) section 9 has the choices.  No board should hold a real seed yet.
+A file without `_release` in its name makes a **debug build**. The computer it's connected to can
+then load and replace the seed, and the home screen says "DEBUG BUILD". Only use it with the public
+test seed. The release files turn debug mode off. They don't turn on flash encryption and secure
+boot, because those burn fuses in the chip that you can't change back. [THREATS.md](THREATS.md)
+section 2 says what you lose without them, and [DESIGN.md](DESIGN.md) section 9 has the choices.
+Don't put a real seed on any board yet.
 
 
 ## The firmware
 
-It needs ESP-IDF v5.5.5, Espressif's toolchain
-([their guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32/get-started/index.html)):
+You need Espressif's toolchain, ESP-IDF v5.5.5 ([their
+guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32/get-started/index.html)):
 
 ```
 git clone -b v5.5.5 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf-v5.5.5
 ~/esp/esp-idf-v5.5.5/install.sh esp32 esp32s3
 ```
 
-Then, from the root of this repository, for the T-Display:
+Then, for the T-Display, from the root of this repository:
 
 ```
 git submodule update --init --recursive
@@ -59,19 +58,42 @@ idf.py build
 idf.py -p /dev/ttyACM0 flash
 ```
 
-`sdkconfig` is generated from `sdkconfig.defaults` and is not updated when that
-changes, so delete it, and `build`, when changing board or options.
+`sdkconfig` is generated from `sdkconfig.defaults` the first time and doesn't follow it after that,
+so if you change the board or an option, delete it and `build` first.
 
-The port is usually `/dev/ttyACM0` or `/dev/ttyUSB0` on Linux.  If it can't be
-opened, the user is not in the group that owns it (`ls -l /dev/ttyACM0`, often
-`dialout`): `sudo usermod -aG dialout $USER`, then log in again.  A board that
-isn't found at the default speed may need `-b 115200`.
+On Linux the port is usually `/dev/ttyACM0` or `/dev/ttyUSB0`. If you get an error opening it, your
+user probably isn't in the group that owns it. You can see which one that is with `ls -l
+/dev/ttyACM0`. It's often `dialout`, and then `sudo usermod -aG dialout $USER` adds you, after which
+you have to log in again. If the board isn't found at the default speed, try `-b 115200`.
+
+
+## The app for Linux
+
+`host/packaging/linux/build.sh` makes two files, a folder with an installer that works on most
+distributions, and a `.deb` for Debian and Ubuntu.
+
+```
+VERSION=0.1.0 host/packaging/linux/build.sh OUT tdisplay.zip
+host/packaging/linux/check.sh OUT/allodial-key-0.1.0-linux-x86_64.tar.xz
+```
+
+`tdisplay.zip` is the firmware that the app will put on a board, made with `desktop.bundle`
+([host/README.md](../host/README.md)). You can leave it out, and then the app can't set up a new
+board.
+
+The package has its own copy of Qt, taken from the wheels named in `qt.txt` and checked by their
+hashes, with the parts we don't use removed. Python and OpenSSL are the system's, so they get their
+security updates from your distribution. You need Python 3.10 or later.
+
+`check.sh` installs the package for a made-up user in a temporary folder, starts it, runs the tests
+of the window on the installed copy, and removes it again. It needs `QT` set to a folder that has
+the whole PySide6, because the tests use a module that isn't in the package.
 
 
 ## A release
 
-A tag like `1.1.0` has GitHub build the firmware file for each board.  The app
-accepts one only from a list signed by the release key, an owner key at the name
+When a tag like `1.1.0` is pushed, GitHub builds the firmware file for each board. The app only
+accepts a file that's on a list signed by the release key, which is an owner key at the name
 `allodial-key.release`:
 
 ```
@@ -81,17 +103,27 @@ python3 -m desktop.release sign DIR --device serial:/dev/ttyACM0
 python3 -m desktop.release check DIR
 ```
 
-The files and `firmware.json` then go on the releases page.  The public half of
-the key is `KEY` in `host/desktop/release.py`.  It is not set yet, so for now the
-app offers only firmware given to it with `--firmware`.  Builds are reproducible,
-so anyone can build the same tag and compare what they get.
+Then put the files and `firmware.json` on the releases page. The public half of the key goes in
+`KEY` in `host/desktop/release.py`. We haven't made that key yet, so for now the app only offers
+firmware you give it with `--firmware`. The builds are reproducible, so you can build the same tag
+yourself and see if you get the same file.
+
+What a version writes has to be readable by all the later ones, or people lose their passwords. So
+each release also adds a folder to `host/tests/kept/` with the files it wrote and what has to come
+out of them, and the tests open every one of those from then on. With the software device running:
+
+```
+cd host
+DEVICE=tcp:127.0.0.1:30121 python3 -m tests.test_kept write 0.1.0
+../phone/test.sh keep 0.1.0
+```
 
 
 ## The emulator
 
-`libjade` is the same firmware compiled for the desktop, with stand-ins for the
-hardware.  It is for tests only: anything that connects can read its storage.
-[Its README](../libjade/README.md) has the details.
+`libjade` is the same firmware compiled for your computer, with something in place of each piece of
+hardware. Only use it for testing, because anything that connects to it can read its storage.
+There's more in [its README](../libjade/README.md).
 
 ```
 export IDF_PATH=~/esp/esp-idf-v5.5.5
@@ -99,7 +131,7 @@ libjade/make_libjade.sh Debug --camera
 build_linux/libjade/libjade_daemon --tcp 30121
 ```
 
-This build presses its own buttons.  `--no-ci` waits for input instead.
+This build presses its own buttons. Add `--no-ci` if you want it to wait for input.
 
 
 ## The tests
@@ -113,10 +145,10 @@ DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_device      # the emul
 DEVICE=serial:/dev/ttyACM0 INTERACTIVE=1 python3 -m unittest tests.test_device    # a board, debug build
 ```
 
-They use Python 3.10 or later and no packages.  [host/README.md](../host/README.md)
-lists every test and what it covers.
+They need Python 3.10 or later and no packages. [host/README.md](../host/README.md) lists the tests
+and what they cover.
 
 
 ## Formatting
 
-`./format.sh` runs clang-format 19 over the C code.
+Run `./format.sh` on the C code before you commit. It uses clang-format 19.

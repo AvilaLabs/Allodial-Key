@@ -1,8 +1,8 @@
 # The computer's side
 
-Everything that runs on a computer: the command line, the desktop app, the browser extension,
-the inbox and the tests. It needs Python 3.10 or later. Only the desktop app's window needs a
-package.
+This is everything that runs on your computer, which is the command line, the desktop app, the
+browser extension, the inbox and the tests. You need Python 3.10 or later. The desktop app's window
+is the only part that needs a package.
 
 
 ## Setting up
@@ -11,13 +11,14 @@ package.
 curve/build.sh        # once, with gcc: libsecp256k1, the signing library of Bitcoin Core
 ```
 
-Everything that uses a secret key goes through that library, because plain Python would take a
-slightly different time for each key. With a real key the programs stop if it is missing.
+That library handles everything that uses a secret key. Plain Python would take a slightly different
+time for each key, and someone who can measure it could learn something about the key. If the
+library is missing, the programs won't work with a real key.
 
 
 ## The command line
 
-With a device on USB:
+With a device plugged in over USB:
 
 ```
 C="python3 -m authority.cli --device serial:/dev/ttyACM0"
@@ -30,22 +31,22 @@ $C sign shop.example "Pay 40 USD"  # an owner signature, approved on the device
 $C replace shop.example 1          # after a computer was lost: generation 1
 ```
 
-`python3 -m authority.cli --help` lists the rest. A debug build takes `test-seed`, which loads
-the public test seed. A test seed has no unlock secret to prove, so the commands after it need
-`--unproved`.
+`python3 -m authority.cli --help` lists the rest. On a debug build you can use `test-seed`, which
+loads the public test seed. That seed has no unlock secret to prove, so you have to add `--unproved`
+to the commands after it.
 
-**Unlocking** takes the PIN, typed on the device, and a secret that this computer keeps
-([PROJECT.md](../docs/PROJECT.md) section 5). `add-holder`, `holders` and `remove-holder`
-manage which computers and phones have one.
+To unlock the device you type the PIN on it, and this computer sends a secret that it keeps
+([PROJECT.md](../docs/PROJECT.md) section 5). `add-holder`, `holders` and `remove-holder` manage
+which computers and phones have such a secret.
 
-**Secrets** are kept in the login keyring. `--store files` keeps them in plain files under
-`--home` instead, and `move-to-keyring` moves such files into the keyring.
+Secrets are kept in the login keyring. If you'd rather have them in plain files under `--home`, use
+`--store files`. `move-to-keyring` moves such files into the keyring later.
 
 
 ### With a site
 
-The protocol is in [PROTOCOL.md](../docs/PROTOCOL.md). `authority.server` is the reference site.
-`--software-seed` does everything in software, for tests only.
+The protocol is in [PROTOCOL.md](../docs/PROTOCOL.md), and `authority.server` is the reference site.
+For tests you can use `--software-seed`, which does everything in software without a device.
 
 ```
 python3 -m authority.server --context shop.example --port 8080
@@ -60,7 +61,7 @@ $C signin-chain shop.example
 $C replace shop.example 1
 ```
 
-After a seed was replaced on the device, every site has to be told:
+After you replace a seed on the device, you have to tell every site:
 
 ```
 $C recognizers                                 # the sites this computer knows of
@@ -68,27 +69,26 @@ $C swap shop.example 2                         # tell one site about the new see
 python3 -m authority.cli --device ... swap-all 2       # tell them all
 ```
 
-`swap-all` ends by naming every site that still lacks the new seed. The old one has to stay on
-the device until that list is empty. It tells them one right after the other. `--proxy tor`
-before the command goes through Tor, and fails if Tor is not running.
+When `swap-all` is done it lists any sites that still don't have the new seed. Keep the old one on
+the device until that list is empty. It tells the sites one right after another. If you put `--proxy
+tor` before the command it goes through Tor, and fails if Tor isn't running.
 
-After seeds were added on the device, every account has to be moved to all of them, before one of the
-first seeds is replaced:
+If you've added seeds on the device, move every account to all of them before you replace one of the
+first ones:
 
 ```
 $C grow shop.example                           # one site
 python3 -m authority.cli --device ... grow-all # all of them
 ```
 
-`move` takes an account from a seed in software to the device.
-
-On a new computer, `find` gets the account from the keys the device holds.
+`move` takes an account from a seed in software to the device. On a new computer, `find` finds your
+account at a site from the keys the device has.
 
 
 ## The desktop app
 
-It sets up a blank board and looks after a device that has a key. For now it supports the LilyGO
-T-Display.
+The app sets up a blank board, and after that it's where you look after the device. So far it only
+supports the LilyGO T-Display.
 
 ```
 pip install PySide6-Essentials
@@ -96,30 +96,33 @@ python3 -m desktop.bundle ../build tdisplay fw.zip     # a firmware build as one
 python3 -m desktop --firmware fw.zip
 ```
 
-- **Setting up** writes the firmware through the program in the chip's ROM, then takes the first
-  unlock. The seed words and the PIN stay on the device.
-- **Starting without a device** keeps the seed on this computer, sealed with a password. The
-  Device page then has a button that moves every account to a device.
-- **Device** unlocks and locks it, puts the everyday key on this computer, adds and removes
-  computers and phones, and replaces keys. Another computer joins with a pairing file, which
-  opens nothing without the device and its PIN.
-- **Telling sites about a new key** takes one round of approvals on the device. The app then sends
-  it to all of them at once, or one at a time over about a week while it is open. It can go
-  through Tor, or through Tor Browser while that is open.
-- **Updates** leave the device's storage alone and are only taken from a signed list. The app
-  looks for one when told to, and never goes back to an older version.
-- **Passwords** makes a password when it is asked for and keeps the sealed list of sites
+[BUILDING.md](../docs/BUILDING.md) says how to make a package that can be installed.
+
+- **Setting up a board** writes the firmware through the program in the chip's ROM and then does the
+  first unlock. You see the seed words and enter the PIN on the device, and the computer never has
+  them.
+- **If you start without a device,** the seed is kept on this computer, encrypted with a password.
+  The Device page then has a button that moves every account to a device.
+- **The Device page** is where you unlock and lock it, put the everyday key on this computer, add
+  and remove computers and phones, and replace keys. To connect another computer you take a pairing
+  file to it. The file is no use to anyone without the device and its PIN.
+- **When you replace a key,** you approve everything on the device in one go. The app then tells all
+  the sites at once, or one at a time over about a week while it's open. It can go through Tor, or
+  through Tor Browser if you have that open.
+- **Updates** don't touch the device's storage and are only accepted from a signed list. The app
+  checks for one when you tell it to, and never installs an older version.
+- **The Passwords page** makes a password when you ask for it and keeps the encrypted list of sites
   ([PASSWORDS.md](../docs/PASSWORDS.md)).
-- **Inbox** is there once an inbox is added ([INBOX.md](../docs/INBOX.md)).
+- **The Inbox page** is only there if you've added an inbox ([INBOX.md](../docs/INBOX.md)).
 
-The app looks at the device when a cable is moved, when its window is returned to and after each
-action, and never on a clock. Any message counts as use and would keep the device from locking
-itself.
+The app looks at the device when you move a cable, when you come back to its window and after each
+thing you do. It doesn't check on a timer, because the device counts any message as use, and then it
+would never lock itself.
 
-The Device page also connects the browser extension, which signs in with the key or fills in a
-password. `python3 -m browser install` does the same and includes Tor Browser. Either has to be done
-again if this folder moves. A second extension keeps passkeys on the device, in Chrome and the browsers
-built on it ([PASSKEYS.md](../docs/PASSKEYS.md)).
+You also connect the browser extension on the Device page. It signs in with the key or fills in a
+password. `python3 -m browser install` does the same and can also do Tor Browser. If you move this
+folder you have to do it again. A second extension is for passkeys, and it works in Chrome and the
+browsers based on it ([PASSKEYS.md](../docs/PASSKEYS.md)).
 
 
 ## Systems
@@ -132,20 +135,20 @@ built on it ([PASSKEYS.md](../docs/PASSKEYS.md)).
 | The signing library | gcc | clang | Git's bash and a MinGW gcc |
 | Bluetooth and QR codes | yes | no | no |
 
-The app is used with real boards on Linux. On macOS and Windows its tests run on every push, and
-no board has been connected there yet.
+I use the app with real boards on Linux. On macOS and Windows its tests run on every push, but
+nobody has connected a board there yet.
 
-- A board with a CP210x or CH340 chip may need its maker's driver on Windows.
-- Python from python.org trusts no website on macOS until its "Install Certificates" step was
-  run. The inbox needs that.
-- On macOS the app cannot tell when another user of the same computer connects to it
+- On Windows, a board with a CP210x or CH340 chip may need a driver from the chip's maker.
+- On macOS, Python from python.org doesn't trust any website until you've run its "Install
+  Certificates" step. The inbox needs that.
+- On macOS the app can't tell if it's another user of the same computer that's connecting to it
   ([THREATS.md](../docs/THREATS.md) section 5).
 
 
 ## Bluetooth
 
-It is off until it is turned on in the device's settings, and works on Linux. The device is paired
-once with BlueZ:
+This works on Linux. Bluetooth is off until you turn it on in the device's settings, and you have to
+pair the device once with BlueZ:
 
 ```
 bluetoothctl                 # power on, agent on, default-agent
@@ -156,22 +159,23 @@ bluetoothctl                 # power on, agent on, default-agent
 python3 -m authority.cli --device ble:AA:BB:CC:DD:EE:FF/random unlock
 ```
 
-The test build that approves by itself has a fixed address, `ble:AA:BB:CC:DD:EE:FF/public`.
+The test build that approves everything by itself has a fixed address,
+`ble:AA:BB:CC:DD:EE:FF/public`.
 
 
 ## QR codes
 
-A device with a camera works with no cable and no radio ([DESIGN.md](../docs/DESIGN.md),
-"The air-gap QR transport").
+If the device has a camera, you can use it without a cable or a radio
+([DESIGN.md](../docs/DESIGN.md), "The air-gap QR transport").
 
 ```
 qr/build.sh                                    # once, with gcc
 python3 -m authority.cli --device qr unlock    # and every other command
 ```
 
-A page opens in the browser, shows the request to the device's camera and reads the answer with
-the webcam. "Air gap (QR)" has to be open on the device, and its top left button is pressed each
-time the page says so. An owner signature is 73 codes or more and takes the better part of a
+A page opens in your browser. It shows the request to the device's camera and reads the answer with
+your webcam. You need to have "Air gap (QR)" open on the device, and you press its top left button
+each time the page tells you to. An owner signature is 73 codes or more, so it takes most of a
 minute.
 
 
@@ -182,8 +186,8 @@ tests/c/build.sh                                       # the firmware's C, with 
 python3 -m unittest discover -s tests -t .             # the tests that need a device are skipped
 ```
 
-With the emulator or a debug build on a board ([BUILDING.md](../docs/BUILDING.md)), `DEVICE` runs
-those too. They load the public test seed and wipe what the device holds.
+If you have the emulator or a board with a debug build ([BUILDING.md](../docs/BUILDING.md)), set
+`DEVICE` to run those too. They load the public test seed and erase whatever is on the device.
 
 ```
 DEVICE=tcp:127.0.0.1:30121 python3 -m unittest tests.test_device
@@ -194,18 +198,19 @@ DEVICE=ble:AA:BB:CC:DD:EE:FF/public python3 -m unittest tests.test_device
 | Tests | Cover |
 |---|---|
 | `test_crypto`, `test_hashsig`, `test_message`, `test_examples` | the key tree, both signatures, the message rules and [examples.json](../docs/examples.json) |
+| `test_kept` | that this version can read what each released version wrote, and gives the same keys |
 | `test_protocol`, `test_threshold`, `test_web` | the protocol, sets of seeds, the browser flow |
 | `test_device`, `test_device_*`, `test_holder` | the device: approvals, the proof before the PIN, unlocking, storage, sets of seeds, damaged and hostile messages |
-| `test_write_limit` | how often the list may be rewritten. A board has to be freshly started for it, and for `test_device_list` and `test_device_hostile` |
+| `test_write_limit` | how often the list may be rewritten. Restart a board before this one, and before `test_device_list` and `test_device_hostile` |
 | `test_qr_airgap`, `test_webcam` | the QR codes, on an emulator built with `--camera` |
 | `test_passwords`, `test_browser`, `test_browser_real` | passwords, passkeys, the list of sites, both extensions |
 | `test_inbox`, `test_inbox_*` | the inbox |
 | `test_desktop`, `test_desktop_*` | the app and its window |
 
-Some need more, and say so at the top of the file. `test_device_setup_ui` drives the device's own
-screens on an emulator built with `--no-ci --display v1`. `test_browser_real` takes `BROWSERS`,
-a list such as `brave,chromium,firefox`, or `TORBROWSER` and `TOR`, and `test_inbox_tor` takes `TOR`, the path of the
-program.
+Some of them need more than that, and it says so at the top of the file. `test_device_setup_ui`
+works the device's own screens on an emulator built with `--no-ci --display v1`. `test_browser_real`
+takes `BROWSERS`, a list such as `brave,chromium,firefox`, or `TORBROWSER` and `TOR`.
+`test_inbox_tor` takes `TOR`, the path of the program.
 
 
 ## Where things are
@@ -217,6 +222,7 @@ program.
 | `browser/` | the extension and the helper it talks to |
 | `inbox/` | the inbox's server and client |
 | `curve/`, `qr/` | the C libraries |
+| `packaging/` | what makes the installable app |
 | `tests/` | the tests |
 
-Each module says at its top what it does.
+Each module says what it does at the top of the file.

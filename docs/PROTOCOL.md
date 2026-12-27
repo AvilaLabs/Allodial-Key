@@ -1,113 +1,100 @@
 # Recognizer protocol, version 0
 
-What a recognizer (a site, a program, a person) does to let someone sign up,
-sign in and manage their account with keys alone: no email, no password, no
-reset.  The keys and signatures come from [DESIGN.md](DESIGN.md); the reasons
-are in [PROJECT.md](PROJECT.md).  Version 0 is for testing: it can change
-freely until something real depends on it.
+This is what a site has to do so that people can sign up, sign in and manage their account with keys
+alone, without an email address, a password or a reset. It doesn't have to be a site. It could be a
+program, or a person checking a signature, so in this document whoever does the checking is called
+the **recognizer**, and the person with the keys is the **holder**.
 
+How the keys and signatures are made is in [DESIGN.md](DESIGN.md), and the reasons are in
+[PROJECT.md](PROJECT.md). Version 0 is for testing. It can still change, until something real
+depends on it.
 
-**Writing another version of it.**  Any software that follows this page and
-DESIGN.md gives the same keys from the same seed words, and so opens the same
-accounts.  [examples.json](examples.json) has seeds with the keys, statements
-and signatures they must give, to check against; the firmware and the code in
-`host/` are both tested against it.  The hash-based signature is described byte
-for byte in section 11.
+If you want to write your own version of this, follow this page and DESIGN.md. You'll get the same
+keys from the same seed words, so you can open the same accounts. [examples.json](examples.json) has
+seeds with the keys, statements and signatures they have to give, and you can check yours against
+it. We test both the firmware and the code in `host/` that way. The hash-based signature is
+described byte for byte in section 11.
 
 
 ## 1. Rules
 
-1. **The recognizer verifies everything itself,** from its own record.  It
-   asks no one.
-2. **It stores public data only.**  Nothing in its record can sign or log in
-   as anyone (section 7).
-3. **Every owner action is a statement a person reads.**  The device shows
-   the exact text before signing; the recognizer rebuilds the same text and
-   checks the signature against it.  Nothing is signed that was not shown.
-   A statement that names a key (sign-up, a swap, a move) or a value derived from one
-   (a chain's anchor) is composed by the device itself from keys it derives, so
-   the holder's computer cannot put a key of its own in it, and the device
-   signs no free text that begins like a statement (section 2).  The
-   replacement is the one statement that is not text: the device shows its
-   fields (DESIGN.md section 7).
-4. **Owner actions need both owner signatures,** BIP340 and hash-based, over
-   the same hash, always, from as many of the account's seeds as its
-   threshold (section 2).  Everyday actions need one everyday
-   signature, until the recognizer's curve cutoff (section 6).
-5. **Nothing is replayable.**  Sign-up and everyday sign-in answer a fresh
-   challenge, a hash-chain sign-in uses up a value, and everything else carries a
-   number that must grow.  An owner statement that was signed and never delivered
-   stays good until a later one with a higher number is accepted, so a computer
-   that holds one back can still use it.  Statements name the context and the
-   number and not the account.
-6. **No number can be driven to its ceiling.**  Each counter may grow only a
-   little at a time (sections 3 and 5), so whoever can sign once cannot push
-   it so far that the next owner action is refused for good.
+1. **The recognizer verifies everything itself,** from its own record. It doesn't ask anyone else.
+2. **It only stores public data.** Nobody can use its record to sign or log in as anyone (section
+   7).
+3. **Every owner action is a statement that a person can read.** The device shows the exact text
+   before it signs. The recognizer writes the same text itself and checks the signature against it.
+   If a statement names a key (sign-up, a swap, a move) or something derived from one (a chain's
+   anchor), the device makes it from keys it derives itself. Otherwise malware on the holder's
+   computer could put its own key in, and a person can't tell one key from another by looking. For
+   the same reason, the device won't sign free text that begins like one of these statements
+   (section 2). The one exception is the replacement, which isn't text. The device shows its fields
+   instead (DESIGN.md section 7).
+4. **Owner actions need both owner signatures,** BIP340 and hash-based, over the same hash, always,
+   from as many of the account's seeds as its threshold (section 2). Everyday actions need one
+   everyday signature, until the recognizer's curve cutoff (section 6).
+5. **Nothing can be replayed.** Sign-up and everyday sign-in answer a fresh challenge, a hash-chain
+   sign-in uses up a value, and everything else carries a number that has to grow. If an owner
+   statement was signed but never delivered, it stays good until a later one with a higher number is
+   accepted, so a computer that kept one back can still use it. Statements name the context and the
+   number. They don't name the account.
+6. **No number can be pushed to its limit.** Each counter can only grow a little at a time (sections
+   3 and 5). Without that, someone who gets to sign once could use the highest number there is, and
+   every owner action after that would be refused for good.
 
 
 ## 2. Names and values
 
-- **Context:** the recognizer's own name, by the context rules (1 to 64
-  characters, `a-z 0-9 . _ : / @ -`); for a website, its domain.  The
-  holder's software must check that the context matches where it is
-  connecting before asking the device for anything, since the context is what
-  the person approves.
-- **Seeds and slots.**  A holder has from 1 to 15 seeds, as Bitcoin
-  multisig does (DESIGN.md section 6).  The account holds one owner key pair
-  per seed, in slots numbered from 1: the curve key and the hash-based key.
-  Its **threshold** `m`, from 1 to the number of slots `n`, is how many
-  different slots must sign each owner action.  Only a move changes it (section 5).  With
-  2 of 3, one stolen seed signs nothing and one lost seed costs nothing.
-  How the seeds are backed up and which devices hold them is the holder's
-  choice (DESIGN.md section 6); the recognizer cannot tell.
+- **Context:** the recognizer's own name, by the context rules (1 to 64 characters, `a-z 0-9 . _ : /
+  @ -`). For a website it's the domain. This is what the person approves on the device, so the
+  holder's software must check that it matches where it's connecting before it asks the device for
+  anything.
+- **Seeds and slots.** A holder has from 1 to 15 seeds, as Bitcoin multisig does (DESIGN.md section
+  6). The account holds one owner key pair per seed, in slots numbered from 1: the curve key and the
+  hash-based key. Its **threshold** `m`, from 1 to the number of slots `n`, is how many different
+  slots must sign each owner action. Only a move changes it (section 5). With 2 of 3, a thief needs
+  two of the seeds, and you can lose one. How the seeds are backed up and which devices hold them is
+  up to the holder (DESIGN.md section 6), and the recognizer can't tell.
 - **Key set:** `TH("authority/v0/keyset", m || n || curve_1 || hash_1 || ...
-  || curve_n || hash_n)`, `m` and `n` one byte each.  It changes when a seed
+  || curve_n || hash_n)`, `m` and `n` one byte each. It changes when a seed
   is swapped (section 5).
-- **Account:** identified by the key set it was created with, which never
-  changes afterwards.  The recognizer learns nothing else about the holder:
-  not the wallet, not other contexts.
-- **Challenge:** 16 random bytes from the recognizer, single use, valid for
-  five minutes.
-- **Statement:** a message by the message rules (printable ASCII, 1 to 512
-  characters, no space at either end, no two together), signed as
-  `TH("authority/v0/message", len(context) || context || statement)`.
-- **Statements the protocol defines** begin with `sign up `, `sign in `,
-  `contact `, `chain `, `swap ` or `move `.  The device signs a statement only through its own
-  request for it (sections 3 and 5), and refuses any other message that begins
-  with one of these (or is exactly one of these words).
-- Hex is lowercase.  Numbers are decimal, without leading zeros.
+- **Account:** identified by the key set it was created with, which never changes afterwards. That's
+  all the recognizer learns about the holder. It doesn't learn which wallet this is or what other
+  contexts there are.
+- **Challenge:** 16 random bytes from the recognizer, single use, valid for five minutes.
+- **Statement:** a message by the message rules (printable ASCII, 1 to 512 characters, no space at
+  either end, no two together), signed as `TH("authority/v0/message", len(context) || context ||
+  statement)`.
+- **Statements the protocol defines** begin with `sign up `, `sign in `, `contact `, `chain `, `swap
+  ` or `move `. The device signs a statement only through its own request for it (sections 3 and 5),
+  and refuses any other message that begins with one of these (or is exactly one of these words).
+- Hex is lowercase. Numbers are decimal, without leading zeros.
 
 
 ## 3. Sign-up
 
 1. The recognizer sends its context and a challenge.
-2. The holder's computer gives the device the context, the generation and the
-   challenge (`authority_signup`).  The device derives, for that context, the
-   owner key pair from each seed it holds, and the everyday key for that
-   generation, composes the statement
+2. The holder's computer gives the device the context, the generation and the challenge
+   (`authority_signup`). The device derives, for that context, the owner key pair from each seed it
+   holds, and the everyday key for that generation, composes the statement
 
    `sign up keys <key set> everyday <everyday key> generation <g> challenge <challenge>`
 
-   and signs it with the owner keys of as many slots as the threshold.  It
-   returns the key pairs, the everyday key and the signatures.  It shows
-   "Create an account at <context>", the wallet if not the first, the
-   threshold and number of seeds ("2 of 3"), "Everyday key generation #g" and
-   the challenge.  The
-   computer rebuilds the key set and the statement from the keys the device
-   reports and checks that it is what the device signed, and that the
-   everyday key is the one it holds.  The key set names every hash-based key
-   so that the curve signatures bind them: otherwise whoever relays the
-   sign-up could keep the curve signatures and attach hash keys of their own,
-   and own the account once the curve is cut off.  Because the device derives
-   every key, the computer cannot name any other either.
-3. The recognizer checks the challenge, that the generation is below 1024,
-   that there are 1 to 15 key pairs and a threshold from 1 to their number,
-   that no account exists for this key set, and the signatures.  It stores the key pairs, the everyday key and its
-   generation, under the key set as the account.
+   and signs it with the owner keys of as many slots as the threshold. It returns the key pairs, the
+   everyday key and the signatures. It shows "Create an account at <context>", the wallet if not the
+   first, the threshold and number of seeds ("2 of 3"), "Everyday key generation #g" and the
+   challenge. The computer rebuilds the key set and the statement from the keys the device reports
+   and checks that it is what the device signed, and that the everyday key is the one it holds. The
+   key set names every hash-based key so that the curve signatures cover them. If it didn't, someone
+   relaying the sign-up could keep the curve signatures and attach hash keys of their own, and
+   they'd own the account once the curve is cut off. The computer can't name any other key either,
+   because the device derives them all.
+3. The recognizer checks the challenge, that the generation is below 1024, that there are 1 to 15
+   key pairs and a threshold from 1 to their number, that no account exists for this key set, and
+   the signatures. It stores the key pairs, the everyday key and its generation, under the key set
+   as the account.
 
-That is the whole account.  The everyday key is bound by the owner's
-signatures from the start, so the record proves itself to anyone who reads
-it.
+That's all there is to an account. The owner's signatures cover the everyday key from the start, so
+anyone who reads the record can check it without trusting whoever kept it.
 
 
 ## 4. Sign-in
@@ -118,155 +105,136 @@ it.
    `sign in challenge <challenge>`
 
    and sends it with the account.
-3. The recognizer checks the challenge and the everyday signature against
-   the stored everyday key.
+3. The recognizer checks the challenge and the everyday signature against the stored everyday key.
 
-No device: day-to-day sign-in is the everyday key's job.
+The device isn't needed for this.
 
 
 ## 5. Managing the account
 
-All owner actions; each needs the device, and each is signed by the slots
-the account requires (section 2).  The computer says which slots sign; the
-device holds the seeds for them.
+These are all owner actions, so each one needs the device and is signed by as many slots as the
+account requires (section 2). The computer says which slots sign, and the device has the seeds for
+them.
 
-- **Replace the everyday key.**  The device signs the replacement (DESIGN.md
-  section 6) for generation `g` and the new everyday key.  The recognizer
-  accepts only `g` greater than the stored generation and at most 16 more, so
-  an old replacement replayed changes nothing and no replacement can jump to
-  the top of the range.  The old everyday key stops working at once.  **A site
-  must end the sessions it started with the old key**: a session records the
-  everyday generation it was begun with, and is ended once the record's
-  generation is greater (the reference site, `web.py`, does this on each
-  request).
-- **Contact address.**  The statement
+- **Replace the everyday key.** The device signs the replacement (DESIGN.md section 6) for
+  generation `g` and the new everyday key. The recognizer accepts only `g` greater than the stored
+  generation and at most 16 more, so an old replacement replayed changes nothing and no replacement
+  can jump to the top of the range. The old everyday key stops working at once. **A site must end
+  the sessions it started with the old key**: a session records the everyday generation it was begun
+  with, and is ended once the record's generation is greater (the reference site, `web.py`, does
+  this on each request).
+- **Contact address.** The statement
 
   `contact <address> sequence <n>`
 
-  sets where the recognizer may send notices (an email address, say), or
-  `contact none sequence <n>` to remove it.  Accepted only if `n` is greater
-  than the stored sequence and at most 1024 more.  Owner-signed, so a leaked
-  everyday key cannot redirect notices away from the owner.  The device composes it
-  from the address and the number (`authority_contact`) and shows "Set contact
-  address at <context> to <address>" (or "Remove contact address") and
+  sets where the recognizer may send notices (an email address, say), or `contact none sequence <n>`
+  to remove it. Accepted only if `n` is greater than the stored sequence and at most 1024 more. It
+  takes an owner signature because otherwise someone who stole the everyday key could have your
+  notices sent to them. The device composes it from the address and the number (`authority_contact`)
+  and shows "Set contact address at <context> to <address>" (or "Remove contact address") and
   "Sequence #n".
 - **Register a hash chain** (section 6):
 
   `chain generation <g> series <s> anchor <anchor> length <n>`
 
-  accepted only if `g` is the current generation and `s` is greater than the
-  stored series (0 if none) and at most 1024 more.  The device derives the
-  chain from the everyday key it holds, computes the anchor and composes the
-  statement (`authority_chain`), showing "Register a sign-in chain at
+  accepted only if `g` is the current generation and `s` is greater than the stored series (0 if
+  none) and at most 1024 more. The device derives the chain from the everyday key it holds, computes
+  the anchor and composes the statement (`authority_chain`), showing "Register a sign-in chain at
   <context>", the series, the length and the generation.
 
 - **Swap a seed:**
 
   `swap slot <i> curve <curve key> hash <hash-based key> sequence <n>`
 
-  puts the owner key pair of a new seed into slot `i`, signed by as many
-  current slots as the threshold, which may include slot `i` itself.  A key
-  already in another slot is refused.  Accepted only if `n` is greater than
-  the stored swap sequence and at most 1024 more.  The device derives the new
-  pair from the seed it now holds in slot `i` and composes the statement
-  (`authority_swap`), showing "Replace seed #i at <context>" and "Sequence
-  #n".  The old key pair stops counting at once, and the account keeps its
-  name.  For a seed that was stolen, lost or is being retired, the holder
-  swaps it at every recognizer, one by one; the computer keeps the list.
-  Until a recognizer has the swap, the other slots still sign there if they
-  meet the threshold, so nothing breaks half way.  Handing an account to
-  someone else would be the same swap, once per seed, but the statement would
-  name a key that another person's device derived, which breaks rule 3 as it
-  stands; DESIGN.md section 6 gives Bitcoin's answer, registering the other
-  devices first.  Changing the number of seeds or the threshold is a
-  move, below.  The everyday key comes from all the account's seeds together
-  (DESIGN.md section 3), so a generation made after a seed is replaced is a
-  different key.  The computer keeps the everyday branches it already has, so
-  sign-in goes on working at recognizers not yet swapped.  After a swap,
-  replace the everyday key there too, before registering a new chain.  While a
-  seed is lost, no new everyday generation can be made until it is replaced.
-  A device that keeps the old seed until every recognizer has the swap
-  (DESIGN.md section 6) can sign the swap with it, so a lone seed and a set
-  where every seed must sign can be replaced as well.
+  puts the owner key pair of a new seed into slot `i`, signed by as many current slots as the
+  threshold, which may include slot `i` itself. A key already in another slot is refused. Accepted
+  only if `n` is greater than the stored swap sequence and at most 1024 more. The device derives the
+  new pair from the seed it now holds in slot `i` and composes the statement (`authority_swap`),
+  showing "Replace seed #i at <context>" and "Sequence
+  #n". The old key pair stops counting at once, and the account keeps its
+  name. If a seed was stolen or lost, or you don't want to use it any more, you swap it at every
+  recognizer, one by one, and the computer keeps the list. You can stop halfway, because until a
+  recognizer has the swap, the other slots can still sign there if they meet the threshold. You
+  could give an account to someone else with the same swap, once per seed, but the statement would
+  then name a key that another person's device derived, and rule 3 doesn't allow that. DESIGN.md
+  section 6 has the way Bitcoin wallets deal with it, which is to register the other devices first.
+  Changing the number of seeds or the threshold is a move, below. The everyday key comes from all
+  the account's seeds together (DESIGN.md section 3), so a generation made after a seed is replaced
+  is a different key. The computer keeps the everyday branches it already has, so sign-in goes on
+  working at recognizers not yet swapped. After a swap, replace the everyday key there too, before
+  registering a new chain. While a seed is lost, no new everyday generation can be made until it is
+  replaced. A device that keeps the old seed until every recognizer has the swap (DESIGN.md section
+  6) can sign the swap with it, so a lone seed and a set where every seed must sign can be replaced
+  as well.
 
 - **Move to other keys:**
 
   `move keys <old key set> to <key set> everyday <everyday key> generation <g> sequence <n>`
 
-  gives the account a whole new key set, with any number of seeds and any
-  threshold, and its everyday key, in one step.  It takes an account from a seed
-  on a computer to a device, or from one seed to a set.  A key set is that of
-  section 2, over the pairs and the threshold of an account.  The recognizer puts
-  in the one the account has now as the old one.  So a move that was signed and
-  held back is worth nothing once the account has other keys, even if it carries
-  enough signatures for those.  The statement is signed twice.  `sigs` are the
-  owner signatures of the keys the account has, as for a swap.  `new_sigs` are
-  those of the new set, from as many of its slots as its own threshold, because
-  an account moved to keys that nobody holds would be lost for good.  `g` follows
-  the rule of a replacement and `n` that of a swap, with the same counter.  The old
-  keys and the old everyday key stop working at once, the sessions and the chain
-  end, and the account keeps its name.
+  gives the account a whole new key set, with any number of seeds and any threshold, and its
+  everyday key, in one step. It takes an account from a seed on a computer to a device, or from one
+  seed to a set. A key set is that of section 2, over the pairs and the threshold of an account. The
+  recognizer puts in the one the account has now as the old one. So if someone kept back a move that
+  was signed, it's no use to them once the account has other keys, even if it carries enough
+  signatures for those. The statement is signed twice. `sigs` are the owner signatures of the keys
+  the account has, as for a swap. `new_sigs` are those of the new set, from as many of its slots as
+  its own threshold, because if you moved an account to keys that nobody has, it would be lost for
+  good. `g` follows the rule of a replacement and `n` that of a swap, with the same counter. The old
+  keys and the old everyday key stop working at once, the sessions and the chain end, and the
+  account keeps its name.
 
-  The device composes the statement from the keys it holds, as at sign-up, so it
-  can only be asked to sign for its own.  A seed on a computer signs its half
-  there.  Whoever copied that seed can make the same move to keys of their own,
-  and the first one counts.  Between two devices a move is not defined yet, for the
-  reason given for a swap.
+  The device composes the statement from the keys it holds, as at sign-up, so it can only be asked
+  to sign for its own. If the old seed is on a computer, it signs its half there. Someone who has
+  copied that seed can make the same move to keys of their own, and the first one to arrive counts.
+  A move between two devices isn't defined yet, for the same reason as with a swap.
 
-- **Find the account.**  An account keeps its first name through every swap,
-  and a restored device can only derive its current keys.  So a holder whose
-  computer is gone asks with one curve key (`find`), and the recognizer returns
-  every account holding that key in a slot now, with its public record: the
-  key pairs, the threshold and the counters.  The contact address is left
-  out.  The request is unsigned; whoever knows an owner key could already
-  recognise it.  Someone else can name a holder's public key in an account of
-  their own, so the holder takes only an account with its own number of seeds
-  and threshold whose every slot holds a key it can derive, from a current or
-  an old seed; with any slot unknown it asks the person.
+- **Find the account.** An account keeps the name it was created with through every swap, but a
+  device you've restored can only derive its current keys. So if you've lost the computer, the new
+  one asks with one curve key (`find`), and the recognizer returns every account holding that key in
+  a slot now, with its public record: the key pairs, the threshold and the counters. The contact
+  address is left out. The request isn't signed, since someone who knows an owner key could already
+  recognize it. Anyone can put your public key in an account of their own, so your software only
+  accepts an account that has the number of seeds and the threshold it expects, and where every slot
+  holds a key it can derive from a current or an old seed. If it doesn't know one of the slots, it
+  asks you.
 
-The device itself signs no generation above 1023 and no sequence or series
-above 2^20, and no chain longer than 10,000; the reference recognizer bounds
-the length the same way.
+The device itself signs no generation above 1023 and no sequence or series above 2^20, and no chain
+longer than 10,000; the reference recognizer bounds the length the same way.
 
 
 ## 6. The curve cutoff and hash-chain sign-in
 
-Each recognizer may set a **cutoff date**, by its own decision, after which
-it no longer trusts curve-only signatures.  From then on:
+If the curve is broken some day, a recognizer can stop trusting signatures that only use it. Each
+one decides that for itself by setting a **cutoff date**. From then on:
 
-- owner actions work as before: their hash-based half carries them;
+- owner actions work as before, because they have the hash-based signature as well;
 - everyday signatures are refused;
-- sign-in continues through a hash chain, if one is registered, or else
-  through the device.
+- to sign in you use a hash chain if you've registered one, or else the device.
 
-**Hash-chain sign-in** (Lamport, 1981) uses SHA-256 alone.  The holder's
-computer derives, from the everyday private key `k` for the context,
+**Hash-chain sign-in** (Lamport, 1981) uses SHA-256 alone. The holder's computer derives, from the
+everyday private key `k` for the context,
 
     x_0 = TH("authority/v0/chain/seed", k || be32(s))
     x_i = TH("authority/v0/chain", be32(i) || x_(i-1))      for i = 1 .. n
 
-and registers the anchor `x_n` with an owner statement (section 5), which the
-device composes from the same derivation, so the anchor is the one for the
-everyday key it holds.  The
-recognizer stores the anchor as the current value, at position `n`.  To sign
-in, the computer sends the value one position lower; the recognizer hashes it
-back up, compares with the current value, and on a match stores the new value and
-position.  It tries up to 16 positions, so that a sign-in lost on the way, which the
-computer counts as used, does not end the series.  So:
+and registers the anchor `x_n` with an owner statement (section 5), which the device composes from
+the same derivation, so the anchor is the one for the everyday key it holds. The recognizer stores
+the anchor as the current value, at position `n`. To sign in, the computer sends the value one
+position lower; the recognizer hashes it back up, compares with the current value, and on a match
+stores the new value and position. It tries up to 16 positions, so that a sign-in lost on the way,
+which the computer counts as used, does not end the series. This means that:
 
-- the record only ever holds values already used, which are worthless;
-- a sign-in seen in transit cannot be used again;
-- when the chain runs low, a new series is registered by the owner.
+- the record only has values that were already used, which are no good to anyone;
+- someone who saw a sign-in go by can't use it again;
+- when the chain is running out, the owner registers a new series.
 
-The position is in each step's hash so the same value cannot serve at two
-positions.  A chain belongs to one everyday generation; replacing the
-everyday key ends it.
+The position is in each step's hash so the same value cannot serve at two positions. A chain belongs
+to one everyday generation; replacing the everyday key ends it.
 
-Like a password, a chain value can be relayed by whoever intercepts it before
-it arrives; the connection must protect it in transit.  An everyday
-signature over a fresh challenge does not have that weakness, which is why
-the chain is the fallback after the cutoff, not the default.  It can be
-registered and tested before any cutoff.
+If someone intercepts a chain value before it arrives, they can use it themselves, as they could
+with a password, so the connection has to protect it. An everyday signature over a fresh challenge
+doesn't have that weakness. That's why we only use the chain after a cutoff. You can register one
+and test it before then.
 
 
 ## 7. What the recognizer stores
@@ -283,13 +251,12 @@ Per account:
 | chain: generation, series, current value, position | yes: used values only |
 | the sign-up statement and its signatures | yes: proves the record |
 
-A stolen copy of all of it signs nothing and logs in nowhere.
+Someone who steals all of it still can't sign anything or log in anywhere.
 
 
 ## 8. Transport
 
-Version 0 runs over HTTP with JSON bodies, hex for bytes, under
-`/authority/v0/`:
+Version 0 runs over HTTP with JSON bodies, hex for bytes, under `/authority/v0/`:
 
 | Request | Body | Reply |
 |---|---|---|
@@ -304,153 +271,135 @@ Version 0 runs over HTTP with JSON bodies, hex for bytes, under
 | `POST signin-chain` | `{account, value}` | `{ok, position}` |
 | `POST find` | `{curve}` | `{ok, accounts}` |
 
-`keys` is a list of 1 to 15 `{curve, hash}`, in slot order.  `sigs` is a
-list of `{slot, sig, hash_sig}`, one per signing slot, slots counted from 1.
-Sign-in names the account by its everyday key, or by its id where the holder's
-program knows that.  The id takes every owner key to work out, so a computer or a
-phone that never saw the account made would need the device for it.  For this no two
-accounts at a recognizer may hold the same everyday key.  A `signup` or `replace`
-that brings a key another account has is refused, and so the same seeds make one
-account at a site, not one for each threshold.
-Refusals are `{ok: false, error}` with a short reason.  Other carriers (the
-passkey standard with secp256k1, for instance) can carry the same statements
-later.
+`keys` is a list of 1 to 15 `{curve, hash}`, in slot order. `sigs` is a list of `{slot, sig,
+hash_sig}`, one per signing slot, slots counted from 1. Sign-in names the account by its everyday
+key, or by its id if the holder's program knows that. You need every owner key to work out the id,
+so a computer or a phone that wasn't there when the account was made would need the device for it.
+For this to work, no two accounts at a recognizer may hold the same everyday key. A `signup` or
+`replace` that brings a key another account has is refused, and so the same seeds make one account
+at a site, not one for each threshold. Refusals are `{ok: false, error}` with a short reason. Other
+carriers (the passkey standard with secp256k1, for instance) can carry the same statements later.
 
-The challenges need no memory.  The one in `host/authority/recognizer.py` is the
-time, a random part and a seal made with a key of its own, and only those that came
-back are remembered.  So nobody can push out another person's challenge by asking
-for many.
+If a site had to remember every challenge it gave out, someone could ask for a huge number of them
+and push out everyone else's. The reference in `host/authority/recognizer.py` doesn't need to. Its
+challenge is the time, a random part and a seal made with a key of its own, and it only remembers
+the ones that came back.
 
-Two things the reference recognizer leaves to whoever builds on it.  Anyone can
-create accounts without end, and it writes its whole file at each change.  A site
-open to the public has to limit sign-ups and keep the accounts in a database.
+There are two things the reference doesn't deal with. Anyone can create as many accounts as they
+like, and it writes its whole file at each change. If your site is open to the public, you'll have
+to limit sign-ups and keep the accounts in a database.
 
 
 ## 9. In a browser
 
-This needs no browser extension and nothing from a browser vendor.  The site sends the
-browser to the holder's own local app, the way sign-in with a provider sends
-it to the provider, except that the provider is the holder's own computer.
+You can do this without a browser extension or any help from the browser's maker. When you sign in
+to a site with Google, the site sends your browser to Google and Google sends it back with an
+answer. This works the same way, except that the browser is sent to an app on your own computer.
 
-1. The site's page links to `http://127.0.0.1:47110/authorize` with the
-   context, a fresh challenge, the action (`signin`, `signup` or `contact`,
-   with its address and sequence) and a return URL, which is exactly
+1. The site's page links to `http://127.0.0.1:47110/authorize` with the context, a fresh challenge,
+   the action (`signin`, `signup` or `contact`, with its address and sequence) and a return URL,
+   which is exactly
 
    `https://<context>/authority/v0/return/<action>`
 
-   (`http` only when the context is a loopback host, `127.0.0.1` or
-   `localhost`), with no query and no fragment.  The site ties that challenge
-   to a short-lived cookie in this browser.
-2. The local app shows, in words, what is asked ("shop.example wants you to
-   sign in") with Approve and Deny.  The link alone never signs.
-3. On Approve the app signs for exactly that request and answers with a form
-   that posts the body to the return URL.  It posts nowhere else: the return
-   URL must be exactly the one above for the context and the action, over
-   https except on the computer itself, so a signed answer is never posted to
-   another path of the site (a page that stores or shows what it is sent) or
-   to another site.  A page on evil.example can only ever obtain signatures
-   for evil.example, so there is nothing to phish.  A site serves the same
-   address (`/authority/v0/return/signin`, `.../signup`, `.../contact`).
-4. The site stores the posted body under a single-use token and redirects to
-   its own page, which acts only if the challenge was tied to this browser's
-   cookie.  A signed answer that somebody else pushes into the browser therefore
-   cannot sign the holder in to a stranger's account.
+   (`http` only when the context is a loopback host, `127.0.0.1` or `localhost`), with no query and
+   no fragment. The site ties that challenge to a short-lived cookie in this browser.
+2. The local app shows, in words, what is asked ("shop.example wants you to sign in") with Approve
+   and Deny. The link alone never signs.
+3. On Approve the app signs for exactly that request and answers with a form that posts the body to
+   the return URL. It posts nowhere else: the return URL must be exactly the one above for the
+   context and the action, over https except on the computer itself, so a signed answer never goes
+   to another site, or to another path of the site (where a page might store or show what it's
+   sent). A page on evil.example can only get signatures for evil.example, and those aren't good
+   anywhere else. A site serves the same address (`/authority/v0/return/signin`, `.../signup`,
+   `.../contact`).
+4. The site stores the posted body under a single-use token and redirects to its own page, which
+   acts only if the challenge was tied to this browser's cookie. Without that, somebody could push
+   their own signed answer into your browser and have you signed in to their account without
+   noticing.
 
-A site that holds sessions should set its cookies so that no other origin can
-plant them: over https, with the `__Host-` prefix and `Secure; Path=/` and no
-`Domain` (the reference site, `web.py`, does so for its session and
-pre-sign-in cookies).  Over a loopback `http` address, for local demos only,
-the plain names are used and `Secure` is left off, because a browser does not
-accept `__Host-` cookies there.
+A site that holds sessions should set its cookies so that no other origin can plant them: over
+https, with the `__Host-` prefix and `Secure; Path=/` and no `Domain` (the reference site, `web.py`,
+does so for its session and pre-sign-in cookies). Over a loopback `http` address, for local demos
+only, the plain names are used and `Secure` is left off, because a browser does not accept `__Host-`
+cookies there.
 
-An app with a window of its own asks there instead, and the browser's page only
-waits and then carries the answer (`host/desktop/approvals.py`).  Both show the
-same two digits, so that a question somebody else started is not taken for one's
-own.  The question goes away when its page is closed.
+An app that has a window asks you there instead, and the page in the browser only waits and then
+carries the answer (`host/desktop/approvals.py`). Both show the same two digits, so you can tell
+that the question is about the page you're looking at and not one that somebody else started. If you
+close the page, the question goes away.
 
-The local app must refuse to be driven by other sites: it signs only on a
-POST from its own approval page carrying a single-use nonce that page was
-given, checks the Host header (DNS rebinding) and the Origin and
-Sec-Fetch-Site headers, and forbids framing.  The context is the site's host
-as the browser sees it, and a site serves over https.
+The local app must refuse to be driven by other sites: it signs only on a POST from its own approval
+page carrying a single-use nonce that page was given, checks the Host header (DNS rebinding) and the
+Origin and Sec-Fetch-Site headers, and forbids framing. The context is the site's host as the
+browser sees it, and a site serves over https.
 
-**Replacing a key.**  A site also answers `GET info`, `POST replace`, `POST swap`
-and `POST move` of section 8 directly, so that the holder's program can give it a
-new key with no browser.  Each carries the owner's signatures and needs nothing else.
-There is no challenge in them and they do not run out, so they can be signed in
-one go and sent later, through any network.  Sending them all at once lets sites
-that compare notes link the accounts by the time and the address.  When the
-answer to one is lost, `find` tells whether the site took it.
+**Replacing a key.** A site also answers `GET info`, `POST replace`, `POST swap` and `POST move` of
+section 8 directly, so that the holder's program can give it a new key with no browser. Each carries
+the owner's signatures and needs nothing else. There is no challenge in them and they do not run
+out, so you can sign them in one go and send them later, through any network. If you send them all
+at once, sites that compare notes can link your accounts by the time and the address. If the answer
+to one is lost, `find` tells you whether the site took it.
 
-**With the extension.**  The browser extension of [PASSWORDS.md](PASSWORDS.md)
-section 6 does the same without the local port, and without the app being open.
-After a click on its button it reads the link in the page, asks in its own
-window, and gives the link to its helper together with the address that the
-browser has for the page.  The helper signs only if the context and the return
-address are those of that address, exactly.  The extension then posts the answer
-from that page.  A page can therefore ask for its own site only, and no other
-program can take the place of the app.  The device still approves everything but
-an everyday sign-in.
+**With the extension.** The browser extension of [PASSWORDS.md](PASSWORDS.md) section 6 does the
+same without the local port, and without the app being open. After a click on its button it reads
+the link in the page, asks in its own window, and gives the link to its helper together with the
+address that the browser has for the page. The helper signs only if the context and the return
+address are those of that address, exactly. The extension then posts the answer from that page. So a
+page can only ask for its own site, and no other program can take the place of the app. You still
+approve everything on the device except an everyday sign-in.
 
-A site has to show the link on a page.  One that redirects to it leaves nothing
-to read.
+The site has to show the link on a page. If it redirects to it straight away, there's nothing for
+the extension to read.
 
-**On a phone.**  The Android app of [PHONE.md](PHONE.md) can sign in.  Signing up and
-contact changes take the device and a computer.  Beside the first link the page has a
-second, `allodialkey://authorize`, with the same query.  The app checks it by the
-rules above, asks, and opens the return address in a browser with the body in it, as
-`?body=` and the JSON.  The site answers this `GET` like the `POST`, by storing the
-body and redirecting, and should keep the query out of its logs.  Until the challenge
-is used or too old, the body is worth something to whoever began that sign-in.
+**On a phone.** The Android app of [PHONE.md](PHONE.md) can sign in. Signing up and contact changes
+take the device and a computer. Beside the first link the page has a second,
+`allodialkey://authorize`, with the same query. The app checks it by the rules above, asks, and
+opens the return address in a browser with the body in it, as `?body=` and the JSON. The site
+answers this `GET` like the `POST`, by storing the body and redirecting, and should keep the query
+out of its logs. Until the challenge is used or too old, the body is worth something to whoever
+began that sign-in.
 
-An app on the phone could open that link itself, with a challenge of its own, and
-the signed answer would be worth an account to it.  Android does not say reliably
-who opened a link.  So the answer goes only to a browser whose name is on the
-button that the person presses.  An app that is not a browser gets nothing.  One that
-poses as a browser is in the list with the name it gives itself, and below it the
-name of its package.
+A malicious app on the phone could open that link itself, with a challenge it got from the site, and
+if it received the signed answer it would be in your account. Android has no reliable way of telling
+us who opened a link. So the answer only goes to a browser, and the browser's name is on the button
+you press. An app that isn't a browser gets nothing. If one pretends to be a browser, it's in the
+list under the name it gives itself, with the name of its package below.
 
-A private tab does not work, since the answer opens in an ordinary one, which the
-site did not ask.
+This doesn't work from a private tab, because the answer opens in an ordinary one, and that isn't
+the one the site gave the challenge to.
 
-**Tor Browser.**  The local port cannot be reached from it.  It sends requests
-for the computer itself through Tor, where they fail.  The extension works there
-(tried with 16.0.4 on Linux, over the Tor network).  An onion address needs
-https like any other.
+**Tor Browser.** You can't reach the local port from Tor Browser, because it sends even requests for
+your own computer through Tor, where they fail. The extension does work there (we tried it with 16.0.4
+on Linux, over the Tor network). An onion address needs https like any other.
 
-**The fixed local port.**  The app listens on a fixed port, `127.0.0.1:47110`,
-which is what stands in for the person's own program when a site links to it.
-On a computer shared with someone else, another local user can run a program
-on that port first, or when the real app is not running, and it will receive
-the sign-in links the browser follows: it sees what is asked (the context, the
-challenge, the action) and can show an Approve page of its own.  What it
-cannot do is sign: the keys stay with the device or the app that holds them,
-and an answer is only ever posted to the site's own return address.  It can
-refuse service, or show a person a request that was not made, so on a shared
-computer the app should be started by the person, from a session of their own,
-before they use a site that needs it, and a different port or a socket
-reachable only by that user is the better arrangement.  Version 0 does not
-provide one.
+**The fixed local port.** The app listens on a fixed port, `127.0.0.1:47110`, because the site has
+to know where to send the browser. If you share the computer with someone, they could run a program
+that takes that port before your app does, or while your app isn't running, and then their program
+gets the sign-in links. It would see what's being asked (the context, the challenge, the action),
+and it could refuse, or show you an Approve page of its own for something you didn't ask for. It
+can't sign anything, because it doesn't have the keys, and a signed answer is only ever posted to
+the site's own return address. So on a shared computer, start the app yourself, in your own session,
+before you use a site that needs it. A different port, or a socket that only you can reach, would be
+better. Version 0 doesn't have that.
 
 
 ## 10. What the protocol does not promise
 
-A key is not a person.  Keys are free to make, like Bitcoin addresses, and
-nothing here limits how many anyone holds.  How a site weighs a new account
-(votes, reviews, who may message whom) is its own policy; it should not
-count keys as people.
+A key isn't a person. Keys cost nothing to make, like Bitcoin addresses, and nothing here limits how
+many someone can have. It's up to the site how much it trusts a new account when it comes to votes,
+reviews or who can message whom, but it shouldn't count keys as people.
 
 
 ## 11. The hash-based signature, byte by byte
 
-It is built from SHA-256 alone.  A key signs with a very large number of one-time
-keys, each used at most a few times, and the public key is the top of a tree over
-all of them.  Which ones a signature uses follows from the message.  A key must
-not make more than 2^20 signatures, about a million.
+It only uses SHA-256. Under each key there's a very large number of small keys that are each only
+good for a few signatures, and the public key is the top of a tree over all of them. The message
+decides which ones a signature uses. With enough signatures the same small keys would get used too
+often, so a key must not make more than 2^20 of them, about a million.
 
-`TH(tag, x)` is the tagged hash of BIP340, `SHA256(SHA256(tag) || SHA256(tag) ||
-x)`.  `[:16]` is the first 16 bytes.  Every value in the trees is 16 bytes long,
-and all numbers are written big-endian.
+`TH(tag, x)` is the tagged hash of BIP340, `SHA256(SHA256(tag) || SHA256(tag) || x)`. `[:16]` is the
+first 16 bytes. Every value in the trees is 16 bytes long, and all numbers are written big-endian.
 
 ### Sizes
 
@@ -466,20 +415,19 @@ and all numbers are written big-endian.
 | 16 to 4,047 | 36 openings, one from each of 36 small trees, 112 bytes each |
 | 4,048 to 9,535 | 7 layers, 784 bytes each, the lowest first |
 
-An opening is a secret (16 bytes) and the 6 neighbours on the way up its tree
-(96 bytes), the lowest first.  A layer is 46 chain values (736 bytes) and the 3
-neighbours on the way up that layer's tree (48 bytes), the lowest first.
+An opening is a secret (16 bytes) and the 6 neighbors on the way up its tree (96 bytes), the lowest
+first. A layer is 46 chain values (736 bytes) and the 3 neighbors on the way up that layer's tree
+(48 bytes), the lowest first.
 
 ### The one hash
 
-Everything in the trees is hashed with
+Everything in the trees is hashed with the same function:
 
-`T(address, x) = SHA256(pk_seed || "authority/v0/hashsig" || 28 zero bytes ||
-address || x)[:16]`
+`T(address, x) = SHA256(pk_seed || "authority/v0/hashsig" || 28 zero bytes || address || x)[:16]`
 
-The part before the address is 64 bytes, one whole block, and the same for all of
-a key's hashes.  The address says where in the structure the value stands, so that
-no hash can serve in two places.  It is 22 bytes:
+The part before the address is 64 bytes, one whole block, and the same for all of a key's hashes.
+The address says where in the structure the value is, so that a hash from one place can't be used in
+another. It is 22 bytes:
 
 | Field | Bytes |
 |---|---|
@@ -506,65 +454,57 @@ Fields that are not named below are 0.
 
 `d = TH("authority/v0/hashsig/msg", R || public key || message)`, 32 bytes.
 
-- The first 27 bytes, as 216 bits, are 36 numbers of 6 bits, the first one in the
-  highest bits.  Number `t` says which of the 64 secrets of small tree `t` is
-  opened.
-- The next 3 bytes are one number `v`.  `leaf` is its lowest 3 bits, and `tree`
-  the 18 bits above those.  The 3 highest bits, and the last 2 bytes of `d`, are not
-  used.
+- The first 27 bytes, as 216 bits, are 36 numbers of 6 bits, the first one in the highest bits.
+  Number `t` says which of the 64 secrets of small tree `t` is opened.
+- The next 3 bytes are one number `v`. `leaf` is its lowest 3 bits, and `tree` the 18 bits above
+  those. The 3 highest bits, and the last 2 bytes of `d`, are not used.
 
 ### Checking a signature
 
-1. **Refuse** any signature that is not 9,536 bytes long, and any public key that
-   is not 32.
-2. **The small trees.**  All addresses here have layer 0, `tree`, and key pair
-   `leaf`.  For each `t` from 0 to 35, with `c` its number from the message, let
-   `i = 64 t + c`.  Start with `T(kind 3, height 0, index i; secret)`.  Then for `h`
-   from 1 to 6, join the value with the next neighbour, the value on the left if bit
-   `h - 1` of `i` is 0 and on the right if it is 1, and hash the 32 bytes with `T(kind
-   3, height h, index i >> h)`.  This gives the top of tree `t`.
-3. **Join the 36 tops** in order and hash them with `T(kind 4)`, at the same layer 0,
-   `tree` and key pair `leaf`.  The result is the
-   value `m` that the lowest layer signs.
+1. **Refuse** any signature that is not 9,536 bytes long, and any public key that is not 32.
+2. **The small trees.** All addresses here have layer 0, `tree`, and key pair `leaf`. For each `t`
+   from 0 to 35, with `c` its number from the message, let `i = 64 t + c`. Start with `T(kind 3,
+   height 0, index i; secret)`. Then for `h` from 1 to 6, join the value with the next neighbour,
+   the value on the left if bit `h - 1` of `i` is 0 and on the right if it is 1, and hash the 32
+   bytes with `T(kind 3, height h, index i >> h)`. This gives the top of tree `t`.
+3. **Join the 36 tops** in order and hash them with `T(kind 4)`, at the same layer 0, `tree` and key
+   pair `leaf`. The result is the value `m` that the lowest layer signs.
 4. **Each layer,** from 0 to 6, with its number, `tree` and `leaf` in the addresses:
-   1. Write `m` as 43 digits of 3 bits, the first from the highest bits, after
-      adding one 0 bit at the end to make 129.  Add up `7 - digit` over the 43, and
-      write the sum as 3 more digits, the highest first.  That makes 46 digits.
-   2. For each chain `c` from 0 to 45, start with its value in the signature and,
-      for `s` from its digit to 6, hash it with `T(kind 0, key pair leaf, chain c,
-      step s)`.  A digit of 7 needs no hash.
+   1. Write `m` as 43 digits of 3 bits, the first from the highest bits, after adding one 0 bit at
+      the end to make 129.  Add up `7 - digit` over the 43, and write the sum as 3 more digits, the
+      highest first.  That makes 46 digits.
+   2. For each chain `c` from 0 to 45, start with its value in the signature and, for `s` from its
+      digit to 6, hash it with `T(kind 0, key pair leaf, chain c, step s)`.  A digit of 7 needs no
+      hash.
    3. Join the 46 ends in order and hash them with `T(kind 1, key pair leaf)`.
-   4. Go up the layer's tree.  For `h` from 1 to 3, join the value with the next
-      neighbour, on the left if bit `h - 1` of `leaf` is 0 and on the right if it is
-      1, and hash with `T(kind 2, key pair 0, height h, index leaf >> h)`.
-   5. The result is the new `m`.  The new `leaf` is the lowest 3 bits of `tree`, and
-      the new `tree` is `tree >> 3`.
+   4. Go up the layer's tree. For `h` from 1 to 3, join the value with the next neighbour, on the
+      left if bit `h - 1` of `leaf` is 0 and on the right if it is 1, and hash with `T(kind 2, key
+      pair 0, height h, index leaf >> h)`.
+   5. The result is the new `m`. The new `leaf` is the lowest 3 bits of `tree`, and the new `tree`
+      is `tree >> 3`.
 5. **Accept** if the last `m` equals `root`.
 
 ### Making a key and a signature
 
-The key starts from 32 secret bytes, whose place in the seed's tree is in
-[DESIGN.md](DESIGN.md).
+The key starts from 32 secret bytes, whose place in the seed's tree is in [DESIGN.md](DESIGN.md).
 
 - `sk_seed = TH("authority/v0/hashsig/sk", secret)[:16]`
 - `sk_prf = TH("authority/v0/hashsig/prf", secret)[:16]`
 - `pk_seed = TH("authority/v0/hashsig/pkseed", secret)[:16]`
-- Secret `i` of the small trees under `tree` and `leaf`, with `i = 64 t + c` as in step
-  2, from 0 to 2,303, is `T(kind 6, layer 0, tree,
-  key pair leaf, index i; sk_seed)`.
-- Chain `c` of a one-time key starts at `T(kind 5, layer, tree, key pair, chain c;
-  sk_seed)`, and its value for a digit is that many steps further on, from step 0.
-- `root` is the top of the one tree in layer 6.  Its 8 leaves are the one-time keys
-  0 to 7 there, each made as in step 4.3 from the full 7 steps of its chains.
+- Secret `i` of the small trees under `tree` and `leaf`, with `i = 64 t + c` as in step 2, from 0 to
+  2,303, is `T(kind 6, layer 0, tree, key pair leaf, index i; sk_seed)`.
+- Chain `c` of a one-time key starts at `T(kind 5, layer, tree, key pair, chain c; sk_seed)`, and
+  its value for a digit is that many steps further on, from step 0.
+- `root` is the top of the one tree in layer 6. Its 8 leaves are the one-time keys 0 to 7 there,
+  each made as in step 4.3 from the full 7 steps of its chains.
 
-With those, a signature is made by filling in what the check above reads.  Once `R`
-is chosen nothing in it is free, so a second computer with the same key, message
-and `R` makes the same 9,536 bytes.
+With those, a signature is made by filling in what the check above reads. Once you've chosen `R`
+there's nothing left to choose, so another computer with the same key, message and `R` makes the
+same 9,536 bytes.
 
-The device and the computer choose `R` together, so that neither can steer it.  The
-computer first sends a commitment to 32 random bytes of its own.  The device
-answers with `rdev = TH("authority/v0/hashsig/rdev", sk_prf || commitment ||
-message)[:16]`, the computer then sends its random bytes, and `R =
-TH("authority/v0/hashsig/r", rdev || random bytes)[:16]`.  A program that signs by
-itself can use 16 random bytes.  Whoever checks a signature does not need to know how `R`
-was made.
+The device and the computer choose `R` together, so that neither can steer it. The computer first
+sends a commitment to 32 random bytes of its own. The device answers with `rdev =
+TH("authority/v0/hashsig/rdev", sk_prf || commitment || message)[:16]`, the computer then sends its
+random bytes, and `R = TH("authority/v0/hashsig/r", rdev || random bytes)[:16]`. A program that
+signs by itself can use 16 random bytes. You don't need to know how `R` was made to check a
+signature.

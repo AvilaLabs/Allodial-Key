@@ -1,36 +1,31 @@
 # Security
 
-Allodial Key is early and runs on test boards, so it isn't ready to hold
-anything that matters. Reports are still very welcome. A weakness found now
-costs far less than one found later.
+Allodial Key is early and only runs on test boards, so it isn't ready to hold anything that matters.
+If you've found a weakness I'd like to hear about it now, while nobody depends on it yet.
 
 
 ## Reporting
 
-Vulnerabilities should be reported privately through GitHub, with the "Report
-a vulnerability" button on the repository's Security tab. Please don't open a
-public issue for one.
+Please report it privately on GitHub, with the "Report a vulnerability" button on the repository's
+Security tab, and don't open a public issue for it.
 
-A good report says what the weakness is, how it could be used, what it would
-affect and how to reproduce it. A proposed fix is a bonus.
+Say what the weakness is, how someone could use it, what it affects and how to reproduce it. If you
+have an idea for a fix, include that too.
 
-Reports should never contain real seeds, private keys or personal data. Test
-seeds work fine.
+Don't put real seeds, private keys or personal data in a report. A test seed is fine.
 
 
 ## Scope
 
-Everything in this repository counts, including the firmware, the host tools,
-and the protocol and its documents. [THREATS.md](docs/THREATS.md) lists what
-the design already expects an attacker to try, which makes it a good place to
-start.
+Anything in this repository counts, which includes the firmware, the programs on the computer, and
+the protocol and its documents. [THREATS.md](docs/THREATS.md) lists what we already expect an
+attacker to try, so it's a good place to start.
 
-A bug that also affects Blockstream's Jade should go to Blockstream as well,
-through [Jade's own security policy](https://github.com/Blockstream/Jade/blob/master/SECURITY.md).
+If the bug is also in Blockstream's Jade, please report it to Blockstream as well, through [Jade's
+own security policy](https://github.com/Blockstream/Jade/blob/master/SECURITY.md).
 
 
 ## After a report
 
-It's a one-person project, so replies may take a few days. Fixed issues are
-disclosed in the commit that fixes them, and reporters are credited there
-unless they'd rather stay anonymous.
+This is a one-person project, so it may take me a few days to answer. When it's fixed, the commit
+that fixes it says what the problem was and credits you, unless you'd rather stay anonymous.
