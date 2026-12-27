@@ -260,7 +260,7 @@ class Page(P.Page):
         self.begin()
         self.assertEqual((self.key.everydayNumber, self.key.due, self.key.seedReplaced), (1, 0, False))
         self.click('Replace it')
-        V.QTest.qWait(80)
+        V.wait(80)
         self.picture('key-replacing')
         self.assertFalse(self.shown('text', 'Get that one')[0].isEnabled())
         self.click('Make a new one')
@@ -288,14 +288,14 @@ class Page(P.Page):
     def test_replaced_on_another_computer(self):
         self.begin()
         self.click('Replace it')
-        V.QTest.qWait(80)
+        V.wait(80)
         (field,) = self.shown('placeholderText', 'Number')
         for wrong in ('1', '0', '1025', 'x'):
             field.setProperty('text', wrong)
             self.assertFalse(self.shown('text', 'Get that one')[0].isEnabled(), wrong)
         field.setProperty('text', '4')
         self.click('Get that one')
-        V.QTest.qWait(50)
+        V.wait(50)
         self.settle()
         self.assertEqual((self.key.everydayNumber, self.dev.calls.count(('everyday', 3))), (4, 1))
 

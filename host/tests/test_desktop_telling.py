@@ -386,7 +386,7 @@ class Page(R.Page, Sites):
         self.key._send_due()
         self.until(lambda: not self.key._sending)
         self.key._send_due()
-        V.QTest.qWait(200)
+        V.wait(200)
         self.assertEqual((len(self.came), list(self.due().values()).count('waiting')), (2, 1))
 
     def test_stopped_on_the_device(self):

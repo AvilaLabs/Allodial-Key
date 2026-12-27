@@ -209,7 +209,7 @@ class Page(D.Page):
         flick = next(i for i in V.items(self.win.contentItem()) if i.property('contentY') is not None and i.isVisible()
                      and i.property('contentHeight') > i.height())
         flick.setProperty('contentY', flick.property('contentHeight') - flick.height())
-        V.QTest.qWait(100)
+        V.wait(100)
         self.picture('key-newer')
         self.click('Install it')
         self.until(lambda: self.key.phase == 'write')
@@ -243,7 +243,7 @@ class Page(D.Page):
             with open(os.path.join(folder, name), 'rb') as f:
                 return f.read()
         self.begin(fetch=fetch, release_key=KEY)
-        V.QTest.qWait(300)
+        V.wait(300)
         self.assertEqual(asked, [])         # only when it is told to
         self.key.lookForUpdate()
         self.settle()

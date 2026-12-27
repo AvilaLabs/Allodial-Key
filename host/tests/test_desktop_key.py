@@ -264,11 +264,11 @@ class Page(W.Window):
 
     def settle(self, state=None, seconds=30):
         end = time.monotonic() + seconds
-        W.QTest.qWait(50)
+        W.wait(50)
         while self.key.busy or (state and self.key.state != state):
             self.assertLess(time.monotonic(), end, (self.key.state, self.key.phase, self.key.error))
-            W.QTest.qWait(20)
-        W.QTest.qWait(80)
+            W.wait(20)
+        W.wait(80)
 
     def url(self, path):
         return W.QUrl.fromLocalFile(path)
@@ -277,7 +277,7 @@ class Page(W.Window):
         self.show(FakeDevice([A]))
         self.assertEqual(self.key.state, 'unlocked')
         before = list(self.dev.calls)
-        W.QTest.qWait(2500)
+        W.wait(2500)
         self.assertEqual(self.dev.calls, before)
 
     def test_states(self):
@@ -311,12 +311,12 @@ class Page(W.Window):
         with mock.patch.dict(os.environ, env, clear=True):
             self.show(FakeDevice([A]))
             self.click('Connect the browser')
-            W.QTest.qWait(80)
+            W.wait(80)
             self.assertIn('No browser', self.key.browsers.error)
             for d in PLACES[sys.platform][0]:
                 os.makedirs(os.path.join(you, d))
             self.click('Connect the browser')
-            W.QTest.qWait(80)
+            W.wait(80)
             self.assertEqual((self.key.browsers.error, self.key.browsers.names), ('', ['Chromium', 'Brave', 'Firefox']))
             self.bring(self.shown('text', 'Show the folder')[0])
             self.picture('key-browser')
@@ -326,7 +326,7 @@ class Page(W.Window):
             self.assertEqual(install.installed(self.home, 'files', self.home), self.key.browsers.names)
             self.assertEqual(install.installed(self.home, 'keyring', self.home), [])     # another program is wanted
             self.click('Disconnect')
-            W.QTest.qWait(80)
+            W.wait(80)
             self.assertFalse(self.key.browsers.names or any(map(os.path.exists, files)))
             self.assertTrue(self.shown('text', 'Connect the browser'))
 
@@ -385,7 +385,7 @@ class Page(W.Window):
     def test_add_remove_and_the_everyday_key(self):
         self.show(FakeDevice([A, B]))
         self.click('Add a computer')
-        W.QTest.qWait(80)
+        W.wait(80)
         (field,) = self.shown('placeholderText')
         self.assertFalse(self.shown('text', 'Choose where')[0].isEnabled())
         field.setProperty('text', 'Laptop')

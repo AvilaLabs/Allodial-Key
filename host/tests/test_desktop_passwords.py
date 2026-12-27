@@ -61,10 +61,10 @@ class Clipboard(unittest.TestCase):
         board = app.clipboard()
         c.copy('secret')
         self.assertEqual(board.text(), '')              # a program that reads at once is not a person
-        V.QTest.qWait(700)
+        V.wait(700)
         self.assertEqual((board.text(), gone), ('secret', []))
         kept = board.mimeData()
-        V.QTest.qWait(800)
+        V.wait(800)
         self.assertEqual((board.text(), gone, c._offer), ('', [1], None))
         del kept
         c.copy('secret')
@@ -104,9 +104,9 @@ class Page(D.Page):
 
     def ready(self, seconds=20):
         """Nothing runs any more, also not what the app does by itself: Windows lets nobody touch a file in use."""
-        V.QTest.qWait(60)
+        V.wait(60)
         self.until(lambda: not self.page.busy and not self.key.busy, seconds)
-        V.QTest.qWait(60)
+        V.wait(60)
         self.until(lambda: not self.page.busy and not self.key.busy, seconds)
 
     def text_copied(self):
@@ -126,7 +126,7 @@ class Page(D.Page):
         self.picture('passwords-empty')
         self.assertIsNone(S.read(self.home))            # looking writes nothing
         self.click('Add a site')
-        V.QTest.qWait(80)
+        V.wait(80)
         site, login = self.shown('placeholderText')
         self.assertFalse(self.shown('text', 'Add')[0].isEnabled())
         site.setProperty('text', 'https://www.Shop.example/login')
@@ -145,7 +145,7 @@ class Page(D.Page):
         self.assertTrue(self.shown('text', everyday('shop.example')))
         self.picture('passwords-shown')
         self.click('Hide')
-        V.QTest.qWait(50)
+        V.wait(50)
         self.assertFalse(self.shown('text', everyday('shop.example')))
         self.click('Change password')
         self.ready()
@@ -161,7 +161,7 @@ class Page(D.Page):
         self.click('The site has the new one')
         self.ready()
         self.click('The site refuses it')
-        V.QTest.qWait(80)
+        V.wait(80)
         self.picture('passwords-styles')
         self.click('16 with a symbol')
         self.ready()
@@ -171,7 +171,7 @@ class Page(D.Page):
         self.click('Keep the old one')
         self.ready()
         self.click('Remove')
-        V.QTest.qWait(60)
+        V.wait(60)
         self.assertEqual(len(self.page.sites), 1)       # asked first
         self.click('Remove it from the list?')
         self.ready()
@@ -483,11 +483,11 @@ class Page(D.Page):
         self.ready()
         self.picture('passwords-many')
         self.page.choose(self.page.sites[1]['id'])
-        V.QTest.qWait(100)
+        V.wait(100)
         self.picture('passwords-many-chosen')
         (find,) = self.shown('placeholderText')
         find.setProperty('text', 'BANK')
-        V.QTest.qWait(100)
+        V.wait(100)
         self.assertEqual(len(self.shown('text', 'device only')), 1)
         self.assertFalse(self.shown('text', 'github.com'))
         self.win.contentItem()

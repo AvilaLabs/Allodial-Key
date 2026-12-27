@@ -281,11 +281,11 @@ class Page(D.Page):
         self.inbox.start()
         self.assertFalse(self.inbox.busy)           # nothing runs until one is added
         self.win.setProperty('height', 1500)
-        V.QTest.qWait(100)
+        V.wait(100)
         self.picture('inbox-offer')
         self.click('Add an inbox')
         self.win.setProperty('height', 620)
-        V.QTest.qWait(100)
+        V.wait(100)
         self.picture('inbox-add')
         fields = {f.property('placeholderText').split()[0]: f for f in self.shown('placeholderText')}
         fields['Its'].setProperty('text', I.DOMAIN)
@@ -336,7 +336,7 @@ class Page(D.Page):
         self.idle()
         self.assertTrue(self.inbox.running)
         self.click('Remove from the app')
-        V.QTest.qWait(50)
+        V.wait(50)
         self.picture('inbox-remove')
         self.click('Remove')
         self.assertFalse(self.inbox.added)

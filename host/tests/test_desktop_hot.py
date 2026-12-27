@@ -745,9 +745,9 @@ class Page(A.Page):
         self.settle('here')
 
     def settle(self, state=None, seconds=30):
-        V.QTest.qWait(60)
+        V.wait(60)
         self.until(lambda: not self.key.busy and not self.hot.busy and state in (None, self.key.state), seconds)
-        V.QTest.qWait(80)
+        V.wait(80)
 
     hot = property(lambda self: self.key.hot)
 
@@ -756,14 +756,14 @@ class Page(A.Page):
         size = self.win.width(), self.win.height()
         self.win.setProperty('width', 860)
         self.win.setProperty('height', 560)
-        V.QTest.qWait(80)
+        V.wait(80)
         for i in self.shown('text'):        # nothing runs out at the sides either
             left, right = (i.mapToScene(V.QPointF(x, 0)).x() for x in (0, i.width()))
             self.assertTrue(-1 <= left and right <= 861, (name, i.property('text'), left, right))
         super().picture(name + '-small')
         self.win.setProperty('width', size[0])
         self.win.setProperty('height', size[1])
-        V.QTest.qWait(80)
+        V.wait(80)
 
     def fields(self):
         return [i for i in self.shown('placeholderTextColor')]
@@ -785,7 +785,7 @@ class Page(A.Page):
         self.until(lambda: self.hot.asking)
         self.assertEqual(self.fields(), [])         # first what is signed
         self.assertFalse(self.shown('text', 'Yes, go on')[0].isEnabled())       # not under a click meant for something else
-        V.QTest.qWait(900)
+        V.wait(900)
         self.click('Yes, go on')
         self.type(text)
         self.click('Sign')
@@ -843,7 +843,7 @@ class Page(A.Page):
         # the warning stays while the rest is scrolled
         scroll = [i for i in self.shown('contentHeight') if i.property('contentHeight') > i.height()][0]
         scroll.setProperty('contentY', scroll.property('contentHeight') - scroll.height())
-        V.QTest.qWait(100)
+        V.wait(100)
         self.assertTrue(self.shown('text', self.hot.warning))
         self.picture('hot-page-end')
 
@@ -912,14 +912,14 @@ class Page(A.Page):
         q.watched = 1
         self.until(lambda: self.approvals.asking)
         self.assertIn('password of the seed', self.says())
-        V.QTest.qWait(900)
+        V.wait(900)
         self.picture('hot-approve')
         self.click('Approve')
         self.until(lambda: self.hot.asking)
         for text in ('Create an account at', ctx, 'generation #0', request['challenge']):
             self.assertIn(text, self.says())
         self.picture('hot-sign')
-        V.QTest.qWait(900)
+        V.wait(900)
         self.click('Yes, go on')
         self.picture('hot-sign-password')
         self.type('not the password')
@@ -944,10 +944,10 @@ class Page(A.Page):
         self.settle()
         self.assertEqual((q.state, self.key.working, self.key.error), (A.A.WAITING, False, 'Not approved. Nothing was changed.'))
         # a forgotten password: the words are over the question, which waits
-        V.QTest.qWait(900)
+        V.wait(900)
         self.click('Approve')
         self.until(lambda: self.hot.asking)
-        V.QTest.qWait(900)
+        V.wait(900)
         self.click('Yes, go on')
         self.click('I forgot it')
         self.assertEqual((self.hot.step, self.hot.asking, self.key.working), ('enter', False, False))
@@ -1004,7 +1004,7 @@ class Page(A.Page):
         StoreHolder(self.store).save(bytes.fromhex(D.A), b's' * 32)     # it was set up here
         self.device = Target(seeds=[K.bip39_seed(E.ZOO)])
         self.found = ['/dev/ttyACM0']
-        V.QTest.qWait(1000)
+        V.wait(1000)
         self.assertEqual((self.device.calls, self.key.state), ([], 'here'))     # one that is plugged in is left alone here
         self.click('Move to a device')
         self.settle('unlocked')
@@ -1075,7 +1075,7 @@ class Page(A.Page):
         self.picture('hot-erase')
         self.click('Erase the old seed')
         self.assertIsNotNone(self.store.get('seed', '0'))
-        V.QTest.qWait(600)      # not with a double click
+        V.wait(600)      # not with a double click
         self.click('Erase it for good')
         self.settle()
         self.assertEqual((self.hot.error, self.store.get('seed', '0'), self.hot.moving), ('', None, False))

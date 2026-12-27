@@ -110,7 +110,7 @@ class Page(P.Page):
     def test_a_phone_is_connected(self):
         self.show(P.D.FakeDevice([P.D.A]))
         self.click('Add a phone')
-        W.QTest.qWait(80)
+        W.wait(80)
         self.picture('phone-name')
         (field,) = self.shown('placeholderText')
         field.setProperty('text', 'My phone')
@@ -123,6 +123,6 @@ class Page(P.Page):
         self.assertEqual(d['names'], {P.D.A: computers.FIRST})
         self.assertEqual(StoreHolder(P.D.FileStore(self.home)).ids(), [bytes.fromhex(P.D.A)])
         self.click('Done')
-        W.QTest.qWait(50)
+        W.wait(50)
         self.assertEqual(self.key.codes, [])
         self.assertEqual([c['name'] for c in self.key.computers], ['This computer', 'My phone'])

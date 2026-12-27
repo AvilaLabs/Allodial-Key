@@ -18,13 +18,21 @@ from tests.test_device import connect
 try:
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     os.environ.setdefault('QT_QUICK_BACKEND', 'software')
-    from PySide6.QtCore import QPoint, QPointF, Qt, QUrl, qInstallMessageHandler
+    from PySide6.QtCore import QEventLoop, QPoint, QPointF, Qt, QTimer, QUrl, qInstallMessageHandler
     from PySide6.QtQml import QQmlComponent
     from PySide6.QtTest import QTest
 
     from desktop import window
 except ImportError:
     window = None
+
+
+def wait(ms: int):
+    """The window goes on for so long, as it does in the app.  Qt's own qWait keeps Python for itself while it waits: what the
+    app does on other threads would hardly run, and never at the same time as the window."""
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
 
 
 def items(item):
@@ -65,11 +73,11 @@ class Window(unittest.TestCase):
 
     def close(self):
         self.win.close()
-        QTest.qWait(50)
+        wait(50)
         self.win = None
         self.engine.deleteLater()
         self.engine = None
-        QTest.qWait(50)
+        wait(50)
         self.assertEqual([t for t in self.said if 'qml' in t.lower()], [])
 
     def install(self, port, bundle, say, erase_key):
@@ -100,7 +108,7 @@ class Window(unittest.TestCase):
             y, room = item.mapToItem(up, QPointF(0, 0)).y(), up.property('height') - item.height()
             if not 0 <= y <= room:
                 up.setProperty('contentY', max(0, up.property('contentY') + y - room / 2))
-                QTest.qWait(50)
+                wait(50)
 
     def middle(self, item):
         return item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
@@ -109,7 +117,7 @@ class Window(unittest.TestCase):
         start = time.monotonic()
         while not check():
             self.assertLess(time.monotonic(), start + seconds, (self.model.name, self.model.phase, self.model.error))
-            QTest.qWait(20)
+            wait(20)
         if (took := time.monotonic() - start) > 5:
             print(f'[waited {took:.1f} s]', end=' ', flush=True)
 
@@ -117,7 +125,7 @@ class Window(unittest.TestCase):
         """The words of a new page get their places a frame after it is there."""
         places, same = None, 0
         while same < 5:
-            QTest.qWait(20)
+            wait(20)
             now = [(t.property('meaning'), self.middle(t)) for t in self.shown('meaning')]
             places, same = now, same + 1 if now == places else 0
 
@@ -141,13 +149,13 @@ class Window(unittest.TestCase):
         self.win.setMinimumHeight(min(440, self.win.minimumHeight()))     # stands in for a system with larger letters
         for h in (size, 560, 440):
             self.win.setProperty('height', h)
-            QTest.qWait(60)
+            wait(60)
             with self.subTest(picture=name, height=h):
                 self.reachable()
         self.win.setProperty('height', size)
-        QTest.qWait(60)
+        wait(60)
         if os.environ.get('PICTURES'):
-            QTest.qWait(200)
+            wait(200)
             os.makedirs(os.environ['PICTURES'], exist_ok=True)
             self.win.grabWindow().save(os.path.join(os.environ['PICTURES'], name + '.png'))
 
@@ -180,7 +188,7 @@ class Window(unittest.TestCase):
                 popped = lambda t=term: [x for x in items(self.win.contentItem().parentItem() or self.win.contentItem())
                                          if x.property('text') == t.property('meaning') and x.isVisible()]
                 self.until(popped)
-                QTest.qWait(120)        # it moves to its place
+                wait(120)        # it moves to its place
                 (text,) = popped()
                 bottom = text.mapToScene(QPointF(0, text.height())).y()
                 self.assertLessEqual(bottom, term.mapToScene(QPointF(0, 0)).y())
@@ -196,7 +204,7 @@ class Window(unittest.TestCase):
     def test_the_question_mark(self):
         self.open()
         QTest.mouseClick(self.win, Qt.LeftButton, Qt.NoModifier, QPoint(self.win.width() - 40, 36))
-        QTest.qWait(100)
+        wait(100)
         overlay = list(items(self.win.contentItem().parentItem() or self.win.contentItem()))
         texts = {x.property('text') for x in overlay if x.isVisible()}
         for ask, answer in words.HELP['welcome']:
@@ -259,7 +267,7 @@ class Window(unittest.TestCase):
         dark.setData(b'import QtQuick\nimport "."\nItem { Component.onCompleted: Theme.dark = true }',
                      QUrl.fromLocalFile(os.path.join(window.UI, 'x.qml')))
         self.assertIsNotNone(dark.create(), dark.errorString())
-        QTest.qWait(50)
+        wait(50)
         self.assertEqual(self.win.property('color').name(), '#171717')
         for i, name in enumerate(words.STEPS):
             self.model._go(i)
