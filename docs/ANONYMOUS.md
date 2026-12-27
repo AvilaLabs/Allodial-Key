@@ -111,9 +111,14 @@ python3 -m inbox.client claim DOMAIN CODE --url http://NAME.onion --proxy tor
 ```
 
 From then on everything of the inbox's goes through Tor.  If Tor is not running it
-fails, and never goes around.  Sites are visited in Tor Browser.  When a key is
-replaced, the app tells the sites itself, and the Device page has its own Go through
-Tor for that.
+fails, and never goes around.  When a key is replaced, the app tells the sites
+itself, and the Device page has its own Go through Tor for that.
+
+Sites are visited in Tor Browser, with passwords copied over from the app.  Signing in
+with the key itself does not work there.  Tor Browser lets no page reach a program on
+the same computer, which also keeps sites from finding out that the app is there.  An
+exception in its settings does not mend it, and would make that browser stand out.  In
+another browser the site sees the computer's own address.
 
 
 ## 7. Living with it

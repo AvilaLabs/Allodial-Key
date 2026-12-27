@@ -351,6 +351,12 @@ one go and sent later, through any network.  Sending them all at once lets sites
 that compare notes link the accounts by the time and the address.  When the
 answer to one is lost, `find` tells whether the site took it.
 
+**Tor Browser.**  This flow does not work in it (tried with 16.0.4).  It sends
+requests for the computer itself through Tor, where they fail, and opens no
+links for other programs.  A way without the local port would have to keep what
+the return rule gives, which is that an answer only ever reaches the site it was
+made for.
+
 **The fixed local port.**  The app listens on a fixed port, `127.0.0.1:47110`,
 which is what stands in for the person's own program when a site links to it.
 On a computer shared with someone else, another local user can run a program
