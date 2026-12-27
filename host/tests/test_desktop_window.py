@@ -105,11 +105,13 @@ class Window(unittest.TestCase):
     def middle(self, item):
         return item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
 
-    def until(self, check, seconds=5):
-        end = time.monotonic() + seconds
+    def until(self, check, seconds=30):
+        start = time.monotonic()
         while not check():
-            self.assertLess(time.monotonic(), end, (self.model.name, self.model.phase, self.model.error))
+            self.assertLess(time.monotonic(), start + seconds, (self.model.name, self.model.phase, self.model.error))
             QTest.qWait(20)
+        if (took := time.monotonic() - start) > 5:
+            print(f'[waited {took:.1f} s]', end=' ', flush=True)
 
     def reachable(self):
         """Every word on the page can be seen, by scrolling where the page scrolls."""

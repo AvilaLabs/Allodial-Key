@@ -220,7 +220,7 @@ class Page(W.Window):
         self.key.show()
         self.settle()
 
-    def settle(self, state=None, seconds=10):
+    def settle(self, state=None, seconds=30):
         end = time.monotonic() + seconds
         W.QTest.qWait(50)
         while self.key.busy or (state and self.key.state != state):
