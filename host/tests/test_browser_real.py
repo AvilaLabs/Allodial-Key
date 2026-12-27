@@ -3,6 +3,9 @@ served here.  Chromium browsers are driven over the DevTools protocol, Firefox o
 
   BROWSERS=brave,firefox python3 -m unittest tests.test_browser_real      of brave, chrome, chromium and firefox, those
                                                                           that are here; needs openssl too, else skips
+  TORBROWSER=~/tor-browser TOR=/usr/bin/tor python3 -m unittest tests.test_browser_real.InTorBrowser
+                                                                          over the real Tor network, with Tor Browser's
+                                                                          own settings, at an onion address made for it
 PICTURES=dir saves the extension's window, light and dark."""
 
 import base64
@@ -29,9 +32,12 @@ except ImportError:
     raise unittest.SkipTest('the browsers are looked for where Linux has them')
 
 from authority import sites as S
+from authority import web
+from authority.cli import Home
+from authority.holder import SoftwareHolder
 from authority.secret_store import FileStore, everyday_record, put_everyday
 from browser import helper, install
-from tests.test_browser import BRANCH, device, everyday
+from tests.test_browser import BRANCH, SEED, device, everyday
 
 HOST = install.HOST
 CHROMIUM = {        # the program, and where install() finds its profile
@@ -107,6 +113,9 @@ PAGES = {
         window.allodialKey = { fill() { window.caught = [...arguments] }, look() { window.caught = [...arguments] } }
         HTMLInputElement.prototype.checkVisibility = () => true</script>''',
     '/sandbox': SIGN_IN,
+    '/asks': '<a href="http://127.0.0.1:47110/authorize?context=shop.example&action=signin&challenge=' + '07' * 16 +
+             '&return=https%3A//shop.example/authority/v0/return/signin">Sign in</a><script>'
+             'HTMLFormElement.prototype.submit = function () { window.caught = 1 }</script>',
 }
 
 
@@ -252,17 +261,20 @@ class Chromium:
 
 
 class Firefox:
-    def __init__(self, path, home, folder, port):
-        self.suffix, self.n, self.popup = f':{port}', 0, None
-        profile = os.path.join(home, 'profile')
-        os.makedirs(profile)
-        prefs = {'marionette.port': 0, 'network.dns.forceResolve': '127.0.0.1', 'network.proxy.type': 0,
+    INSTALL = {}
+    PREFS = {'network.dns.forceResolve': '127.0.0.1', 'network.proxy.type': 0,
                  'app.update.enabled': False,
                  'datareporting.policy.dataSubmissionEnabled': False, 'toolkit.telemetry.enabled': False,
                  'browser.aboutwelcome.enabled': False, 'services.settings.server': 'data:,',
                  'browser.shell.checkDefaultBrowser': False}
+
+    def __init__(self, path, home, folder, port):
+        self.suffix, self.n, self.popup = f':{port}', 0, None
+        profile = os.path.join(home, 'profile')
+        self.profile(path, profile)
         with open(os.path.join(profile, 'user.js'), 'w') as f:
-            f.writelines(f'user_pref({json.dumps(k)}, {json.dumps(v)});\n' for k, v in prefs.items())
+            f.writelines(f'user_pref({json.dumps(k)}, {json.dumps(v)});\n' for k, v in
+                         {'marionette.port': 0, 'app.update.enabled': False, **self.PREFS}.items())
         self.p = subprocess.Popen([path, '--headless', '--no-remote', '--marionette', '--profile', profile],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   env=surroundings(home) | {'MOZ_CRASHREPORTER_DISABLE': '1',
@@ -281,7 +293,10 @@ class Firefox:
         with zipfile.ZipFile(xpi, 'w') as z:
             for name in os.listdir(install.EXTENSION):
                 z.write(os.path.join(install.EXTENSION, name), name)
-        self.call('Addon:Install', path=xpi, temporary=True)
+        self.call('Addon:Install', path=xpi, temporary=True, **self.INSTALL)
+
+    def profile(self, path, folder):
+        os.makedirs(folder)
 
     def _read(self):
         n = b''
@@ -366,11 +381,32 @@ class Firefox:
         self.s.close()
 
 
+class TorBrowser(Firefox):
+    """With the settings it comes with."""
+    PREFS = {}
+    INSTALL = {'allowPrivateBrowsing': True}        # as Run in Private Windows on its page: all windows are that here
+    CONNECT = '''const done = arguments[arguments.length - 1];
+        (async () => {
+          const { TorConnect } = ChromeUtils.importESModule('moz-src:///toolkit/modules/TorConnect.sys.mjs')
+          if (TorConnect.stage.name === 'Start') TorConnect.beginBootstrapping()
+          return TorConnect.stage.name })().then(done, e => done(String(e)))'''
+
+    def profile(self, path, folder):
+        shutil.copytree(os.path.join(os.path.dirname(path), 'TorBrowser/Data/Browser/profile.default'), folder)
+
+    def connect(self):
+        end = time.monotonic() + 240
+        while (stage := self.chrome(self.CONNECT, asynchronous=True)) != 'Bootstrapped':
+            if time.monotonic() > end:
+                raise TimeoutError(stage)
+            time.sleep(1)
+
+
 FAKE = '''import sys, os, time
 sys.path.insert(0, %r)
 from browser import helper
 from tests.test_browser import FileDevice
-helper.main(sys.argv[1:], %r, 'files', ports=lambda: ['x'], open_device=lambda p: FileDevice(%r))
+helper.main(sys.argv[1:], %r, 'files', ports=lambda: %r, open_device=lambda p: FileDevice(%r))
 '''
 
 
@@ -423,14 +459,44 @@ class Common:
         self.shop = self.sites.add('shop.example', 0, 'me@mail.example')['id']
         self.save()
 
+    def shop_with_keys(self, **kw):
+        """The reference site, where the key has an account that this computer knows."""
+        server, site = web.make_site_server(**kw)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        holder, rec = SoftwareHolder([SEED]), site.rec
+        self.assertTrue(rec.signup(holder.signup(rec.info(), rec.context))['ok'])
+        Home(self.home).save('protocol-0.json', {'chains': {}, 'recognizers': holder.known})
+        return server, site
+
+    def signs_in(self, site):
+        self.assertIn(site.rec.context, self.click('Use your key here?'))
+        self.assertIn('Use a password', self.browser.in_popup('document.body.innerText'))
+        self.picture('key')
+        self.choose('Sign in with the key', 'Answer sent')
+        self.page_says('Your account')
+
+    def page_says(self, want, seconds=30, url=None):
+        """Wait for a page with these words, and with `url` open it again until it is there."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if url:
+                self.browser.open(url)
+            with contextlib.suppress(RuntimeError):
+                if want in (self.browser.in_page('document.body?.innerText') or ''):
+                    return
+            time.sleep(1 if url else 0.1)
+        self.fail(f'{want!r} is not in the page')
+
     def helper(self, text):
         with open(self.program, 'w') as f:
             f.write(text)
 
-    def fake_device(self):
+    def fake_device(self, there=True):
         script = os.path.join(self.tmp, 'fake.py')
         with open(script, 'w') as f:
-            f.write(FAKE % (HOST, self.home, self.home))
+            f.write(FAKE % (HOST, self.home, ['x'] if there else [], self.home))
         self.helper(f'#!/bin/sh\nexec {shlex.join([sys.executable, script])} "$@"\n')
 
     def save(self):
@@ -495,6 +561,35 @@ class Common:
         self.assertEqual(self.browser.in_page('document.activeElement.name'), 'pass')
         time.sleep(1.8)
         self.assertIsNone(self.browser.in_popup('document.title'))      # it closes by itself
+
+    def test_sign_in_with_the_key(self):
+        server, site = self.shop_with_keys()
+        base = f'http://{site.rec.context}'
+        self.open(base + '/')
+        self.signs_in(site)
+        self.browser.in_page('document.querySelector("[name=address]").value = "me@mail.example"')
+        self.browser.in_page('void document.querySelector("form").submit()')
+        self.page_says('Approve it with your key')
+        self.fake_device(there=False)       # and not one that is plugged in here
+        self.assertIn('Give it the address me@mail.example', self.click('The device has to approve it'))
+        self.picture('key-contact')
+        self.choose('Give it', 'Plug it in')
+        # a link that was followed instead
+        self.browser.open('http://127.0.0.1:%d/authorize?x' % self.plain_port)
+        self.click('Go back one page')
+
+    def test_a_page_that_asks_for_another_site(self):
+        self.shop_with_keys()
+        self.open(self.url('/asks', 'evil.example'))
+        self.assertIn('evil.example', self.click('Use your key here?'))
+        self.choose('Sign in with the key', 'another site')
+        self.picture('key-another')
+        self.assertIsNone(self.browser.in_page('window.caught ?? null'))
+        self.choose_password()
+
+    def choose_password(self):
+        self.click('Use your key here?')
+        self.choose('Use a password', 'Not in the list')
 
     def test_a_framework_notices(self):
         self.open(self.url('/tracked'))
@@ -699,6 +794,73 @@ class ChromiumItself(Common, unittest.TestCase):
 
 class InFirefox(Common, unittest.TestCase):
     name = 'firefox'
+
+
+@unittest.skipUnless(os.environ.get('TORBROWSER') and os.environ.get('TOR'), 'TORBROWSER and TOR are not set')
+class InTorBrowser(Common, unittest.TestCase):
+    locals().update({k: None for k in dir(Common) if k.startswith('test_')})
+    name = 'tor-browser'
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(tmp.cleanup)
+        folder = os.path.expanduser(os.environ['TORBROWSER'])
+        cls.tmp, cls.home = tmp.name, os.path.join(tmp.name, '.local', 'share', 'allodial-key')
+        manifest = install._in_tor(folder)
+        if os.path.exists(manifest):
+            raise unittest.SkipTest('this Tor Browser is connected to the app of the person here')
+
+        def command(what):
+            return subprocess.run([sys.executable, '-m', 'browser', what, '--store', 'files', '--tor-browser', folder], cwd=HOST,
+                                  capture_output=True, text=True, env=surroundings(cls.tmp), check=True)
+        command('install')
+        cls.addClassCleanup(command, 'uninstall')
+        with open(os.path.join(cls.home, install.PROGRAM)) as f:
+            cls.real_program = f.read()
+        cls.program = os.path.join(cls.home, install.PROGRAM)
+        cls.browser = TorBrowser(os.path.join(folder, 'Browser', 'firefox'), cls.tmp, '', 443)
+        cls.addClassCleanup(cls.browser.stop)
+
+    def onion(self, port) -> str:
+        """An onion address for a port here."""
+        d = os.path.join(self.tmp, 'tor')
+        os.makedirs(d, mode=0o700)
+        with open(d + '/torrc', 'w') as f:
+            f.write(f'DataDirectory {d}/data\nSocksPort 0\nHiddenServiceDir {d}/site\n'
+                    f'HiddenServicePort 443 127.0.0.1:{port}\n')
+        tor = subprocess.Popen([os.environ['TOR'], '-f', d + '/torrc'], stdout=subprocess.DEVNULL)
+        self.addCleanup(tor.wait)
+        self.addCleanup(tor.kill)
+        end = time.monotonic() + 30
+        while not os.path.exists(d + '/site/hostname'):
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.1)
+        with open(d + '/site/hostname') as f:
+            return f.read().strip()
+
+    def test_sign_in_with_the_key(self):
+        with socket.create_server(('127.0.0.1', 0)) as s:
+            port = s.getsockname()[1]
+        name = self.onion(port)
+        server, site = self.shop_with_keys(port=port, context=name)
+        cert = os.path.join(self.tmp, 'cert.pem')
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', cert, '-out', cert + '.crt',
+                        '-days', '2', '-subj', '/CN=onion'], check=True, capture_output=True)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert + '.crt', cert)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        self.browser.connect()
+        self.page_says('Sign in with your key', 240, f'https://{name}/')        # it takes a while to be found
+        self.signs_in(site)
+        self.sites.add(name, 0, 'me@mail.example')
+        self.save()
+        self.browser.in_page('void (document.body.innerHTML = %s)' % json.dumps(SIGN_IN))
+        self.click('Filled in')
+        self.assertEqual(self.values()['pass'], everyday(name))
+        # the link itself leads nowhere here, and the extension says so
+        self.browser.open('http://127.0.0.1:47110/authorize?x')
+        self.click('Go back one page')
 
 
 if __name__ == '__main__':

@@ -1,0 +1,53 @@
+"""Signing what a site asks for, for the app's window and for the browser's helper, which are two programs."""
+
+import types
+
+from authority import app as A
+from authority import cli
+from authority import sites as S
+from authority.holder import DeviceUnavailable, HolderError
+from authority.protocol import ProtocolError
+from authority.secret_store import get_everyday
+
+from . import replace
+from .setup import SetupError
+
+IDENTITY = 0
+
+
+def sign(home: str, store, request: dict, dev=None) -> dict:
+    """The signed answer to a request (authority/app.py, request_of).  An everyday sign-in needs only this computer.
+    DeviceUnavailable if it takes the device and `dev` is not there."""
+    def device():
+        if dev is None:
+            raise DeviceUnavailable('later')
+        return dev
+    if not get_everyday(store, IDENTITY):
+        raise SetupError('Put the everyday key on this computer first, on the Device page of the app.')
+    context, action = request['context'], request['action']
+    info = {'context': context, 'challenge': request['challenge'], 'cutoff': None}
+    with replace.STATE:
+        a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=home, open_device=device)
+        holder, _ = cli.open_holder(a, cli.Home(home), lambda: store)
+        try:
+            if action == 'signin':
+                return holder.signin(info, context)
+            if action == 'contact':
+                return holder.set_contact(info, context, request['address'], request['sequence'])
+            body = holder.signup(info, context)
+        except DeviceUnavailable:
+            raise
+        except (HolderError, ProtocolError, ValueError) as e:
+            raise SetupError(f'It could not be signed: {e}.') from None
+        _keep(home, context, dict(holder.known[context], url=A.origin_of(request['return'])))
+    return body
+
+
+def _keep(home: str, context: str, record: dict):
+    """Write down a new account.  Only that is changed, as the other program may have written meanwhile."""
+    name = f'protocol-{IDENTITY}.json'
+    with S.locked(home):
+        state = cli.Home(home).load_optional(name)
+        state.setdefault('chains', {})
+        state.setdefault('recognizers', {})[context] = record
+        cli.Home(home).save(name, state)

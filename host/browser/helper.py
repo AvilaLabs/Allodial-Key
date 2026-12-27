@@ -4,6 +4,7 @@ behind its length in 4 bytes.  It is given the address of a page and answers for
   {ask: look, address}                       {is: accounts, accounts: [{id, site, login, kind, changing}], name}
   {ask: password, address, id, which}        {is: password, password}          which: now or before
   {ask: add, address, login, device}         {is: accounts, ...}, with the one that was added
+  {ask: sign, address, link}                 {is: signed, url, body}               link: in the page, to the app
 
 `name` is what the site would be called in the list.  Before the answer there may be {is: device, phase}: something
 has to be done on the device.  Instead of it there may be {is: error, text}."""
@@ -23,9 +24,10 @@ from .vault import Vault, spoken
 NAME = 'org.avilalabs.allodial_key'
 CHROMIUM_ID = 'alghninobpkoahjobgfejhjjhggpafpo'       # from the public key in the extension's manifest
 FIREFOX_ID = 'passwords@avilalabs.org'
-REQUEST_MAX = 2000
+REQUEST_MAX = 4000
 ACCOUNTS_MAX = 50
-FIELDS = {'look': {}, 'password': {'id': str, 'which': str}, 'add': {'login': str, 'device': bool}}
+FIELDS = {'look': {}, 'password': {'id': str, 'which': str}, 'add': {'login': str, 'device': bool},
+          'sign': {'link': str}}
 
 
 class BadRequest(Exception):
@@ -67,6 +69,9 @@ def send(sink, d: dict):
 
 def answer(d: dict, vault: Vault) -> dict:
     name = address.host(d['address'])
+    if d['ask'] == 'sign':
+        url, body = vault.sign(d['address'], d['link'])
+        return {'is': 'signed', 'url': url, 'body': json.dumps(body)}
     if d['ask'] == 'password':
         return {'is': 'password', 'password': vault.password(name, d['id'], d['which'])}
     found = [vault.add(name, d['login'], d['device'])] if d['ask'] == 'add' else vault.accounts(name)

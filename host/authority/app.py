@@ -1,4 +1,4 @@
-"""The holder's local app: the browser's way to your keys, with no extension.
+"""The holder's local app: the browser's way to your keys, with no extension needed.
 
   python3 -m authority.app --software-seed "MNEMONIC" [--software-seed ... per seed] [--port 47110]      tests only
   python3 -m authority.app --device serial:/dev/ttyACM0 [--home DIR] [--store keyring|files] [--identity N] [--port 47110]
@@ -40,7 +40,9 @@ program of anybody else's is refused (the system knows whose it is), and so is o
 whose owner cannot be found.  macOS has no simple way to ask.
 
 The desktop app (desktop/approvals.py) asks in its own window instead of on
-this page, and the browser only waits for the answer.
+this page, and the browser only waits for the answer.  Its browser extension
+(browser/) reads the link in the site's page and needs neither this port nor
+the app to be open.
 
 State.  Approving sign-up, sign-in or a contact address changes nothing the
 holder keeps (no chain step, no new generation) except, at sign-up, the
@@ -137,6 +139,29 @@ def security_headers(csp_extra: str = "style-src 'unsafe-inline'; form-action 's
 def page(title: str, body: str, head: str = '') -> bytes:
     return (f'<!doctype html><html><head><meta charset="utf-8">{head}<title>{html.escape(title)}</title>'
             f'<style>{STYLE}</style></head><body>{body}</body></html>').encode()
+
+
+def request_of(query: str) -> dict:
+    """What an authorize link asks for, from the part behind its question mark.  ProtocolError if it may not."""
+    q = urllib.parse.parse_qs(query, keep_blank_values=True)
+    if any(len(v) != 1 for v in q.values()):
+        raise P.ProtocolError('repeated parameter')
+    q = {k: v[0] for k, v in q.items()}
+    context, ret, action = q.get('context'), q.get('return'), q.get('action')
+    if action not in ACTIONS:
+        raise P.ProtocolError('unknown action')
+    if not return_allowed(context, ret, action):
+        raise P.ProtocolError('the return address is not the site that asked (the context)')
+    P.hex_field(q.get('challenge'), P.CHALLENGE_LEN, 'challenge')
+    request = {'context': context, 'challenge': q['challenge'], 'action': action, 'return': ret}
+    if action == 'contact':
+        sequence = q.get('sequence') or ''
+        if not P.address_valid(q.get('address')) or not (sequence.isascii() and sequence.isdigit()):
+            raise P.ProtocolError('bad address or sequence')
+        request['address'] = q['address']
+        request['sequence'] = P.int_field(int(sequence), 0, P.DEVICE_SEQUENCE_MAX, 'sequence')
+        P.contact_statement(request['address'], request['sequence'])
+    return request
 
 
 class HolderApp:
@@ -236,25 +261,8 @@ class _Handler(BaseHTTPRequestHandler):
                                                       'you here and you press Approve.</p>'))
         if u.path != '/authorize':
             return self._error(404, 'not found')
-        q = urllib.parse.parse_qs(u.query, keep_blank_values=True)
-        if any(len(v) != 1 for v in q.values()):
-            return self._error(400, 'repeated parameter')
-        q = {k: v[0] for k, v in q.items()}
-        context, ret, action = q.get('context'), q.get('return'), q.get('action')
-        if action not in ACTIONS:
-            return self._error(400, 'unknown action')
-        if not return_allowed(context, ret, action):
-            return self._error(400, 'the return address is not the site that asked (the context)')
         try:
-            P.hex_field(q.get('challenge'), P.CHALLENGE_LEN, 'challenge')
-            request = {'context': context, 'challenge': q['challenge'], 'action': action, 'return': ret}
-            if action == 'contact':
-                if not P.address_valid(q.get('address')) or not (q.get('sequence') or '').isascii() \
-                        or not (q.get('sequence') or '').isdigit():
-                    raise P.ProtocolError('bad address or sequence')
-                request['address'] = q['address']
-                request['sequence'] = P.int_field(int(q['sequence']), 0, P.DEVICE_SEQUENCE_MAX, 'sequence')
-                P.contact_statement(request['address'], request['sequence'])
+            request = request_of(u.query)
         except P.ProtocolError as e:
             return self._error(400, str(e))
         self._ask(request)

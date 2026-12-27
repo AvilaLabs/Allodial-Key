@@ -100,7 +100,7 @@ whole stack is open source, and everyday sign-ins don't need the device at all.
 | QR codes with no cable or radio | Built. Tested on the emulator only |
 | Recognizer protocol, with a reference recognizer and a browser flow | Built ([PROTOCOL.md](PROTOCOL.md)) |
 | Desktop app | Built. Used on Linux. Tested automatically on macOS and Windows |
-| Passwords from the seed, with a browser extension | Built ([PASSWORDS.md](PASSWORDS.md)) |
+| Passwords from the seed, with a browser extension that also signs in with the key | Built ([PASSWORDS.md](PASSWORDS.md)) |
 | Android app | Built, no release yet ([PHONE.md](PHONE.md)) |
 | Email inbox | Experimental ([INBOX.md](INBOX.md)) |
 

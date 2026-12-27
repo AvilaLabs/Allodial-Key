@@ -103,8 +103,8 @@ The app looks at the device when a cable is moved, when its window is returned t
 action, and never on a clock. Any message counts as use and would keep the device from locking
 itself.
 
-`python3 -m browser install` connects the browser extension, and has to be run again if this
-folder moves.
+`python3 -m browser install` connects the browser extension, which signs in with the key or fills in
+a password. It has to be run again if this folder moves.
 
 
 ## Systems
@@ -188,7 +188,7 @@ DEVICE=ble:AA:BB:CC:DD:EE:FF/public python3 -m unittest tests.test_device
 
 Some need more, and say so at the top of the file. `test_device_setup_ui` drives the device's own
 screens on an emulator built with `--no-ci --display v1`. `test_browser_real` takes `BROWSERS`,
-a list such as `brave,chromium,firefox`, and `test_inbox_tor` takes `TOR`, the path of the
+a list such as `brave,chromium,firefox`, or `TORBROWSER` and `TOR`, and `test_inbox_tor` takes `TOR`, the path of the
 program.
 
 

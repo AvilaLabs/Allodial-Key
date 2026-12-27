@@ -13,14 +13,20 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 from unittest import mock
 
 from authority import keys as K
 from authority import passwords as W
+from authority import protocol as P
 from authority import sites as S
+from authority.cli import Home
 from authority.device import DeviceBusy, DeviceError
+from authority.holder import DeviceHolder, SoftwareHolder
+from authority.recognizer import Recognizer
 from authority.secret_store import FileStore, everyday_record, get_everyday, put_everyday
 from browser import address, helper, install, vault
+from desktop import signing
 from tests.test_device import MNEMONIC
 
 SEED = K.bip39_seed(MNEMONIC)
@@ -277,12 +283,73 @@ class Helper(unittest.TestCase):
         self.store.delete('everyday', '0')
         self.assertIn('Open Passwords in the app', self.ask('look')['text'])
 
+    def link(self, context='shop.example', action='signin', app='http://127.0.0.1:47110/authorize', **more):
+        q = {'context': context, 'challenge': '07' * P.CHALLENGE_LEN, 'action': action,
+             'return': f'https://{context}/authority/v0/return/{action}', **more}
+        return app + '?' + urllib.parse.urlencode(q)
+
+    def account(self, context='shop.example'):
+        """An account made before, which this computer knows."""
+        holder, rec = SoftwareHolder([SEED]), Recognizer(context)
+        self.assertTrue(rec.signup(holder.signup(rec.info(), context))['ok'])
+        Home(self.home).save('protocol-0.json', {'chains': {}, 'recognizers': holder.known})
+        return rec
+
+    def test_signing_in_with_the_key(self):
+        rec = self.account()
+        out = self.ask('sign', link=self.link(challenge=rec.info()['challenge']))
+        self.assertEqual((out['is'], out['url']), ('signed', 'https://shop.example/authority/v0/return/signin'))
+        self.assertTrue(rec.signin(json.loads(out['body']))['ok'])
+        self.assertEqual(self.devices, [])
+
+    def test_a_page_asks_for_itself_only(self):
+        self.account()
+        with mock.patch.object(signing, 'sign', side_effect=AssertionError):
+            for host in 'evil.example', 'www.shop.example', 'shop.example:8443', 'shop.example.':
+                self.assertIn('another site', self.ask('sign', host, link=self.link())['text'], host)
+            for link in (self.link(app='https://127.0.0.1:47110/authorize'), self.link(app='http://evil.example/authorize'),
+                         self.link(app='http://127.0.0.1:47110/approve'), self.link(action='replace'), 'x', 'http://[',
+                         self.link() + '&context=evil.example', self.link(challenge='07'),
+                         self.link(**{'return': 'https://shop.example/x'}), self.link(action='contact', address='a b'),
+                         self.link(**{'return': 'https://evil.example/authority/v0/return/signin'})):
+                self.assertIn('not understood', self.ask('sign', link=link)['text'], link)
+            self.assertIn('https', self.talk({'ask': 'sign', 'address': 'http://shop.example', 'link': self.link()})[0]['text'])
+
+    def test_what_needs_the_device(self):
+        self.account()
+        other = {'chains': {}, 'recognizers': {'other.example': {'generation': 0}}}
+
+        def refused(dev, *a, **kw):
+            raise DeviceError(-32000, 'x')
+        for host, action, more in (('shop.example', 'signup', {}), ('new.example', 'signin', {}),
+                                   ('shop.example', 'contact', {'address': 'me@mail.example', 'sequence': '1'})):
+            self.found = []
+            link = self.link(host, action, **more)
+            self.assertIn('Plug it in', self.ask('sign', host, link=link)['text'])
+            self.found = ['x']
+            with mock.patch.object(FileDevice, 'key_set_info', lambda dev: (1, 1, 1, [1]), create=True), \
+                    mock.patch.object(FileDevice, 'get_owner_keys', refused, create=True), \
+                    mock.patch.object(FileDevice, 'contact', refused, create=True), \
+                    mock.patch.object(DeviceHolder, 'signup', lambda holder, *a: refused(holder.device)):
+                out = self.talk({'ask': 'sign', 'address': f'https://{host}', 'link': link})
+            self.assertEqual(out[0], {'is': 'device', 'phase': 'site'})
+            self.assertEqual(out[1], {'is': 'error', 'text': 'Stopped on the device.'})
+
+        def signup(holder, info, context):
+            Home(self.home).save('protocol-0.json', other)      # as the app does meanwhile
+            holder.known[context] = {'generation': 0}
+            return {}
+        with mock.patch.object(DeviceHolder, 'signup', signup):
+            self.assertEqual(self.ask('sign', link=self.link(action='signup'))['body'], '{}')
+        self.assertEqual(Home(self.home).load('protocol-0.json')['recognizers'], other['recognizers'] | {
+            'shop.example': {'generation': 0, 'url': 'https://shop.example'}})
+
     def test_anything_else_ends_it(self):
         good = {'ask': 'look', 'address': 'https://shop.example'}
         for bad in ({}, [], 'look', 5, None, {'ask': 'list', 'address': 'x'}, {'ask': 'look'}, {**good, 'more': 1},
                     {**good, 'address': 5},
                     {'ask': ['look'], 'address': 'x'}, {**good, 'ask': 'password', 'id': 'x', 'which': 'both'},
-                    {**good, 'ask': 'add', 'login': '', 'device': 1}, {**good, 'address': 'x' * 3000}):
+                    {**good, 'ask': 'add', 'login': '', 'device': 1}, {**good, 'address': 'x' * helper.REQUEST_MAX}):
             self.assertEqual(self.talk(bad, good), [], bad)
         for raw in (struct.pack('=I', 0), struct.pack('=I', 1 << 31) + b'{}', b'\x05\0', struct.pack('=I', 9) + b'{',
                     struct.pack('=I', 3) + b'\xff{}',
@@ -362,6 +429,32 @@ class Program(unittest.TestCase):
         self.assertFalse([f for f in [*files, program] if os.path.exists(f)])
         self.assertTrue(os.path.exists(os.path.join(home, S.NAME)))
         self.assertIn('nothing to remove', self.command('uninstall').stdout)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Tor Browser is found on Linux only')
+    def test_tor_browser(self):
+        def tor(where):
+            d = os.path.join(self.tmp, where)
+            os.makedirs(os.path.join(d, install.TOR_INSIDE))
+            return d
+        far = tor('far off/tor-browser')
+        self.assertIn('No browser', self.command('install').stderr)
+        self.assertIn('not a folder of Tor Browser', self.command('install', '--tor-browser', self.tmp).stderr)
+        inside = 'Browser/TorBrowser/Data/Browser/.mozilla/native-messaging-hosts/org.avilalabs.allodial_key.json'
+        out = self.command('install', '--store', 'files', '--tor-browser', far).stdout
+        self.assertIn(f'Tor Browser: {far}/{inside}\n', out)
+        self.assertIn('advises against', out)
+        with open(os.path.join(far, inside)) as f:
+            self.assertEqual(json.load(f)['allowed_extensions'], [helper.FIREFOX_ID])
+        self.assertIn(far, self.command('uninstall', '--tor-browser', far).stdout)
+        self.assertFalse(os.path.exists(os.path.join(far, inside)))
+        near, entry = tor('tor-browser'), os.path.join(self.tmp, '.local/share/applications')
+        os.makedirs(entry)
+        with open(os.path.join(entry, 'start-tor-browser.desktop'), 'w') as f:
+            f.write(f'[Desktop Entry]\nExec=sh -c \'"{far}/Browser/start-tor-browser" --detach\'\n')
+        out = self.command('install', '--store', 'files').stdout
+        self.assertIn(f'Tor Browser: {near}/{inside}\nTor Browser 2: {far}/{inside}\n', out)
+        self.command('uninstall')
+        self.assertFalse([d for d in (near, far) if os.path.exists(os.path.join(d, inside))])
 
     def test_the_line_closes_while_the_device_is_asked(self):
         home = os.path.join(self.tmp, 'home')

@@ -1,5 +1,5 @@
 // Put into the page by a click, beside the page's own scripts and out of their reach.  It finds the fields and fills
-// them, in the page itself and never in a frame inside it.  Every field is looked at again just before it is filled.
+// them, or the links that ask for the key and sends the answer, in the page itself and never in a frame inside it.  Every field is looked at again just before it is filled.
 globalThis.allodialKey = (() => {
   const LOGIN = /user|login|log.?in|sign.?in|account|ident|e.?mail|phone/i
   const NOT_LOGIN = /search|newsletter|subscri|coupon|captcha|one-time-code/i
@@ -109,5 +109,31 @@ globalThis.allodialKey = (() => {
     for (const [el, text] of now) if (!here(origin) || !put(el, text, isPassword)) return { is: 'gone' }
     return { is: now.length ? 'filled' : 'gone' }
   }
-  return { look, fill }
+  // The links to the app, the first of each kind.  What they ask is the page's own word, and the helper looks at it
+  const links = origin => {
+    const out = {}
+    if (!here(origin)) return out
+    for (const el of all(document)) {
+      if (!(el instanceof HTMLAnchorElement) || !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/authorize\?/.test(el.href)) continue
+      const q = new URL(el.href).searchParams
+      const action = q.get('action')
+      if (['signin', 'signup', 'contact'].includes(action)) out[action] ??= { link: el.href, address: q.get('address') }
+    }
+    return out
+  }
+
+  // The answer goes to its site as a form does, so that the site's cookies go along
+  const send = (origin, url, body) => {
+    if (!here(origin) || !url.startsWith(origin + '/')) return { is: 'moved' }
+    const form = document.createElement('form')
+    const input = document.createElement('input')
+    Object.assign(form, { method: 'post', action: url, target: '_self', hidden: true })
+    Object.assign(input, { type: 'hidden', name: 'body', value: body })
+    form.append(input)
+    document.documentElement.append(form)
+    form.submit()
+    form.remove()
+    return { is: 'sent' }
+  }
+  return { look, fill, links, send }
 })()

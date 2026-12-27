@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Allodial Key",
-  "description": "Fills in the password of a site in the list, at that site's address only.",
+  "description": "Signs in with your key, or fills in the password of a site in the list, at that site's address only.",
   "version": "0.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAo5Nw/UlIsOy4TfFIBWzuhR7zNamKhZGJPYlAGkPOHWfaR4JpcgzveBkMhlcIQJuEqEBAzuGGG/VZUWpbC5Ydl/r4uwGJl5RwclduwowwMJBpLAQnygUMMqroYkWdyJWt8npyDykancMRSy+n83rMFo/V2ScxLl9jX1v1fxrzja9k67QpTqw4vMeBI8RkoitMslmCYPNXOa8ckZ959nz+ALqU5AIY2pofZrWCJjH+3oqw1n+eB7Qf7l+BHFgB+MGhRcF3XlXQoqPEbXFpWZzMESEP1e8WNpfkERw/FSb+kgGKSOBWf++MXoeuZf+yNDWap7ybTLQB9pLbSkpxZtRQdQIDAQAB",
   "minimum_chrome_version": "121",
@@ -15,7 +15,7 @@
   "permissions": ["activeTab", "scripting", "nativeMessaging"],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Fill in the password",
+    "default_title": "Sign in",
     "default_icon": { "16": "icon-16.png", "32": "icon-32.png" }
   },
   "icons": { "16": "icon-16.png", "32": "icon-32.png", "48": "icon-48.png", "128": "icon-128.png" },

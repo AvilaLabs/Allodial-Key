@@ -297,7 +297,7 @@ open to the public has to limit sign-ups and keep the accounts in a database.
 
 ## 9. In a browser
 
-No browser extension and nothing from a browser vendor: the site sends the
+This needs no browser extension and nothing from a browser vendor.  The site sends the
 browser to the holder's own local app, the way sign-in with a provider sends
 it to the provider, except that the provider is the holder's own computer.
 
@@ -351,11 +351,23 @@ one go and sent later, through any network.  Sending them all at once lets sites
 that compare notes link the accounts by the time and the address.  When the
 answer to one is lost, `find` tells whether the site took it.
 
-**Tor Browser.**  This flow does not work in it (tried with 16.0.4).  It sends
-requests for the computer itself through Tor, where they fail, and opens no
-links for other programs.  A way without the local port would have to keep what
-the return rule gives, which is that an answer only ever reaches the site it was
-made for.
+**With the extension.**  The browser extension of [PASSWORDS.md](PASSWORDS.md)
+section 6 does the same without the local port, and without the app being open.
+After a click on its button it reads the link in the page, asks in its own
+window, and gives the link to its helper together with the address that the
+browser has for the page.  The helper signs only if the context and the return
+address are those of that address, exactly.  The extension then posts the answer
+from that page.  A page can therefore ask for its own site only, and no other
+program can take the place of the app.  The device still approves everything but
+an everyday sign-in.
+
+A site has to show the link on a page.  One that redirects to it leaves nothing
+to read.
+
+**Tor Browser.**  The local port cannot be reached from it.  It sends requests
+for the computer itself through Tor, where they fail.  The extension works there
+(tried with 16.0.4 on Linux, over the Tor network).  An onion address needs
+https like any other.
 
 **The fixed local port.**  The app listens on a fixed port, `127.0.0.1:47110`,
 which is what stands in for the person's own program when a site links to it.

@@ -31,6 +31,9 @@ set without Secure, or with a Domain).  Over loopback http, for local demos
 only, the plain names `sid` and `pre` are used, without Secure: a browser
 does not accept `__Host-` cookies on http.
 
+An authorize link is always shown on a page and never redirected to: the browser
+extension reads it there, and Tor Browser could not follow it.
+
 Login CSRF.  Every page that carries an authorize link sets a "pre" cookie
 (random, HttpOnly, SameSite=Lax, 10 minutes) and binds the challenge it
 issued (and, for a contact change, its key) to it.  The return POST, which
@@ -53,7 +56,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
 from . import protocol as P
-from .app import ACTIONS, PORT, RETURN_PATH, origin_of, page, scheme_for, security_headers
+from .app import ACTIONS, PORT, RETURN_PATH, page, scheme_for, security_headers
 from .browser import Server
 from .recognizer import Recognizer
 
@@ -200,7 +203,7 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def _csp(self):
-        return security_headers(f"style-src 'unsafe-inline'; form-action 'self' {origin_of(self.site.app_url)}")
+        return security_headers()
 
     def _send(self, status: int, body: bytes = b'', headers: dict = None, content_type='text/html; charset=utf-8'):
         self.send_response(status)
@@ -333,7 +336,10 @@ class _Handler(BaseHTTPRequestHandler):
         state = site.new_state(account, address, sequence)
         pre, h = self._pre()
         site.bind(state, pre)
-        self._redirect(site.authorize_url('contact', pre, {'address': address, 'sequence': str(sequence)}), h)
+        link = html.escape(site.authorize_url('contact', pre, {'address': address, 'sequence': str(sequence)}), quote=True)
+        what = 'forgets your address' if address == P.NO_CONTACT else f'uses the address {address}'
+        self._message(200, 'Contact address', f'Your key has to approve that this site {what}.',
+                      f'<p><a href="{link}">Approve it with your key</a></p>', h)
 
     def _return(self, action: str, form: dict):
         """Park the answer; act only when the same browser comes back to /complete."""

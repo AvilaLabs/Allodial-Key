@@ -109,7 +109,11 @@ contact addresses. None of it signs or signs in ([PROTOCOL.md](PROTOCOL.md) sect
 - The holder's app answers no program of another user on the same computer. macOS gives no way
   to check that, so there only the approval window stands in between.
 - The app listens on a fixed local port. On a shared computer another user's program could take
-  that port first and receive the request in its place. This is open.
+  that port first and receive the request in its place. This is open for sign-ins by the link. The
+  browser extension uses no port.
+- The extension asks in the browser and not in the app. A browser that was taken over as a whole
+  could sign in with the everyday key without a click, as it could already read every everyday
+  password. What needs the device still needs it.
 
 
 ## 6. The QR air gap

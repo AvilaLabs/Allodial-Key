@@ -4,6 +4,7 @@ const HELPER = 'org.avilalabs.allodial_key'
 const ON_DEVICE = {
   unlock: () => ['Unlock the device', 'Enter the PIN on it.'],
   password: site => ['Look at the device', `It shows ${site}. Approve it there.`],
+  site: site => ['Look at the device', `It shows ${site}. Approve it there.`],
   earlier: () => ['Look at the device', 'This needs an earlier everyday key. Approve it there.'],
 }
 
@@ -58,23 +59,38 @@ async function start() {
   let url
   try { url = new URL(tab.url) } catch { /* a page the browser keeps to itself */ }
   const local = url && ['localhost', '127.0.0.1'].includes(url.hostname)
+  if (local && url.pathname === '/authorize') {
+    return show('Go back one page', 'This link leads to the app, and some browsers do not let it. Go back to the site, ' +
+      'and open this there instead of following the link.')
+  }
   if (!url || !(url.protocol === 'https:' || (url.protocol === 'http:' && local))) {
-    return show('Nothing to fill in here', 'Passwords are filled in only at an https address.')
+    return show('Nothing to do here', 'Keys and passwords are used only at an https address.')
   }
   const address = url.origin
+  let links
+  try { links = await read(tab, address, origin => allodialKey.links(origin)) } catch { links = {} }
+  if (links.signin || links.signup || links.contact) return withKey(tab, links)
+  return withPassword(tab, address)
+}
+
+async function read(tab, address, func) {
+  const top = { tabId: tab.id, frameIds: [0] }
+  await chrome.scripting.executeScript({ target: top, files: ['page.js'] })
+  const page = await inPage(top, func, address)
+  // From here on only this document, where the browser can hold to that: not one that takes its place meanwhile
+  const target = { tabId: tab.id, ...(page.documentId ? { documentIds: [page.documentId] } : { frameIds: [0] }) }
+  return { ...page.result, address, target }
+}
+
+async function withPassword(tab, address) {
   const { accounts, name } = await ask({ ask: 'look', address })
   if (!accounts.length) return offer(address, name)
-  let page
+  let at
   try {
-    const top = { tabId: tab.id, frameIds: [0] }
-    await chrome.scripting.executeScript({ target: top, files: ['page.js'] })
-    page = await inPage(top, origin => allodialKey.look(origin), address)
+    at = await read(tab, address, origin => allodialKey.look(origin))
   } catch {
     return fail('This page cannot be read. Load it again, then try again.')
   }
-  // From here on only this document, where the browser can hold to that: not one that takes its place meanwhile
-  const target = { tabId: tab.id, ...(page.documentId ? { documentIds: [page.documentId] } : { frameIds: [0] }) }
-  const at = { address, target, ...page.result }
   if (accounts.length === 1) return choose(at, accounts[0])
   show('Which account?', list(accounts.map(a =>
     button(a.login || 'No name', () => choose(at, a), 'soft')), accounts))
@@ -85,6 +101,38 @@ function list(buttons, accounts = []) {
   box.append(...buttons)
   accounts.forEach((a, i) => { if (a.changing) buttons[i].append(element('small', 'being changed')) })
   return box
+}
+
+// -- signing in with the key
+
+function withKey(tab, at) {
+  const site = new URL(at.address).host
+  const address = at.contact?.address
+  const buttons = []
+  if (at.signin) buttons.push(button('Sign in with the key', () => sign(at, at.signin.link, site)))
+  if (at.signup) buttons.push(button('Register the key', () => sign(at, at.signup.link, site), at.signin ? 'soft' : ''))
+  if (at.contact) {
+    buttons.push(button(address === 'none' ? 'Take back the address' : `Give it the address ${address}`,
+      () => sign(at, at.contact.link, site), buttons.length ? 'soft' : ''))
+  }
+  buttons.push(button('Use a password', () => withPassword(tab, at.address), 'soft'))
+  show('Use your key here?', element('p', site, { className: 'address' }), ...(at.signin ? []
+    : ['The device has to approve it too.']), list(buttons))
+}
+
+async function sign(at, link, site) {
+  const failed = text => fail(text, 'Nothing was sent')
+  let out
+  try {
+    out = await ask({ ask: 'sign', address: at.address, link }, site)
+    out = (await inPage(at.target, (origin, url, body) => allodialKey.send(origin, url, body), at.address, out.url,
+                        out.body)).result
+  } catch (e) {
+    return failed(out?.is === 'signed' ? 'The page changed meanwhile. Try again.' : e.message)
+  }
+  if (out.is !== 'sent') return failed('The page changed meanwhile. Try again.')
+  show('Answer sent', site)
+  setTimeout(() => window.close(), 1500)
 }
 
 // -- filling

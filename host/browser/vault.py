@@ -2,14 +2,18 @@
 this computer cannot make is asked of the device, as the app's own page does it (desktop/sites_page.py)."""
 
 import os
+import urllib.parse
 
+from authority import app as A
 from authority import passwords as W
 from authority import sites as S
 from authority.device import USER_CANCELLED, Device, DeviceBusy, DeviceError
+from authority.holder import DeviceUnavailable
 from authority.holder_store import HolderFileError
+from authority.protocol import ProtocolError
 from authority.secret_store import (SecretStoreError, StoreHolder, everyday_record, get_everyday, make_store,
                                     put_everyday, record_branches)
-from desktop import replace, setup
+from desktop import replace, setup, signing
 
 from . import address
 
@@ -18,7 +22,7 @@ HW_LOCKED = -32002
 
 
 class Vault:
-    """`say` hears what the person has to do on the device: 'unlock', then 'password' or 'earlier'."""
+    """`say` hears what the person has to do on the device: 'unlock', then 'password', 'site' or 'earlier'."""
 
     def __init__(self, home: str, store: str, say=lambda phase: None, ports=setup.ports, open_device=Device.serial):
         self._home, self._store_kind, self._say, self._ports, self._open = home, store, say, ports, open_device
@@ -53,6 +57,23 @@ class Vault:
         else:
             key = W.everyday_key(self._branches(how['generation'], sites.since), entry['site'], how['number'])
         return W.write(key, how['style'])
+
+    def sign(self, origin: str, link: str) -> tuple:
+        """(address, body): the signed answer to a link in the page at this address, and where it goes.  The link is the
+        page's own word, so it may ask only for the site the browser says it is."""
+        try:
+            u = urllib.parse.urlsplit(link)
+            if (u.scheme, u.hostname in address.HERE, u.path) != ('http', True, '/authorize'):
+                raise ProtocolError('it is not a link to the app')
+            request = A.request_of(u.query)
+        except ValueError as e:
+            raise setup.SetupError(f'The site asks for this in a way that is not understood: {e}.') from None
+        if A.origin_of(request['return']) != origin:
+            raise setup.SetupError(f'This page asks for {request["context"]}, which is another site. Nothing was signed.')
+        try:
+            return request['return'], signing.sign(self._home, self._store(), request)
+        except DeviceUnavailable:
+            return request['return'], self._ask('site', lambda dev: signing.sign(self._home, self._store(), request, dev))
 
     # -- underneath
 
@@ -107,7 +128,7 @@ def spoken(e: Exception) -> str:
     """What went wrong, in words for the person (desktop/page.py)."""
     if isinstance(e, address.NoAddress):
         return 'Passwords are filled in only at an https address.'
-    if isinstance(e, (S.SitesError, SecretStoreError)):
+    if isinstance(e, (S.SitesError, SecretStoreError, setup.SetupError)):
         return str(e)
     if isinstance(e, HolderFileError):
         return 'This computer has no unlock secret for the device. No PIN try was used up.'

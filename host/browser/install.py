@@ -4,8 +4,10 @@ Each browser looks in a folder of its own, or on Windows in the registry, for a 
 program, and the extension that may start it.  The program is a line of shell that starts this copy of the code with
 this Python."""
 
+import glob
 import json
 import os
+import re
 import shlex
 import sys
 
@@ -59,6 +61,14 @@ BROWSERS = {
 }
 
 
+# Tor Browser is a folder of its own that can be anywhere, and looks for the file inside it.  Only on Linux so far
+TOR = 'Tor Browser'
+TOR_INSIDE = os.path.join('Browser', 'TorBrowser', 'Data', 'Browser')
+TOR_FOLDERS = ('~/tor-browser', '~/Downloads/tor-browser', '~/Desktop/tor-browser', '~/.local/opt/*/tor-browser',
+               '~/.local/share/torbrowser/tbb/*/tor-browser')
+TOR_ENTRY = '~/.local/share/applications/start-tor-browser.desktop'     # its own --register-app writes this
+
+
 class InstallError(Exception):
     pass
 
@@ -71,6 +81,27 @@ def _path(text: str) -> str:
     return os.path.expanduser(text)
 
 
+def tor_browsers(folder: str = '') -> list:
+    """The folders of Tor Browser: the one given, or those found."""
+    if folder:
+        folder = os.path.abspath(os.path.expanduser(folder))
+        if not os.path.isdir(os.path.join(folder, TOR_INSIDE)):
+            raise InstallError(f'{folder} is not a folder of Tor Browser that has been opened once. It has a folder named '
+                               'Browser in it.')
+        return [folder]
+    found = [d for pattern in TOR_FOLDERS for d in sorted(glob.glob(os.path.expanduser(pattern)))]
+    try:
+        with open(os.path.expanduser(TOR_ENTRY), encoding='utf-8') as f:
+            found += re.findall(r'(/[^"\n]*)/Browser/start-tor-browser', f.read())[:1]
+    except (OSError, UnicodeError):
+        pass
+    return [d for d in dict.fromkeys(map(os.path.realpath, found)) if os.path.isdir(os.path.join(d, TOR_INSIDE))]
+
+
+def _in_tor(folder: str) -> str:
+    return os.path.join(folder, TOR_INSIDE, '.mozilla', 'native-messaging-hosts', NAME + '.json')
+
+
 def _write(path: str, text: str, mode: int):
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     with os.fdopen(os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), 'w', encoding='utf-8') as f:
@@ -81,18 +112,20 @@ def _write(path: str, text: str, mode: int):
 
 def manifest(browser: str, program: str) -> dict:
     out = {'name': NAME, 'description': 'Allodial Key passwords', 'path': program, 'type': 'stdio'}
-    if browser == 'Firefox':
+    if browser in ('Firefox', TOR):
         return dict(out, allowed_extensions=[FIREFOX_ID])
     return dict(out, allowed_origins=[f'chrome-extension://{CHROMIUM_ID}/'])
 
 
-def install(home: str, store: str, folder: str, system: str = sys.platform) -> dict:
-    """The files written, by browser.  `folder` is where the program goes; `home` and `store` are the app's."""
+def install(home: str, store: str, folder: str, system: str = sys.platform, tor: str = '') -> dict:
+    """The files written, by browser.  `folder` is where the program goes; `home` and `store` are the app's.  `tor`: where
+    Tor Browser is, if it is not found."""
     if system not in BROWSERS:
         raise InstallError('This system cannot be set up from here yet.')
     found = {name: where for name, (signs, where) in BROWSERS[system].items()
              if any(os.path.isdir(_path(s)) for s in signs)}
-    if not found:
+    tors = _tors(tor, system)
+    if not found and not tors:
         raise InstallError('No browser of this user was found. Open one once, then try again.')
     program = os.path.abspath(os.path.join(folder, PROGRAM))
     line = [sys.executable, '-I', '-c', START, HOST, os.path.abspath(home), store]
@@ -104,7 +137,19 @@ def install(home: str, store: str, folder: str, system: str = sys.platform) -> d
     for name, where in found.items():
         out[name] = os.path.join(_path(where), NAME + '.json')
         _write(out[name], json.dumps(manifest(name, program), indent=1) + '\n', 0o600)
+    for i, place in enumerate(tors, 1):
+        name = TOR if i == 1 else f'{TOR} {i}'
+        out[name] = _in_tor(place)
+        _write(out[name], json.dumps(manifest(TOR, program), indent=1) + '\n', 0o600)
     return out
+
+
+def _tors(folder: str, system: str) -> list:
+    if system == 'linux':
+        return tor_browsers(folder)
+    if folder:
+        raise InstallError('Tor Browser can be connected only on Linux so far.')
+    return []
 
 
 def _kind(browser: str) -> str:
@@ -125,7 +170,7 @@ def _install_windows(found: dict, folder: str, program: str, line: list) -> dict
     return out
 
 
-def uninstall(folder: str, system: str = sys.platform) -> list:
+def uninstall(folder: str, system: str = sys.platform, tor: str = '') -> list:
     """The files removed.  The list of sites and the keys stay."""
     if system not in BROWSERS:
         raise InstallError('This system cannot be set up from here yet.')
@@ -139,7 +184,8 @@ def uninstall(folder: str, system: str = sys.platform) -> list:
                 pass
         ours = [PROGRAM + '.bat', *(f'{NAME}.{kind}.json' for kind in ('chromium', 'firefox'))]
     else:
-        ours = [*(os.path.join(_path(where), NAME + '.json') for where in places), PROGRAM]
+        ours = [*(os.path.join(_path(where), NAME + '.json') for where in places),
+                *map(_in_tor, _tors(tor, system)), PROGRAM]
     for path in [os.path.join(folder, name) for name in ours]:
         try:
             os.unlink(path)

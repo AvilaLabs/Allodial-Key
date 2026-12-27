@@ -10,6 +10,7 @@ import random
 import time
 
 from authority import cli, transport
+from authority import sites as S
 from authority.holder import HolderError
 from authority.server import Client
 
@@ -199,7 +200,7 @@ def _has(home: str, place, context: str, name: str, body: dict) -> bool:
 
 def _taken(home: str, store, context: str, name: str, body: dict):
     """The place has accepted a step: it is written down with the account, then the step is forgotten."""
-    with replace.STATE:
+    with replace.STATE, S.locked(home):
         holder, save = replace._holder(None, home, store)
         if name == 'swap':
             holder.swap_applied(context, body)

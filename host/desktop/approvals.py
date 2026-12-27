@@ -10,21 +10,17 @@ import select
 import socket
 import threading
 import time
-import types
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 
 from authority import app as A
-from authority import cli
-from authority.holder import DeviceUnavailable, HolderError
-from authority.protocol import NO_CONTACT, ProtocolError
-from authority.secret_store import SecretStoreError, get_everyday, make_store
+from authority.holder import DeviceUnavailable
+from authority.protocol import NO_CONTACT
+from authority.secret_store import make_store
 
-from . import replace, words
+from . import signing, words
 from .page import Worker, shown
-from .setup import SetupError
 
-IDENTITY = 0
 QUESTIONS_MAX = 20
 GONE = 4.0              # seconds after which a page that no longer waits is taken for closed
 HOLD = 20.0             # how long one request of the browser's is held open
@@ -209,33 +205,13 @@ class Approvals(QObject, Worker):
 
     def _sign(self, q: Question, dev):
         """An everyday sign-in needs only this computer.  The rest is signed on the device: `dev`, once it is there."""
-        def device():
-            if dev is None:
-                raise DeviceUnavailable('later')
-            return dev
-        store, r = make_store(self._store_kind, self._home), q.request
-        if not get_everyday(store, IDENTITY):
-            raise SetupError('Put the everyday key on this computer first, on the Device page.')
-        with replace.STATE:
-            a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=self._home, open_device=device)
-            holder, save = cli.open_holder(a, cli.Home(self._home), lambda: store)
-            info = {'context': r['context'], 'challenge': r['challenge'], 'cutoff': None}
-            try:
-                if r['action'] == 'signup':
-                    body = holder.signup(info, r['context'])
-                    holder.known[r['context']]['url'] = A.origin_of(r['return'])
-                elif r['action'] == 'signin':
-                    body = holder.signin(info, r['context'])
-                else:
-                    body = holder.set_contact(info, r['context'], r['address'], r['sequence'])
-                save()
-            except DeviceUnavailable:
-                if dev is not None:
-                    raise
-                self.device.emit(q.id)
-                return
-            except (HolderError, ProtocolError, ValueError) as e:
-                raise SetupError(f'It could not be signed: {e}.') from None
+        try:
+            body = signing.sign(self._home, make_store(self._store_kind, self._home), q.request, dev)
+        except DeviceUnavailable:
+            if dev is not None:
+                raise
+            self.device.emit(q.id)
+            return
         self._desk.answer(q.id, SIGNED, body)
 
     @Slot(str)

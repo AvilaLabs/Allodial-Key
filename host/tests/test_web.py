@@ -190,15 +190,15 @@ class TestStory(WebCase):
 
         # contact address
         r = self.b.post(self.site_url + '/contact', {'address': 'me@example.org'})
-        self.assertEqual(r.status, 303)
-        page = self.approval(r.headers['Location'])
+        self.assertEqual(r.status, 200)
+        page = self.approval(link(r.body))
         self.assertIn('wants you to set your contact address to me@example.org', page.body)
         r = self.submit(self.approve(page))
         self.assertEqual(r.status, 303)
         self.assertIn('Contact address: me@example.org', self.account().body)
         # a second change grows the sequence
         r = self.b.post(self.site_url + '/contact', {'address': 'none'})
-        self.submit(self.approve(self.approval(r.headers['Location'])))
+        self.submit(self.approve(self.approval(link(r.body))))
         self.assertIn('Contact address: none', self.account().body)
 
     def test_signin_unknown_account_offers_signup(self):
@@ -253,7 +253,7 @@ class TestNoDevice(WebCase):
         # contact is an owner action: friendly message, nothing posted
         self.submit(self.approve(self.approval(self.home_link())))
         r = self.b.post(self.site_url + '/contact', {'address': 'me@example.org'})
-        r = self.approve(self.approval(r.headers['Location']))
+        r = self.approve(self.approval(link(r.body)))
         self.assertEqual(r.status, 503)
         self.assertIn('Connect your signing device to do this', r.body)
         self.assertNotIn('Traceback', r.body)
@@ -468,7 +468,7 @@ class TestSecurity(WebCase):
     def test_contact_return_needs_its_request(self):
         self.signup()
         r = self.b.post(self.site_url + '/contact', {'address': 'a@example.org'})
-        done = self.approve(self.approval(r.headers['Location']))
+        done = self.approve(self.approval(link(r.body)))
         action, body = autoform(done.body)
         self.assertEqual(action, self.site_url + '/authority/v0/return/contact')     # nothing else in the address
         self.assertEqual(self.post_back(action, body, Browser()).status, 400)           # another browser
@@ -529,7 +529,7 @@ class TestSeveralSeeds(WebCase):
         self.assertEqual(r.status, 303)
         self.assertIn('Your account', self.account().body)
         r = self.b.post(self.site_url + '/contact', {'address': 'me@example.org'})
-        r = self.submit(self.approve(self.approval(r.headers['Location'])))
+        r = self.submit(self.approve(self.approval(link(r.body))))
         self.assertEqual(r.status, 303)
         self.assertIn('Contact address: me@example.org', self.account().body)
         self.assertEqual(self.site.rec.accounts[account]['sequence'], 1)

@@ -114,12 +114,13 @@ From then on everything of the inbox's goes through Tor.  If Tor is not running 
 fails, and never goes around.  When a key is replaced, the app tells the sites
 itself, and the Device page has its own Go through Tor for that.
 
-Sites are visited in Tor Browser, with passwords copied over from the app.  Signing in
-with the key itself does not work there.  Tor Browser lets no page reach a program on
-the same computer, which also keeps sites from finding out that the app is there.  An
-exception in its settings was not enough when tried, and would make that browser stand
-out.  In
-another browser the site sees the computer's own address.
+Sites are visited in Tor Browser, with passwords copied over from the app.  Tor Browser
+lets no page reach a program on the same computer, which also keeps sites from finding
+out that the app is there.  Signing in with the key itself needs the browser extension
+([PASSWORDS.md](PASSWORDS.md) section 6).  The Tor Project advises against any added
+extension, since it can make one Tor Browser stand out from the others, so whoever needs
+to stay unknown should leave it out.  In another browser the site sees the computer's own
+address.
 
 
 ## 7. Living with it
