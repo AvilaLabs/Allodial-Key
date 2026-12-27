@@ -6,6 +6,9 @@ The bar for the device is that of a Bitcoin hardware wallet. The computer may be
 still it must not get an owner key, nor an owner signature on anything that its owner did not
 see and approve on the device's own screen.
 
+A seed that was started on a computer, without a device, is held to no such bar. Section 3 says
+what that costs.
+
 The everyday key on a computer or phone is a hot key and is not held to that bar. What is held to
 it is that losing the everyday key never reaches the owner keys, and that the owner can always
 cut a lost everyday key off.
@@ -34,6 +37,11 @@ hands out only after the lock was opened. With the lock code, or the app open, a
 everyday key, the unlock secret and the list of sites.
 
 None of these gives an owner key, the seed, the device's PIN or a device-only password.
+
+**A computer that holds the seed itself** gives the thief the seed sealed with a password. The
+password is stretched with 1.2 million rounds of PBKDF2, and a short or common one falls to
+guessing all the same. A copy of the home folder made earlier keeps the sealed seed after the
+app has erased it here.
 
 
 ## 2. A stolen or false device
@@ -99,6 +107,16 @@ Malware that the device is unlocked for can also erase the sealed list it carrie
 one back, or write it over and over. The next sync brings back what the other computers know.
 The device takes 20 new lists at once and then one every ten minutes, so the writing cannot wear
 out its flash.
+
+**With the seed on the computer** and no device, none of the above holds. Malware waits for the
+password to be typed and has the seed, and with it every account for good. No screen but the
+computer's own shows what is signed. The app says so before it makes such a seed and as long as
+it is there.
+
+Moving to a device ends that, for accounts that were not taken before. It is a race against
+anybody who has copied the seed, because the first move counts. So the device needs words of its own, and
+the app refuses one that has the same seed. An account the app does not know of does not move,
+and it stays with the old words.
 
 
 ## 4. A breached site

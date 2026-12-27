@@ -37,6 +37,16 @@ enough, and a set such as 2 of 3 works too. It only uses cryptography Bitcoin
 uses.
 
 
+## Starting without a device
+
+The app can also make a seed on the computer and keep it there, locked with a
+password. It costs nothing, and it's far less safe. Whoever breaks into that
+computer can take every account for good, and the app says so before it starts.
+
+Once a device arrives, every account moves to keys the device made. The seed on the
+computer is erased when nothing needs it any more.
+
+
 ## The inbox
 
 Most sites will keep sending password resets by email, so there is an experimental

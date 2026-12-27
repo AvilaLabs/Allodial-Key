@@ -88,6 +88,8 @@ python3 -m desktop --firmware fw.zip
 
 - **Setting up** writes the firmware through the program in the chip's ROM, then takes the first
   unlock. The seed words and the PIN stay on the device.
+- **Starting without a device** keeps the seed on this computer, sealed with a password. The
+  Device page then has a button that moves every account to a device.
 - **Device** unlocks and locks it, puts the everyday key on this computer, adds and removes
   computers and phones, and replaces keys. Another computer joins with a pairing file, which
   opens nothing without the device and its PIN.

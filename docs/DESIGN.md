@@ -95,11 +95,32 @@ shows the name before using any key under it, so the name is what gets approved.
 | Holder | Holds | Can | Cannot |
 |---|---|---|---|
 | Device | one seed or several (behind one PIN) | everything; owner signatures (curve and hash-based); issue everyday branches; replace everyday keys | — |
+| Computer that has the seed, with no device | everything, under a password | everything, and so can whoever breaks into it | — |
 | Computer | the watch-only key; an everyday branch, if given one | make owner keys for any context; sign as the everyday key | owner signatures; replace keys |
 | Anything else | the watch-only key, or one context's everyday key | recognise the owner keys; or act for that one context | sign anywhere else |
 
 Every export is approved on the device.  The everyday export is the one with
 real consequences, and the screen says so.
+
+
+### Without a device
+
+The desktop app can make the 24 words itself and keep the seed on the computer, as a
+hot wallet does.  It is the easy way in, and it is weaker by the whole of what a
+device is for ([THREATS.md](THREATS.md) sections 1 and 3).
+
+- **Kept sealed.**  ChaCha20-Poly1305, under a key from the password by 1.2 million
+  rounds of PBKDF2-HMAC-SHA512, in the store that holds the computer's other
+  secrets.  The password is asked for whenever the owner signs.
+- **The same keys.**  The words give on a device exactly what they give here.
+- **Not everything.**  There are no device-only passwords, and no second computer or
+  phone.
+- **Moving to a device** gives every account the device's own keys, by the move of
+  [PROTOCOL.md](PROTOCOL.md) section 5.  The device's everyday key is taken first,
+  and from then on the seed here signs moves and nothing else.  What is still to
+  move is written down before anything is sent, so it can stop anywhere and go on
+  later.  The seed can be erased once no account needs it.  A place that is gone
+  can be left behind, which the app asks about twice.
 
 
 ## 5. An address in use
@@ -297,7 +318,7 @@ the messages are as in the table.
   compose the statement the recognizer expects and sign it; `authority_contact`
   composes the contact statement from an address and a number.  The host
   cannot put a key of its own in any of them.  `authority_sign` refuses any
-  message that begins with `sign up `, `sign in `, `contact `, `chain ` or `swap ` (or
+  message that begins with `sign up `, `sign in `, `contact `, `chain `, `swap ` or `move ` (or
   is one of those words), which closes the free-text way round.  The host
   rebuilds each statement from what the device reports and checks it hashes to
   what was signed.
