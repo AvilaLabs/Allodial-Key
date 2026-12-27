@@ -10,13 +10,22 @@
   const POLICIES = [['held', 'Held for the device'], ['open', 'Read on this computer'], ['off', 'Closed, mail refused']];
   let state = null, words = '', busy = false, shown = '';
 
+  // The key came after the # of the link, which no server sees; it is kept for this tab only, out of the address and
+  // the history.
+  const found = /^#key=([0-9a-f]{64})$/.exec(location.hash);
+  if (found) {
+    sessionStorage.setItem('key', found[1]);
+    history.replaceState(null, '', '/');
+  }
+
   const call = async (name, body = {}) => {
     let r;
     try {
-      r = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      r = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': sessionStorage.getItem('key') || '' }, body: JSON.stringify(body) });
     } catch {
       throw new Error('The program behind this page has stopped. Start it again with python3 -m inbox.app.');
     }
+    if (r.status === 403) throw new Error('Open the inbox again from where it was started: this page has no key for it.');
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || 'refused');
     return data;
@@ -99,6 +108,8 @@
 
   // -- one message -----------------------------------------------------------------------
   const linked = (text) => {      // web addresses become links that show in full where they go
+    // this page is in the ordinary browser: with an inbox kept behind Tor, one click there would tell who reads it
+    if (state.private) return el('pre', { textContent: text });
     const out = el('pre');
     let at = 0;
     for (const m of text.matchAll(/https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]]/g)) {
@@ -116,10 +127,11 @@
     const head = Object.fromEntries(m.headers), body = el('div', {}, linked(m.text || '(no text)'));
     const from = here.trash ? '#/deleted' : '#/';
     let layout = false;
-    const flip = m.page && el('button', { className: 'plain', textContent: 'Show layout', onclick: () => {
+    const flip = m.page && el('button', { className: 'plain', textContent: 'Show layout', onclick: async () => {
+      const src = layout ? '' : (await call('ticket', { kind: 'page', id })).path;
       layout = !layout;
       flip.textContent = layout ? 'Show text' : 'Show layout';
-      const frame = el('iframe', { src: '/page?id=' + id, title: 'The message with its own layout' });
+      const frame = el('iframe', { src, title: 'The message with its own layout' });
       frame.setAttribute('sandbox', '');
       body.replaceChildren(layout ? frame : linked(m.text || '(no text)'));
     } });
@@ -132,7 +144,10 @@
         `To ${(head['Delivered-To'] || head.To).replace(/[<>]/g, '')}. ${day(here.when)}, ${here.when.slice(11)}` })),
       body,
       m.attachments.length ? el('div', { className: 'files' }, ...m.attachments.map((a, n) => el('a',
-        { href: `/attachment?id=${id}&n=${n}`, download: a.name }, a.name, el('small', { textContent: size(a.size) })))) : null);
+        { href: '#/m/' + id, onclick: async (e) => {
+          e.preventDefault();
+          el('a', { href: (await call('ticket', { kind: 'attachment', id, n })).path, download: a.name }).click();
+        } }, a.name, el('small', { textContent: size(a.size) })))) : null);
   };
 
   // -- the addresses and the domain ----------------------------------------------------------
@@ -164,7 +179,7 @@
     keep.onclick = async () => { await run('watch', { accept: true }, keep); draw(true); };
     const words = {
       unset: `Whoever controls ${state.domain} can take its mail. This computer can remember where the domain points now and warn if that changes.`,
-      same: 'The domain points where it did. It is checked every hour.',
+      same: 'The domain points where it did. It is checked every few hours.',
       changed: 'The domain points somewhere else. If this was not you, someone may be taking your mail. Check the account the domain is held at.',
       unasked: 'The domain could not be checked.' }[w.state];
     const lines = changed || w.state === 'unasked' ? w.changes.map((t) => el('p', { textContent: t }))
@@ -183,7 +198,7 @@
     document.body.dataset.at = at;
     document.body.classList.toggle('waits', waits > 0 || !state.messages.length);
     $('domain').textContent = state.domain;
-    document.title = (unread ? `(${unread}) ` : '') + state.domain;
+    document.title = (unread ? `(${unread}) ` : '') + 'Inbox';      // the browser writes titles down
     $('nav').replaceChildren(...[['/', waits ? `Held (${waits})` : 'Held', 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z'],
       ['/addresses', 'Addresses', 'M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zm3.5-7V13c0 3 4.5 2.5 4.5-1a8 8 0 1 0-3.2 6.4'],
       ['/domain', changed ? 'Domain has changed' : ends ? (ends === 'domain' ? 'Renew the domain' : 'Renew the certificate') : 'Domain', 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM4 12h16M12 4c5 5 5 11 0 16-5-5-5-11 0-16z'],

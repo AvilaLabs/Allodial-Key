@@ -5,6 +5,9 @@ once that has returned.  It never sends or relays anything, offers no login, and
 connected: the address a message came from goes into the message's own trace line, which is sealed with it.
 """
 
+import hashlib
+import ipaddress
+import os
 import re
 import socket
 import ssl
@@ -15,6 +18,11 @@ from email.utils import formatdate
 LINE_MAX = 4096                 # a command line; RFC 5321 asks for 512
 RECIPIENTS_MAX = 100
 IDLE = 300                      # seconds between commands (RFC 5321 section 4.5.3.2)
+IDLE_FIRST = 60                 # the same, from one that has named nobody here yet
+QUIET = 5                       # after so long with nothing to show for it a connection may lose its place to a new one
+BIG = 256 << 10                 # messages above this are finished one at a time: it takes several times their size
+DAY = 86400
+STEP = 16 << 10
 SESSION_MAX = 1800
 ERRORS_MAX = 20
 _PATH = re.compile(r'<(?:@[^:>]*:)?([^<>\s]*)>((?:\s+\S+)*)\s*')
@@ -46,6 +54,40 @@ class Budget:
             self.left += n
 
 
+def network(peer: str) -> str:
+    """Whose connections are counted together: one IPv4 address, or the /64 that one IPv6 customer gets."""
+    try:
+        ip = ipaddress.ip_address(peer.partition('%')[0])
+    except ValueError:
+        return peer
+    return peer if ip.version == 4 else str(ipaddress.IPv6Address(int(ip) >> 64 << 64))
+
+
+class Allowance:
+    """What one network may leave here in a day, so that one stranger alone cannot fill the inbox.  Kept in memory
+    only, and under a hash with a key that is gone when the program ends."""
+
+    def __init__(self, size: int, count: int, now=time.time):
+        self.size, self.count, self.now = size, count, now
+        self.key, self.lock, self.day, self.used = os.urandom(16), threading.Lock(), None, {}
+
+    def take(self, peer: str, n: int) -> bool:
+        try:
+            ip = ipaddress.ip_address(peer)
+            net = ip.packed[:3 if ip.version == 4 else 6]
+        except ValueError:
+            net = peer.encode()
+        who = hashlib.blake2b(net, key=self.key, digest_size=16).digest()
+        with self.lock:
+            if self.day != self.now() // DAY:
+                self.day, self.used = self.now() // DAY, {}
+            size, count = self.used.get(who, (0, 0))
+            if size + n > self.size or count >= self.count:
+                return False
+            self.used[who] = size + n, count + 1
+            return True
+
+
 class Session:
     def __init__(self, server, sock, peer: str):
         self.server, self.sock, self.peer = server, sock, peer
@@ -55,6 +97,8 @@ class Session:
         self.helo = None
         self.errors = 0
         self.end = time.monotonic() + SESSION_MAX
+        self.useful, self.named = time.monotonic(), False       # when it last got somewhere; it has named somebody here
+        self.finishing = False
         self.reset()
 
     def reset(self):
@@ -66,7 +110,7 @@ class Session:
         left = self.end - time.monotonic()
         if left <= 0:
             raise _Close
-        self.sock.settimeout(min(IDLE, left))
+        self.sock.settimeout(min(IDLE if self.named else IDLE_FIRST, left))
         data = self.sock.recv(65536)
         if not data:
             raise _Close
@@ -173,6 +217,8 @@ class Session:
                 return self.refuse(550, 'no such address')
         except TryLater:
             return self.reply(450, 'not ready, try later')
+        if not self.recipients:
+            self.useful, self.named = time.monotonic(), True
         self.recipients.append(local)
         self.reply(250, 'ok')
 
@@ -186,12 +232,18 @@ class Session:
                 return
             sender, recipients = self.sender, self.recipients
             self.reset()
+            if not self.server.allowance.take(self.peer, len(body)):
+                return self.reply(452, 'enough for today')
             try:
                 self.server.deliver(sender, recipients, self._trace(sender, recipients) + body)
             except Exception:       # whatever went wrong, the message is not safely kept: ask for it again
                 return self.reply(451, 'not kept, try again')
+            self.useful = time.monotonic()
             self.reply(250, 'kept')
         finally:
+            if self.finishing:
+                self.finishing = False
+                self.server.big.release()
             self.server.budget.give(self.taken)       # also when the sender hangs up half way
             self.taken = 0
 
@@ -200,7 +252,7 @@ class Session:
         and at nothing else, so a sender's odd line ends cannot pass a second message off as real."""
         data, self.buf = bytearray(b'\r\n' + self.buf), b''
         over, why = False, None
-        look = 0
+        look = came = 0
         while True:
             end = data.find(b'\r\n.\r\n', look)
             if end >= 0:
@@ -218,14 +270,23 @@ class Session:
             if over:                    # read to the end without keeping it
                 del data[:look]
                 look = 0
-            data += self._more()
+            more = self._more()
+            data += more
+            came += len(more)
+            if came >= STEP:            # a byte now and then does not keep its place
+                came, self.useful = 0, time.monotonic()
         if not over and end > self.server.size_max:
             over, why = True, (552, 'message too big')
         if over:
             self.reset()
             self.reply(*why)
             return None
-        return bytes(data[:end + 2]).replace(b'\r\n.', b'\r\n')[2:]
+        if end > BIG:
+            self.useful = float('inf')
+            self.server.big.acquire()
+            self.finishing = True
+        del data[end + 2:]
+        return bytes(data).replace(b'\r\n.', b'\r\n')[2:]
 
     def _trace(self, sender: str, recipients) -> bytes:
         """What a mail server must add (RFC 5321 section 4.4).  It is sealed with the message."""
@@ -258,11 +319,14 @@ class SmtpServer:
     message or raises; tls() gives an ssl.SSLContext, or tls is None for a server without a certificate."""
 
     def __init__(self, domain: str, accepts, deliver, address=('127.0.0.1', 0), tls=None,
-                 size_max: int = 25 << 20, memory: int = 100 << 20, connections: int = 50, per_peer: int = 10):
+                 size_max: int = 25 << 20, memory: int = 100 << 20, connections: int = 50, per_peer: int = 10,
+                 daily: Allowance = None):
         self.domain, self.accepts, self.deliver, self.tls = domain.lower(), accepts, deliver, tls
         self.size_max, self.budget = size_max, Budget(memory)
         self.connections, self.per_peer = connections, per_peer
+        self.allowance = daily or Allowance(250 << 20, 2000)
         self.peers, self.lock = {}, threading.Lock()        # who is connected now; kept nowhere else
+        self.sessions, self.big = set(), threading.Lock()
         family = socket.AF_INET6 if ':' in address[0] else socket.AF_INET
         self.sock = socket.create_server(address, family=family, backlog=64,
                                          dualstack_ipv6=address[0] == '::' and socket.has_dualstack_ipv6())
@@ -279,10 +343,12 @@ class SmtpServer:
                 time.sleep(0.1)         # out of file descriptors, say
                 continue
             peer = addr[0].removeprefix('::ffff:')
+            who = network(peer)
             with self.lock:
-                room = sum(self.peers.values()) < self.connections and self.peers.get(peer, 0) < self.per_peer
+                room = self.peers.get(who, 0) < self.per_peer and (
+                    sum(self.peers.values()) < self.connections or self._make_room())
                 if room:
-                    self.peers[peer] = self.peers.get(peer, 0) + 1
+                    self.peers[who] = self.peers.get(who, 0) + 1
             if not room:
                 try:
                     conn.settimeout(1)
@@ -291,10 +357,36 @@ class SmtpServer:
                     pass
                 conn.close()
                 continue
-            threading.Thread(target=self._one, args=(conn, peer), daemon=True).start()
+            try:
+                threading.Thread(target=self._one, args=(conn, peer), daemon=True).start()
+            except RuntimeError:            # no more threads: this one is lost, and not the whole door
+                conn.close()
+                self._gone(peer)
+
+    def _make_room(self) -> bool:
+        """End the connection that has gone longest without getting anywhere.  Holds the lock."""
+        idle = [s for s in self.sessions if not s.finishing and time.monotonic() - s.useful > QUIET]
+        if not idle or len(self.sessions) > self.connections + 20:      # those that were ended are not all gone yet
+            return False
+        s = min(idle, key=lambda s: s.useful)
+        s.useful = float('inf')
+        try:
+            s.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        return True
+
+    def _gone(self, peer: str):
+        peer = network(peer)
+        with self.lock:
+            self.peers[peer] -= 1
+            if not self.peers[peer]:
+                del self.peers[peer]
 
     def _one(self, conn, peer: str):
         session = Session(self, conn, peer)
+        with self.lock:
+            self.sessions.add(session)
         try:
             session.run()
         except (_Close, OSError, ssl.SSLError, ValueError):
@@ -305,9 +397,8 @@ class SmtpServer:
             except OSError:
                 pass
             with self.lock:
-                self.peers[peer] -= 1
-                if not self.peers[peer]:
-                    del self.peers[peer]
+                self.sessions.discard(session)
+            self._gone(peer)
 
     def close(self):
         self.closing = True

@@ -124,7 +124,7 @@ class Program:
         h, first = self.holder, self.page is None
         if first:
             home, name = Home(self.folder), f'inbox-{h.domain}.json'
-            home.save(name, home.load_optional(name) | self.where, secret=True)
+            home.save(name, home.load_optional(name) | self.where)
             h.known[h.domain] = m['record']
             self._take(m['keys'])
             self.page = Page(lambda: Account(None, home, h.domain, h), lambda news: self.say({'news': news}))

@@ -84,7 +84,7 @@ def answers(msg: bytes, rtype: int) -> list:
 def ask(opener, resolver: str, name: str, rtype: int) -> list:
     q = query(name, rtype)
     req = urllib.request.Request(resolver, q, {'Content-Type': 'application/dns-message',
-                                               'Accept': 'application/dns-message', 'User-Agent': 'inbox'})
+                                               'Accept': 'application/dns-message'})
     with whole(), opener.open(req, timeout=30) as r:
         return answers(r.read(65536), rtype)
 

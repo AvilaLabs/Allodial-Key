@@ -102,18 +102,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def opener(proxy=None, purpose: str = 'inbox') -> urllib.request.OpenerDirector:
-    """What to open requests with; proxy as parse_proxy gives it."""
+def opener(proxy=None) -> urllib.request.OpenerDirector:
+    """What to open requests with; proxy as parse_proxy gives it.  Each server is a purpose of its own there, so the
+    inbox and those who answer for the domain do not see one another's visitor.  No request says what program it is."""
     handlers = [urllib.request.ProxyHandler({}), _NoRedirect()]
     if proxy:
         class Http(http.client.HTTPConnection):
             def connect(self):
-                self.sock = socks_connect(proxy, self.host, self.port, self.timeout, purpose)
+                self.sock = socks_connect(proxy, self.host, self.port, self.timeout, self.host)
 
         class Https(http.client.HTTPSConnection):
             def connect(self):
                 self.sock = ssl.create_default_context().wrap_socket(
-                    socks_connect(proxy, self.host, self.port, self.timeout, purpose), server_hostname=self.host)
+                    socks_connect(proxy, self.host, self.port, self.timeout, self.host), server_hostname=self.host)
 
         class HttpHandler(urllib.request.HTTPHandler):
             def http_open(self, req):
@@ -123,4 +124,6 @@ def opener(proxy=None, purpose: str = 'inbox') -> urllib.request.OpenerDirector:
             def https_open(self, req):
                 return self.do_open(Https, req)
         handlers += [HttpHandler(), HttpsHandler()]
-    return urllib.request.build_opener(*handlers)
+    out = urllib.request.build_opener(*handlers)
+    out.addheaders = []
+    return out

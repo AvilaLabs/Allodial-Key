@@ -57,6 +57,11 @@ class InboxError(Exception):
     pass
 
 
+def refusal(why) -> str:
+    """The server's words, which are shown to the holder: one short line, and nothing in it but text"""
+    return f'the inbox refused: {mail.line(why)[:200]}'
+
+
 class Connection:
     """Requests to one inbox, signed in when they need to be."""
 
@@ -78,7 +83,7 @@ class Connection:
         with transport.whole():
             reply = self.recognizer.post(name, body)
         if not reply.get('ok'):
-            raise InboxError(f'the inbox refused: {reply.get("error")}')
+            raise InboxError(refusal(reply.get('error')))
         return reply
 
     def sign_in(self):
@@ -101,7 +106,7 @@ class Connection:
                 why = json.load(e).get('error')
             except (ValueError, AttributeError):
                 why = f'http {e.code}'
-            raise InboxError(f'the inbox refused: {why}')
+            raise InboxError(refusal(why))
 
     def look(self) -> dict:
         """What the server has now"""
@@ -253,6 +258,12 @@ class LocalMail:
         for old in sorted((n for n in os.listdir(self.path) if COPY_RE.fullmatch(n)), reverse=True)[COPIES_KEPT:]:
             os.unlink(os.path.join(self.path, old))
 
+    def _summary(self, mid: str) -> dict:
+        try:
+            return mail.summary(self.read(mid))
+        except ValueError as e:         # this file is damaged, and no reason to lose the others
+            return {'from': '(damaged)', 'to': '', 'subject': '', 'date': '', 'proven': '', 'why': mail.line(e)}
+
     def index(self) -> dict:
         """id -> summary for every message here"""
         path, had = os.path.join(self.path, 'index'), {}
@@ -264,8 +275,7 @@ class LocalMail:
         except (FileNotFoundError, ValueError):     # missing or damaged: made again from the messages
             fresh = False
         # an index from before senders were checked is made again too
-        now = {mid: had[mid] if 'proven' in had.get(mid, ()) else mail.summary(self.read(mid))
-               for mid in self.ids()}
+        now = {mid: had[mid] if 'proven' in had.get(mid, ()) else self._summary(mid) for mid in self.ids()}
         if now != had or not fresh:
             self._write(path, self._seal(json.dumps(now).encode()))
         return now
@@ -289,7 +299,7 @@ class Account:
         self.local = LocalMail(os.path.join(home.path, f'mail-{self.domain}'), self.holder, self.domain)
 
     def keep_settings(self):
-        self.home.save(f'inbox-{self.domain}.json', self.settings, secret=True)
+        self.home.save(f'inbox-{self.domain}.json', self.settings)
 
     def accept_domain(self) -> dict:
         self.settings['domain'] = watch.first_look(self.conn.opener, self.domain)
@@ -421,9 +431,9 @@ def check_domain(conn, settings) -> bool:
         return False
     changes, failures = watch.check(conn.opener, conn.domain, kept)
     for c in changes:
-        print(f'DOMAIN CHANGED  {c}')
+        print(f'DOMAIN CHANGED  {mail.line(c)}')
     for f in failures:
-        print(f'domain: could not ask {f}')
+        print(f'domain: could not ask {mail.line(f)}')
     if changes:
         print('If this was not you, someone else may be getting your mail.  Check the account the domain is held at.')
     elif len(failures) < len(watch.RESOLVERS):
@@ -438,7 +448,7 @@ def claim(a, home):
     try:
         Connection(holder, a.domain, a.url, a.proxy).claim(a.code)
         save()
-        home.save(f'inbox-{a.domain}.json', {'url': a.url, 'proxy': a.proxy}, secret=True)
+        home.save(f'inbox-{a.domain}.json', {'url': a.url, 'proxy': a.proxy})
     finally:
         getattr(holder, 'close', lambda: None)()
     print(f'{a.domain} is yours.  Open an address next: address NAME open|held')
@@ -487,14 +497,14 @@ def run(a, home) -> int:
 
         def show_held(held):
             for m in held:
-                print(f'{m["id"]}  {when(m["id"])}  held, from {m["from"]}: release {m["id"]}')
+                print(f'{m["id"]}  {when(m["id"])}  held, from {mail.line(m["from"])}: release {m["id"]}')
         if a.cmd == 'address':
             conn.set_address(a.name_, a.policy)
             print(f'{a.name_}@{domain} is {a.policy}')
         elif a.cmd == 'status':
             r = conn.look()
             for name, policy in sorted(r['addresses'].items()):
-                print(f'{name}@{domain}  {policy}')
+                print(f'{mail.line(name)}@{domain}  {mail.line(policy)}')
             count = {s: sum(m['state'] == s for m in r['messages']) for s in ('open', 'held', 'deleted')}
             print(f'on the server: {count["open"]} open, {count["held"]} held, {count["deleted"]} deleted; '
                   f'{r["used"] >> 20} of {r["quota"] >> 20} MB used')
@@ -522,7 +532,8 @@ def run(a, home) -> int:
             ids = [pick(i, held) for i in a.ids]
             conn.release(ids)
             for mid in ids:
-                local.keep(mid, conn.call('get', id=mid))
+                if mid not in local.ids():      # never over one that is here
+                    local.keep(mid, conn.call('get', id=mid))
             show_list(set(ids))
         elif a.cmd in ('delete', 'restore'):
             state = 'open' if a.cmd == 'delete' else 'deleted'
@@ -548,7 +559,7 @@ def run(a, home) -> int:
                     check_domain(conn, settings)
                 except (InboxError, ValueError, OSError) as e:
                     conn.session = None         # it may have run out
-                    print(f'not reached: {e}')
+                    print(f'not reached: {mail.line(e)}')
                 sys.stdout.flush()
                 time.sleep(max(60, a.every))
         elif a.cmd == 'replace':
@@ -610,7 +621,7 @@ def main(argv=None):
     try:
         return run(a, cli.Home(a.home))
     except (InboxError, HolderError, DeviceError, SecretStoreError, ValueError, OSError) as e:
-        print(f'refused: {e}', file=sys.stderr)
+        print(f'refused: {mail.line(e)}', file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 0

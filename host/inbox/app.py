@@ -4,7 +4,7 @@
 
 Like the terminal client, it opens messages here and shows them; the server never can.  It serves one page to
 this computer only, and prints a link with a key in it: without that link neither another user of this
-computer nor a web page that guesses the port gets anything.  The page loads nothing from anywhere else.  A
+computer nor a web page that guesses the port gets anything but the empty page.  The page loads nothing from anywhere else.  A
 message is shown as plain text, or with its own layout in a frame where no script runs and nothing is
 fetched, so opening one tells its sender nothing.  Owner actions wait for the device as always.
 """
@@ -12,9 +12,9 @@ fetched, so opening one tells its sender nothing.  Owner actions wait for the de
 import argparse
 import hashlib
 import hmac
-import http.cookies
 import json
 import os
+import random
 import sys
 import threading
 import time
@@ -22,7 +22,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
 from authority import cli
-from authority.browser import MOVE_ON, Server, open_browser
+from authority.browser import OwnServer, open_browser
 from authority.device import DeviceError
 from authority.holder import HolderError
 from authority.secret_store import SecretStoreError
@@ -31,8 +31,10 @@ from . import mail, rules, upkeep, watch
 from .client import Account, InboxError, fetch, when
 
 PORT = 47111
-FETCH_EVERY = 300
-DOMAIN_EVERY = 3600
+FETCH_EVERY = 300                       # seconds, more or less: a beat of its own would tell this program from others
+FETCH_PRIVATE = 1800                    # the same through a proxy
+DOMAIN_EVERY = 4 * 3600
+TICKETS_MAX = 100
 BODY_MAX = 65536
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ui')
 FILES = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
@@ -58,6 +60,8 @@ class App:
         self.server = {'messages': [], 'addresses': {}, 'used': 0, 'quota': 0}
         self.error, self.fetched = None, None
         self.watching = {'state': 'unset', 'changes': []}
+        self.private = bool(self.account.settings['proxy'])
+        self.tickets = {}           # address of one page or attachment -> what it is, until it is fetched
         self.marks_file = os.path.join(self.account.local.path, 'marks.json')
         try:
             with open(self.marks_file) as f:
@@ -89,6 +93,7 @@ class App:
             there = {m['id']: m['state'] for m in self.server['messages']}
             return {
                 'domain': self.account.domain, 'software': self.software, 'error': self.error, 'fetched': self.fetched,
+                'private': self.private,
                 'showing': getattr(self.asking, 'showing', None),       # on the device now
                 'watch': self.watching, 'addresses': self.server['addresses'],
                 'used': self.server['used'], 'quota': self.server['quota'],
@@ -121,6 +126,19 @@ class App:
             self._mark()
         return {'headers': mail.headers(raw), 'text': mail.body(raw), 'page': bool(mail.page(raw)),
                 'attachments': [{'name': n, 'size': len(d)} for n, _, d in mail.attachments(raw)]}
+
+    def ticket(self, body) -> dict:
+        """An address that gives one page or attachment, once."""
+        kind, mid, n = body['kind'], body['id'], body.get('n', 0)
+        if kind not in ('page', 'attachment') or not isinstance(n, int) or n < 0:
+            raise ValueError('no such part')
+        with self.lock:
+            self.account.local.read(mid)
+            while len(self.tickets) >= TICKETS_MAX:
+                self.tickets.pop(next(iter(self.tickets)), None)
+            code = os.urandom(16).hex()
+            self.tickets[code] = kind, mid, n
+        return {'path': f'/{kind}?{code}'}
 
     def delete(self, body) -> dict:
         mid = body['id']
@@ -185,7 +203,7 @@ class App:
                              'changes': changes or failures, 'records': kept, 'checked': time.time()}
         return self.state()
 
-    REQUESTS = ('state', 'fetch', 'open', 'delete', 'restore', 'release', 'address', 'watch')
+    REQUESTS = ('state', 'fetch', 'open', 'delete', 'restore', 'release', 'address', 'watch', 'ticket')
 
     def request(self, name: str, body) -> tuple:
         """(http status, reply)"""
@@ -199,16 +217,19 @@ class App:
             return 400, {'error': str(e)}
 
     def background(self):
-        checked = 0
+        look = 0
         while True:
-            self.fetch()
-            if time.monotonic() - checked > DOMAIN_EVERY or not checked:
+            try:
+                self.fetch()
+            except Exception as e:      # whatever it is, the next message may be fine
+                self.error = str(e) or type(e).__name__
+            if time.monotonic() >= look:
                 try:
                     self.watch()
-                except ERRORS as e:
+                except Exception as e:
                     self.watching = {'state': 'unasked', 'changes': [str(e)]}
-                checked = time.monotonic()
-            time.sleep(FETCH_EVERY)
+                look = time.monotonic() + DOMAIN_EVERY * random.uniform(0.5, 1.5)
+            time.sleep((FETCH_PRIVATE if self.private else FETCH_EVERY) * random.uniform(0.5, 1.5))
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -235,44 +256,31 @@ class _Handler(BaseHTTPRequestHandler):
         return self.headers.get('Host') == f'127.0.0.1:{self.server.server_address[1]}'
 
     def _known(self) -> bool:
-        try:
-            c = http.cookies.SimpleCookie(self.headers.get('Cookie', '')).get(self.cookie())
-        except http.cookies.CookieError:
-            return False
-        return c is not None and hmac.compare_digest(c.value.encode(), self.key.encode())
-
-    def cookie(self) -> str:
-        return f'inbox-{self.server.server_address[1]}'         # cookies are shared by all ports of a machine
+        """The page sends the key it got in its link.  A cookie would go to every port of this computer."""
+        return hmac.compare_digest(self.headers.get('X-Key', '').encode(), self.key.encode())
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
-        q = dict(urllib.parse.parse_qsl(url.query))
         if not self._here():
             return self._json(403, {'error': 'wrong host'})
-        if url.path == '/' and hmac.compare_digest(q.get('key', '').encode(), self.key.encode()):
-            # a page that moves on, not a redirect: a strict cookie is not sent along one that began elsewhere
-            return self._send(200, MOVE_ON % b'/', 'text/html; charset=utf-8', extra=[
-                ('Set-Cookie', f'{self.cookie()}={self.key}; HttpOnly; SameSite=Strict; Path=/')])
-        if not self._known():
-            return self._send(403, b'Open the link that inbox.app printed.\n', 'text/plain; charset=utf-8')
         if url.path in FILES:
             name, kind = FILES[url.path]
             with open(os.path.join(UI, name), 'rb') as f:
                 return self._send(200, f.read(), kind, PAGE_CSP)
+        # a frame and a download cannot send the key, so each has an address that works once
+        kind, mid, n = self.app.tickets.pop(url.query, (None, None, None))
         try:
-            if url.path == '/page':
-                with self.app.lock:
-                    raw = self.app.account.local.read(q.get('id', ''))
+            if kind is None or url.path != '/' + kind:
+                return self._json(404, {'error': 'unknown request'})
+            with self.app.lock:
+                raw = self.app.account.local.read(mid)
+            if kind == 'page':
                 return self._send(200, mail.page(raw).encode('utf-8', 'replace'), 'text/html; charset=utf-8', MESSAGE_CSP)
-            if url.path == '/attachment':
-                with self.app.lock:
-                    raw = self.app.account.local.read(q.get('id', ''))
-                name, _, data = mail.attachments(raw)[int(q.get('n', ''))]
-                return self._send(200, data, 'application/octet-stream', extra=[
-                    ('Content-Disposition', "attachment; filename*=UTF-8''" + urllib.parse.quote(name, safe=''))])
+            name, _, data = mail.attachments(raw)[n]
+            self._send(200, data, 'application/octet-stream', extra=[
+                ('Content-Disposition', "attachment; filename*=UTF-8''" + urllib.parse.quote(name, safe=''))])
         except (*ERRORS, IndexError) as e:
-            return self._json(404, {'error': str(e)})
-        self._json(404, {'error': 'unknown request'})
+            self._json(404, {'error': str(e)})
 
     def do_POST(self):
         origin = f'http://127.0.0.1:{self.server.server_address[1]}'
@@ -297,8 +305,8 @@ class _Handler(BaseHTTPRequestHandler):
 def make_server(app: App, port: int = 0):
     """(server, the link to open)"""
     key = hashlib.sha256(os.urandom(32)).hexdigest()
-    srv = Server(('127.0.0.1', port), type('Handler', (_Handler,), {'app': app, 'key': key}))
-    return srv, f'http://127.0.0.1:{srv.server_address[1]}/?key={key}'
+    srv = OwnServer(('127.0.0.1', port), type('Handler', (_Handler,), {'app': app, 'key': key}))
+    return srv, f'http://127.0.0.1:{srv.server_address[1]}/#key={key}'
 
 
 def parser():

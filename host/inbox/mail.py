@@ -3,10 +3,14 @@
 import html.parser
 import re
 import unicodedata
-from email import message_from_bytes, policy
+from email import message_from_bytes
+from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
 
 from . import dkim
+
+HTML_MAX = 2 << 20              # of a page that is turned into words
+PARTS_MAX = 1000
 
 _SKIP = {'script', 'style', 'head', 'title', 'template'}
 _BREAK = {'p', 'div', 'br', 'tr', 'li', 'h1', 'h2', 'h3', 'h4', 'table', 'blockquote'}
@@ -37,9 +41,9 @@ class _Text(html.parser.HTMLParser):
         elif tag in _BREAK:
             self.out.append('\n')
         elif tag == 'a':
-            self.links.append(dict(attrs).get('href') or '')
+            self.links.append(re.sub(r'\s+', ' ', dict(attrs).get('href') or ''))
         elif tag == 'img' and dict(attrs).get('alt'):
-            self.out.append(f'[picture: {dict(attrs)["alt"]}]')
+            self.out.append(re.sub(r'\s+', ' ', f'[picture: {dict(attrs)["alt"]}]'))
 
     def handle_endtag(self, tag):
         if tag in _SKIP:
@@ -58,13 +62,26 @@ class _Text(html.parser.HTMLParser):
 
 def html_text(source: str) -> str:
     p = _Text()
-    p.feed(source)
+    p.feed(source[:HTML_MAX])
     p.close()
-    return re.sub(r'\n\s*\n\s*', '\n\n', re.sub(r' *\n *', '\n', ''.join(p.out))).strip()
+    lines = '\n'.join(x.strip(' ') for x in ''.join(p.out).split('\n'))
+    return re.sub(r'\n{2,}', '\n\n', lines).strip() + ('\n\n[the rest is not shown]' if len(source) > HTML_MAX else '')
 
 
 def parse(raw: bytes):
-    return message_from_bytes(raw, policy=policy.default)
+    """The message, its headers cut to a length that can be handled.  One that the standard library cannot take apart is
+    a message with no headers, whose text is all that came: whatever a stranger sends, it can be shown."""
+    try:
+        msg = message_from_bytes(raw, policy=dkim.Policy())
+        for i, part in enumerate(msg.walk()):
+            if i > PARTS_MAX:
+                raise ValueError('too many parts')
+            part.get_content_type(), part.get_content_disposition()
+        return msg
+    except Exception:
+        whole = EmailMessage(policy=dkim.Policy())
+        whole.set_content(safe(raw[:HTML_MAX].decode('utf-8', 'replace')))
+        return whole
 
 
 def _header(msg, name: str) -> str:

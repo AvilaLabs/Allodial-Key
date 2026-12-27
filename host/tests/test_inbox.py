@@ -151,7 +151,7 @@ class Store(unittest.TestCase):
         s = self.again()
         self.assertEqual(s.list(), self.store.list())
         self.assertEqual([s.state(i) for i in (a, b, c)], ['open', 'held', 'deleted'])
-        self.assertEqual((s.sender(b), s.read(b), s.used()), ('github.com (not proven)', b'bb', 4))
+        self.assertEqual((s.sender(b), s.read(b), s.used()), ('github.com (not proven)', b'bb', 3))
         s.move(b, 'open')
         self.assertEqual((self.again().state(b), s.read(b)), ('open', b'bb'))
 
@@ -731,7 +731,7 @@ class ThroughAProxy(Running):
                     socket.getaddrinfo = real
                 self.assertEqual(set(proxy.asked), {('abc.onion', 80)})
                 self.assertEqual(proxy.kind, 3)         # by name, for the proxy to look up
-                self.assertEqual(set(proxy.users), {b'inbox'} if login else set())
+                self.assertEqual(set(proxy.users), {b'abc.onion'} if login else set())
 
     def no_lookup(self, host, *a, **kw):
         self.assertEqual(host, '127.0.0.1', 'a name was looked up on this machine')
@@ -879,12 +879,12 @@ class InTheBrowser(Running):
         self.addCleanup(self.web.server_close)
         self.addCleanup(self.web.shutdown)
         self.port = self.web.server_address[1]
-        self.cookie = self.get(self.link[self.link.index('/?'):], cookie='')[1]['Set-Cookie'].split(';')[0]
+        self.key = self.link.partition('/#key=')[2]
 
-    def ask(self, method, path, body=None, cookie=None, **headers):
+    def ask(self, method, path, body=None, key=None, **headers):
         c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
         self.addCleanup(c.close)
-        h = {'Host': f'127.0.0.1:{self.port}', 'Cookie': self.cookie if cookie is None else cookie}
+        h = {'Host': f'127.0.0.1:{self.port}', 'X-Key': self.key if key is None else key}
         h.update({k.replace('_', '-'): v for k, v in headers.items()})
         c.request(method, path, body, h)
         r = c.getresponse()
@@ -969,11 +969,12 @@ class InTheBrowser(Running):
     def test_nobody_else_gets_in(self):
         good = {'Content_Type': 'application/json', 'Origin': f'http://127.0.0.1:{self.port}'}
         self.assertEqual(self.ask('POST', '/api/state', '{}', **good)[0], 200)
-        name = self.cookie.split('=')[0]
-        for cookie in ('', f'{name}=', f'{name}=' + '0' * 64, 'x=' + self.cookie.split('=')[1]):
-            self.assertEqual(self.ask('POST', '/api/state', '{}', cookie=cookie, **good)[0], 403)
-            for path in ('/', '/app.js', '/page?id=1', '/attachment?id=1&n=0', '/?key=', '/?key=0'):
-                self.assertEqual(self.get(path, cookie=cookie)[0], 403)
+        for key in ('', '0' * 64, self.key[:-1], self.key + '0'):
+            for name in ('state', 'open', 'ticket'):
+                self.assertEqual(self.ask('POST', '/api/' + name, '{}', key=key, **good)[0], 403)
+        self.assertEqual(self.ask('POST', '/api/state', '{}', key='', Cookie=self.key, **good)[0], 403)
+        for path in app.FILES:          # what is the same for everyone, and says nothing
+            self.assertIsNone(self.get(path)[1]['Set-Cookie'])
         for change in ({'Origin': 'https://evil.example'}, {'Origin': 'null'}, {'Content_Type': 'text/plain'},
                        {'Host': f'evil.example:{self.port}'}, {'Host': f'localhost:{self.port}'}):
             self.assertEqual(self.ask('POST', '/api/state', '{}', **{**good, **change})[0], 403, change)
@@ -986,7 +987,7 @@ class InTheBrowser(Running):
         for body in ('{}', '{"id": 5}', '{"id": "../../x"}', '{"id": null}', '{"id": ["a"]}'):
             for name in ('open', 'delete', 'restore'):
                 self.assertEqual(self.ask('POST', '/api/' + name, body, **good)[0], 400, (name, body))
-        for path in ('/../app.py', '/ui/app.js', '/%2e%2e/app.py', '/page?id=../x', '/page', '/attachment?id=1&n=x'):
+        for path in ('/../app.py', '/ui/app.js', '/%2e%2e/app.py', '/page?id=../x', '/page', '/page?', '/attachment?id=1&n=x', '/page?' + '0' * 32):
             self.assertEqual(self.get(path)[0], 404, path)
 
     def test_a_message_with_its_layout(self):
@@ -1000,7 +1001,12 @@ class InTheBrowser(Running):
             s.send_message(m)
         mid = self.post('fetch')['messages'][0]['id']
         self.assertTrue(self.post('open', id=mid)['page'])
-        status, h, data = self.get('/page?id=' + mid)
+        page = self.post('ticket', kind='page', id=mid)['path']
+        self.assertEqual(self.get(page.replace('page', 'attachment'))[0], 404)
+        self.assertEqual(self.get(page)[0], 404)                    # used up by that
+        page = self.post('ticket', kind='page', id=mid)['path']
+        status, h, data = self.get(page, key='')
+        self.assertEqual(self.get(page)[0], 404)                    # once
         self.assertEqual(status, 200)
         self.assertIn(b'<b>bold</b>', data)
         self.assertNotRegex(data.lower(), rb'<(link|meta)')
@@ -1008,11 +1014,13 @@ class InTheBrowser(Running):
         for p in ('sandbox', "default-src 'none'", 'img-src data:', "form-action 'none'", "base-uri 'none'"):
             self.assertIn(p, policy)
         self.assertEqual(h['X-DNS-Prefetch-Control'], 'off')
-        status, h, data = self.get(f'/attachment?id={mid}&n=0')
+        status, h, data = self.get(self.post('ticket', kind='attachment', id=mid, n=0)['path'], key='')
         self.assertEqual((status, h['Content-Type'], data), (200, 'application/octet-stream', b'<script>1</script>'))
         self.assertTrue(h['Content-Disposition'].startswith('attachment;'))
         self.assertNotIn('/', h['Content-Disposition'])
-        self.assertEqual(self.get(f'/attachment?id={mid}&n=1')[0], 404)
+        self.assertEqual(self.get(self.post('ticket', kind='attachment', id=mid, n=1)['path'])[0], 404)
+        for bad in ({'kind': 'x'}, {'kind': 'page', 'id': '../x'}, {'kind': 'attachment', 'n': -1}, {'kind': 'attachment', 'n': 'a'}):
+            self.post('ticket', ok=False, **{'id': mid, **bad})
         self.assertNotIn('unsafe', self.get('/')[1]['Content-Security-Policy'])
         for path, (name, kind) in app.FILES.items():
             self.assertEqual((self.get(path)[0], self.get(path)[1]['Content-Type']), (200, kind), name)

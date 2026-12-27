@@ -10,6 +10,7 @@ A message is proven when all of this holds:
   - its one From address is at the signing domain or below it, and the signing domain has a dot in it
   - the signature covers From and Subject, and the whole body: one with l= leaves room for more text
   - none of the headers that are shown, or that say how to read the body, is there twice
+  - the signature covers how the body is laid out, or the body itself leaves no doubt about it
   - it is rsa-sha256, with a key of 1024 to 4096 bits, and had not run out when the message came
 
 What is shown is the signing domain, never a name the sender chose.  RSA is here for other people's signatures
@@ -20,8 +21,10 @@ import base64
 import hashlib
 import json
 import re
+from email import message_from_bytes, policy
 
 HEAD_MAX = 256 << 10
+HEADER_MAX = 2000               # characters
 FIELDS_MAX = 1000
 FROM_MAX = 2000
 TRIED_MAX = 4                   # signatures that are checked, and keys that are looked up, for one message
@@ -39,6 +42,13 @@ _TAG = re.compile(r'[A-Za-z][A-Za-z0-9_]*')
 _WS = ' \t\r\n'
 _SHA256_INFO = bytes.fromhex('3031300d060960864801650304020105000420')
 _RSA_ALGORITHM = bytes.fromhex('300d06092a864886f70d0101010500')
+
+
+class Policy(policy.EmailPolicy):
+    """How headers are taken apart, here and when a message is shown.  Only so much of one is looked at: the library
+    takes the square of its length in time and memory."""
+    def header_fetch_parse(self, name, value):
+        return super().header_fetch_parse(name, value[:HEADER_MAX])
 
 
 class NotProven(ValueError):
@@ -240,7 +250,10 @@ def _head_line(field: bytes, relaxed: bool) -> bytes:
 def _body(body: bytes, relaxed: bool) -> bytes:
     """The body as it is signed (sections 3.4.3 and 3.4.4)."""
     if relaxed:
-        body = re.sub(rb'[ \t]+', b' ', body).replace(b' \r\n', b'\r\n')
+        body = body.replace(b'\t', b' ')
+        while b'  ' in body:            # not a regular expression, whose pieces take a hundred times the body's memory
+            body = body.replace(b'  ', b' ')
+        body = body.replace(b' \r\n', b'\r\n')
         body = body[:-1] if body.endswith(b' ') else body
     text = len(body.rstrip(b'\r\n'))
     end = len(body) - re.match(rb'(?:\n\r)*', body[text:][::-1]).end()      # whole empty lines at the end only
@@ -335,7 +348,29 @@ def _public_key(record: str, s: _Signature):
     return _rsa_key(_base64(t['p']))
 
 
-def _verify(fields, body_hash, s: _Signature, noted: dict):
+def _laid_out(fields, body: bytes, signed: list) -> bool:
+    """Whether the message can be read in one way only.  Its layout is told by two fields that many senders leave
+    unsigned.  Changed on the way, they could make a stranger's words, quoted somewhere in the text, all that is
+    shown.  So unsigned they are believed if the text bears them out."""
+    names = [n for n, _ in fields]
+    # taken apart as it will be when it is shown (mail.py)
+    head = message_from_bytes(b''.join(f + b'\r\n' for n, f in fields if n.startswith('content-')) + b'\r\n', policy=Policy())
+    if 'content-type' in names and 'content-type' not in signed:
+        if head.get_content_maintype() == 'multipart':
+            # the first line and the last are its boundary's: there is nothing before the parts, nor after
+            line, text = b'--' + (head.get_boundary() or '').encode(), body.strip(b'\r\n')
+            text = text.removeprefix(b'This is a multi-part message in MIME format.').lstrip(b'\r\n')
+            return text.partition(b'\r\n')[0].rstrip(b' \t') == line and text.rpartition(b'\r\n')[2].rstrip(b' \t') == line + b'--'
+        if head.get_content_type() != 'text/plain' or not re.fullmatch(
+                r'us-ascii|utf-8|iso-8859-[0-9]{1,2}|windows-125[0-9]', head.get_content_charset('utf-8')):
+            return False
+    if 'content-transfer-encoding' in names and 'content-transfer-encoding' not in signed \
+            and str(head['content-transfer-encoding']).strip().lower() == 'base64':
+        return re.search(rb'[^A-Za-z0-9+/=\r\n]', body) is None
+    return True
+
+
+def _verify(fields, body_hash, body, s: _Signature, noted: dict):
     if 'subject' in (n for n, _ in fields) and 'subject' not in s.signed:
         raise NotProven('its signature does not cover the subject')
     if s.expires is not None and s.expires < noted['at']:
@@ -347,9 +382,10 @@ def _verify(fields, body_hash, s: _Signature, noted: dict):
         raise NotProven(f'{s.domain} has no such key')
     n, e = _public_key(record, s)
     digest = hashlib.sha256(_signed_head(fields, s)).digest()
-    if body_hash(s.body_relaxed) != s.body_hash \
-            or not rsa_verify(n, e, digest, s.signature):
+    if not rsa_verify(n, e, digest, s.signature) or body_hash(s.body_relaxed) != s.body_hash:
         raise NotProven(f'it was changed on the way, or {s.domain} did not sign it')
+    if not _laid_out(fields, body, s.signed):
+        raise NotProven(f'{s.domain} did not sign how it is laid out')
 
 
 def prove(raw: bytes) -> str:
@@ -366,7 +402,7 @@ def prove(raw: bytes) -> str:
         return hashes[relaxed]
     for s in signatures:
         try:
-            _verify(fields, body_hash, s, noted)
+            _verify(fields, body_hash, body, s, noted)
             return s.domain
         except NotProven as e:
             why = why or e

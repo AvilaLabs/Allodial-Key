@@ -13,8 +13,11 @@ listens on this machine only.  Experimental: see docs/INBOX.md for what it does 
 import argparse
 import hashlib
 import hmac
+import http.client
+import io
 import json
 import os
+import socket
 import ssl
 import sys
 import threading
@@ -28,8 +31,8 @@ from authority.system import sync_folder
 
 from . import dkim, rules, seal, transport
 from .lookup import Resolver
-from .smtp import SmtpServer, TryLater
-from .store import MailStore
+from .smtp import Allowance, SmtpServer, TryLater
+from .store import Full, MailStore
 from .upkeep import Upkeep
 
 SESSION_TTL = 900
@@ -37,6 +40,9 @@ SESSIONS_MAX = 100
 BODY_MAX = 1 << 20
 CHUNK = 1 << 16
 HTTP_THREADS = 32
+STRAYS = 5 << 20                # bytes a day for the addresses that nobody asked for
+REQUEST_TIME = 30               # seconds in which a whole request must arrive
+HEAD_MAX = 16 << 10
 KEYS_WAIT = 5                   # seconds a message may wait for its sender's key to be looked up
 ALWAYS_TAKEN = ('postmaster', 'abuse')      # a mail domain must have the first (RFC 5321 section 4.5.1)
 
@@ -62,6 +68,7 @@ class Inbox(Recognizer):
             self.config = json.load(f)
         super().__init__(self.config['domain'], os.path.join(path, 'accounts.json'), now=now)
         self.store = MailStore(os.path.join(path, 'mail'), quota, now)
+        self.strays = Allowance(STRAYS, 100, now)
         self.sessions = {}      # sha256 of the token -> (time made, generation); never written down
 
     @staticmethod
@@ -201,6 +208,12 @@ class Inbox(Recognizer):
         name = rules.address_name(local)
         return self.config['addresses'].get(name, rules.OPEN if name in ALWAYS_TAKEN else rules.OFF)
 
+    def _stray(self, local: str) -> bool:
+        """An address that takes mail only because every domain must have it.  The whole world knows it, so it gets
+        little room until the owner says something about it."""
+        name = rules.address_name(local)
+        return name in ALWAYS_TAKEN and name not in self.config['addresses']
+
     def accepts(self, local: str) -> bool:
         with self.lock:
             if self.holder is None:
@@ -225,6 +238,8 @@ class Inbox(Recognizer):
         """Seal a message and keep it.  Sent to several addresses, it is held if any of them is, or was when the
         sender was let in and has been closed since."""
         message = dkim.stamp(self.now(), self._keys(message)) + message
+        if all(self._stray(r) for r in recipients) and not self.strays.take('', len(message)):
+            raise Full('enough for today')
         with self.lock:                 # after the wait above, so that a key replaced meanwhile gets nothing
             holder = self.holder
             held = any(self._policy(r) != rules.OPEN for r in recipients)
@@ -233,9 +248,39 @@ class Inbox(Recognizer):
         self.store.add(sealed, (proven or sender.rpartition('@')[2]) if held else None, bool(proven))
 
 
+class _Until(io.RawIOBase):
+    """What a socket gives until a moment, however slowly it comes."""
+
+    def __init__(self, sock, until: float):
+        self.sock, self.until = sock, until
+
+    def readable(self):
+        return True
+
+    def readinto(self, into):
+        left = self.until - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        self.sock.settimeout(left)
+        return self.sock.recv_into(into)
+
+
+class _Head:
+    """The lines of a request's head, up to HEAD_MAX bytes of them.  The library's own limit is 6 MB."""
+
+    def __init__(self, file):
+        self.file, self.left = file, HEAD_MAX
+
+    def readline(self, n: int = -1):
+        line = self.file.readline(self.left + 1 if n < 0 else min(n, self.left + 1))
+        self.left -= len(line)
+        if self.left < 0:
+            raise http.client.HTTPException('too long')
+        return line
+
+
 class _Handler(BaseHTTPRequestHandler):
     inbox = None
-    slots = None
     timeout = 30
     server_version, sys_version = 'inbox', ''
 
@@ -250,6 +295,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(raw[i:i + CHUNK])
 
     def do_GET(self):
+        self._arrived()
         if self.path == P.PATH + 'info':
             self._reply(200, self.inbox.info())
         else:
@@ -257,11 +303,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = self.headers.get('Content-Length', '')
-        if not (length.isascii() and length.isdigit() and int(length) <= BODY_MAX):
+        if not (length.isascii() and length.isdigit() and len(length) < 9 and int(length) <= BODY_MAX):
             self.close_connection = True
             return self._reply(400, {'ok': False, 'error': 'bad length'})
+        raw = self.rfile.read(int(length))
+        self._arrived()
         try:
-            body = json.loads(self.rfile.read(int(length)))
+            body = json.loads(raw)
         except (ValueError, RecursionError):
             body = None
         if self.path.startswith(P.PATH):
@@ -272,23 +320,82 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(404, {'ok': False, 'error': 'unknown request'})
         self._reply(200 if isinstance(r, bytes) or r.get('ok') else 400, r)
 
+    def setup(self):
+        super().setup()
+        self.rfile = io.BufferedReader(_Until(self.connection, time.monotonic() + REQUEST_TIME))
+
+    def _arrived(self):
+        """The whole request is here, so this connection keeps its place until it is answered."""
+        self.server.arrived(self.connection)
+        self.connection.settimeout(self.timeout)
+
+    def parse_request(self):
+        file, self.rfile = self.rfile, _Head(self.rfile)
+        try:
+            return super().parse_request()
+        finally:
+            self.rfile = file
+
     def handle(self):
-        if not self.slots.acquire(timeout=5):
-            return
         try:
             super().handle()
         except OSError:
             pass
-        finally:
-            self.slots.release()
 
     def log_message(self, *a):          # who connects is nobody's business
         pass
 
 
+class _Server(Server):
+    """HTTP_THREADS connections at a time.  When there are more, the one whose request has been on its way for the
+    longest is ended: the holder's arrives at once, and nobody can keep them out by sending slowly."""
+
+    def __init__(self, *a):
+        self.lock, self.waiting, self.count = threading.Lock(), {}, 0
+        super().__init__(*a)
+
+    def arrived(self, sock):
+        with self.lock:
+            self.waiting.pop(sock, None)
+
+    def process_request(self, request, address):
+        with self.lock:
+            if self.count >= HTTP_THREADS and self.waiting:
+                old = next(iter(self.waiting))
+                del self.waiting[old]
+                try:
+                    old.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            elif self.count >= HTTP_THREADS:
+                return self.shutdown_request(request)
+            if self.count >= 2 * HTTP_THREADS:      # those that were ended are not all gone yet
+                return self.shutdown_request(request)
+            self.count += 1
+            self.waiting[request] = True
+        try:
+            super().process_request(request, address)
+        except RuntimeError:            # no more threads
+            self._over(request)
+            self.shutdown_request(request)
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self._over(request)
+
+    def _over(self, request):
+        with self.lock:
+            self.waiting.pop(request, None)
+            self.count -= 1
+
+    def handle_error(self, request, address):       # the library writes down who it was
+        pass
+
+
 def http_server(inbox: Inbox, address=('127.0.0.1', 0)) -> Server:
-    handler = type('Handler', (_Handler,), {'inbox': inbox, 'slots': threading.BoundedSemaphore(HTTP_THREADS)})
-    return Server(address, handler)
+    return _Server(address, type('Handler', (_Handler,), {'inbox': inbox}))
 
 
 class Certificate:
@@ -344,7 +451,14 @@ def main(argv=None):
           f'http://{http.server_address[0]}:{http.server_address[1]}', file=sys.stderr, flush=True)
     inbox.upkeep = Upkeep(inbox.context, os.path.join(a.dir, 'upkeep.json'), transport.opener(), a.cert)
     threading.Thread(target=inbox.upkeep.run, daemon=True).start()
-    threading.Thread(target=smtp.serve_forever, daemon=True).start()
+
+    def mail():
+        try:
+            smtp.serve_forever()
+        finally:
+            if not smtp.closing:        # half an inbox is worse than none: the system starts it again
+                os._exit(1)
+    threading.Thread(target=mail, daemon=True).start()
     try:
         http.serve_forever()
     except KeyboardInterrupt:

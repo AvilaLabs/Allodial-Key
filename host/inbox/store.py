@@ -19,6 +19,7 @@ from authority.system import sync_folder
 ID_RE = re.compile(r'[0-9a-f]{16}')
 DOMAIN_RE = re.compile(r'[a-z0-9](?:[a-z0-9.-]{0,58}[a-z0-9])?')
 KEEP_DELETED = 7 * 86400
+COUNT_MAX = 50000               # messages: the list of them is sent whole
 STATES = ('open', 'held', 'deleted')
 UNKNOWN = 'unknown'
 NOT_PROVEN = ' (not proven)'
@@ -68,15 +69,18 @@ class MailStore:
         return os.path.join(self._dir(state), f'{mid}.{name}.sealed')
 
     def used(self) -> int:
+        """What counts against the quota.  Deleted mail, which is kept for a while in case it was not the holder who
+        deleted it, has as much room again of its own: so somebody who filled the inbox keeps nobody waiting."""
         with self.lock:
-            return sum(size for _, _, size in self.files.values())
+            size = {s: sum(n for state, _, n in self.files.values() if (state == 'deleted') == s) for s in (False, True)}
+            return size[False] + max(0, size[True] - self.quota)
 
     def add(self, sealed: bytes, held_from: str = None, proven: bool = False) -> str:
         """Keep a sealed message, held if it says whom from; it is on the disk when this returns.  Full if there is no
         room."""
         with self.lock:
             self.purge()
-            if self.used() + len(sealed) > self.quota:
+            if self.used() + len(sealed) > self.quota or len(self.files) >= COUNT_MAX:
                 raise Full('no room')
             while True:         # ids sort by arrival
                 mid = f'{int(self.now() * 1000) & (2**48 - 1):012x}{os.urandom(2).hex()}'
