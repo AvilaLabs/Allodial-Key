@@ -310,8 +310,10 @@ class Threshold(Base):
         self.refused(rec.signup(dict(h3.signup(rec.info(), CTX), threshold=2)))
         self.assertEqual(rec.accounts, {})
         self.assertTrue(rec.signup(h2.signup(rec.info(), CTX))['ok'])
+        # and no two accounts at one site share an everyday key, which the same seeds would make for both
+        self.refused(rec.signup(h3.signup(rec.info(), CTX)), 'has that everyday key')
+        rec = Recognizer(CTX, now=Clock())
         self.assertTrue(rec.signup(h3.signup(rec.info(), CTX))['ok'])
-        self.assertEqual(len(rec.accounts), 2)
 
     def test_swap_signers(self):
         """A swap is signed by any m current slots, the replaced one included; swap works for any n, even 1."""
@@ -871,7 +873,7 @@ class Http(unittest.TestCase):
         body = h.signup(c.info(), CTX)
         self.assertEqual(sorted(body), ['challenge', 'everyday', 'generation', 'keys', 'sigs', 'threshold'])
         self.assertEqual(c.post('signup', body), {'ok': True, 'account': h._account_id(CTX)})
-        self.assertEqual(c.post('signin', h.signin(c.info(), CTX)), {'ok': True})
+        self.assertTrue(c.post('signin', h.signin(c.info(), CTX))['ok'])
         self.assertEqual(c.post('contact', h.set_contact(c.info(), CTX, 'me@example.org', 1)), {'ok': True})
         h.set_seed(2, new_seed())
         swap = h.swap(c.info(), CTX, 2)
@@ -879,7 +881,7 @@ class Http(unittest.TestCase):
         self.assertFalse(c.post('swap', swap)['ok'])
         h.swap_applied(CTX, swap)
         self.assertEqual(c.post('replace', h.replace(c.info(), CTX, 1)), {'ok': True})
-        self.assertEqual(c.post('signin', h.signin(c.info(), CTX)), {'ok': True})
+        self.assertTrue(c.post('signin', h.signin(c.info(), CTX))['ok'])
 
 
 class Persistence(Base):

@@ -137,7 +137,8 @@ def security_headers(csp_extra: str = "style-src 'unsafe-inline'; form-action 's
 
 
 def page(title: str, body: str, head: str = '') -> bytes:
-    return (f'<!doctype html><html><head><meta charset="utf-8">{head}<title>{html.escape(title)}</title>'
+    return (f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+            f'{head}<title>{html.escape(title)}</title>'
             f'<style>{STYLE}</style></head><body>{body}</body></html>').encode()
 
 

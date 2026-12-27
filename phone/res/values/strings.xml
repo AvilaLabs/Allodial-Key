@@ -74,6 +74,14 @@
     <string name="ready_3_text">After adding or changing a site, plug the device in and sync. Do the same on the computer.</string>
     <string name="ready_open">Open my passwords</string>
 
+    <!-- a site asks the key to sign in -->
+    <string name="sign_in">Sign in to %1$s?</string>
+    <string name="sign_in_text">The everyday key on this phone signs. The device is not needed.</string>
+    <string name="sign_in_yes">Sign in</string>
+    <string name="sign_in_back">Then back to %1$s.</string>
+    <string name="sign_in_which">Which browser is it for?</string>
+    <string name="sign_in_which_text">Pick the one the site is open in.</string>
+
     <!-- the list -->
     <string name="passwords">Passwords</string>
     <string name="passwords_text">Tap a site to see its password, or copy it straight away.</string>
@@ -175,7 +183,7 @@
 
     <!-- help -->
     <string name="help_1">What is this app for?</string>
-    <string name="help_1_text">It makes the passwords of the sites in the list, shows them, copies them and fills them in. Setting up the device, replacing keys and email are done on the computer.</string>
+    <string name="help_1_text">It makes the passwords of the sites in the list, shows them, copies them and fills them in. It also signs in with the key at sites that take one. Setting up the device, replacing keys and email are done on the computer.</string>
     <string name="help_2">Does the device have to be plugged in?</string>
     <string name="help_2_text">Not for most passwords. It is needed for sites marked device only, and to sync.</string>
     <string name="help_3">What does device only mean?</string>
@@ -225,6 +233,9 @@
     <string name="trouble_key_gone">That needs a key made from a seed that was replaced, and the device does not have it any more. Use the site\'s own way to reset the password.</string>
     <string name="trouble_not_a_pairing">Those codes do not connect a phone. On the computer, choose Device, then Add a phone.</string>
     <string name="trouble_too_far">Those codes name an everyday key too far ahead of what this phone and the device have. Nothing was taken from them. On the computer, plug the device in and sync, then add the phone once more.</string>
+    <string name="trouble_not_a_link">A page asked for something this app does not understand. Nothing was signed.</string>
+    <string name="trouble_elsewhere">Making an account and changing its contact address take the device. Do that on the computer.</string>
+    <string name="trouble_no_browser">That browser could not be opened.</string>
     <string name="trouble_damaged">What the device says keeps arriving damaged. Try another cable.</string>
     <string name="trouble_bad_answer">The device answered with something this app does not know. One of the two may be too old.</string>
     <string name="trouble_refused">The device refused. It says: %1$s</string>

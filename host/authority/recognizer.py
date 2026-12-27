@@ -21,7 +21,7 @@ ANSWERED_MAX = 500000           # challenges that came back within their time
 SEQUENCE_MAX = 2**63 - 1
 BODY_FIELDS = {
     'signup': ('keys', 'threshold', 'everyday', 'generation', 'challenge', 'sigs'),
-    'signin': ('account', 'challenge', 'sig'),
+    'signin': ('account', 'challenge', 'sig'),      # or 'everyday' in the place of 'account'
     'replace': ('account', 'generation', 'everyday', 'sigs'),
     'contact': ('account', 'address', 'sequence', 'sigs'),
     'chain': ('account', 'generation', 'series', 'anchor', 'length', 'sigs'),
@@ -112,6 +112,15 @@ class Recognizer:
             raise Refuse('unknown account')
         return account, acct
 
+    def _by_everyday(self, everyday: str):
+        """(account id, record) of the one account with this everyday key now, or None."""
+        return next(((i, a) for i, a in self.accounts.items() if a['everyday'] == everyday), None)
+
+    def _free(self, everyday: bytes):
+        """An everyday key names its account at sign-in, so no two may hold the same."""
+        if self._by_everyday(everyday.hex()):
+            raise Refuse('an account has that everyday key already')
+
     @staticmethod
     def _key_pair(curve, hash_pk) -> tuple:
         """(curve key, hash-based key) as bytes, from hex."""
@@ -189,6 +198,7 @@ class Recognizer:
         statement = P.signup_statement(account, everyday, generation, challenge)
         acct = {'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs], 'threshold': threshold}
         sigs = self._owner_message(acct, body, statement)
+        self._free(everyday)
         self.accounts[account.hex()] = {
             'keys': acct['keys'], 'threshold': threshold, 'swap_sequence': 0, 'everyday': everyday.hex(), 'generation': generation,
             'contact': None, 'sequence': 0, 'chain': None,
@@ -201,14 +211,21 @@ class Recognizer:
         return self._run('signin', self._signin, body)
 
     def _signin(self, body):
-        account, acct = self._account(body)
+        if 'account' in body:
+            account = self._account(body)[0].hex()
+        else:           # from a computer or phone that has the everyday key and never saw the account made
+            named = self._by_everyday(P.hex_field(body.get('everyday'), 32, 'everyday key').hex())
+            if named is None:
+                raise Refuse('unknown account')
+            account = named[0]
+        acct = self.accounts[account]
         sig = P.hex_field(body.get('sig'), 64, 'signature')
         challenge = self._consume(body)
         if not self._curve_trusted():
             raise Refuse('curve signatures are no longer accepted')
         if not verify(bytes.fromhex(acct['everyday']), self.context, P.signin_statement(challenge), sig):
             raise Refuse('bad signature')
-        return {'ok': True}
+        return {'ok': True, 'account': account, 'generation': acct['generation']}
 
     def replace(self, body):
         return self._run('replace', self._replace, body)
@@ -224,6 +241,7 @@ class Recognizer:
         if not is_xonly_pubkey(everyday):
             raise Refuse('bad key')
         self._owner_sigs(acct, body, replace_hash(self.context, generation, everyday))
+        self._free(everyday)
         acct['everyday'], acct['generation'] = everyday.hex(), generation   # the chain, bound to the old one, ends
         self._save()
         return {'ok': True}

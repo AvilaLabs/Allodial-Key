@@ -1,7 +1,7 @@
 # Passwords on a phone
 
 An app for Android that makes the passwords of [PASSWORDS.md](PASSWORDS.md) on
-the phone and fills them in.  It has no permission to use the internet, needs
+the phone and fills them in, and signs in at sites that take the key itself.  It has no permission to use the internet, needs
 Android 11 or later, and uses no library of Google's.  The code is in `phone/`.
 
 **State.**  It is tested on an emulator with Android 15 and against the software device.  On
@@ -77,7 +77,23 @@ near its sign-in, an advertisement say, is where it would matter.  Copying from
 the app instead does not help, since it is the field that is false.
 
 
-## 4. When it goes wrong
+## 4. Signing in with the key
+
+A site that takes the key shows a link for the phone.  It opens the app, which asks
+whether to sign in to that site, by name.  After a yes the everyday key signs and the
+site opens in the browser again, signed in.  The device is not needed, not even for an
+account that was made on the computer.  With several browsers on the phone the app
+asks which one it is for.
+
+This has been tried in Chrome on the emulator, and not in other browsers or on a real
+phone.  How it works and what can go wrong is in [PROTOCOL.md](PROTOCOL.md) section 9.
+
+A new account still takes the computer and the device.  So does telling a site about
+a replaced everyday key, and until it has been told, the phone's new key is unknown
+there.
+
+
+## 5. When it goes wrong
 
 - **What the app keeps cannot be opened**, because the phone's lock was removed, say.
   It then offers to start over.  Connected again, the phone gets the sites back from
@@ -94,7 +110,7 @@ The app starts from the everyday key, so everything in [THREATS.md](THREATS.md)
 about losing that key holds here too.
 
 
-## 5. Building it
+## 6. Building it
 
 `phone/build.sh` needs Android's build tools, platform 36, the NDK and a JDK, and
 downloads nothing.  There is no Gradle.  It checks what it built: the

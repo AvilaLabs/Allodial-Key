@@ -6,11 +6,15 @@ import os
 import random
 import struct
 import sys
+import unittest.mock
+import urllib.parse
 
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'host')
 sys.path.insert(0, HOST)
 
-from authority import cbor, device, keys as K, passwords as W, sites as S     # noqa: E402
+from authority import app as APP, cbor, device, keys as K, passwords as W, protocol as P, sites as S     # noqa: E402
+from authority.holder import SoftwareHolder     # noqa: E402
+from authority.recognizer import Recognizer     # noqa: E402
 from browser import address     # noqa: E402
 from authority.secret_store import FileStore, StoreHolder     # noqa: E402
 from desktop import carry, computers, qr, replace      # noqa: E402
@@ -89,6 +93,30 @@ def make(d: str):
                                        W.device_key(SEEDS[:n], 0, site, number).hex(),
                                        W.write(W.device_key(SEEDS[:n], 0, site, number), style)]))
     write('passwords.txt', '\n'.join(lines))
+
+    lines = []      # links that ask to sign in, and what the app on a computer makes of them
+    back = '/authority/v0/return/signin'
+    def link(**q):
+        q = {'context': 'shop.example', 'challenge': 'ab' * 16, 'action': 'signin', **q}
+        q.setdefault('return', APP.return_url(q['context'], 'signin') if APP.context_valid(q['context']) else 'https://x' + back)
+        return urllib.parse.urlencode({k: v for k, v in q.items() if v is not None})
+    asks = [link(), link(context='shop.example:8443'), link(context='127.0.0.1:8080'), link(context='localhost'),
+            link(context='xn--bcher-kva.example'), link(more='x'), link(action='signup', **{'return': 'https://shop.example' + back}),
+            link(action='contact'), link(action='replace'), link(action=None), link(challenge='AB' * 16), link(challenge='ab' * 15),
+            link(challenge=None), link(context='evil.example', **{'return': 'https://shop.example' + back}),
+            link(**{'return': 'http://shop.example' + back}), link(**{'return': 'https://shop.example' + back + '?x'}),
+            link(**{'return': 'https://shop.example/x'}), link(**{'return': 'https://shop.example.evil.example' + back}),
+            link(context='shop.example@evil.example'), link(context='shop.example/x'), link(context='Shop.example'), link(context='a' * 65),
+            link() + '&context=evil.example', link() + '&action=signin', link(context='shop.example\n'), link(context='sh\u00f6p.example'),
+            link(context='127.0.0.1.evil.example'), link(context='localhost:1@evil.example')]
+    for a in asks:
+        try:
+            r = APP.request_of(a)
+            what = 'ok ' + r['context'] if r['action'] == 'signin' else 'ELSEWHERE'
+        except P.ProtocolError:
+            what = 'ELSEWHERE' if 'action=signup' in a or 'action=contact' in a else 'NOT_A_LINK'
+        lines.append(f'allodialkey://authorize?{a}|{what}')
+    write('links.txt', '\n'.join(lines))
 
     for n in (1, 3):
         s = a_list(rng, 60)
@@ -223,6 +251,23 @@ def check(d: str):
             assert s.seal(branches(2, SEEDS[:n]), 0, 2) == raw
         finally:
             os.urandom = real
+    with open(os.path.join(d, 'answers.txt')) as f:
+        for n, line in zip((1, 3), f.read().split('\n'), strict=True):
+            to, _, body = line.partition('?')
+            assert to == 'https://shop.example/authority/v0/return/signin', to
+            q = urllib.parse.parse_qs(body, strict_parsing=True)
+            body = json.loads(q['body'][0])
+            # the recognizer finds the account by it, as for a computer that never saw the account made
+            h = SoftwareHolder(SEEDS[:n])
+            h.generation = 2
+            rec = Recognizer('shop.example')
+            rec.signup(h.signup(rec.info(), 'shop.example'))
+            with unittest.mock.patch.object(rec, '_consume', lambda b: bytes.fromhex(b['challenge'])):
+                r = rec.signin(body)
+            assert r['ok'] and r['generation'] == 2 and list(q) == ['body'], r
+            body['challenge'] = 'cd' * 16
+            with unittest.mock.patch.object(rec, '_consume', lambda b: bytes.fromhex(b['challenge'])):
+                assert rec.signin(body) == {'ok': False, 'error': 'bad signature'}
     print('python reads what the phone wrote')
 
 

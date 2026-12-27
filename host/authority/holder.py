@@ -202,11 +202,13 @@ class Holder:
                 'challenge': challenge.hex(), 'sigs': self._sigs(sigs)}
 
     def signin(self, info, expect: str) -> dict:
+        """With the everyday key alone.  An account that was made on another computer is named by that key."""
         context = self._check_context(info, expect)
         challenge = self._challenge(info)
-        sig = schnorr_sign(message_hash(context, P.signin_statement(challenge)), self._everyday_seckey(context),
-                           os.urandom(32))
-        return {'account': self._account_id(context), 'challenge': challenge.hex(), 'sig': sig.hex()}
+        seckey = self._everyday_seckey(context)
+        sig = schnorr_sign(message_hash(context, P.signin_statement(challenge)), seckey, os.urandom(32))
+        who = {'account': self._account_id(context)} if context in self.known else {'everyday': xonly_pubkey(seckey).hex()}
+        return {**who, 'challenge': challenge.hex(), 'sig': sig.hex()}
 
     def replace(self, info, expect: str, new_generation: int) -> dict:
         context = self._check_context(info, expect)

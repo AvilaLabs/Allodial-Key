@@ -1,11 +1,12 @@
-// What Java has no good way to do: adding to a secret key in constant time (libsecp256k1), and reading QR codes (the
-// device's own reader, components/k_quirc).
+// What Java has no good way to do: adding to a secret key in constant time and signing with it (libsecp256k1), and
+// reading QR codes (the device's own reader, components/k_quirc).
 #include <jni.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <k_quirc.h>
 #include <secp256k1.h>
+#include <secp256k1_schnorrsig.h>
 
 #define JAVA(type, name) JNIEXPORT type JNICALL Java_org_avilalabs_allodialkey_core_Native_##name
 
@@ -31,6 +32,38 @@ JAVA(jboolean, tweakAdd)(JNIEnv* env, jclass c, jbyteArray key, jbyteArray tweak
     wipe(k, sizeof(k));
     wipe(t, sizeof(t));
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// 32 bytes of the public key and 64 of the signature, which is checked before it goes out
+JAVA(jbyteArray, sign)(JNIEnv* env, jclass c, jbyteArray key, jbyteArray hash, jbyteArray random)
+{
+    unsigned char k[32], h[32], r[32], out[96];
+    if (!key || !hash || !random || (*env)->GetArrayLength(env, key) != 32 || (*env)->GetArrayLength(env, hash) != 32
+        || (*env)->GetArrayLength(env, random) != 32) {
+        return NULL;
+    }
+    secp256k1_context* ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    if (!ctx) {
+        return NULL;
+    }
+    (*env)->GetByteArrayRegion(env, key, 0, 32, (jbyte*)k);
+    (*env)->GetByteArrayRegion(env, hash, 0, 32, (jbyte*)h);
+    (*env)->GetByteArrayRegion(env, random, 0, 32, (jbyte*)r);
+    secp256k1_keypair pair;
+    secp256k1_xonly_pubkey pub;
+    const int ok = secp256k1_context_randomize(ctx, r) && secp256k1_keypair_create(ctx, &pair, k)
+        && secp256k1_keypair_xonly_pub(ctx, &pub, NULL, &pair) && secp256k1_xonly_pubkey_serialize(ctx, out, &pub)
+        && secp256k1_schnorrsig_sign32(ctx, out + 32, h, &pair, r)
+        && secp256k1_schnorrsig_verify(ctx, out + 32, h, sizeof(h), &pub);
+    wipe(k, sizeof(k));
+    wipe(r, sizeof(r));
+    wipe(&pair, sizeof(pair));
+    secp256k1_context_destroy(ctx);
+    jbyteArray made = ok ? (*env)->NewByteArray(env, sizeof(out)) : NULL;
+    if (made) {
+        (*env)->SetByteArrayRegion(env, made, 0, sizeof(out), (const jbyte*)out);
+    }
+    return made;
 }
 
 // The reader is kept from one picture to the next, as it learns how dark the codes are; without a picture it is put away

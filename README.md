@@ -46,9 +46,10 @@ it arrives. It's optional, and the key doesn't depend on it.
 
 ## The phone
 
-An Android app fills in the same passwords, and has no permission to use the
-internet. It gets its key from the device over a cable, and the device carries the
-list of sites back and forth. There's no release to install yet.
+An Android app fills in the same passwords and signs in at sites that take the
+key. It has no permission to use the internet. It gets its key from the device
+over a cable, and the device carries the list of sites back and forth. There's no
+release to install yet.
 
 
 ## Devices

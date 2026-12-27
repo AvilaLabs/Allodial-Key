@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
+import org.avilalabs.allodialkey.core.SignIn;
 import org.avilalabs.allodialkey.core.Sites;
 import org.avilalabs.allodialkey.core.Trouble;
 import org.avilalabs.allodialkey.core.Trouble.What;
@@ -32,6 +33,7 @@ public final class MainActivity extends Activity {
     private int tab;
     private byte[] copy;            // to be written where the person says: sealed, so it may outlast a lock
     private Runnable afterUnlock;
+    private String link;            // from a site, not looked at yet
     private boolean seen;
 
     @Override protected void onCreate(Bundle b) {
@@ -41,11 +43,42 @@ public final class MainActivity extends Activity {
         Look.window(this, root);
         Vault.LOCKED.add(start);
         start();
+        if (b == null) asked(getIntent());
     }
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         Extra.hear(i);
+        asked(i);
+    }
+
+    /** A link on a site's page that asks the key to sign in.  Coming back from the list of recent apps gives it again. */
+    private void asked(Intent i) {
+        if (Intent.ACTION_VIEW.equals(i.getAction()) && (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0)
+            link = "" + i.getDataString();
+    }
+
+    /** By now the app has locked itself, if it was left long enough ago. */
+    @Override protected void onResume() {
+        super.onResume();
+        if (link == null) return;
+        String from = link;
+        link = null;
+        Runnable ask = () -> {
+            try {
+                go(new Asked(this, SignIn.read(from)));
+            } catch (Trouble t) {
+                pages.peek().trouble(t);
+            }
+        };
+        if (tabs != null) {
+            tab(0);         // whatever was open: the question comes to the front, and once only
+            ask.run();
+        } else if (Vault.exists(this)) {
+            afterUnlock = ask;
+        } else {
+            pages.peek().note(getText(R.string.fill_not_set_up));
+        }
     }
 
     @Override protected void onStart() {

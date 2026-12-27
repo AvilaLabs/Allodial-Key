@@ -147,6 +147,10 @@ abstract class Page {
     }
 
     /** One that is only words: it lines up with the text above it. */
+    final TextView pill(Look.Pill kind, CharSequence words, int above, Runnable tap) {
+        return Look.add(box, Look.pill(on, kind, words, tap), above);
+    }
+
     final TextView link(CharSequence words, Runnable tap) {
         TextView t = Look.pill(on, Look.Pill.PLAIN, words, tap);
         t.setGravity(android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.START);

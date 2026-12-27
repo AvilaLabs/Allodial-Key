@@ -259,13 +259,42 @@ class TestNoDevice(WebCase):
         self.assertNotIn('Traceback', r.body)
         self.assertIn('Contact address: none', self.account().body)
 
+    def test_signin_on_a_second_computer(self):
+        """It never saw the account made, and has no device either."""
+        self.signup()
+        self.b.post(self.site_url + '/signout', {})
+        self.use_unreachable_device('tcp:127.0.0.1:1')
+        self.assertEqual(self.app.make_holder()[0].known, {})
+        self.assertEqual(self.submit(self.approve(self.approval(self.home_link()))).status, 303)
+        self.assertIn('Your account', self.account().body)
+
+    def test_signin_with_the_phone(self):
+        """The second link, and an answer that comes as an address."""
+        self.signup()
+        self.b.post(self.site_url + '/signout', {})
+        r = self.b.get(self.site_url + '/')
+        link = re.search(r'href="allodialkey://authorize\?([^"]*)"', r.body).group(1)
+        q = dict(urllib.parse.parse_qsl(html.unescape(link)))
+        self.assertEqual((q['action'], q['return']), ('signin', return_url(q['context'], 'signin')))
+        info = {'context': q['context'], 'challenge': q['challenge'], 'cutoff': None}
+        body = json.dumps(SoftwareHolder(K.bip39_seed(MNEMONIC)).signin(info, q['context']))
+        at = q['return'] + '?' + urllib.parse.urlencode({'body': body})
+        # opened in another browser it does nothing, and nor does one without an answer
+        other = Browser()
+        self.assertEqual(other.follow(other.get(at), self.site_url).status, 400)
+        for bad in '', '?body=', '?body=[]', '?body=%7B':
+            self.assertEqual(self.b.get(q['return'] + bad).status, 400)
+        r = self.b.get(at)
+        self.assertEqual(r.status, 303)
+        self.assertNotIn('body', r.headers['Location'])
+        self.b.follow(r, self.site_url)
+        self.assertIn('Your account', self.account().body)
+        self.assertEqual(self.b.follow(self.b.get(at), self.site_url).status, 400)       # once only
+        for action in 'signup', 'contact':
+            self.assertEqual(self.b.get(q['return'].replace('signin', action) + '?body=%7B%7D').status, 404)
+
     def test_signup_without_device_asks_for_it(self):
         self.use_unreachable_device('tcp:127.0.0.1:1')
-        # the account is named by the hash-based key too, which only the device can derive: with no record of
-        # an account here, even sign-in needs the device
-        r = self.approve(self.approval(self.home_link()))
-        self.assertEqual(r.status, 503)
-        self.assertIn('Connect your signing device to do this', r.body)
         r = self.approve(self.approval(self.signup_link()))
         self.assertEqual(r.status, 503)
         self.assertIn('Connect your signing device to do this', r.body)

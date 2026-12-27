@@ -302,6 +302,12 @@ class Helper(unittest.TestCase):
         self.assertTrue(rec.signin(json.loads(out['body']))['ok'])
         self.assertEqual(self.devices, [])
 
+    def test_sign_in_to_an_account_made_elsewhere(self):
+        self.account()
+        out = self.ask('sign', 'new.example', link=self.link('new.example'))
+        self.assertEqual(sorted(json.loads(out['body'])), ['challenge', 'everyday', 'sig'])
+        self.assertEqual(self.devices, [])
+
     def test_a_page_asks_for_itself_only(self):
         self.account()
         with mock.patch.object(signing, 'sign', side_effect=AssertionError):
@@ -321,8 +327,7 @@ class Helper(unittest.TestCase):
 
         def refused(dev, *a, **kw):
             raise DeviceError(-32000, 'x')
-        for host, action, more in (('shop.example', 'signup', {}), ('new.example', 'signin', {}),
-                                   ('shop.example', 'contact', {'address': 'me@mail.example', 'sequence': '1'})):
+        for host, action, more in (('shop.example', 'signup', {}), ('shop.example', 'contact', {'address': 'me@mail.example', 'sequence': '1'})):
             self.found = []
             link = self.link(host, action, **more)
             self.assertIn('Plug it in', self.ask('sign', host, link=link)['text'])

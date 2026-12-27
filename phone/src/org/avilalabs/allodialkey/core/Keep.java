@@ -203,6 +203,9 @@ public final class Keep {
         }
     }
 
+    /** The address that takes the answer back to the site. */
+    public String signIn(SignIn asked) throws Trouble { return asked.answer(branches(generation)); }
+
     // -- the device
 
     public void unlock(Device d, Runnable unlocking) throws IOException, Trouble,

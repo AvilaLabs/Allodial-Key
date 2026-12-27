@@ -10,7 +10,7 @@ CURVE="$HERE/../components/libwally-core/upstream/src/secp256k1"
 QUIRC="$HERE/../components/k_quirc"
 
 # native COMPILER OUT [FLAG...]: the library, with the same options for the reader as the device's.  secp256k1 comes whole,
-# and what adding to a key does not use is left out again
+# and what adding to a key and signing do not use is left out again
 native() {
     local cc="$1" out="$2"
     shift 2
@@ -19,7 +19,7 @@ native() {
     rm -rf "$tmp"
     mkdir -p "$tmp"
     for f in secp256k1 precomputed_ecmult precomputed_ecmult_gen; do
-        "$cc" "$@" "${common[@]}" -w \
+        "$cc" "$@" "${common[@]}" -w -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 \
             -I"$CURVE" -I"$CURVE/include" -I"$CURVE/src" -c "$CURVE/src/$f.c" -o "$tmp/$f.o"
     done
     for f in k_quirc k_quirc_decode k_quirc_identify k_quirc_version; do

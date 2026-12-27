@@ -34,6 +34,11 @@ does not accept `__Host-` cookies on http.
 An authorize link is always shown on a page and never redirected to: the browser
 extension reads it there, and Tor Browser could not follow it.
 
+On a phone.  The Android app cannot be reached at a local address, so the page
+has a second link for it, allodialkey://authorize with the same query.  The app
+answers by opening the return address in the browser, with the body in it.  That
+is parked like a posted one.
+
 Login CSRF.  Every page that carries an authorize link sets a "pre" cookie
 (random, HttpOnly, SameSite=Lax, 10 minutes) and binds the challenge it
 issued (and, for a contact change, its key) to it.  The return POST, which
@@ -70,6 +75,7 @@ OWNER_BODY_MAX = 1 << 20     # the hash-based signatures of up to 15 seeds
 COOKIE = 'sid'
 PRE_COOKIE = 'pre'
 RETURN_PREFIX = RETURN_PATH
+PHONE_APP = 'allodialkey:/'       # and /authorize, as for the app on a computer
 
 
 def short(hexkey: str) -> str:
@@ -261,9 +267,14 @@ class _Handler(BaseHTTPRequestHandler):
             if self._account():
                 return self._redirect('/account')
             pre, h = self._pre()
-            link = e(site.authorize_url('signin', pre), quote=True)
-            return self._send(200, page(site.rec.context, f'<h1>{e(site.rec.context)}</h1>'
-                                                          f'<p><a href="{link}">Sign in with your key</a></p>'), h)
+            link = site.authorize_url('signin', pre)
+            phone = PHONE_APP + link[len(site.app_url):]
+            return self._send(200, page(site.rec.context, (
+                f'<h1>{e(site.rec.context)}</h1><p><a href="{e(link, quote=True)}">Sign in with your key</a></p>'
+                f'<p><a href="{e(phone, quote=True)}">Sign in with the app on this phone</a></p>')), h)
+        if path == RETURN_PREFIX + 'signin':        # the phone's app can only open an address
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            return self._return('signin', {'body': (q.get('body') or [''])[0]})
         if path == '/account':
             account = self._account()
             acct = site.rec.accounts.get(account) if account else None
@@ -370,8 +381,6 @@ class _Handler(BaseHTTPRequestHandler):
             if not r['ok']:
                 return self._message(400, 'Refused', r['error'])
             return self._redirect('/account')
-        account = body.get('account')
-        generation = site.generation_of(account) if isinstance(account, str) else None   # before the check, see new_session
         r = site.rec.signup(body) if action == 'signup' else site.rec.signin(body)
         if not r['ok']:
             links, h = '', {}
@@ -380,10 +389,8 @@ class _Handler(BaseHTTPRequestHandler):
                 links = (f'<p><a href="{html.escape(site.authorize_url("signup", pre), quote=True)}">'
                          f'Create an account</a></p>')
             return self._message(400, 'Refused', r['error'], links, h)
-        if action == 'signup':
-            account = r['account']
-            generation = site.generation_of(account)
-        sid = site.new_session(account, generation)
+        account = r['account']
+        sid = site.new_session(account, r['generation'] if action == 'signin' else site.generation_of(account))
         self._redirect('/account', self._cookie(sid))
 
 

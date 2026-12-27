@@ -271,7 +271,7 @@ Version 0 runs over HTTP with JSON bodies, hex for bytes, under
 |---|---|---|
 | `GET info` | | `{context, challenge, cutoff}` |
 | `POST signup` | `{keys, threshold, everyday, generation, challenge, sigs}` | `{ok, account}` |
-| `POST signin` | `{account, challenge, sig}` | `{ok}` |
+| `POST signin` | `{everyday, challenge, sig}` or `{account, challenge, sig}` | `{ok, account, generation}` |
 | `POST replace` | `{account, generation, everyday, sigs}` | `{ok}` |
 | `POST contact` | `{account, address, sequence, sigs}` | `{ok}` |
 | `POST chain` | `{account, generation, series, anchor, length, sigs}` | `{ok}` |
@@ -281,6 +281,12 @@ Version 0 runs over HTTP with JSON bodies, hex for bytes, under
 
 `keys` is a list of 1 to 15 `{curve, hash}`, in slot order.  `sigs` is a
 list of `{slot, sig, hash_sig}`, one per signing slot, slots counted from 1.
+Sign-in names the account by its everyday key, or by its id where the holder's
+program knows that.  The id takes every owner key to work out, so a computer or a
+phone that never saw the account made would need the device for it.  For this no two
+accounts at a recognizer may hold the same everyday key.  A `signup` or `replace`
+that brings a key another account has is refused, and so the same seeds make one
+account at a site, not one for each threshold.
 Refusals are `{ok: false, error}` with a short reason.  Other carriers (the
 passkey standard with secp256k1, for instance) can carry the same statements
 later.
@@ -363,6 +369,24 @@ an everyday sign-in.
 
 A site has to show the link on a page.  One that redirects to it leaves nothing
 to read.
+
+**On a phone.**  The Android app of [PHONE.md](PHONE.md) can sign in.  Signing up and
+contact changes take the device and a computer.  Beside the first link the page has a
+second, `allodialkey://authorize`, with the same query.  The app checks it by the
+rules above, asks, and opens the return address in a browser with the body in it, as
+`?body=` and the JSON.  The site answers this `GET` like the `POST`, by storing the
+body and redirecting, and should keep the query out of its logs.  Until the challenge
+is used or too old, the body is worth something to whoever began that sign-in.
+
+An app on the phone could open that link itself, with a challenge of its own, and
+the signed answer would be worth an account to it.  Android does not say reliably
+who opened a link.  So the answer goes only to a browser whose name is on the
+button that the person presses.  An app that is not a browser gets nothing.  One that
+poses as a browser is in the list with the name it gives itself, and below it the
+name of its package.
+
+A private tab does not work, since the answer opens in an ordinary one, which the
+site did not ask.
 
 **Tor Browser.**  The local port cannot be reached from it.  It sends requests
 for the computer itself through Tor, where they fail.  The extension works there

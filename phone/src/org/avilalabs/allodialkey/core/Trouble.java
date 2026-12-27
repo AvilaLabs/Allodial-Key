@@ -9,6 +9,8 @@ public class Trouble extends Exception {
         LIST_DAMAGED, UNREADABLE,
         // codes from the computer
         NOT_A_PAIRING, TOO_FAR,
+        // a link from a site
+        NOT_A_LINK, ELSEWHERE, NO_BROWSER,
         // the device
         DAMAGED, BAD_ANSWER, REFUSED, STOPPED, LOCKED_ITSELF, NO_SECRET, NOT_UNLOCKED, NOT_SET_UP, SILENT, UNPLUGGED,
         CANCELLED, SEVERAL, USB_REFUSED, USB_STRANGE, SEED_REPLACED, OTHER_SEED, HAVE_KEY,

@@ -4,9 +4,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.pm.Signature;
 import android.net.Uri;
 import android.text.BidiFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 import org.avilalabs.allodialkey.core.Bytes;
 import org.avilalabs.allodialkey.core.Sites;
@@ -48,6 +53,19 @@ final class Apps {
             if (!c.getPackageManager().queryIntentActivities(any, PackageManager.MATCH_ALL).isEmpty()) return true;
         }
         return false;
+    }
+
+    /** The packages of the browsers here, the one that links usually open in first. */
+    static List<String> browsers(Context c) {
+        Intent any = new Intent(Intent.ACTION_VIEW, Uri.parse("https://any.invalid/"))
+            .addCategory(Intent.CATEGORY_BROWSABLE);
+        PackageManager m = c.getPackageManager();
+        Set<String> out = new LinkedHashSet<>(), all = new LinkedHashSet<>();
+        for (ResolveInfo i : m.queryIntentActivities(any, PackageManager.MATCH_ALL)) all.add(i.activityInfo.packageName);
+        ResolveInfo usual = m.resolveActivity(any, PackageManager.MATCH_DEFAULT_ONLY);
+        if (usual != null && all.contains(usual.activityInfo.packageName)) out.add(usual.activityInfo.packageName);
+        out.addAll(all);
+        return new ArrayList<>(out);
     }
 
     /** Its package. */

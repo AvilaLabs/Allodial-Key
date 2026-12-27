@@ -11,6 +11,7 @@ import os
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from authority import hashsig
 from authority import keys as K
@@ -72,7 +73,8 @@ class Basics(Base):
         self.signup()
         a = self.acct()
         self.assertEqual(a['everyday'], K.everyday_pubkey(SEED, 0, 0, CTX).hex())
-        self.assertEqual(self.rec.signin(self.h.signin(self.info(), CTX)), {'ok': True})
+        self.assertEqual(self.rec.signin(self.h.signin(self.info(), CTX)),
+                         {'ok': True, 'account': self.h._account_id(CTX), 'generation': 0})
 
     def test_random_mnemonic(self):
         m = K.new_mnemonic()
@@ -229,6 +231,38 @@ class Basics(Base):
             Recognizer('Bad Context')
 
 
+class ByEverydayKey(Base):
+    """Sign-in from a computer or phone that never saw the account made."""
+
+    def test_names_no_account(self):
+        self.signup()
+        body = SoftwareHolder(SEED).signin(self.info(), CTX)
+        self.assertEqual(sorted(body), ['challenge', 'everyday', 'sig'])
+        self.assertEqual(self.rec.signin(body)['account'], self.h._account_id(CTX))
+        self.refused(self.rec.signin(body), 'unknown challenge')        # once only
+
+    def test_somebody_elses(self):
+        self.signup()
+        other = SoftwareHolder(b'\x07' * 32)
+        self.refused(self.rec.signin(other.signin(self.info(), CTX)), 'unknown account')
+        self.refused(self.rec.signin(dict(other.signin(self.info(), CTX), everyday=self.acct()['everyday'])), 'bad signature')
+        for bad in (None, 5, '', 'zz' * 32, 'ab' * 31):
+            self.refused(self.rec.signin({'everyday': bad, 'challenge': self.info()['challenge'], 'sig': '00' * 64}))
+
+    def test_no_two_accounts_with_one_key(self):
+        """Or a sign-in could end in an account that somebody else made with the key."""
+        self.signup()
+        thief = SoftwareHolder(b'\x07' * 32)
+        taken = self.acct()['everyday']
+        with patch.object(thief, '_everyday_seckey', self.h._everyday_seckey):
+            self.refused(self.rec.signup(thief.signup(self.info(), CTX)), 'has that everyday key')
+        self.assertTrue(self.rec.signup(thief.signup(self.info(), CTX))['ok'])
+        sigs = thief._sign_hash(CTX, [1], K.replace_hash(CTX, 1, bytes.fromhex(taken)))
+        body = {'account': thief._account_id(CTX), 'generation': 1, 'everyday': taken, 'sigs': thief._sigs(sigs)}
+        self.refused(self.rec.replace(body), 'has that everyday key')
+        self.assertEqual(len(self.rec.accounts), 2)
+
+
 class Replace(Base):
     def test_everyday_leak(self):
         self.signup()
@@ -236,7 +270,8 @@ class Replace(Base):
         body = self.h.replace(self.info(), CTX, 1)  # the owner moves to generation 1
         self.assertTrue(self.rec.signin(old.signin(self.info(), CTX))['ok'])
         self.assertEqual(self.rec.replace(body), {'ok': True})
-        self.refused(self.rec.signin(old.signin(self.info(), CTX)), 'bad signature')
+        self.refused(self.rec.signin(old.signin(self.info(), CTX)), 'unknown account')
+        self.refused(self.rec.signin(dict(old.signin(self.info(), CTX), account=self.h._account_id(CTX))), 'bad signature')
         self.assertTrue(self.rec.signin(self.h.signin(self.info(), CTX))['ok'])
         self.assertEqual(self.acct()['generation'], 1)
         before = copy.deepcopy(self.rec.accounts)
@@ -533,7 +568,7 @@ class Http(unittest.TestCase):
         r = c.post('signup', h.signup(c.info(), CTX))
         self.assertEqual(r, {'ok': True, 'account': h._account_id(CTX)})
         self.assertFalse(c.post('signup', h.signup(c.info(), CTX))['ok'])
-        self.assertEqual(c.post('signin', h.signin(c.info(), CTX)), {'ok': True})
+        self.assertTrue(c.post('signin', h.signin(c.info(), CTX))['ok'])
         self.assertEqual(c.post('contact', h.set_contact(c.info(), CTX, 'me@example.org', 1)), {'ok': True})
         self.assertEqual(c.post('chain', h.register_chain(c.info(), CTX, 1, 3)), {'ok': True})
         self.assertEqual(c.post('signin-chain', h.signin_chain(c.info(), CTX)), {'ok': True, 'position': 2})
@@ -541,7 +576,7 @@ class Http(unittest.TestCase):
         self.assertEqual(c.post('replace', h.replace(c.info(), CTX, 1)), {'ok': True})
         r = c.post('signin', old.signin(c.info(), CTX))
         self.assertFalse(r['ok'])
-        self.assertEqual(c.post('signin', h.signin(c.info(), CTX)), {'ok': True})
+        self.assertTrue(c.post('signin', h.signin(c.info(), CTX))['ok'])
         self.assertFalse(c.post('signin-chain', {'account': h._account_id(CTX), 'value': '00' * 32})['ok'])
         self.assertFalse(c.post('nope', {})['ok'])
 

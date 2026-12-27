@@ -10,6 +10,9 @@ public final class Native {
      * */
     static native boolean tweakAdd(byte[] key, byte[] tweak);
 
+    /** The public key and BIP340's signature of a 32-byte hash, one after the other.  Null if it cannot be made. */
+    static native byte[] sign(byte[] key, byte[] hash, byte[] random);
+
     /** What the first readable QR code in a picture says, or null.  One byte for each pixel, at most 1280 a side.  It
      * ends with no picture (null, 0, 0): then the last one is wiped. */
     public static synchronized native byte[] readCode(byte[] gray, int width, int height);

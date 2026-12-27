@@ -1282,6 +1282,36 @@ public final class Main {
         same(Sites.plain("\ud83d\udd11".repeat(50), 40), "\ud83d\udd11".repeat(40), "cut between characters");
     }
 
+    static void links() throws Exception {
+        for (String l : lines("links.txt")) {
+            String link = l.substring(0, l.lastIndexOf('|')), want = l.substring(l.lastIndexOf('|') + 1);
+            if (want.startsWith("ok ")) same("ok " + SignIn.read(link).context, want, link);
+            else trouble(What.valueOf(want), () -> SignIn.read(link));
+        }
+        String good = lines("links.txt").get(0).split("\\|")[0];
+        for (String bad : new String[] {null, "", "https://shop.example/", good.replace("allodialkey", "http"),
+            good.replace("authorize", "authorise"), good + "&", good + "&x", good + "&x=%2", good + "&x=%zz", good + "&x=a b",
+            good + "&x=" + "a".repeat(1000), good + "#x", good + "&%61ction=signin"})
+            trouble(What.NOT_A_LINK, () -> SignIn.read(bad));
+        StringBuilder out = new StringBuilder();
+        for (int n : new int[] {1, 3}) {
+            String keys = lines("list" + n + ".keys").get(2);
+            String a = SignIn.read(good).answer(branches(keys)), b = SignIn.read(good).answer(branches(keys));
+            check(!a.equals(b), "a nonce of its own each time");
+            out.append(out.length() == 0 ? "" : "\n").append(a);
+        }
+        Files.write(files.resolve("answers.txt"), Bytes.ascii(out.toString()));
+        check(Native.sign(new byte[32], new byte[32], new byte[32]) == null, "no key");
+        check(Native.sign(new byte[31], new byte[32], new byte[32]) == null, "not a key");
+        // BIP340's own first example
+        byte[] k = new byte[32];
+        k[31] = 3;
+        same(Bytes.hex(Native.sign(k, new byte[32], new byte[32])).toUpperCase(),
+            "F9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9"
+            + "E907831F80848D1069A5371B402410364BDF1C5F8307B0084C55F1CE2DCA8215"
+            + "25F66A4A85EA8B71E482A74F382D2CE5EBEEE8FDB2172F477DF4900D310536C0", "BIP340");
+    }
+
     /** The reader of codes is one, and it may be put away while the camera still sends pictures. */
     static void reading() throws Exception {
         byte[] b = file("codes/000.gray"), gray = Arrays.copyOfRange(b, 4, b.length);
@@ -1307,7 +1337,7 @@ public final class Main {
                 Main::pairing,
             "addresses", (Act) () -> addresses(repo.resolve("phone/assets/public_suffix_list.dat")), "forms", (Act)
                 Main::forms,
-            "carrying", (Act) Main::carrying, "cbor", (Act) Main::cbor, "wire", (Act) Main::wire, "keeping", (Act)
+            "carrying", (Act) Main::carrying, "links", (Act) Main::links, "cbor", (Act) Main::cbor, "wire", (Act) Main::wire, "keeping", (Act)
                 Main::keeping, "syncing", (Act) Main::syncing, "numbers", (Act)
                 Main::numbers, "hostile", (Act) Main::hostile, "reading", (Act) Main::reading};
         int bad = 0;
