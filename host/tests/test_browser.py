@@ -1,6 +1,7 @@
 """The browser extension's helper: which addresses belong to a site, what it answers, and the install command.  With a
 device and a home folder made up for it.  tests/test_browser_real.py runs the extension itself."""
 
+import hashlib
 import io
 import json
 import os
@@ -18,6 +19,7 @@ from unittest import mock
 
 from authority import keys as K
 from authority.holder_store import NotOurDevice
+from authority import passkeys as PK
 from authority import passwords as W
 from authority import protocol as P
 from authority import sites as S
@@ -28,6 +30,7 @@ from authority.recognizer import Recognizer
 from authority.secret_store import FileStore, everyday_record, get_everyday, put_everyday
 from browser import address, helper, install, vault
 from desktop import signing
+from tests import p256
 from tests.test_device import MNEMONIC
 
 SEED = K.bip39_seed(MNEMONIC)
@@ -93,6 +96,41 @@ class FileDevice:
         self._approved()
         self.calls.append(('password', site, number, old))
         return W.device_key([SEED], wallet, site, number)
+
+    def get_list(self, unless=None):
+        if self._has('nolist'):
+            raise DeviceError(S.UNKNOWN_METHOD, 'x')
+        raw = b''
+        if self._has('carried'):
+            with open(os.path.join(self.folder, 'carried'), 'rb') as f:
+                raw = f.read()
+        digest = hashlib.sha256(raw).digest() if raw else bytes(32)
+        return digest, None if digest == unless else raw
+
+    def put_list(self, raw, was):
+        with open(os.path.join(self.folder, 'carried'), 'wb') as f:
+            f.write(raw)
+        return hashlib.sha256(raw).digest()
+
+    def new_passkey(self, site, exclude=(), wallet=0):
+        b = PK.secret([SEED], wallet, site)
+        for i in exclude:
+            if PK.id_of(b, i[:PK.SALT]) == i:
+                return i, None
+        self._approved()
+        self.calls.append(('make', site))
+        passkey_id = PK.id_of(b, os.urandom(PK.SALT))
+        return passkey_id, p256.public(PK.key_of(b, passkey_id))
+
+    def use_passkey(self, site, ids, client_hash, wallet=0):
+        b = PK.secret([SEED], wallet, site)
+        ours = [i for i in ids if PK.id_of(b, i[:PK.SALT]) == i]
+        if not ours:
+            raise DeviceError(-32602, 'No passkey of this device')
+        self._approved()
+        self.calls.append(('use', site))
+        data = hashlib.sha256(site.encode()).digest() + bytes([PK.FLAGS]) + bytes(4)
+        return ours[0], data, p256.sign(PK.key_of(b, ours[0]), hashlib.sha256(data + client_hash).digest())
 
 
 class Address(unittest.TestCase):
@@ -164,7 +202,7 @@ class Address(unittest.TestCase):
         self.assertEqual(address.closest(sites, 'shop.example'), [])
 
 
-class Helper(unittest.TestCase):
+class Talking(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -188,12 +226,12 @@ class Helper(unittest.TestCase):
     def vault(self, say=lambda phase: None):
         return vault.Vault(self.home, 'files', say, lambda: list(self.found), self.open_device)
 
-    def talk(self, *messages, raw=b''):
+    def talk(self, *messages, raw=b'', asks=helper.FIELDS):
         """What comes back for these requests, by a line that closes after them."""
         source = io.BytesIO(b''.join(struct.pack('=I',
                                                  len(m)) + m for m in (json.dumps(d).encode() for d in messages)) + raw)
         sink = io.BytesIO()
-        helper.serve(source, sink, self.vault)
+        helper.serve(source, sink, self.vault, asks)
         out, data = [], sink.getvalue()
         while data:
             n, = struct.unpack('=I', data[:4])
@@ -201,6 +239,8 @@ class Helper(unittest.TestCase):
             data = data[4 + n:]
         return out
 
+
+class Helper(Talking):
     def ask(self, ask, host='shop.example', **fields):
         return self.talk({'ask': ask, 'address': f'https://{host}', **fields})[-1]
 
@@ -404,6 +444,165 @@ PLACES = {      # by system: what shows that a browser is used, and the file for
 }
 
 
+class Site:
+    """A site that takes passkeys, as strict as the standard."""
+    def __init__(self, origin='https://shop.example', name='shop.example'):
+        self.origin, self.name, self.keys = origin, name, {}
+
+    def challenge(self):
+        self.asked = PK.b64(os.urandom(32))
+        return self.asked
+
+    def client(self, answer, kind, crossed=False):
+        raw = PK.unb64(answer['response']['clientDataJSON'])
+        assert json.loads(raw) == {'type': kind, 'challenge': self.asked, 'origin': self.origin, 'crossOrigin': crossed}
+        return raw
+
+    def made(self, answer, **kw):
+        self.client(answer, PK.CREATE, **kw)
+        data = PK.unb64(answer['response']['authenticatorData'])
+        assert PK.unb64(answer['response']['attestationObject']) == \
+            b'\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x58' + bytes([len(data)]) + data
+        assert data[:32] == hashlib.sha256(self.name.encode()).digest() and data[32] == 0x5d and data[53:55] == b'\0\x20'
+        passkey_id, key = data[55:87], data[97:129] + data[132:]
+        assert PK.unb64(answer['id']) == PK.unb64(answer['rawId']) == passkey_id
+        assert PK.unb64(answer['response']['publicKey'])[-64:] == key
+        self.keys[answer['id']] = key
+
+    def signs_in(self, answer, **kw):
+        raw, data = self.client(answer, PK.GET, **kw), PK.unb64(answer['response']['authenticatorData'])
+        assert data == hashlib.sha256(self.name.encode()).digest() + b'\x1d\0\0\0\0'
+        assert p256.verify(self.keys[answer['id']], hashlib.sha256(data + hashlib.sha256(raw).digest()).digest(),
+                           PK.unb64(answer['response']['signature']))
+        return PK.unb64(answer['response'].get('userHandle', ''))
+
+
+class Passkeys(Talking):
+    def talk(self, *messages, raw=b'', asks=helper.PASSKEY_FIELDS):
+        return super().talk(*messages, raw=raw, asks=asks)
+
+    def make(self, site, user=b'\x01\xff', login='me', address=None, **more):
+        return self.talk({'ask': 'make', 'address': address or site.origin, 'site': site.name, 'challenge': site.challenge(),
+                          'crossed': False, 'user': PK.b64(user), 'login': login, 'exclude': [], 'usb': False, 'props': False,
+                          **more})
+
+    def use(self, site, ids=(), address=None, sure=False, crossed=False):
+        return self.talk({'ask': 'use', 'address': address or site.origin, 'site': site.name, 'challenge': site.challenge(),
+                          'crossed': crossed, 'ids': list(ids), 'sure': sure})
+
+    def list(self):
+        return S.Sites.open(S.read(self.home), [BRANCH], 0, 0)
+
+    def test_one_is_made_and_signs_in(self):
+        site = Site()
+        self.flag('LOCKED')
+        out = self.make(site, login='  me\u202e\ud800\n@mail.example ' + 'x' * 200)
+        self.assertEqual(out[:2], [{'is': 'device', 'phase': 'unlock'}, {'is': 'device', 'phase': 'make'}])
+        site.made(out[2]['passkey'])
+        self.assertEqual((out[2]['passkey']['clientExtensionResults'], out[2]['passkey']['response']['transports']), ({}, ['internal']))
+        (e,) = self.list().shown_passkeys()
+        self.assertEqual((e['site'], e['user'], len(e['login']), e['generation'], e['seeds']), ('shop.example', '01ff', 100, 0, 1))
+        self.assertTrue(e['login'].startswith('me @mail.example x'))
+        with open(os.path.join(self.home, 'carried'), 'rb') as f:       # and the device has it too
+            self.assertEqual(S.Sites.carried(f.read(), [BRANCH]).passkeys, self.list().passkeys)
+        for ids in ([], [out[2]['passkey']['id']], ['AA', PK.b64(bytes(32)), out[2]['passkey']['id']]):
+            got = self.use(site, ids)
+            self.assertEqual(got[0], {'is': 'device', 'phase': 'unlock'})
+            self.assertEqual(site.signs_in(got[-1]['passkey']), b'\x01\xff')
+        got = self.use(site, crossed=True)[-1]
+        self.assertEqual(site.signs_in(got['passkey'], crossed=True), b'\x01\xff')
+
+    def test_below_the_site_and_on_this_computer(self):
+        for origin, name in (('https://login.shop.example:8443', 'shop.example'), ('http://localhost:3000', 'localhost')):
+            site = Site(origin, name)
+            site.made(self.make(site)[-1]['passkey'])
+            site.signs_in(self.use(site)[-1]['passkey'])
+
+    def test_a_page_asks_for_its_own_site_only(self):
+        self.make(Site())
+        n = len(self.devices)
+        for origin, name in (('https://evil.example', 'shop.example'), ('https://shop.example', 'login.shop.example'),
+                             ('https://shop.example.evil.example', 'shop.example'), ('https://a.github.io', 'github.io'),
+                             ('https://shop.example', 'example'), ('https://shop.example', ''), ('http://shop.example', 'shop.example'),
+                             ('https://evilshop.example', 'shop.example'), ('null', 'shop.example'), ('', '')):
+            for out in (self.make(Site(origin, name)), self.use(Site(origin, name)),
+                        self.use(Site(origin, name), [PK.b64(bytes(32))], sure=True)):
+                self.assertEqual([m['is'] for m in out], ['error'], origin)
+        self.assertEqual(len(self.devices), n)
+
+    def test_a_device_that_carries_no_list(self):
+        self.flag('nolist')
+        site = Site()
+        site.made(self.make(site)[-1]['passkey'])
+
+    def test_several_accounts(self):
+        site = Site()
+        one, two = (self.make(site, user, login)[-1]['passkey'] for user, login in ((b'1', 'b'), (b'2', 'a')))
+        for made in one, two:
+            site.asked = json.loads(PK.unb64(made['response']['clientDataJSON']))['challenge']
+            site.made(made)
+        self.assertEqual(self.use(site), [{'is': 'which', 'accounts': [{'id': two['id'], 'login': 'a'}, {'id': one['id'], 'login': 'b'}]}])
+        for made, user in ((one, b'1'), (two, b'2')):
+            self.assertEqual(site.signs_in(self.use(site, [made['id']], sure=True)[-1]['passkey']), user)
+        self.make(site, b'1', 'b again')        # takes the place of the first in the list
+        self.assertEqual([e['login'] for e in self.list().shown_passkeys()], ['a', 'b again'])
+        self.assertEqual(self.make(site, b'2', exclude=[two['id'], 'AAAA']), [{'is': 'have'}])
+
+    def test_one_the_list_does_not_know(self):
+        site = Site()
+        made = self.make(site)[-1]['passkey']
+        site.made(made)
+        os.unlink(os.path.join(self.home, S.NAME))
+        n = len(self.devices)
+        self.assertEqual(self.use(site), [{'is': 'none', 'maybe': False}])
+        self.assertEqual(self.use(site, [made['id']]), [{'is': 'none', 'maybe': True}])
+        self.assertEqual(self.use(site, ['AAAA']), [{'is': 'none', 'maybe': False}])
+        self.assertEqual(len(self.devices), n)
+        # with the seed alone: the site named it, and does not hear the account's number, which is in the list only
+        self.assertEqual(site.signs_in(self.use(site, [made['id']], sure=True)[-1]['passkey']), b'')
+        self.assertIn('No passkey of this device', self.use(site, [PK.b64(bytes(32))], sure=True)[-1]['text'])
+        self.assertEqual(self.make(site, exclude=[made['id']])[-1], {'is': 'have'})
+        self.store.delete('everyday', '0')
+        self.assertEqual(site.signs_in(self.use(site, [made['id']], sure=True)[-1]['passkey']), b'')
+        for out in (self.use(site), self.make(site)):
+            self.assertIn('Open Passwords in the app', out[-1]['text'])
+
+    def test_more_than_the_device_looks_at(self):
+        site = Site()
+        made = self.make(site)[-1]['passkey']
+        site.made(made)
+        site.signs_in(self.use(site, [PK.b64(os.urandom(32)) for _ in range(150)] + [made['id']])[-1]['passkey'])
+
+    def test_what_the_page_wants_to_hear(self):
+        out = self.make(Site(), usb=True, props=True)[-1]['passkey']
+        self.assertEqual((out['authenticatorAttachment'], out['response']['transports'], out['clientExtensionResults']),
+                         ('cross-platform', ['usb'], {'credProps': {'rk': True}}))
+
+    def test_a_no_leaves_nothing(self):
+        self.flag('refuse')
+        self.assertIn('Stopped on the device', self.make(Site())[-1]['text'])
+        self.assertIsNone(S.read(self.home))
+        for challenge in 'a+b=', 'a"b', 'a\n':
+            site = Site()
+            site.challenge = lambda: challenge
+            self.assertEqual([m['is'] for m in self.make(site) + self.use(site)], ['error', 'error'])
+
+    def test_each_extension_asks_its_own(self):
+        look = {'ask': 'look', 'address': 'https://shop.example'}
+        use = {'ask': 'use', 'address': 'https://shop.example', 'site': 'shop.example', 'challenge': 'AA', 'crossed': False,
+               'ids': [], 'sure': False}
+        self.assertEqual(self.talk(look), [])
+        self.assertEqual(self.talk(use, asks=helper.FIELDS), [])
+        self.assertEqual(len(self.talk(use)), 1)
+        for change in ({'ids': [1]}, {'ids': 'AA'}, {'ids': [['a']]}, {'sure': 1}, {'crossed': None}, {'x': 1}):
+            self.assertEqual(self.talk({**use, **change}), [], change)
+        self.assertIs(helper.known([f'chrome-extension://{helper.PASSKEYS_ID}/']), helper.PASSKEY_FIELDS)
+        self.assertIs(helper.known([CHROMIUM]), helper.FIELDS)
+        self.assertIs(helper.known(['/x/file.json', helper.FIREFOX_ID]), helper.FIELDS)
+        for args in ([], ['chrome-extension://' + 'a' * 32 + '/'], ['x', helper.PASSKEYS_ID], [helper.PASSKEYS_ID]):
+            self.assertIsNone(helper.known(args))
+
+
 class Program(unittest.TestCase):
     """The program itself, as a browser starts it, after the install command."""
     def setUp(self):
@@ -431,7 +630,7 @@ class Program(unittest.TestCase):
         with open(files[0]) as f, open(files[2]) as g:
             chromium, firefox = json.load(f), json.load(g)
         self.assertEqual((chromium['allowed_origins'], firefox['allowed_extensions']),
-                         ([CHROMIUM], [helper.FIREFOX_ID]))
+                         ([CHROMIUM, f"chrome-extension://{helper.PASSKEYS_ID}/"], [helper.FIREFOX_ID]))
         program = chromium['path']
         self.assertEqual(stat.S_IMODE(os.stat(program).st_mode), 0o700)
         put_everyday(FileStore(home), 0, everyday_record(0, 0, [BRANCH]))
@@ -498,7 +697,6 @@ class Program(unittest.TestCase):
 
     def test_the_manifest(self):
         import base64
-        import hashlib
         with open(os.path.join(install.EXTENSION, 'manifest.json')) as f:
             m = json.load(f)
         digest = hashlib.sha256(base64.b64decode(m['key'])).hexdigest()[:32]
@@ -507,6 +705,13 @@ class Program(unittest.TestCase):
         self.assertEqual(m['permissions'], ['activeTab', 'scripting', 'nativeMessaging'])
         self.assertFalse({'host_permissions', 'optional_permissions', 'optional_host_permissions', 'content_scripts',
                           'background',
+                          'web_accessible_resources', 'externally_connectable'} & set(m))
+        with open(os.path.join(install.PASSKEYS, 'manifest.json')) as f:
+            m = json.load(f)
+        digest = hashlib.sha256(base64.b64decode(m['key'])).hexdigest()[:32]
+        self.assertEqual(''.join(chr(97 + int(c, 16)) for c in digest), helper.PASSKEYS_ID)
+        self.assertEqual(m['permissions'], ['webAuthenticationProxy', 'nativeMessaging', 'storage', 'alarms'])
+        self.assertFalse({'host_permissions', 'optional_permissions', 'optional_host_permissions', 'content_scripts',
                           'web_accessible_resources', 'externally_connectable'} & set(m))
 
     def test_other_systems(self):

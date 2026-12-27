@@ -34,7 +34,7 @@ If the computer is stolen, one owner action replaces its key.
 
 Every site sees a different key and stores nothing worth stealing. One seed is
 enough, and a set such as 2 of 3 works too. It only uses cryptography Bitcoin
-uses.
+uses, apart from the optional passkeys.
 
 
 ## Starting without a device
@@ -52,6 +52,14 @@ computer is erased when nothing needs it any more.
 Most sites will keep sending password resets by email, so there is an experimental
 inbox that only the key opens. It has no password, and mail is sealed to the key as
 it arrives. It's optional, and the key doesn't depend on it.
+
+
+## Passkeys
+
+Plenty of sites take a passkey now. The device can make those too and sign in with
+them, through a small extension for Chrome, Brave and the like. They use a different
+curve from everything else here, so they get a branch of their own that nothing else
+rests on.
 
 
 ## The phone
@@ -110,6 +118,7 @@ that matters.
 - [The inbox](docs/INBOX.md)
 - [An inbox without a name](docs/ANONYMOUS.md)
 - [Passwords from the seed](docs/PASSWORDS.md), and [on a phone](docs/PHONE.md)
+- [Passkeys](docs/PASSKEYS.md)
 - [Building and flashing](docs/BUILDING.md)
 - [The computer's side](host/README.md)
 

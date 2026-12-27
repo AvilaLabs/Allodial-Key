@@ -6,7 +6,15 @@ behind its length in 4 bytes.  It is given the address of a page and answers for
   {ask: add, address, login, device}         {is: accounts, ...}, with the one that was added
   {ask: sign, address, link}                 {is: signed, url, body}               link: in the page, to the app
 
-`name` is what the site would be called in the list.  Before the answer there may be {is: device, phase}: something
+`name` is what the site would be called in the list.  The other extension, for passkeys (docs/PASSKEYS.md), asks only:
+
+  {ask: make, address, site, challenge, crossed, user, login, exclude, usb, props}
+                                             {is: passkey, passkey}, or {is: have}: the account has one of ours
+  {ask: use, address, site, challenge, crossed, ids, sure}
+                                             {is: passkey, passkey}, {is: which, accounts: [{id, login}]}, or
+                                             {is: none, maybe}: not in the list, and whether `sure` could still find it
+
+`site` is the name the passkey is for, which has to belong to the address, and `passkey` what the page gets.  Before the answer there may be {is: device, phase}: something
 has to be done on the device.  Instead of it there may be {is: error, text}."""
 
 import json
@@ -23,23 +31,30 @@ from .vault import Vault, spoken
 
 NAME = 'org.avilalabs.allodial_key'
 CHROMIUM_ID = 'alghninobpkoahjobgfejhjjhggpafpo'       # from the public key in the extension's manifest
+PASSKEYS_ID = 'knkbmfjnjpgkhlkapekfoekojegnffjl'         # and of the extension for passkeys
 FIREFOX_ID = 'passwords@avilalabs.org'
-REQUEST_MAX = 4000
+REQUEST_MAX = 30000
 ACCOUNTS_MAX = 50
 FIELDS = {'look': {}, 'password': {'id': str, 'which': str}, 'add': {'login': str, 'device': bool},
           'sign': {'link': str}}
+PASSKEY = {'site': str, 'challenge': str, 'crossed': bool}
+PASSKEY_FIELDS = {'make': {**PASSKEY, 'user': str, 'login': str, 'exclude': list, 'usb': bool, 'props': bool},
+                  'use': {**PASSKEY, 'ids': list, 'sure': bool}}
 
 
 class BadRequest(Exception):
     pass
 
 
-def known(args: list) -> bool:
-    """Whether a browser started this for our extension: Chromium names it first, Firefox after its own file."""
-    return args[:1] == [f'chrome-extension://{CHROMIUM_ID}/'] or args[1:2] == [FIREFOX_ID]
+def known(args: list):
+    """What the extension that a browser started this for may ask, or None if it is not ours.  Chromium names it first,
+    Firefox after its own file."""
+    if args[:1] == [f'chrome-extension://{PASSKEYS_ID}/']:
+        return PASSKEY_FIELDS
+    return FIELDS if args[:1] == [f'chrome-extension://{CHROMIUM_ID}/'] or args[1:2] == [FIREFOX_ID] else None
 
 
-def receive(source):
+def receive(source, asks: dict = FIELDS):
     """The next request, or None at the end.  BadRequest for anything that is not exactly one."""
     head = source.read(4)
     if len(head) < 4:
@@ -52,11 +67,12 @@ def receive(source):
         return None
     try:
         d = json.loads(raw)
-        fields = {'ask': str, 'address': str, **FIELDS[d['ask']]}
+        fields = {'ask': str, 'address': str, **asks[d['ask']]}
     except (ValueError, TypeError, KeyError, RecursionError):
         raise BadRequest from None
     if d.keys() != fields.keys() or any(type(d[k]) is not t for k, t in fields.items()) \
-            or d.get('which', 'now') not in ('now', 'before'):
+            or d.get('which', 'now') not in ('now', 'before') \
+            or any(type(i) is not str for i in d.get('ids', d.get('exclude', []))):
         raise BadRequest
     return d
 
@@ -68,6 +84,8 @@ def send(sink, d: dict):
 
 
 def answer(d: dict, vault: Vault) -> dict:
+    if d['ask'] in PASSKEY_FIELDS:
+        return getattr(vault, d.pop('ask') + '_passkey')(**d)
     name = address.host(d['address'])
     if d['ask'] == 'sign':
         url, body = vault.sign(d['address'], d['link'])
@@ -84,7 +102,7 @@ def answer(d: dict, vault: Vault) -> dict:
          'changing': e['before'] is not None} for e in found[:ACCOUNTS_MAX]]}
 
 
-def serve(source, sink, make_vault):
+def serve(source, sink, make_vault, asks: dict = FIELDS):
     """Answer until the browser closes the line, which it does with the extension's window.  What the device is still
     asked then is let go: it goes on showing it, and its answer reaches nobody."""
     asked = queue.Queue()
@@ -103,7 +121,7 @@ def serve(source, sink, make_vault):
     worker = threading.Thread(target=work, daemon=True)
     worker.start()
     try:
-        while (d := receive(source)) is not None:
+        while (d := receive(source, asks)) is not None:
             asked.put(d)
     except BadRequest:
         pass        # not from our extension: no answer
@@ -117,6 +135,7 @@ def main(args: list, home: str, store: str, **device):
     nowhere = os.open(os.devnull, os.O_WRONLY)
     os.dup2(nowhere, 1)
     os.dup2(nowhere, 2)
-    if known(args):
-        serve(sys.stdin.buffer, sink, lambda say: Vault(home, store, say, **device))
+    asks = known(args)
+    if asks:
+        serve(sys.stdin.buffer, sink, lambda say: Vault(home, store, say, **device), asks)
     os._exit(0)         # a thread may still be waiting for the device

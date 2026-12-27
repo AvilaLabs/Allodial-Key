@@ -32,6 +32,7 @@ void __wrap_abort(void);
 #include "./authority.c"
 #include "./authority_message.c"
 #include "./authority_pages.c"
+#include "./authority_passkey.c"
 #ifdef CONFIG_HAS_CAMERA
 #include "./bcur.c"
 #endif // CONFIG_HAS_CAMERA

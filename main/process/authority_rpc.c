@@ -1,6 +1,7 @@
 #ifndef AMALGAMATED_BUILD
 #include "../authority.h"
 #include "../authority_pages.h"
+#include "../authority_passkey.h"
 #include "../jade_assert.h"
 #include "../jade_wally_verify.h"
 #include "../keychain.h"
@@ -30,6 +31,9 @@ bool show_authority_request_activity(const auth_request_t* req);
 //   authority_get_password   {wallet?, site, number, old?, seeds?} -> {key}: what the password is written from
 //                                                             (seeds: the first ones only, before others were added)
 //                                                             (docs/PASSWORDS.md; old: as before a seed was replaced)
+//   authority_new_passkey    {wallet?, site, exclude?: [ids]} -> {id, pubkey}, or {id} if one of those was made here
+//   authority_use_passkey    {wallet?, site, client_hash, ids} -> {id, data, signature}, by the first that was made here
+//                                                             (docs/PASSKEYS.md)
 //   authority_sign           {wallet?, context, message, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id}
 //   authority_replace        {wallet?, context, generation, signers?, ae_host_commitment}
@@ -684,6 +688,178 @@ void authority_get_password_process(void* process_ptr)
 
 cleanup:
     return;
+}
+
+typedef struct {
+    uint8_t id[AUTH_PASSKEY_ID_LEN];
+    uint8_t pubkey[AUTH_PASSKEY_PUBKEY_LEN];
+    uint8_t data[AUTH_PASSKEY_DATA_LEN];
+    uint8_t sig[AUTH_PASSKEY_SIG_MAX];
+    size_t pubkey_len, sig_len; // 0: not in the reply
+} passkey_reply_t;
+
+void authority_passkey_reply(const void* ctx, CborEncoder* container)
+{
+    JADE_ASSERT(ctx);
+    const passkey_reply_t* const r = ctx;
+    CborEncoder map;
+    CborError cberr = cbor_encoder_create_map(container, &map, r->sig_len ? 3 : r->pubkey_len ? 2 : 1);
+    JADE_ASSERT(cberr == CborNoError);
+    add_bytes_to_map(&map, "id", r->id, sizeof(r->id));
+    if (r->pubkey_len) {
+        add_bytes_to_map(&map, "pubkey", r->pubkey, r->pubkey_len);
+    }
+    if (r->sig_len) {
+        add_bytes_to_map(&map, "data", r->data, sizeof(r->data));
+        add_bytes_to_map(&map, "signature", r->sig, r->sig_len);
+    }
+    cberr = cbor_encoder_close_container(container, &map);
+    JADE_ASSERT(cberr == CborNoError);
+}
+
+// A list of ids.  A site's other ones, of another length, are not ours and the host leaves them out
+static bool get_passkey_ids(const CborValue* params, const char* field, uint8_t ids[][AUTH_PASSKEY_ID_LEN], size_t* n)
+{
+    CborValue arr, item;
+    size_t len = 0;
+    *n = 0;
+    if (!rpc_get_array(field, params, &arr, &len) || len > AUTH_PASSKEY_IDS_MAX
+        || cbor_value_enter_container(&arr, &item) != CborNoError) {
+        return false;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        size_t size = 0;
+        if (!cbor_value_is_byte_string(&item) || cbor_value_calculate_string_length(&item, &size) != CborNoError
+            || size != AUTH_PASSKEY_ID_LEN || cbor_value_copy_byte_string(&item, ids[i], &size, &item) != CborNoError
+            || size != AUTH_PASSKEY_ID_LEN) {
+            return false;
+        }
+    }
+    *n = len;
+    return true;
+}
+
+static bool get_site(jade_process_t* process, const CborValue* params, char site[AUTH_CONTEXT_MAX_LEN + 1], size_t* len)
+{
+    if (!get_text(params, "site", site, AUTH_CONTEXT_MAX_LEN, len) || !auth_context_valid(site, *len)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid site");
+        return false;
+    }
+    return true;
+}
+
+void authority_new_passkey_process(void* process_ptr)
+{
+    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
+    jade_process_t* process = process_ptr;
+
+    ASSERT_CURRENT_MESSAGE(process, "authority_new_passkey");
+    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    // before anything that goes to the end, which frees it
+    uint8_t(*const ids)[AUTH_PASSKEY_ID_LEN] = JADE_MALLOC(AUTH_PASSKEY_IDS_MAX * AUTH_PASSKEY_ID_LEN);
+    GET_MSG_PARAMS(process);
+
+    uint32_t wallet;
+    char site[AUTH_CONTEXT_MAX_LEN + 1];
+    size_t site_len, n = 0;
+    passkey_reply_t reply = { 0 };
+    uint8_t buf[256];
+    if (!get_indexes(process, &params, &wallet, NULL) || !get_site(process, &params, site, &site_len)) {
+        goto cleanup;
+    }
+    if (rpc_has_field_data("exclude", &params) && !get_passkey_ids(&params, "exclude", ids, &n)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid ids");
+        goto cleanup;
+    }
+    auth_passkey_origin_t origin;
+    bool ok = true;
+    const size_t found = authority_passkey_find(wallet, site, site_len, ids, n, &origin, &ok);
+    if (ok && found < n && !origin.old && origin.seeds == keychain_slot_count()) {
+        // The account there has one of ours already, and a second would be of no use.  One made before a seed was
+        // replaced or added does not count: this may be what is to take its place
+        memcpy(reply.id, ids[found], sizeof(reply.id));
+        jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), &reply, authority_passkey_reply);
+        goto cleanup;
+    }
+    const auth_request_t req = { .kind = AUTH_REQ_PASSKEY_NEW,
+        .wallet = wallet,
+        .context = site,
+        .context_len = site_len,
+        .slots = keychain_slot_count() };
+    if (ok && !approve(process, &req)) {
+        goto cleanup;
+    }
+    if (ok && authority_passkey_new(wallet, site, site_len, reply.id, reply.pubkey)) {
+        reply.pubkey_len = sizeof(reply.pubkey);
+        jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), &reply, authority_passkey_reply);
+        JADE_LOGI("Success");
+    } else {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to make passkey");
+    }
+
+cleanup:
+    free(ids);
+}
+
+void authority_use_passkey_process(void* process_ptr)
+{
+    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
+    jade_process_t* process = process_ptr;
+
+    ASSERT_CURRENT_MESSAGE(process, "authority_use_passkey");
+    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    // before anything that goes to the end, which frees it
+    uint8_t(*const ids)[AUTH_PASSKEY_ID_LEN] = JADE_MALLOC(AUTH_PASSKEY_IDS_MAX * AUTH_PASSKEY_ID_LEN);
+    GET_MSG_PARAMS(process);
+
+    uint32_t wallet;
+    char site[AUTH_CONTEXT_MAX_LEN + 1];
+    size_t site_len, n = 0, hash_len = 0;
+    const uint8_t* hash = NULL;
+    uint8_t client_hash[SHA256_LEN];
+    passkey_reply_t reply = { 0 };
+    uint8_t buf[256];
+    if (!get_indexes(process, &params, &wallet, NULL) || !get_site(process, &params, site, &site_len)) {
+        goto cleanup;
+    }
+    rpc_get_bytes_ptr("client_hash", &params, &hash, &hash_len);
+    if (!hash || hash_len != sizeof(client_hash)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid client_hash");
+        goto cleanup;
+    }
+    memcpy(client_hash, hash, sizeof(client_hash)); // the message buffer is reused while the screen waits
+    if (!get_passkey_ids(&params, "ids", ids, &n) || !n) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid ids");
+        goto cleanup;
+    }
+    auth_passkey_origin_t origin = { 0 };
+    bool ok = true;
+    const size_t found = authority_passkey_find(wallet, site, site_len, ids, n, &origin, &ok);
+    if (ok && found == n) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "No passkey of this device");
+        goto cleanup;
+    }
+    const auth_request_t req = { .kind = AUTH_REQ_PASSKEY_USE,
+        .wallet = wallet,
+        .context = site,
+        .context_len = site_len,
+        .slots = keychain_slot_count(),
+        .old = origin.old };
+    if (ok && !approve(process, &req)) {
+        goto cleanup;
+    }
+    if (ok
+        && authority_passkey_sign(
+            wallet, site, site_len, &origin, ids[found], client_hash, reply.data, reply.sig, &reply.sig_len)) {
+        memcpy(reply.id, ids[found], sizeof(reply.id));
+        jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), &reply, authority_passkey_reply);
+        JADE_LOGI("Success");
+    } else {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to sign");
+    }
+
+cleanup:
+    free(ids);
 }
 
 // What the device says before the signatures: id, its commitments and keys, and what the request adds

@@ -17,6 +17,7 @@ TERMS = {
            'seed words bring it back.',
     'unlock secret': 'A random secret the device gives this computer. The device needs it and the PIN together, so a '
                      'thief with the device alone cannot try PINs.',
+    'passkey': 'A key for one site, which the site asks for in place of a password. The device makes it and signs with it.',
     'everyday key': 'A key this computer keeps for ordinary sign-ins, so the device can stay in a drawer. It can be '
                     'replaced at any time with the device.',
     'keyring': "The computer's own locked store for passwords. It opens when you log in.",
@@ -196,8 +197,12 @@ PASSWORDS = {   # the passwords page, by its state
     'damaged': ('Passwords', 'The list on this computer cannot be opened.'),
 }
 ADDED = 'For a new account, sign up with this password. If the account is there already, change its password at the site to this one.'
+PASSKEY = 'A [[passkey]]. The site keeps no secret of it, and the device signs in there. Removing it here does not remove it at the site.'
+PASSKEY_OLD = 'It was made from a seed that has been replaced. Make a new [[passkey]] at the site, and take this one away there.'
 BROWSER = 'An extension fills the passwords in, or signs in with the key where a site takes it, and only at the right address.'
 BROWSER_FOLDER = 'It is added in the browser itself, once, from this folder:'
+BROWSER_PASSKEYS = ('A second extension keeps passkeys on the device, for sites that take one. It answers in the place of the browser for '
+                    'every site, and never sees a page.')
 BROWSER_STEPS = {       # by kind of browser
     'chromium': 'Open chrome://extensions, turn on Developer mode, choose Load unpacked, and pick the folder.',
     'firefox': 'Open about:debugging, choose This Firefox, then Load Temporary Add-on, and pick manifest.json in the folder. '

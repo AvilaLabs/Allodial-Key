@@ -37,7 +37,7 @@ from authority.cli import Home
 from authority.holder import SoftwareHolder
 from authority.secret_store import FileStore, everyday_record, put_everyday
 from browser import helper, install
-from tests.test_browser import BRANCH, SEED, device, everyday
+from tests.test_browser import BRANCH, SEED, Site, device, everyday
 
 HOST = install.HOST
 CHROMIUM = {        # the program, and where install() finds its profile
@@ -152,7 +152,7 @@ class Chromium:
     """A browser that takes its orders over a pipe."""
     suffix = ''     # the port in an address: 443 leads to the server here
 
-    def __init__(self, path, home, folder, port):
+    def __init__(self, path, home, folder, port, extension=install.EXTENSION):
         self.n, self.buf, self.popup = 0, b'', None
         ours, theirs = os.pipe(), os.pipe()
         high = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 20) for fd in (ours[0], theirs[1])]
@@ -173,7 +173,7 @@ class Chromium:
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=surroundings(home))
         for fd in (*high, ours[0], theirs[1]):
             os.close(fd)
-        self.id = self.call('Extensions.loadUnpacked', path=install.EXTENSION)['id']
+        self.id = self.call('Extensions.loadUnpacked', path=extension)['id']
         self.tab = self.targets('page')[0]['targetId']
         self.page = self.attach(self.tab)
         self.call('Page.enable', self.page)
@@ -190,6 +190,8 @@ class Chromium:
                 self.buf += got
             raw, self.buf = self.buf.split(b'\0', 1)
             out = json.loads(raw)
+            if session and out.get('method') == 'Target.detachedFromTarget' and out['params']['sessionId'] == session:
+                raise RuntimeError(f'{method}: it closed')      # and never answers
             if out.get('id') == self.n:
                 if 'error' in out:
                     raise RuntimeError(f'{method}: {out["error"]["message"]}')
@@ -202,7 +204,7 @@ class Chromium:
         return self.call('Target.attachToTarget', targetId=target, flatten=True)['sessionId']
 
     def evaluate(self, session, code):
-        out = self.call('Runtime.evaluate', session, expression=code, returnByValue=True, awaitPromise=True)
+        out = self.call('Runtime.evaluate', session, expression=code, returnByValue=True, awaitPromise=True, userGesture=True)
         if 'exceptionDetails' in out:
             raise RuntimeError(out['exceptionDetails'])
         return out['result'].get('value')
@@ -243,7 +245,7 @@ class Chromium:
         self.call('Emulation.setEmulatedMedia', s, features=[{'name': 'prefers-color-scheme',
                                                               'value': 'dark' if dark else 'light'}])
         h = self.evaluate(s, 'document.documentElement.scrollHeight')
-        out = self.call('Page.captureScreenshot', s, clip={'x': 0, 'y': 0, 'width': 340, 'height': h, 'scale': 2},
+        out = self.call('Page.captureScreenshot', s, clip={'x': 0, 'y': 0, 'width': self.evaluate(s, 'innerWidth'), 'height': h, 'scale': 2},
                         captureBeyondViewport=True)
         with open(path, 'wb') as f:
             f.write(base64.b64decode(out['data']))
@@ -410,8 +412,9 @@ helper.main(sys.argv[1:], %r, 'files', ports=lambda: %r, open_device=lambda p: F
 '''
 
 
-class Common:
+class Setup:
     name = None
+    more = {}
 
     @classmethod
     def setUpClass(cls):
@@ -445,7 +448,7 @@ class Common:
         cls.program = os.path.join(cls.home, install.PROGRAM)
         with open(cls.program) as f:
             cls.real_program = f.read()
-        cls.browser = (Chromium if cls.name in CHROMIUM else Firefox)(path, cls.tmp, folder, port)
+        cls.browser = (Chromium if cls.name in CHROMIUM else Firefox)(path, cls.tmp, folder, port, **cls.more)
         cls.addClassCleanup(cls.browser.stop)
 
     def setUp(self):
@@ -550,8 +553,8 @@ class Common:
                 self.browser.picture(os.path.join(os.environ['PICTURES'], f'{self.name}-{name}-{shade}.png'),
                                      shade == 'dark')
 
-    # -- the tests
 
+class Common(Setup):
     def test_sign_in(self):
         self.open(self.url('/login'))
         self.assertIn('shop.example', self.click('Filled in'))
@@ -778,6 +781,225 @@ class Common:
             finally:
                 os.rename(path + '.away', path)
         self.picture('no-helper')
+
+
+class WithPasskeys(Setup):
+    """The extension for passkeys, asked by a page as sites do it, and checked as strictly (test_browser.Site)."""
+    more = {'extension': install.PASSKEYS}
+
+    def setUp(self):
+        super().setUp()
+        self.fake_device()
+        self.set_off(False)
+        self.browser.close_popup()
+        self.site = Site(self.url(''))
+        self.open(self.url('/'))
+
+    def worker(self, code):
+        """In the extension itself, which the browser may have put to sleep."""
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            found = [t for t in self.browser.targets('service_worker') if self.browser.id in t['url']]
+            if found:
+                session = self.browser.attach(found[0]['targetId'])
+                if self.browser.evaluate(session, 'Boolean(globalThis.settle && chrome.storage)'):      # it has started
+                    return self.browser.evaluate(session, code)
+            time.sleep(0.1)
+        self.fail('the extension does not run')
+
+    def set_off(self, off):
+        self.worker(f'chrome.storage.local.set({{off: {json.dumps(off)}}}).then(() => chrome.alarms.clear("back"))'
+                    '.then(settle)')
+
+    def ask(self, code):
+        """Let the page ask, and go on: its answer is in the page later."""
+        self.browser.in_page('window.out = null, void (%s).then(c => { window.kept = c; out = c.toJSON() }, '
+                             'e => { out = e.name + ": " + e.message })' % code)
+
+    def create(self, user='AQI', name='me@mail.example', site='shop.example', more=None):
+        options = {'rp': {'id': site, 'name': 'The shop'}, 'user': {'id': user, 'name': name, 'displayName': 'Me'},
+                   'challenge': self.site.challenge(), 'pubKeyCredParams': [{'type': 'public-key', 'alg': a} for a in (-257, -7)],
+                   'authenticatorSelection': {'residentKey': 'required', 'userVerification': 'required'}, **(more or {})}
+        self.ask('navigator.credentials.create({publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(%s)})'
+                 % json.dumps(options))
+
+    def get(self, ids=(), site='shop.example', more=None):
+        options = {'rpId': site, 'challenge': self.site.challenge(), 'userVerification': 'required',
+                   'allowCredentials': [{'type': 'public-key', 'id': i} for i in ids], **(more or {})}
+        self.ask('navigator.credentials.get({publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(%s)})'
+                 % json.dumps(options))
+
+    def out(self, seconds=15):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if (out := self.browser.in_page('window.out')) is not None:
+                return out
+            time.sleep(0.05)
+        self.fail('the page got no answer; the window says ' + repr(self.browser.in_popup('document.body.innerText')))
+
+    def gone(self):
+        end = time.monotonic() + 5
+        while self.browser.in_popup('document.title') and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertIsNone(self.browser.in_popup('document.title'))
+
+    def make(self, **kw):
+        self.create(**kw)
+        out = self.out()
+        self.assertIsInstance(out, dict, out)
+        self.site.made(out)
+        self.gone()
+        return out['id']
+
+    def test_make_one_and_sign_in(self):
+        self.flag('slow')
+        self.create(more={'extensions': {'credProps': True}})
+        text = self.until('Make a passkey?')
+        for said in 'shop.example', 'me@mail.example', 'Approve it there':
+            self.assertIn(said, text)
+        self.picture('passkey-make')
+        os.unlink(os.path.join(self.home, 'slow'))
+        out = self.out()
+        self.site.made(out)
+        self.assertEqual(out['clientExtensionResults'], {'credProps': {'rk': True}})
+        # the browser reads the same key out of it
+        self.assertEqual(self.browser.in_page('btoa(String.fromCharCode(...new Uint8Array(kept.response.getPublicKey())))'),
+                         base64.b64encode(base64.urlsafe_b64decode(out['response']['publicKey'] + '==')).decode())
+        self.gone()
+        for ids in ([], [out['id']], ['AAAA', out['id']]):
+            self.get(ids)
+            self.assertEqual(self.site.signs_in(self.out()), b'\x01\x02')
+            self.gone()
+        self.assertEqual(self.browser.in_page('PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()'), True)
+
+    def test_which_account(self):
+        ids = [self.make(user=u, name=n) for u, n in (('AQ', 'work'), ('Ag', 'home'))]
+        self.get()
+        self.assertLess((text := self.until('Which account?')).index('home'), text.index('work'))
+        self.picture('passkey-which')
+        self.browser.in_popup('[...document.querySelectorAll("button")].find(b => b.textContent === "work").click()')
+        self.assertEqual(self.site.signs_in(self.out()), b'\x01')
+        self.gone()
+        # one more for an account that has one
+        self.create(user='Ag', more={'excludeCredentials': [{'type': 'public-key', 'id': i} for i in ids]})
+        self.until('Already there')
+        self.picture('passkey-have')
+        self.assertIsNone(self.browser.in_page('window.out'))       # not before the person has seen it
+        self.browser.in_popup('document.querySelector("button").click()')
+        self.assertIn('InvalidStateError', self.out())
+
+    def test_another_site_gets_nothing(self):
+        self.make()
+        self.open(self.url('/', 'evil.example'))
+        for ask in self.create, self.get:       # the browser itself says no
+            ask()
+            self.assertIn('SecurityError', self.out())
+        self.get(site='evil.example')
+        self.assertNotIn('me@mail.example', self.until('No passkey in the list'))
+        self.browser.close_popup()
+        self.assertIn('NotAllowedError', self.out())
+        # a page that says it is another
+        forged = {'extensions': {'remoteDesktopClientOverride': {'origin': 'https://shop.example', 'sameOriginWithAncestors': True}}}
+        self.get(site='evil.example', more=forged)
+        end, said = time.monotonic() + 15, None
+        while not said and time.monotonic() < end:
+            said = self.browser.in_page('window.out') or self.browser.in_popup('document.querySelector(".address")?.textContent')
+        self.assertEqual(said, 'evil.example')
+
+    def test_a_no(self):
+        for name, close in (('refuse', False), ('slow', True)):
+            self.flag(name)
+            self.create()
+            self.until('That did not work' if not close else 'Make a passkey?')
+            if close:
+                self.browser.close_popup()
+            else:
+                self.picture('passkey-error')
+            self.assertIn('NotAllowedError', self.out())
+            os.unlink(os.path.join(self.home, name))
+        self.make()         # and a window that still says so is in nobody's way
+
+    def test_the_page_gives_up(self):
+        self.flag('slow')
+        self.browser.in_page('window.stop = new AbortController()')
+        self.ask('navigator.credentials.get({signal: stop.signal, publicKey: PublicKeyCredential.parseRequestOptionsFromJSON('
+                 '{challenge: "AAAA", rpId: "shop.example"})})')
+        self.until('No passkey in the list')
+        self.browser.in_page('stop.abort()')
+        self.assertIn('AbortError', self.out())
+        self.gone()
+
+    def test_one_from_elsewhere(self):
+        made = self.make()
+        self.sites = S.Sites()
+        self.save()
+        self.get([made])
+        self.until('No passkey in the list')
+        self.picture('passkey-none')
+        self.browser.in_popup('document.querySelector("button").click()')
+        self.site.signs_in(self.out())
+        self.gone()
+        self.get(['AAAA'])
+        self.assertNotIn('Ask the device', self.until('none here that this site knows'))
+
+    def test_something_else(self):
+        self.get()
+        self.until('No passkey in the list')
+        self.browser.in_popup('[...document.querySelectorAll("button")].at(-1).click()')
+        self.assertIn('NotAllowedError', self.out())
+        self.until('Now ask again')
+        self.picture('passkey-aside')
+        self.assertEqual(self.worker('chrome.action.getBadgeText({})'), '\u2026')
+        self.browser.close_popup()
+        self.get(more={'timeout': 10000})       # the browser itself is asked now, and no window of ours opens
+        time.sleep(1.5)
+        self.assertIsNone(self.browser.in_popup('document.title'))
+        self.browser.click()        # and back
+        self.open(self.url('/'))
+        self.make()
+        self.browser.click()        # off
+        time.sleep(0.5)
+        self.assertEqual(self.worker('chrome.action.getBadgeText({})'), 'off')
+
+    def test_after_the_browser_put_it_to_sleep(self):
+        made = self.make()
+        for _ in range(2):
+            for t in self.browser.targets('service_worker'):
+                self.browser.call('Target.closeTarget', targetId=t['targetId'])
+            end = time.monotonic() + 10
+            while self.browser.targets('service_worker') and time.monotonic() < end:
+                time.sleep(0.1)
+            self.assertEqual(self.browser.targets('service_worker'), [])
+            self.get([made])
+            self.site.signs_in(self.out())
+            self.gone()
+
+    def test_two_at_once(self):
+        self.flag('slow')
+        self.create()
+        self.until('Make a passkey?')
+        self.worker('begin({requestId: 99, requestDetailsJson: "{}"}, false)')
+        self.assertIn('shop.example', self.until('Make a passkey?'))
+        os.unlink(os.path.join(self.home, 'slow'))
+        self.site.made(self.out())
+
+    def test_not_connected(self):
+        self.helper('#!/bin/sh\nexit 1\n')
+        self.create()
+        self.until('has stopped')
+        self.assertIn('NotAllowedError', self.out())
+
+
+class PasskeysInBrave(WithPasskeys, unittest.TestCase):
+    name = 'brave'
+
+
+class PasskeysInChrome(WithPasskeys, unittest.TestCase):
+    name = 'chrome'
+
+
+class PasskeysInChromium(WithPasskeys, unittest.TestCase):
+    name = 'chromium'
 
 
 class Brave(Common, unittest.TestCase):

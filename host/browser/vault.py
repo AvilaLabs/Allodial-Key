@@ -1,10 +1,12 @@
 """The list of sites and their passwords, without a window.  The everyday key is read anew for each thing done, and what
 this computer cannot make is asked of the device, as the app's own page does it (desktop/sites_page.py)."""
 
+import hashlib
 import os
 import urllib.parse
 
 from authority import app as A
+from authority import passkeys as PK
 from authority import passwords as W
 from authority import sites as S
 from authority.device import USER_CANCELLED, Device, DeviceBusy, DeviceError
@@ -13,7 +15,7 @@ from authority.holder_store import HolderFileError, NotOurDevice
 from authority.protocol import ProtocolError
 from authority.secret_store import (SecretStoreError, StoreHolder, everyday_record, get_everyday, make_store,
                                     put_everyday, record_branches)
-from desktop import hot, replace, setup, signing
+from desktop import carry, hot, replace, setup, signing
 
 from . import address
 
@@ -22,7 +24,8 @@ HW_LOCKED = -32002
 
 
 class Vault:
-    """`say` hears what the person has to do on the device: 'unlock', then 'password', 'site' or 'earlier'."""
+    """`say` hears what the person has to do on the device: 'unlock', then 'password', 'site', 'make',
+    'use' or 'earlier'."""
 
     def __init__(self, home: str, store: str, say=lambda phase: None, ports=setup.ports, open_device=Device.serial):
         self._home, self._store_kind, self._say, self._ports, self._open = home, store, say, ports, open_device
@@ -77,6 +80,57 @@ class Vault:
         except DeviceUnavailable:
             return request['return'], self._ask('site', lambda dev: signing.sign(self._home, self._store(), request, dev))
 
+    # -- passkeys (docs/PASSKEYS.md)
+
+    def make_passkey(self, address: str, site: str, challenge: str, crossed: bool, user: str, login: str, exclude: list,
+                     usb: bool, props: bool) -> dict:
+        """A new passkey for an account the page names.  It is in the list before the page hears of it."""
+        client = _client(PK.CREATE, address, site, challenge, crossed)
+        user, exclude, (sites, record) = PK.unb64(user), _ids(exclude), self._list()
+        mine = [e for e in sites.shown_passkeys() if e['seeds'] == len(record_branches(record)) and not sites.old_passkey(e)]
+        if {bytes.fromhex(e['id']) for e in mine} & set(exclude):
+            return {'is': 'have'}       # one from before a seed was replaced or added does not count
+
+        def make(dev):
+            passkey_id, pubkey = dev.new_passkey(site, exclude, IDENTITY)
+            if pubkey is None:
+                return {'is': 'have'}
+            with S.locked(self._home):
+                sites, record = self._list()
+                branches = record_branches(record)
+                sites.add_passkey(passkey_id, site, user, login, record['generation'], len(branches))
+                S.write(os.path.join(self._home, S.NAME), sites.seal(branches, IDENTITY, record['generation']))
+            try:        # the device carries the account's number, which its seed cannot give again
+                carry.sync(dev, self._home, self._store())
+            except (DeviceError, OSError, S.SitesError, SecretStoreError, setup.SetupError):
+                pass    # the app does it the next time the device is here
+            return {'is': 'passkey', 'passkey': PK.created(site, passkey_id, pubkey, client, usb, props)}
+        return self._ask('make', make)
+
+    def use_passkey(self, address: str, site: str, challenge: str, crossed: bool, ids: list, sure: bool) -> dict:
+        """Sign in with one of the passkeys the page names, or if it names none, with one of those in the list."""
+        client = _client(PK.GET, address, site, challenge, crossed)
+        try:
+            listed = [e for e in self._list()[0].shown_passkeys() if e['site'] == site]
+        except (S.SitesError, SecretStoreError):
+            if not ids:
+                raise
+            listed = []         # the device knows its own without the list
+        users = {bytes.fromhex(e['id']): bytes.fromhex(e['user']) for e in listed}
+        if ids:
+            ids = _ids(ids)
+            if not ids or not sure and not users.keys() & ids:
+                return {'is': 'none', 'maybe': bool(ids)}
+            ids = sorted(ids, key=lambda i: i not in users)[:PK.IDS_MAX]
+        elif len(listed) > 1:
+            return {'is': 'which', 'accounts': [{'id': PK.b64(bytes.fromhex(e['id'])), 'login': e['login']} for e in listed]}
+        elif not listed:
+            return {'is': 'none', 'maybe': False}
+        else:
+            ids = list(users)
+        used, data, signature = self._ask('use', lambda dev: dev.use_passkey(site, ids, hashlib.sha256(client).digest(), IDENTITY))
+        return {'is': 'passkey', 'passkey': PK.signed(used, data, signature, client, users.get(used, b''))}
+
     # -- underneath
 
     def _list(self):
@@ -117,6 +171,8 @@ class Vault:
     def _ask(self, phase: str, act):
         """Do something with the device, unlocking it first if need be."""
         if hot.state(self._home, self._store())[0] in (hot.HERE, hot.BEGUN, hot.DAMAGED):
+            if phase in ('make', 'use'):
+                raise S.SitesError('Passkeys need the device, and the seed is on this computer.')
             raise S.SitesError('The seed is on this computer, and only the app asks for its password. Open the app and '
                                'choose the key on the page itself.')
         found = self._ports()
@@ -133,6 +189,18 @@ class Vault:
             return act(dev)
 
 
+def _client(kind: str, origin: str, site: str, challenge: str, crossed: bool) -> bytes:
+    """What gets signed for the page, once it is sure that the site is the one at this address."""
+    if not address.covers(site, address.host(origin)):
+        raise S.SitesError(f'This page asks for {site[:80]}, which is another site. Nothing was signed.')
+    return PK.client_data(kind, challenge, origin, crossed)
+
+
+def _ids(texts: list) -> list:
+    """Those that could be ours, which are all of one length."""
+    return [i for i in dict.fromkeys(map(PK.unb64, texts)) if len(i) == PK.ID]
+
+
 def spoken(e: Exception) -> str:
     """What went wrong, in words for the person (desktop/page.py)."""
     if isinstance(e, address.NoAddress):
@@ -147,6 +215,7 @@ def spoken(e: Exception) -> str:
         return 'Another program is using the device. Finish there and try again.'
     if isinstance(e, DeviceError):
         return {USER_CANCELLED: 'Stopped on the device.',
+                S.UNKNOWN_METHOD: 'The device has older software, which does not know this yet.',
                 HW_LOCKED: 'The device has locked itself. Unlock it and try again.'}.get(
                     e.code, f'The device refused: {e.message}.')
     if isinstance(e, TimeoutError):

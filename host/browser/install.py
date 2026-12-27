@@ -13,10 +13,11 @@ import sys
 
 from authority.system import replace
 
-from .helper import CHROMIUM_ID, FIREFOX_ID, NAME
+from .helper import CHROMIUM_ID, FIREFOX_ID, NAME, PASSKEYS_ID
 
 HOST = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXTENSION = os.path.join(HOST, 'browser', 'extension')
+PASSKEYS = os.path.join(HOST, 'browser', 'passkeys')
 PROGRAM = 'browser-helper'
 START = ('import sys; sys.path.insert(0, sys.argv[1]); from browser.helper import main; '
          'main(sys.argv[4:], *sys.argv[2:4])')
@@ -114,7 +115,7 @@ def manifest(browser: str, program: str) -> dict:
     out = {'name': NAME, 'description': 'Allodial Key passwords', 'path': program, 'type': 'stdio'}
     if browser in ('Firefox', TOR):
         return dict(out, allowed_extensions=[FIREFOX_ID])
-    return dict(out, allowed_origins=[f'chrome-extension://{CHROMIUM_ID}/'])
+    return dict(out, allowed_origins=[f'chrome-extension://{i}/' for i in (CHROMIUM_ID, PASSKEYS_ID)])
 
 
 def _found(system: str) -> dict:
@@ -144,8 +145,16 @@ def installed(home: str, store: str, folder: str, system: str = sys.platform) ->
                 return []
     except (OSError, UnicodeError):
         return []
-    return [name for name, where in _found(system).items() if os.path.exists(
-        os.path.join(folder, f'{NAME}.{_kind(name)}.json') if system == 'win32' else os.path.join(_path(where), NAME + '.json'))]
+    out = []
+    for name, where in _found(system).items():
+        try:
+            with open(os.path.join(folder, f'{NAME}.{_kind(name)}.json') if system == 'win32'
+                      else os.path.join(_path(where), NAME + '.json'), encoding='utf-8') as f:
+                if json.load(f) == manifest(name, program):     # an earlier version let fewer extensions in
+                    out.append(name)
+        except (OSError, ValueError):
+            pass
+    return out
 
 
 def install(home: str, store: str, folder: str, system: str = sys.platform, tor: str | None = '') -> dict:

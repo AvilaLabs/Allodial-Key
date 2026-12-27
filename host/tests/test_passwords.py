@@ -8,6 +8,7 @@ import re
 import tempfile
 import unittest
 import unittest.mock
+from unittest import mock
 
 from authority import keys as K
 from authority import passwords as W
@@ -185,6 +186,34 @@ class Listing(unittest.TestCase):
         i = raw.index(b'"sealed": "') + 40
         with self.assertRaises(S.SitesError):
             S.Sites.open(raw[:i] + (b'A' if raw[i:i + 1] != b'A' else b'B') + raw[i + 1:], branches(), 0, 0)
+
+    def test_passkeys(self):
+        a = S.Sites()
+        with mock.patch.object(S.time, 'time', lambda: 1000):
+            one = a.add_passkey(b'1' * 32, 'shop.example', b'me', 'me', 0, 1)
+            b = S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0)
+            self.assertEqual(b.passkeys, a.passkeys)
+            two = b.add_passkey(b'2' * 32, 'shop.example', b'me', 'me again', 0, 1)
+            b.add_passkey(b'3' * 32, 'shop.example', b'you', 'you', 0, 1)
+        self.assertEqual([e['login'] for e in b.shown_passkeys()], ['me again', 'you'])
+        gone = b.passkeys[one['id']]
+        self.assertEqual((gone['gone'], gone['user'], gone['login']), (True, '', ''))
+        old = S.Sites(passkeys=a.passkeys.values())
+        self.assertEqual(old.merge(b, earlier=True), 2)         # may add, and not take away
+        self.assertEqual(len(old.shown_passkeys()), 3)
+        self.assertEqual((a.merge(b), a.passkeys, a.merge(b), b.merge(a)), (3, b.passkeys, 0, 0))
+        a.remove_passkey(two['id'])
+        self.assertEqual((b.merge(a), len(b.shown_passkeys())), (1, 1))
+        self.assertTrue(S.Sites().empty() and not b.empty())
+        self.assertEqual(S.Sites.carried(b.carry(branches(), 0), branches()).passkeys, b.passkeys)
+        for change in ({'id': 'AB' * 32}, {'id': 'ab' * 31}, {'user': '0'}, {'user': '00' * 65}, {'site': ''}, {'login': ' x'},
+                       {'seeds': 0}, {'gone': 1}, {'changed': -1}, {'x': 1}, {'generation': True}):
+            with self.assertRaises(S.SitesError, msg=change):
+                S.Sites.open(S.Sites(passkeys=[{**one, **change}]).seal(branches(), 0, 0), branches(), 0, 0)
+        with self.assertRaises(S.SitesError):
+            S.Sites.open(S.Sites(passkeys=[{**one, 'generation': 1}]).seal(branches(), 0, 0), branches(), 0, 0)
+        with mock.patch.object(S, 'PASSKEYS_MAX', 1), self.assertRaises(S.SitesError):
+            b.add_passkey(b'4' * 32, 'shop.example', b'they', '', 0, 1)
 
     def test_what_is_inside_is_checked(self):
         s = S.Sites()

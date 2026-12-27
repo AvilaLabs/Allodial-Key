@@ -102,7 +102,7 @@ Item {
             onClicked: page.list.look()
         }
         Said { visible: page.list.due > 0; color: Theme.copper; Layout.topMargin: 14
-               text: (page.list.due === 1 ? 'One site still has' : page.list.due + ' sites still have') + ' a password from a key that was replaced.' }
+               text: (page.list.due === 1 ? 'One site still has' : page.list.due + ' sites still have') + ' a password or passkey from a key that was replaced.' }
         Said { visible: page.wait !== ''; text: page.wait; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
         Said { visible: page.list.note !== ''; text: page.list.note; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
         Said { visible: text !== ''; text: page.list.error || page.key.error; color: Theme.red; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
@@ -160,6 +160,7 @@ Item {
             required property var modelData
             readonly property bool chosen: page.list.chosen === modelData.id
             readonly property bool changing: modelData.due === 'changing'
+            readonly property bool passkey: modelData.kind === 'passkey'
             width: rows.width
             implicitHeight: inside.implicitHeight + (chosen ? 28 : 8)
             radius: 12
@@ -185,7 +186,7 @@ Item {
                             Text { text: row.modelData.login; textFormat: Text.PlainText; color: Theme.dim; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
                             Text {
                                 textFormat: Text.PlainText
-                                text: row.changing ? 'being changed' : row.modelData.due === 'old' ? 'to change' : row.modelData.kind === 'device' ? 'device only' : ''
+                                text: row.changing ? 'being changed' : row.modelData.due === 'old' ? 'to change' : row.passkey ? 'passkey' : row.modelData.kind === 'device' ? 'device only' : ''
                                 color: row.modelData.due !== '' ? Theme.copper : Theme.dim
                                 font.pixelSize: 13
                             }
@@ -193,7 +194,7 @@ Item {
                         background: Rectangle { color: 'transparent'; radius: 8; border.width: line.visualFocus ? 2 : 0; border.color: Theme.dim }
                     }
                     Pill {
-                        visible: !row.chosen
+                        visible: !row.chosen && !row.passkey
                         soft: page.list.copied === row.modelData.id + ' now'
                         plain: !soft
                         text: soft ? 'Copied' : 'Copy'
@@ -209,7 +210,8 @@ Item {
                     Words { visible: row.changing; words: page.list.changeText; Layout.fillWidth: true }
                     Said { visible: !row.changing && page.list.added === row.modelData.id; text: page.list.addedText; color: Theme.mid }
                     Password { visible: row.changing; site: row.modelData; which: 'before'; label: 'Old' }
-                    Password { site: row.modelData; label: row.changing ? 'New' : '' }
+                    Words { visible: row.passkey; words: row.modelData.due === 'old' ? page.list.oldPasskeyText : page.list.passkeyText; Layout.fillWidth: true }
+                    Password { visible: !row.passkey; site: row.modelData; label: row.changing ? 'New' : '' }
                     RowLayout {
                         visible: row.changing
                         Layout.fillWidth: true
@@ -226,15 +228,16 @@ Item {
                         Layout.fillWidth: true
                         Layout.leftMargin: -18
                         spacing: 0
-                        Pill { plain: true; text: 'Change password'; enabled: !page.working; onClicked: page.list.change(row.modelData.id) }
+                        Pill { visible: !row.passkey; plain: true; text: 'Change password'; enabled: !page.working; onClicked: page.list.change(row.modelData.id) }
                         Pill {
-                            visible: !page.here || row.modelData.kind === 'device'
+                            visible: !row.passkey && (!page.here || row.modelData.kind === 'device')
                             plain: true
                             text: row.modelData.kind === 'device' ? 'Make it on this computer' : 'Make it device only'
                             enabled: !page.working
                             onClicked: page.list.setDeviceOnly(row.modelData.id, row.modelData.kind !== 'device')
                         }
                         Pill {
+                            visible: !row.passkey
                             plain: true
                             text: 'The site refuses it'
                             enabled: !page.working

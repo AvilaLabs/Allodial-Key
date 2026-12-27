@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 from . import cbor
 from .secp import ae_host_commit, ae_host_verify, is_xonly_pubkey, parse_compressed
-from . import hashsig, passwords, screen
+from . import hashsig, passkeys, passwords, screen
 from . import protocol as P
 from .holder_store import HolderFileError, NotOurDevice, masked, proof
 from .keys import INDEX_MAX, key_set, replace_hash
@@ -691,6 +691,32 @@ class Device:
         if not isinstance(key, bytes) or len(key) != 32:
             raise DeviceError(0, 'bad password reply')
         return key
+
+    def new_passkey(self, site: str, exclude=(), wallet: int = 0):
+        """(id, public key) of a new passkey for a site (docs/PASSKEYS.md).  The public key is None if one of the ids in
+        `exclude` is this device's: the account has one, and no other was made."""
+        r = self._passkey('authority_new_passkey', site, wallet, {'exclude': list(exclude)[:passkeys.IDS_MAX]})
+        pubkey = r.get('pubkey')
+        if pubkey is None and r['id'] not in exclude or pubkey is not None and (not isinstance(pubkey, bytes) or len(pubkey) != 64):
+            raise DeviceError(0, 'bad passkey reply')
+        return r['id'], pubkey
+
+    def use_passkey(self, site: str, ids, client_hash: bytes, wallet: int = 0):
+        """Sign in with the first of these passkeys that this device made: (id, authenticator data, signature)."""
+        r = self._passkey('authority_use_passkey', site, wallet, {'ids': list(ids), 'client_hash': client_hash})
+        data, sig = r.get('data'), r.get('signature')
+        if r['id'] not in ids or not isinstance(sig, bytes) or not isinstance(data, bytes) \
+                or data != hashlib.sha256(site.encode()).digest() + bytes([passkeys.FLAGS]) + bytes(4):
+            raise DeviceError(0, 'bad passkey reply')
+        return r['id'], data, sig
+
+    def _passkey(self, method: str, site: str, wallet: int, params: dict) -> dict:
+        if not context_valid(site):
+            raise MessageError('invalid site')
+        r = self.call(method, dict(self._base(wallet), site=site, **params))
+        if not isinstance(r, dict) or not isinstance(r.get('id'), bytes) or len(r['id']) != passkeys.ID:
+            raise DeviceError(0, 'bad passkey reply')
+        return r
 
     def get_list(self, unless: bytes = None):
         """The sealed list of sites the device carries, and its hash: (hash, bytes), without the bytes if the hash is

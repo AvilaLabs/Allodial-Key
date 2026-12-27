@@ -349,6 +349,19 @@ static void walk(walk_t* w, const auth_request_t* r)
         }
         emit(w, "Confirm", "This computer will\nsee the password.\nGive it?");
         return;
+    case AUTH_REQ_PASSKEY_NEW:
+        emit_value(w, "New Passkey", "Make a passkey for", r->context, r->context_len);
+        emit_wallet(w, "New Passkey", r->wallet);
+        emit(w, "Confirm", "It signs in there\nwith no password.\nMake it?");
+        return;
+    case AUTH_REQ_PASSKEY_USE:
+        emit_value(w, "Passkey", "Sign in at", r->context, r->context_len);
+        emit_wallet(w, "Passkey", r->wallet);
+        if (r->old) {
+            emit(w, "Passkey", "The one from before\na seed was\nreplaced");
+        }
+        emit(w, "Confirm", "Are you signing in\nthere now?");
+        return;
     }
     w->overflow = true; // unknown kind
 }
@@ -418,6 +431,8 @@ static bool request_ok(const auth_request_t* r)
             return false;
         }
         break;
+    case AUTH_REQ_PASSKEY_USE:
+        break;
     default:
         if (r->old) {
             return false;
@@ -432,6 +447,8 @@ static bool request_ok(const auth_request_t* r)
     case AUTH_REQ_CHAIN:
     case AUTH_REQ_PASSWORD:
     case AUTH_REQ_MOVE:
+    case AUTH_REQ_PASSKEY_NEW:
+    case AUTH_REQ_PASSKEY_USE:
         return r->context != NULL;
     case AUTH_REQ_SIGNUP:
         return r->context && r->challenge;

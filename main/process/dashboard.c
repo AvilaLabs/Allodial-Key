@@ -111,6 +111,8 @@ void authority_sign_process(void* process_ptr);
 void authority_get_watchonly_process(void* process_ptr);
 void authority_get_everyday_process(void* process_ptr);
 void authority_get_password_process(void* process_ptr);
+void authority_new_passkey_process(void* process_ptr);
+void authority_use_passkey_process(void* process_ptr);
 void authority_replace_process(void* process_ptr);
 void authority_signup_process(void* process_ptr);
 void authority_chain_process(void* process_ptr);
@@ -416,6 +418,10 @@ static void dispatch_message(jade_process_t* process)
             task_function = authority_get_everyday_process;
         } else if (IS_METHOD("authority_get_password")) {
             task_function = authority_get_password_process;
+        } else if (IS_METHOD("authority_new_passkey")) {
+            task_function = authority_new_passkey_process;
+        } else if (IS_METHOD("authority_use_passkey")) {
+            task_function = authority_use_passkey_process;
         } else if (IS_METHOD("authority_replace")) {
             task_function = authority_replace_process;
         } else if (IS_METHOD("authority_signup")) {

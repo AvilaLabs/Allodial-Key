@@ -127,10 +127,10 @@ def _sync(dev, home: str, store, ask, damaged: bool) -> int:
         if theirs:
             before = ours.inside()
             n = ours.merge(theirs, earlier=made_with < now)
-            if ours.inside() != before or (file is None and theirs.entries):
+            if ours.inside() != before or (file is None and not theirs.empty()):
                 file = ours.seal(branches, IDENTITY, now)
                 S.write(os.path.join(home, S.NAME), file)
-    if (theirs is None and (ours.entries or raw)) or \
+    if (theirs is None and (not ours.empty() or raw)) or \
             (theirs is not None and (made_with != now or ours.inside() != theirs.inside())):
         carried = ours.carry(branches, now)
         if len(carried) > S.CARRIED_MAX:

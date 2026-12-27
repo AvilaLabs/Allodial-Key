@@ -181,6 +181,32 @@ class Page(D.Page):
         self.assertNotIn(b'shop', raw)
         self.assertEqual([t for t in self.said if 'cannot' in t.lower()], [])
 
+    def test_passkeys_are_in_the_list(self):
+        sites = S.Sites()
+        old = sites.add_passkey(b'1' * 32, 'bank.example', b'me', 'me@mail.example', 0, 1)['id']
+        sites.seed_replaced(1)
+        put_everyday(FileStore(self.home), 0, everyday_record(0, 1, [K.everyday_branch(SEED, 0, 1)]))
+        sites.add('shop.example', 1, 'me@mail.example')
+        new = sites.add_passkey(b'2' * 32, 'shop.example', b'me', 'me@mail.example', 1, 1)['id']
+        S.write(os.path.join(self.home, S.NAME), sites.seal([K.everyday_branch(SEED, 0, 1)], 0, 1))
+        self.start()
+        self.assertEqual([(e['site'], e['kind'], e['due']) for e in self.page.sites],
+                         [('bank.example', 'passkey', 'old'), ('shop.example', 'everyday', ''), ('shop.example', 'passkey', '')])
+        def pills(text):
+            return len([b for b in self.shown('text', text) if b.property('plain') is not None])
+        self.assertEqual((pills('Copy'), len(self.shown('text', 'passkey'))), (1, 1))
+        for entry in old, new:
+            self.page.choose(entry)
+            V.wait(80)
+            self.picture('passwords-passkey' + ('-old' if entry == old else ''))
+            for word in 'Copy', 'Show', 'Change password', 'Make it device only', 'The site refuses it':
+                self.assertEqual(pills(word), word == 'Copy', word)       # the one of the password
+            self.click('Remove')
+            V.wait(60)
+            self.click('Remove it from the list?')
+            self.ready()
+        self.assertEqual([e['kind'] for e in self.page.sites], ['everyday'])
+
     def test_what_is_typed_wrong(self):
         self.start()
         for typed in ('my bank', 'http://'):

@@ -70,9 +70,10 @@ whole stack is open source, and everyday sign-ins don't need the device at all.
 
 - **Only the cryptography Bitcoin uses.** That is secp256k1 (BIP32, BIP340), SHA-256,
   HMAC-SHA512, ChaCha20-Poly1305 and BIP39 seeds. It has the most value resting on it and
-  the longest public record of holding. None of its keys use NIST's P-256 curve, because
-  that curve's constants come from seeds that were never explained.
-- **Two exceptions, neither used to make a key.** Mail servers sign messages with RSA, and the
+  the longest public record of holding. NIST's P-256 curve is not on that list, and its
+  constants come from seeds that were never explained.
+- **Three exceptions, and nothing else rests on them.** Passkeys are on P-256, because sites take
+  little else, and have a branch of their own ([PASSKEYS.md](PASSKEYS.md) section 1). Mail servers sign messages with RSA, and the
   inbox checks those signatures ([INBOX.md](INBOX.md) section 4). Bluetooth pairing and HTTPS
   connections use what their own standards ask for, which includes P-256.
 - **No reset.** Nobody can restore or reissue a key. Protection against loss comes from
@@ -102,6 +103,7 @@ whole stack is open source, and everyday sign-ins don't need the device at all.
 | A seed on the computer until there is a device, and the move to one | Built. New, and tested against the reference recognizer only |
 | Desktop app | Built. Used on Linux. Tested automatically on macOS and Windows |
 | Passwords from the seed, with a browser extension that also signs in with the key | Built ([PASSWORDS.md](PASSWORDS.md)) |
+| Passkeys on the device, with a second browser extension | Built. New, and tested against a site made for the test only ([PASSKEYS.md](PASSKEYS.md)) |
 | Android app | Built, no release yet ([PHONE.md](PHONE.md)) |
 | Email inbox | Experimental ([INBOX.md](INBOX.md)) |
 
@@ -138,8 +140,8 @@ cannot lock the others' copies again without their secrets, and it warns first.
 
 ## 6. Sites that do not know the key
 
-Most sites will not adopt the protocol soon. Two parts work with them as they are. Neither is
-needed by the key, and neither is as strong as the protocol.
+Most sites will not adopt the protocol soon. Three parts work with them as they are. None is
+needed by the key, and none is as strong as the protocol.
 
 **The inbox** ([INBOX.md](INBOX.md)). Sites reset accounts by email, so the mailbox has to
 answer to the key. It is a small server program that anyone can run on a domain of their own.
@@ -149,6 +151,10 @@ whatever must not happen without its owner. The domain above it stays the weak p
 **Passwords from the seed** ([PASSWORDS.md](PASSWORDS.md)). Each site gets a password made
 from the everyday key or, where it matters most, on the device. There is no vault, and the
 seed words bring them all back. A password can still be phished.
+
+**Passkeys** ([PASSKEYS.md](PASSKEYS.md)). Where a site takes one, the device makes it and signs in with it. It
+cannot be phished, and it is not locked into anybody's account. The site's own recovery stays in place
+underneath.
 
 
 ## 7. Why a site would add it
@@ -182,5 +188,3 @@ that sites carry today.
   from one viewer's standpoint can resist fakes (Cheng and Friedman 2005) if the links that
   fakes need cost something real. What such a link could be is unsolved.
 - **Handing over an account,** and **signing in from a borrowed computer.**
-- **Passkeys.** Some sites accept them and nothing else that is close. Nearly all of them ask for
-  P-256, so it would take a separate hardened branch that nothing else rests on. Not built.

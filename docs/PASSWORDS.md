@@ -75,7 +75,7 @@ either.  Its idea is the one used here.
 
 A site's name and a small number are all it takes to make its password again, so
 nothing has to be kept.  The app keeps a list all the same: the names, what each
-signs in with, the kind, the style and the number.
+signs in with, the kind, the style and the number.  [Passkeys](PASSKEYS.md) are in the same list.
 
 It holds no password, but it says where someone has accounts.  So the file is
 sealed (ChaCha20-Poly1305) with a key from the everyday branch, at

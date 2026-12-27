@@ -21,6 +21,11 @@ class Browsers(QObject):
     text = Property(str, lambda self: words.BROWSER, constant=True)
     folderText = Property(str, lambda self: words.BROWSER_FOLDER, constant=True)
     folder = Property(str, lambda self: install.EXTENSION, constant=True)
+    passkeysText = Property(str, lambda self: words.BROWSER_PASSKEYS, constant=True)
+    passkeysFolder = Property(str, lambda self: install.PASSKEYS, constant=True)
+    # the browsers that let an extension do that
+    passkeysFor = Property('QStringList', lambda self: [n for n in self._names if n != 'Firefox'], notify=changed)
+    passkeysSteps = Property(str, lambda self: words.BROWSER_STEPS['chromium'], constant=True)
     names = Property('QStringList', lambda self: self._names, notify=changed)
     steps = Property('QVariantList', lambda self: self._steps(), notify=changed)
     error = Property(str, lambda self: self._error, notify=changed)
@@ -50,6 +55,6 @@ class Browsers(QObject):
     def disconnect_(self):
         self._do(lambda: install.uninstall(self._home))
 
-    @Slot()
-    def showFolder(self):
-        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(install.EXTENSION)))
+    @Slot(str)
+    def showFolder(self, folder: str):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(folder)))

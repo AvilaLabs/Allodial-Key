@@ -28,6 +28,7 @@ public final class Sites {
     static final String KIND = "allodial-key sites 1";
     public static final int SIZE_MAX = 4_000_000;
     private static final byte[] CARRIED = Bytes.ascii("AKL1");
+    static final int PASSKEYS_MAX = 1000, USER_MAX = 64, PASSKEY_ID = 32;
     static final int SITES_MAX = 5000, LOGIN_MAX = 100, GENERATION_MAX = 1023, IDENTITY = 0;
     static final long CHANGED_MAX = 4_102_444_800L;     // the year 2100: no change is later
 
@@ -150,7 +151,57 @@ public final class Sites {
         public boolean isOld(int generation) { return now.old || !now.device && now.generation < generation; }
     }
 
+    /** A passkey (docs/PASSKEYS.md).  The phone uses none yet: it keeps them for the computer. */
+    static final class Passkey {
+        final String id, site, user, login;
+        final int generation, seeds;
+        final long changed;
+        final boolean gone;
+
+        Passkey(Object o) throws Json.Bad {
+            Map<?, ?> d = map(o, "id", "site", "user", "login", "generation", "seeds", "changed", "gone");
+            id = text(d.get("id"));
+            site = text(d.get("site"));
+            user = text(d.get("user"));
+            login = text(d.get("login"));
+            generation = (int) number(d.get("generation"), GENERATION_MAX);
+            seeds = (int) number(d.get("seeds"), Passwords.SEEDS_MAX);
+            long at = number(d.get("changed"), 1L << 53);
+            changed = at > CHANGED_MAX ? 1 : at;
+            gone = bool(d.get("gone"));
+            if (!id.matches("[0-9a-f]{" + 2 * PASSKEY_ID + "}") || !user.matches("([0-9a-f]{2}){0," + USER_MAX + "}")
+                || !Passwords.nameValid(site) || !login.equals(cleanLogin(login)) || seeds == 0) {
+                throw new Json.Bad("passkey");
+            }
+        }
+
+        Map<String, Object> json() {
+            Map<String, Object> d = new LinkedHashMap<>();
+            d.put("id", id);
+            d.put("site", site);
+            d.put("user", user);
+            d.put("login", login);
+            d.put("generation", generation);
+            d.put("seeds", seeds);
+            d.put("changed", changed);
+            d.put("gone", gone);
+            return d;
+        }
+
+        private boolean after(Passkey e) {      // _passkey_rank in sites.py
+            if (changed != e.changed) return changed > e.changed;
+            if (gone != e.gone) return e.gone;
+            return new BigInteger(1, rank()).compareTo(new BigInteger(1, e.rank())) > 0;
+        }
+
+        private byte[] rank() {
+            return Bytes.sha256((site + '\n' + user + '\n' + login + '\n' + generation + '|' + seeds)
+                .getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
     private final Map<String, Entry> entries = new LinkedHashMap<>();
+    private final TreeMap<String, Passkey> passkeys = new TreeMap<>();
     /** Slot -> the first everyday key made from the seed it has now. */
     private final TreeMap<Integer, Integer> replaced = new TreeMap<>();
 
@@ -158,6 +209,7 @@ public final class Sites {
         Sites out = new Sites();
         out.entries.putAll(entries);
         out.replaced.putAll(replaced);
+        out.passkeys.putAll(passkeys);
         return out;
     }
 
@@ -283,6 +335,13 @@ public final class Sites {
             entries.put(e.id, e);
             if (!e.gone || mine != null && !mine.gone) n++;
         }
+        for (Passkey e : other.passkeys.values()) {
+            Passkey mine = passkeys.get(e.id);
+            // the one change there is takes it away, which an earlier key may not
+            if (mine == null ? passkeys.size() >= 2 * PASSKEYS_MAX : earlier || !e.after(mine)) continue;
+            passkeys.put(e.id, e);
+            if (!e.gone || mine != null && !mine.gone) n++;
+        }
         return n;
     }
 
@@ -315,10 +374,15 @@ public final class Sites {
             d.put("replaced", slots);
         }
         d.put("sites", all);
+        if (!passkeys.isEmpty()) {
+            List<Object> keys = new ArrayList<>();
+            for (Passkey e : passkeys.values()) keys.add(e.json());
+            d.put("passkeys", keys);
+        }
         return Bytes.ascii(Json.write(d));
     }
 
-    boolean isEmpty() { return entries.isEmpty(); }
+    boolean isEmpty() { return entries.isEmpty() && passkeys.isEmpty(); }
 
     byte[] seal(List<Branch> branches, int generation, byte[] nonce) {
         byte[] text = text();
@@ -395,6 +459,16 @@ public final class Sites {
                     out.replaced.put(slot, g);
                     latest = Math.max(latest, g);
                 }
+            }
+            if (d.containsKey("passkeys")) {
+                if (!(d.get("passkeys") instanceof List)) throw new Json.Bad("passkeys");
+                List<?> keys = (List<?>) d.get("passkeys");
+                for (Object o : keys) {
+                    Passkey e = new Passkey(o);
+                    out.passkeys.put(e.id, e);
+                    latest = Math.max(latest, e.generation);
+                }
+                if (keys.size() > 2 * PASSKEYS_MAX || out.passkeys.size() != keys.size()) throw new Json.Bad("passkeys");
             }
             for (Entry e : out.entries.values()) latest = Math.max(latest, Math.max(e.now.generation, e.before == null
                 ? 0 : e.before.generation));

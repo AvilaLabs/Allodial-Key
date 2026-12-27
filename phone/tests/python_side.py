@@ -48,6 +48,11 @@ def a_list(rng, n: int, clock=1_800_000_000) -> S.Sites:
     for e in s.shown()[::3]:
         s.change(e['id'], 2, seeds=3)
     s.remove(s.shown()[0]['id'])
+    for i in range(n // 4):
+        s.add_passkey(rng.randbytes(32), f's{i % 7}.example', rng.randbytes(rng.choice([0, 1, 16, 64])),
+                      f'{rng.choice(LOGINS)} {i}', i % 3, rng.choice([1, 3, 15])) if i % 4 else \
+            s.add_passkey(rng.randbytes(32), 'long.example', rng.randbytes(64), '', 0, 1)
+    s.remove_passkey(s.shown_passkeys()[1]['id'])
     return s
 
 
@@ -131,12 +136,14 @@ def make(d: str):
     # one list, then changed apart in two places
     one = a_list(rng, 20)
     write('merge0.sealed', one.seal(branches(2, SEEDS[:1]), 0, 2))
-    two = S.Sites(list(one.entries.values()), one.replaced)
+    two = S.Sites(list(one.entries.values()), one.replaced, list(one.passkeys.values()))
     S.time.time = lambda: 1_800_000_100
     ids = [e['id'] for e in one.shown() if not e['before']]
     two.change(ids[0], 2)
     two.remove(ids[1])
     two.add('new.example', 2)
+    two.remove_passkey(two.shown_passkeys()[0]['id'])
+    two.add_passkey(rng.randbytes(32), 'new.example', b'me', 'me', 2, 1)
     write('merge1.sealed', two.seal(branches(2, SEEDS[:1]), 0, 2))
     S.time.time = lambda: 1_800_000_050
     one.change(ids[0], 2, style=W.SYMBOL)
@@ -151,7 +158,7 @@ def make(d: str):
         ids = iter(rng.sample(range(10 ** 15, 10 ** 16), 80))
 
         def some(old):
-            out = S.Sites(list(old.entries.values()), old.replaced)
+            out = S.Sites(list(old.entries.values()), old.replaced, list(old.passkeys.values()))
             for _ in range(rng.randrange(3)):
                 out.seed_replaced(rng.randrange(1, 3), rng.sample(range(1, 4), rng.randrange(1, 3)))
             for _ in range(12):
@@ -169,7 +176,15 @@ def make(d: str):
                          lambda: out.remove(one)][what]()
                 except S.SitesError:
                     pass
+            for _ in range(rng.randrange(6)):
+                S.time.time = lambda: 1_800_000_000 + rng.randrange(3)
+                key, have = rng.choice(pool), out.shown_passkeys()
+                if rng.randrange(3) or not have:
+                    out.add_passkey(key, f'm{rng.randrange(3)}.example', rng.choice([b'a', b'b']), rng.choice(LOGINS), rng.randrange(3), 1)
+                else:
+                    out.remove_passkey(rng.choice(have)['id'])
             return out
+        pool = [rng.randbytes(32) for _ in range(5)]
         base = some(S.Sites())
         left, right = some(base), some(base)
         for one, when in ((left, 1 << 53), (right, S.CHANGED_MAX), (right, S.CHANGED_MAX + 1)):     # and times that cannot be
@@ -182,7 +197,7 @@ def make(d: str):
             write(f'apart{i}{name}.carried', raw)
             both.append(S.Sites.carried(raw, bs))
         left, right = both
-        again = S.Sites(list(left.entries.values()), left.replaced)
+        again = S.Sites(list(left.entries.values()), left.replaced, list(left.passkeys.values()))
         n, m = left.merge(right), again.merge(right, earlier=True)
         write(f'apart{i}.json', '\n'.join([str(n), json.dumps(left.inside(), separators=(',', ':')),
                                            str(m), json.dumps(again.inside(), separators=(',', ':'))]))

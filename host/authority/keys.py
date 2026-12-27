@@ -8,6 +8,7 @@ Plain BIP32 on secp256k1 from the BIP39 seed, under purpose P = 75698983:
               / 1' / g' / c0' / ... c3'  everyday key for context c (hardened)
               / 2' / c0' ... c3'         hash-based owner key for context c
               / 3'                       passwords only the device can make (passwords.py)
+              / 4'                       passkeys, which only the device can use (passkeys.py)
 
   ci = be32(h[4i:4i+4]) & 0x7fffffff,  h = tagged_hash("authority/v0/context", context)
 

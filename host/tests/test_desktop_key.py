@@ -320,6 +320,12 @@ class Page(W.Window):
             self.assertEqual((self.key.browsers.error, self.key.browsers.names), ('', ['Chromium', 'Brave', 'Firefox']))
             self.bring(self.shown('text', 'Show the folder')[0])
             self.picture('key-browser')
+            self.bring(self.shown('text', 'How to add it')[0])
+            self.click('How to add it')         # the one for passkeys
+            W.wait(80)
+            self.assertTrue(self.shown('text', install.PASSKEYS))
+            self.assertEqual(self.key.browsers.passkeysFor, ['Chromium', 'Brave'])
+            self.picture('key-passkeys')
             self.reachable()
             files = [os.path.join(you, d, 'org.avilalabs.allodial_key.json') for d in PLACES[sys.platform][1]]
             self.assertTrue(all(map(os.path.exists, files)))

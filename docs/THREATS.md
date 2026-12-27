@@ -105,6 +105,8 @@ wait for an approval on the device's own screen. These rules keep that approval 
 - **Adding a computer costs a PIN attempt** when the PIN is wrong, as an unlock does.
 - **Signatures cannot leak the seed.** The curve signature uses anti-exfil, and both sides fix the
   randomness of the hash-based one, so even dishonest firmware cannot hide a secret in either.
+  Passkeys have no such protection. Their standard leaves no room for it, so there the firmware is
+  trusted.
 - **Secret keys are handled by libsecp256k1,** whose running time does not depend on the key.
   The desktop app does not start without it.
 
@@ -148,6 +150,8 @@ contact addresses. None of it signs or signs in ([PROTOCOL.md](PROTOCOL.md) sect
 - The extension asks in the browser and not in the app. A browser that was taken over as a whole
   could sign in with the everyday key without a click, as it could already read every everyday
   password. What needs the device still needs it.
+- The extension for passkeys answers every page that asks for one, and the browser tells it which
+  page that is. The site has to belong to that address, and the device shows it before it signs.
 
 
 ## 6. The QR air gap
@@ -207,13 +211,13 @@ The keys are about control and not about hiding.
   the browser, with whatever address the browser has.
 - Any program that can talk to an unlocked device can ask for a mark of 8 bytes for each seed,
   without an approval. It says nothing about the seed, but it is always the same and so
-  recognises the device.
+  recognises the device. It can also ask whether a passkey was made by this device.
 - With Bluetooth on, anyone near can tell that an Allodial Key is there, but not which one by its
   name. It is off until it is turned on.
 - While the holder's app runs, a web page may be able to tell that something listens on its port.
 
 
-## 10. The inbox and the passwords
+## 10. The inbox, the passwords and the passkeys
 
 The inbox has its own list in [INBOX.md](INBOX.md) section 4. The domain sits above the key, the
 server sees mail as it arrives, and a login to the server goes around everything else. None of
@@ -221,6 +225,9 @@ it reaches an owner key.
 
 A password can be phished, and on Android it can go to a frame of another site
 ([PHONE.md](PHONE.md) section 3).
+
+A passkey cannot be phished. Whoever can reset the account by email gets in all the same, and if P-256
+is ever broken, so is every passkey ([PASSKEYS.md](PASSKEYS.md)). Neither reaches another key.
 
 
 ## 11. Debug builds

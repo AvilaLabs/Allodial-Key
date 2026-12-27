@@ -118,7 +118,8 @@ itself.
 
 The Device page also connects the browser extension, which signs in with the key or fills in a
 password. `python3 -m browser install` does the same and includes Tor Browser. Either has to be done
-again if this folder moves.
+again if this folder moves. A second extension keeps passkeys on the device, in Chrome and the browsers
+built on it ([PASSKEYS.md](../docs/PASSKEYS.md)).
 
 
 ## Systems
@@ -197,7 +198,7 @@ DEVICE=ble:AA:BB:CC:DD:EE:FF/public python3 -m unittest tests.test_device
 | `test_device`, `test_device_*`, `test_holder` | the device: approvals, the proof before the PIN, unlocking, storage, sets of seeds, damaged and hostile messages |
 | `test_write_limit` | how often the list may be rewritten. A board has to be freshly started for it, and for `test_device_list` and `test_device_hostile` |
 | `test_qr_airgap`, `test_webcam` | the QR codes, on an emulator built with `--camera` |
-| `test_passwords`, `test_browser`, `test_browser_real` | passwords, the list of sites, the extension |
+| `test_passwords`, `test_browser`, `test_browser_real` | passwords, passkeys, the list of sites, both extensions |
 | `test_inbox`, `test_inbox_*` | the inbox |
 | `test_desktop`, `test_desktop_*` | the app and its window |
 

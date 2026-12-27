@@ -256,6 +256,17 @@ public final class Main {
         inside("{'sites':[" + good.replace(",'seeds':1", "") + "]}", true);     // as it was written once
         for (String bad : new String[] {"0", "16", "true", "null", "'1'", "1.0"})
             inside("{'sites':[" + good.replace("'seeds':1", "'seeds':" + bad) + "]}", false);
+        String key = "{'id':'" + "ab".repeat(32) + "','site':'a.example','user':'0f','login':'me','generation':0,'seeds':1,'changed':1,'gone':false}";
+        inside("{'sites':[" + good + "],'passkeys':[" + key + "]}", true);
+        for (String[] change : new String[][] {{"abab'", "ab'"}, {"abab'", "ababab'"}, {"abab'", "ABAB'"}, {"a.example", ""}, {"'0f'", "'0'"},
+            {"'0f'", "'" + "00".repeat(65) + "'"}, {"'0f'", "null"}, {"'me'", "' me'"}, {"'seeds':1", "'seeds':0"}, {"'gone':false", "'gone':0"},
+            {"'changed':1", "'changed':-1"}, {",'gone':false", ""}, {"'gone':false", "'gone':false,'x':1"}}) {
+            check(key.contains(change[0]), change[0]);
+            inside("{'sites':[" + good + "],'passkeys':[" + key.replace(change[0], change[1]) + "]}", false);
+        }
+        inside("{'sites':[" + good + "],'passkeys':[" + key + "," + key + "]}", false);
+        inside("{'sites':[" + good + "],'passkeys':{}}", false);
+        inside("{'sites':[" + good + "],'passkeys':[" + key.replace("'generation':0", "'generation':2") + "]}", What.LIST_DAMAGED);
         for (String bad : new String[] {"{}", "7", "[7]", "[[1]]", "[[1,1,1]]", "[[0,1]]", "[[16,1]]", "[[1,0]]", "[[2,1],[1,1]]", "[[1,1],[1,1]]"})
             inside("{'replaced':" + bad + ",'sites':[" + good + "]}", false);
         inside("{'sites':{}}", false);

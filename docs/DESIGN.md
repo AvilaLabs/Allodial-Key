@@ -51,7 +51,8 @@ m / P' / w'                                wallet w
          │    └── c0' / c1' / c2' / c3'    everyday key for context c (hardened)
          ├── 2'                            owner hash-based keys (section 8)
          │    └── c0' / c1' / c2' / c3'    hash-based owner key for context c (hardened)
-         └── 3'                            passwords only the device makes (PASSWORDS.md)
+         ├── 3'                            passwords only the device makes (PASSWORDS.md)
+         └── 4'                            passkeys, on another curve (PASSKEYS.md)
 ```
 
 - **P'**: a purpose number of our own, so the tree never meets a Bitcoin
@@ -319,6 +320,7 @@ hash-based keys have no public derivation.
 | `authority_contact {wallet, context, address, sequence, ae_host_commitment}` | "Set contact address at" the context, the address, "Sequence #n" (or "Remove contact address"), ID | commitments, then both signatures |
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
 | `authority_move {wallet, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}` | "Move to this device the account at" the context, how many seeds and how many are needed if there are several, generation, sequence, which seeds sign for the new keys and which for the old, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
+| `authority_new_passkey {wallet, site, exclude}`, `authority_use_passkey {wallet, site, client_hash, ids}` | the site, and that a passkey is made or signs in there | the id and public key, or the id, authenticator data and signature ([PASSKEYS.md](PASSKEYS.md)) |
 | `authority_get_list {part}` | nothing; it needs an unlocked device | the sealed list of sites it carries, 2048 bytes at a time, with the size and SHA-256 of the whole |
 | `authority_put_list {was, size, hash, part, data}` | nothing; the same | done, or refused if the list it replaces is no longer the one whose hash is `was`, or if there were too many: 20 at once, then one more every 10 minutes |
 

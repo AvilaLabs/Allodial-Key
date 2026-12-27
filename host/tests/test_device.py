@@ -19,9 +19,11 @@ import random
 import stat
 import tempfile
 import unittest
+from hashlib import sha256
 
 from authority import keys as K
 from authority import hashsig as hs
+from authority import passkeys as PK
 from authority import passwords as W
 from authority import screen
 from authority.device import Device, DeviceError, OwnerSignature
@@ -29,6 +31,7 @@ from authority.holder_store import HolderFile, HolderFileError, NotOurDevice, ma
 from authority.message import (MessageError, context_valid, message_hash, message_valid, verify, verify_owner_message,
                                verify_owner_replace)
 from authority.secp import ae_host_commit, ae_host_verify, ae_sign, ae_signer_commit, schnorr_sign, xonly_pubkey
+from tests import p256
 
 MNEMONIC = 'abandon ' * 11 + 'about'
 SEED = K.bip39_seed(MNEMONIC)
@@ -45,6 +48,19 @@ def answer(asked, hid, secret, **change):
     """What a holder answers to the device's holder_get, or not quite that."""
     nonce = os.urandom(32)
     return {'id': hid, 'nonce': nonce, 'secret': masked(secret, hid, asked['nonce'], nonce), **change}
+
+
+def check_passkey(test, dev, site, b, wallet=0):
+    """Make one and sign in with it.  Everything about it follows from b and its salt."""
+    i, public = dev.new_passkey(site, wallet=wallet)
+    d = PK.key_of(b, i)
+    test.assertEqual(public, p256.public(d))
+    client = os.urandom(32)
+    got, data, sig = dev.use_passkey(site, [i], client, wallet=wallet)
+    test.assertEqual(got, i)
+    test.assertTrue(p256.verify(public, sha256(data + client).digest(), sig))
+    test.assertFalse(p256.verify(public, sha256(data + os.urandom(32)).digest(), sig))
+    return i
 
 
 def connect():
@@ -155,6 +171,37 @@ class DeviceTests(unittest.TestCase):
                 ek = K.everyday_seckey_from_branch(cc, k, 'bank.example')
                 self.assertEqual(xonly_pubkey(ek), K.everyday_pubkey(SEED, w, g, 'bank.example'))
                 self.assertNotEqual(xonly_pubkey(ek), K.owner_pubkey(SEED, w, 'bank.example'))
+
+    def test_passkeys_match_reference(self):
+        ids = [check_passkey(self, self.dev, s, PK.secret([SEED], w, s), w)
+               for s, w in (('shop.example', 0), ('shop.example', 0), ('login.shop.example', 0), ('shop.example', 7), ('x' * 64, 0))]
+        self.assertEqual(len({i[:16] for i in ids}), 5)     # another salt each time
+        one, two, other = ids[:3]
+        self.assertEqual(self.dev.new_passkey('shop.example', [other, os.urandom(32), two]), (two, None))   # has one already
+        self.assertEqual(self.dev.use_passkey('shop.example', [other, two, one], bytes(32))[0], two)
+
+    def test_a_passkey_signs_the_same_way_twice(self):
+        i = PK.id_of(PK.secret([SEED], 0, 'shop.example'), bytes(16))
+        sigs = [self.dev.use_passkey('shop.example', [i], bytes(32)) for _ in range(2)]
+        self.assertEqual(*sigs)         # its nonce is no matter of luck
+
+    def test_bad_passkey_requests(self):
+        i = PK.id_of(PK.secret([SEED], 0, 'shop.example'), bytes(16))
+        good = {'site': 'shop.example', 'ids': [i], 'client_hash': bytes(32)}
+        self.dev.call('authority_use_passkey', good)
+        off = bytes([i[0] ^ 1]) + i[1:], i[:31] + bytes([i[31] ^ 1]), os.urandom(32)
+        for bad in [{'ids': [x]} for x in off] + [
+                {'site': 'shop2.example'}, {'site': 'login.shop.example'}, {'site': ''}, {'site': 'x' * 65}, {'site': 'Shop.example'},
+                {'site': 'a\0b'}, {'site': 5}, {'wallet': 1}, {'wallet': -1}, {'ids': []}, {'ids': i}, {'ids': [i[:31]]}, {'ids': [i + b'x']},
+                {'ids': ['x' * 32]}, {'ids': [i, 1]}, {'ids': [[i]]}, {'ids': [bytes(32)] * 33}, {'client_hash': bytes(31)}, {'client_hash': bytes(33)},
+                {'client_hash': 'x' * 32}, {'client_hash': None}]:
+            with self.subTest(bad=bad):
+                self.rpc_error('authority_use_passkey', dict(good, **bad), BAD_PARAMETERS)
+        for left in good:
+            self.rpc_error('authority_use_passkey', {k: v for k, v in good.items() if k != left}, BAD_PARAMETERS)
+        for bad in ({'site': 'x y'}, {'exclude': i}, {'exclude': [i[:5]]}, {'exclude': [bytes(32)] * 33}, {'exclude': 1}, {'wallet': 1 << 31}):
+            self.rpc_error('authority_new_passkey', dict({'site': 'shop.example'}, **bad), BAD_PARAMETERS)
+        self.assertEqual(self.dev.use_passkey('shop.example', [os.urandom(32)] * 31 + [i], bytes(32))[0], i)
 
     def test_passwords_match_reference(self):
         for w, site, n in [(0, 'bank.example', 0), (0, 'bank.example', 1), (3, 'x' * 64, 1023), (MAXI, 'a', 5)]:

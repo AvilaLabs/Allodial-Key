@@ -60,6 +60,8 @@ class Passwords(QObject, Worker):
                     constant=True)
     deviceText = Property('QVariantList', lambda self: shown(words.DEVICE_ONLY), constant=True)
     addedText = Property(str, lambda self: words.ADDED, constant=True)
+    passkeyText = Property('QVariantList', lambda self: shown(words.PASSKEY), constant=True)
+    oldPasskeyText = Property('QVariantList', lambda self: shown(words.PASSKEY_OLD), constant=True)
     changeText = Property('QVariantList', lambda self: shown(words.CHANGE), constant=True)
     state = Property(str, lambda self: self._state, notify=changed)
     note = Property(str, lambda self: self._note, notify=changed)
@@ -135,7 +137,7 @@ class Passwords(QObject, Worker):
 
     @Slot(str)
     def remove(self, entry_id: str):
-        self._do(lambda sites, generation, seeds: sites.remove(entry_id))
+        self._do(lambda sites, generation, seeds: (sites.remove_passkey if entry_id in sites.passkeys else sites.remove)(entry_id))
 
     @Slot(QUrl)
     def saveCopy(self, file: QUrl):
@@ -229,7 +231,7 @@ class Passwords(QObject, Worker):
             if save:
                 replace.prune(store, sites)
                 self._saved = True
-            self.seen.emit(json.dumps({'state': 'list', 'sites': [_row(e, generation) for e in sites.shown()],
+            self.seen.emit(json.dumps({'state': 'list', 'sites': _rows(sites, generation),
                                        **({'chosen': out} if choose else {}), **({'note': out} if say else {})}))
         if self._busy:
             return
@@ -331,6 +333,12 @@ class Passwords(QObject, Worker):
 
 def _sites(n: int, what: str) -> str:
     return f'{n} site{"s" if n > 1 else ""} {what}.'
+
+
+def _rows(sites, generation: int) -> list:
+    keys = [{'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': 'passkey', 'style': '',
+             'due': 'old' if sites.old_passkey(e) else ''} for e in sites.shown_passkeys()]
+    return sorted([_row(e, generation) for e in sites.shown()] + keys, key=lambda r: (r['site'], r['login'], r['kind']))
 
 
 def _row(e: dict, generation: int) -> dict:

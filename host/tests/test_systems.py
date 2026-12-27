@@ -444,7 +444,7 @@ class BrowsersOnWindows(Folder):
             with open(out['Edge']) as f, open(out['Firefox']) as g:
                 edge, firefox = json.load(f), json.load(g)
             self.assertEqual((edge['allowed_origins'], firefox['allowed_extensions']),
-                             ([f'chrome-extension://{helper.CHROMIUM_ID}/'], [helper.FIREFOX_ID]))
+                             ([f'chrome-extension://{i}/' for i in (helper.CHROMIUM_ID, helper.PASSKEYS_ID)], [helper.FIREFOX_ID]))
             self.assertEqual(edge['path'], firefox['path'])
             if WINDOWS:
                 self.talk(edge['path'], out['Firefox'])

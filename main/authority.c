@@ -330,6 +330,29 @@ bool authority_password_key(const uint8_t seeds, const bool old, const uint32_t 
     return ok;
 }
 
+bool authority_passkey_slot_key(const uint8_t slot, const bool old, const uint32_t wallet, const char* site,
+    const size_t site_len, uint8_t key[AUTH_PRIVKEY_LEN])
+{
+    JADE_ASSERT(wallet <= AUTH_INDEX_MAX);
+    JADE_ASSERT(key);
+    uint32_t path[AUTH_PASSKEY_PATH_LEN];
+    path[0] = AUTH_PURPOSE;
+    path[1] = wallet;
+    path[2] = AUTH_BRANCH_PASSKEY;
+    name_words(AUTH_TAG_PASSKEY_SITE, site, site_len, path + 3);
+    for (size_t i = 0; i < AUTH_PASSKEY_PATH_LEN; ++i) {
+        path[i] |= BIP32_INITIAL_HARDENED_CHILD;
+    }
+    struct ext_key derived;
+    SENSITIVE_PUSH(&derived, sizeof(derived));
+    const bool ok = derive_from_master(slot, old, path, AUTH_PASSKEY_PATH_LEN, &derived);
+    if (ok) {
+        memcpy(key, derived.priv_key + 1, AUTH_PRIVKEY_LEN);
+    }
+    SENSITIVE_POP(&derived);
+    return ok;
+}
+
 bool authority_watchonly(const uint8_t slot,
     const uint32_t wallet, uint8_t chain_code[AUTH_CHAIN_CODE_LEN], uint8_t pubkey[AUTH_EC_PUBKEY_LEN])
 {

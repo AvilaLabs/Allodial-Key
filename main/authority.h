@@ -11,6 +11,7 @@
 //   m/P'/w'/2'/c0'/c1'/c2'/c3'    hash-based owner key for context c
 //   m/P'/w'/3'/s0'/s1'/s2'/s3'/n' password n for site s, never given to a computer but one at a time
 //   m/P'/w'/1'/g'/s0'/../s3'/n'   the same from the everyday branch, made by the computer (docs/PASSWORDS.md)
+//   m/P'/w'/4'/s0'/s1'/s2'/s3'    what the passkeys of site s are made from, never given away (authority_passkey.h)
 //
 //   ci = be32(h[4i..4i+3]) & 0x7fffffff, h = tagged_hash("authority/v0/context", context)
 //
@@ -29,6 +30,7 @@
 #define AUTH_BRANCH_EVERYDAY 1u
 #define AUTH_BRANCH_HASH 2u // owner hash keys: m/P'/w'/2'/c0'/c1'/c2'/c3'
 #define AUTH_BRANCH_PASSWORD 3u
+#define AUTH_BRANCH_PASSKEY 4u
 
 // Domain-separation strings.  Changing any of these changes every key and
 // signature: they carry a version so a later format can live beside this one.
@@ -41,6 +43,10 @@
 #define AUTH_TAG_EVERYDAY_MULTI "authority/v0/everyday-multi"
 #define AUTH_TAG_PASSWORD_SITE "authority/v0/password/site"
 #define AUTH_TAG_PASSWORD_MULTI "authority/v0/password/multi"
+#define AUTH_TAG_PASSKEY_SITE "authority/v0/passkey/site"
+#define AUTH_TAG_PASSKEY_MULTI "authority/v0/passkey/multi"
+#define AUTH_TAG_PASSKEY_ID "authority/v0/passkey/id"
+#define AUTH_TAG_PASSKEY_KEY "authority/v0/passkey/key"
 // Anti-exfil tags: BIP340 part of the Avila Labs anti-exfil standard (0.21.0)
 #define AUTH_TAG_S2C_DATA "s2c/schnorr/data"
 #define AUTH_TAG_S2C_POINT "s2c/schnorr/point"
@@ -50,6 +56,7 @@
 #define AUTH_EVERYDAY_PATH_LEN 8
 #define AUTH_HASH_PATH_LEN 7
 #define AUTH_PASSWORD_PATH_LEN 8
+#define AUTH_PASSKEY_PATH_LEN 7
 #define AUTH_PASSWORD_NUMBER_MAX 1023u
 #define AUTH_PUBKEY_LEN 32
 #define AUTH_SIG_LEN 64
@@ -112,6 +119,9 @@ bool authority_sign(uint8_t slot, bool old, uint32_t wallet, const char* context
 // Caller must SENSITIVE_PUSH the key.
 bool authority_password_key(uint8_t seeds, bool old, uint32_t wallet, const char* site, size_t site_len, uint32_t number,
     uint8_t key[AUTH_PRIVKEY_LEN]);
+
+// One seed's part of what a site's passkeys are made from (authority_passkey.h).  Caller must SENSITIVE_PUSH the key.
+bool authority_passkey_slot_key(uint8_t slot, bool old, uint32_t wallet, const char* site, size_t site_len, uint8_t key[AUTH_PRIVKEY_LEN]);
 
 // The owner's hash-based key for (wallet, context): the quantum path.
 // Caller must SENSITIVE_PUSH the key.

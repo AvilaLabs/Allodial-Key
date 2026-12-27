@@ -32,13 +32,15 @@ typedef enum {
     AUTH_REQ_SWAP, // owner signature putting the keys of the seed now in a slot in place of its old ones at context
     AUTH_REQ_PASSWORD, // the password of a site, by its number
     AUTH_REQ_MOVE, // owner signatures moving the account at context to the keys of this device's seeds
+    AUTH_REQ_PASSKEY_NEW, // a new passkey for a site
+    AUTH_REQ_PASSKEY_USE, // signing in at a site with a passkey
 } auth_req_kind_t;
 
 typedef struct {
     auth_req_kind_t kind;
     uint32_t wallet;
     uint32_t generation; // REPLACE, EVERYDAY, SIGNUP, CHAIN, MOVE
-    const char* context; // SHARE_KEY, SIGN, REPLACE, SIGNUP, CHAIN, CONTACT, SWAP, MOVE; PASSWORD: the site
+    const char* context; // SHARE_KEY, SIGN, REPLACE, SIGNUP, CHAIN, CONTACT, SWAP, MOVE; PASSWORD, PASSKEY_*: the site
     size_t context_len;
     const char* message; // SIGN
     size_t message_len;
@@ -59,8 +61,8 @@ typedef struct {
     uint8_t signer_count;
     // The old seeds (docs/DESIGN.md): bit slot - 1 is set for each signer whose old seed signs, and for SHARE_KEY
     // the slot's key is the old seed's.  A request with none reads as it always has; with one, a page says so
-    // (also for a single seed).  Always a subset of the signers, and none for a sign-up.  For PASSWORD: not zero if
-    // the old seeds are used.
+    // (also for a single seed).  Always a subset of the signers, and none for a sign-up.  For PASSWORD and
+    // PASSKEY_USE: not zero if the old seeds are used.
     uint16_t old;
     // MOVE: bit slot - 1 is set for each seed that signs for the keys the account has now, on top of the signers,
     // who sign for the keys it gets.  None when those keys are not on this device.

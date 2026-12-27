@@ -423,7 +423,10 @@ class KeySetScreens(unittest.TestCase):
                             (screen.EVERYDAY, w, 5, None, None, 0, 0, n, m, 1, ()),
                             (screen.PASSWORD, w, 0, c, None, 0, 0, n, m, n, ()),
                             (screen.PASSWORD, w, 0, c, None, 1023, 0, n, m, 1, (), (1,)),
-                            (screen.PASSWORD, w, 0, c, None, 3, 0, n, m, (n + 1) // 2, ())]
+                            (screen.PASSWORD, w, 0, c, None, 3, 0, n, m, (n + 1) // 2, ()),
+                            (screen.PASSKEY_NEW, w, 0, c, None, 0, 0, n, m, 1, ()),
+                            (screen.PASSKEY_USE, w, 0, c, None, 0, 0, n, m, 1, ()),
+                            (screen.PASSKEY_USE, w, 0, c, None, 0, 0, n, m, 1, (), (1, n))]
         return out
 
     @staticmethod
@@ -470,6 +473,17 @@ class KeySetScreens(unittest.TestCase):
         self.assertEqual(bodies(0, 0, ()), ['Password for:\nbank.example', end])
         self.assertEqual(bodies(2, 7, (1,)), ['Password for:\nbank.example', 'In identity:\n#2', 'Password number:\n#7',
                                              'The one from before\na seed was\nreplaced', end])
+
+    def test_a_passkey_names_its_site(self):
+        def bodies(kind, w=0, old=()):
+            out = run_req_set([(kind, w, 0, 'bank.example', None, 0, 0, 1, 1, 1, (), old)])[0]['pages']
+            return out and [b for _, b in out]
+        made, used = 'It signs in there\nwith no password.\nMake it?', 'Are you signing in\nthere now?'
+        self.assertEqual(bodies(screen.PASSKEY_NEW), ['Make a passkey for:\nbank.example', made])
+        self.assertEqual(bodies(screen.PASSKEY_USE), ['Sign in at:\nbank.example', used])
+        self.assertEqual(bodies(screen.PASSKEY_USE, 2, (1,)), ['Sign in at:\nbank.example', 'In identity:\n#2',
+                                                              'The one from before\na seed was\nreplaced', used])
+        self.assertIsNone(bodies(screen.PASSKEY_NEW, 0, (1,)))      # a new one is made from the seeds there are
 
     def test_a_password_of_fewer_seeds_says_so(self):
         def req(n, seeds, old=()):

@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Allodial Key passkeys",
+  "description": "Keeps passkeys on your device. It sees only what a site asks a passkey for, and no page.",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAslIX6anr3Wi+wKHSnlHj5ComhRW3Mow7ap7FGKRVdyC39Uhu5i+WLKilx0/9Q7ORTcCUYgVihyoYN1BJRFg6+9M8uL0itQoSxy3rDDWVjWic9lX/4k0Tm3Ux33WfS/Z03juv7KsOEJ3mnkNi74CIZ0D29G6NPsRGjWCjaaI4eb02gt+F/IcAaUtHsfwPMh6S6FoE9BbnbiCd7UeX6Cp+5J5jhdrAPS7Aki+HTahiJ1nyf5Y08Tib6leqxS77ghhxmFWUbyMLxS8UEObt8OVjTwc62v5IonxDA3xtyxsENqapB4rr0yidCxl6rk5Zo9GYDNKpCsYfLBxGi1n60SPgswIDAQAB",
+  "minimum_chrome_version": "121",
+  "permissions": ["webAuthenticationProxy", "nativeMessaging", "storage", "alarms"],
+  "background": { "service_worker": "worker.js" },
+  "action": {
+    "default_title": "Passkeys are kept on the device. Click to turn that off.",
+    "default_icon": { "16": "icon-16.png", "32": "icon-32.png" }
+  },
+  "icons": { "16": "icon-16.png", "32": "icon-32.png", "48": "icon-48.png", "128": "icon-128.png" },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+  }
+}

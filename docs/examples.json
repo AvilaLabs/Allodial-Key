@@ -1,5 +1,5 @@
 {
- "about": "Seeds and what they must give, by docs/DESIGN.md (the tree, the signature) and docs/PROTOCOL.md (names, statements, chains). Everyone knows these seeds: never use one. Bytes are hex; public keys are 32 bytes, x only, but the watch-only one is compressed. \"identity\" is w in the paths. The signatures use a fixed aux and randomizer so that they repeat; a real signer never does.",
+ "about": "Seeds and what they must give, by docs/DESIGN.md (the tree, the signature) and docs/PROTOCOL.md (names, statements, chains). Everyone knows these seeds: never use one. Bytes are hex; public keys are 32 bytes, x only, but the watch-only one is compressed, and those of passkeys are x and y on P-256. \"identity\" is w in the paths. The signatures use a fixed aux and randomizer so that they repeat; a real signer never does.",
  "version": 0,
  "one_seed": [
   {
@@ -338,6 +338,43 @@
    "device": "uy9hyL-xPohds-dHv15f",
    "device_plain": "vrjmjA4r5138n3n9",
    "device_symbol": "PDqvqCubcRyU1wq!"
+  }
+ ],
+ "passkeys": [
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "identity": 0,
+   "site": "shop.example",
+   "salt": "000102030405060708090a0b0c0d0e0f",
+   "id": "000102030405060708090a0b0c0d0e0fecc444547829f46b48fcff0e1dd90730",
+   "private_key": "40cadf5f8a44544a042dfae68533ab768971e8e639b21b049bf0f25cd23fdf8b",
+   "public_key": "f37826954e1023a6541bf838769a80ca4c4c73f264b7c690fc5ba5122947e7cf4f3ae69694723f28fbcdf01280344ffe8c1a4238b11f9708816c987f288008c0"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "identity": 1,
+   "site": "mail.example",
+   "salt": "000102030405060708090a0b0c0d0e0f",
+   "id": "000102030405060708090a0b0c0d0e0f6b4df12b1aafc7ed400a33e34e74d50a",
+   "private_key": "af5167ad4f509f18639d4811967001655a57a387975949db6bd9f1475d8ddb4a",
+   "public_key": "bc8c732d6c77fd48efa3e03cca602fb61e19e85a92594ef0fdd3bdaffc200d7990ae910bb79a4cbb30632263e687e8a7b96531624eb0dbc2d976e89cc94bd970"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+   ],
+   "identity": 0,
+   "site": "shop.example",
+   "salt": "000102030405060708090a0b0c0d0e0f",
+   "id": "000102030405060708090a0b0c0d0e0fb9aea7d08c2d6c441397776e4fe072a2",
+   "private_key": "38777749e8be80b67f19990fa7b43475f48beba57cc902798afd85f213121a85",
+   "public_key": "7bdd11e5fdf7c226b6979ad712b9fe18d56b3cdcd5465c7a5f6cfd0a44a8a30ef4906ee8acbc1f104190f3fec8a1677a8e338e0b7a666038ca53c03ce5f115a9"
   }
  ]
 }

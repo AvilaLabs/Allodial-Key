@@ -10,9 +10,11 @@ build.  The same stories with one seed are in tests.test_device and tests.test_d
 
 import os
 import unittest
+from hashlib import sha256
 
 from authority import hashsig
 from authority import keys as K
+from authority import passkeys as PK
 from authority import passwords as W
 from authority import protocol as P
 from authority import screen
@@ -21,7 +23,8 @@ from authority.holder import DeviceHolder, HolderError
 from authority.message import MessageError, verify_owner_message, verify_owner_replace
 from authority.recognizer import Recognizer
 from authority.secp import ae_host_commit
-from tests.test_device import BAD_PARAMETERS, connect
+from tests import p256
+from tests.test_device import BAD_PARAMETERS, check_passkey, connect
 
 CTX = 'shop.example'
 MNEMONICS = ['abandon ' * 11 + 'about',
@@ -135,6 +138,19 @@ class KeySetDevice(unittest.TestCase):
 
     def test_password_needs_every_seed(self):
         self.assertEqual(self.dev.get_password_key(CTX, 1, 2), W.device_key(self.seeds, 2, CTX, 1))
+
+    def test_passkey_needs_every_seed(self):
+        check_passkey(self, self.dev, 'shop.example', PK.secret(self.seeds, 2, 'shop.example'), wallet=2)
+
+    def test_passkey_from_before_seeds_were_added(self):
+        salt, ch = os.urandom(16), os.urandom(32)
+        for n in range(1, self.N + 1):
+            b = PK.secret(self.seeds[:n], 0, 'shop.example')
+            i = PK.id_of(b, salt)
+            got, data, sig = self.dev.use_passkey('shop.example', [os.urandom(32), i], ch)
+            self.assertEqual(got, i)
+            self.assertTrue(p256.verify(p256.public(PK.key_of(b, i)), sha256(data + ch).digest(), sig))
+            self.assertEqual(self.dev.new_passkey('shop.example', [i])[1] is None, n == self.N)
 
     def test_signup_with_each_set_of_signers(self):
         challenge = bytes(range(16))
@@ -519,6 +535,17 @@ class OldSeeds(unittest.TestCase):
         self.assertEqual(self.dev.get_password_key(CTX, 3), W.device_key(self.seeds, 0, CTX, 3))
         self.assertEqual(self.dev.get_password_key(CTX, 3, old=True), W.device_key(before, 0, CTX, 3))
         self.assertNotEqual(W.device_key(before, 0, CTX, 3), W.device_key(self.seeds, 0, CTX, 3))
+
+    def test_a_passkey_from_before_the_seed_was_replaced(self):
+        before = [self.old_seeds.get(s, self.seeds[s - 1]) for s in range(1, self.N + 1)]
+        b, ch = PK.secret(before, 0, 'shop.example'), os.urandom(32)
+        i = PK.id_of(b, os.urandom(16))
+        got, data, sig = self.dev.use_passkey('shop.example', [i], ch)
+        self.assertTrue(got == i and p256.verify(p256.public(PK.key_of(b, i)), sha256(data + ch).digest(), sig))
+        new, pubkey = self.dev.new_passkey('shop.example', [i])      # which is to take its place
+        self.assertTrue(pubkey)
+        self.assertEqual(self.dev.new_passkey('shop.example', [i, new]), (new, None))
+        check_passkey(self, self.dev, 'shop.example', PK.secret(self.seeds, 0, 'shop.example'))     # a new one is of the new seeds
 
     def test_bad_old_for_the_key_is_refused(self):
         for bad in ('x', 1, 0, [1], b'\x01', {'a': 1}):

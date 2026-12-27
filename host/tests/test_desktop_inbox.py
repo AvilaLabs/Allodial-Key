@@ -115,7 +115,10 @@ class Program(I.Running):
         self.assertEqual((len(state['held']), state['messages']), (1, []))
         state = self.page(link, 'release', ids=[state['held'][0]['id']])
         self.assertEqual([m['subject'] for m in state['messages']], ['first'])
-        self.assertIn({'unread': 1, 'held': 0, 'error': '', 'warnings': []}, [m.get('news') for m in self.said])
+        end = time.monotonic() + 5              # the program says it by itself, and the page may have its answer first
+        while {'unread': 1, 'held': 0, 'error': '', 'warnings': []} not in [m.get('news') for m in self.said]:
+            self.assertLess(time.monotonic(), end, self.said)
+            time.sleep(0.02)
 
     def test_what_it_is_given(self):
         """The key for its own domain, and no way to the others."""
