@@ -26,6 +26,8 @@ VECTORS = os.path.join(os.path.dirname(__file__), 'vectors')
 class Storage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not os.environ.get('DEVICE', 'tcp').startswith('tcp'):
+            raise unittest.SkipTest('reads and writes the flash of the software device')
         try:
             cls.dev = connect()
             cls.dev.version_info()
