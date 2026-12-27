@@ -402,7 +402,9 @@ bool keychain_complete_derivation_with_passphrase(const char* passphrase)
     JADE_WALLY_VERIFY(wally_free_string(mnemonic));
 
     if (ret) {
+        const bool once = passphrase[0] && keychain_get_passphrase_freq() == PASSPHRASE_ONCE;
         keychain_set(&keydata, 0, false);
+        passphrase_once = once;
     }
 
 cleanup:

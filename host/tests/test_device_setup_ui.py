@@ -486,6 +486,42 @@ class SetupUi(unittest.TestCase):
 
     # -- adding seeds ----------------------------------------------------------------------------------------
 
+    def test_a_passphrase_for_one_unlock(self):
+        """The next unlock gives other keys, so nothing that lasts is made with these: no seeds are added beside them, and no
+        account is moved to them."""
+        move = {'context': CTX, 'old_key_set': bytes(32), 'generation': 1, 'sequence': 1, 'slots': [1, 2], 'old_slots': [],
+                'ae_host_commitments': [bytes(32)] * 2}
+        self.set_up_two_of_two()
+        self.ui.call('logout')
+        self.step('right', 2, name='once-locked-options')
+        self.step(name='once-menu')
+        self.step('right', name='once-passphrase')
+        self.step(name='once-frequency')
+        self.step('right', name='once-frequency-item')
+        self.step(name='once-choose')
+        self.step('right', name='once-chosen')
+        self.step(name='once-done')
+        self.step('left', name='once-back')
+        self.step(name='once-left')
+        self.step('left', name='once-back-2')
+        self.step(name='once-left-2')
+        self.unlock()
+        self.assertEqual(self.slot_key(1), owner_key(0, 'pass1'))
+        with self.assertRaisesRegex(RuntimeError, 'passphrase for one unlock'):
+            self.ui.call('authority_move', move)
+        self.to_options()
+        self.step('right')
+        self.step(name='once-add-refused')
+        self.step()
+        self.ui.shot('once-back-in-options')
+        self.leave_options(after_action=True)
+        self.assertEqual(self.keyset(), (2, 2, [], []))
+        # and the next unlock asks for none
+        self.logout_and_unlock()
+        self.assertEqual(self.slot_key(1), owner_key(0))
+        with self.assertRaisesRegex(RuntimeError, 'ae_host_commitments'):       # what is wrong with it otherwise
+            self.ui.call('authority_move', dict(move, ae_host_commitments=[]))
+
     def add_seeds(self, count=0, needed=0, hows=('new', 'new'), passes=None, upto=None):
         """Options, Add seeds: turns of the wheel from the count and the threshold offered, how each seed is made and its
         passphrase, to the summary's Continue.  Stops before the screen named by 'upto'."""
