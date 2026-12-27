@@ -254,7 +254,7 @@ class Installing(unittest.TestCase):
 class Words(unittest.TestCase):
     def test_every_marked_word_has_a_definition_and_every_definition_a_place(self):
         used = set()
-        for title, text, points in words.STEPS.values():
+        for title, text, points in (*words.STEPS.values(), *words.HOT.values()):
             self.assertNotIn('[[', title)
             for t in (text, *points):
                 got = words.pieces(t)       # raises if a definition is missing
@@ -262,12 +262,13 @@ class Words(unittest.TestCase):
                 used |= {m[2] or m[1] for m in words.MARK.finditer(t)}
         for t in (words.EVERYDAY, words.ADD[1], words.DEVICE_ONLY, words.CHANGE, words.REPLACE, words.SEED_REPLACED,
                   words.OTHER_SEED, words.INBOX_OFFER, words.INBOX_TOR, words.PHONE, words.PHONE_NEXT,
+                  words.SEEDS_ADDED, *(getattr(words, n) for n in dir(words) if n.startswith('HOT_')),
                   *(text for _, text in words.APPROVE.values()),
                   *(text for page in (words.DEVICE, words.PASSWORDS, words.INBOX) for _, text in page.values())):
             self.assertNotIn('[[', ''.join(shown for shown, _ in words.pieces(t)))
             used |= {m[2] or m[1] for m in words.MARK.finditer(t)}
         self.assertEqual(set(words.TERMS), used)
-        self.assertEqual(set(words.HELP), set(words.STEPS) | {'device', 'passwords', 'inbox'})
+        self.assertEqual(set(words.HELP), set(words.STEPS) | {'device', 'passwords', 'inbox', 'hot'})
 
     def test_pieces(self):
         self.assertEqual(words.pieces('A [[seed]], and [[words|seed words]].'),

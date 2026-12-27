@@ -7,6 +7,7 @@ import QtQuick.Layouts
 Item {
     id: page
     required property var key
+    required property var hot           // the seed on this computer, if there is one that moves to the device
     required property bool listening      // whether sites can reach this app
     signal setUp()
     signal passwords()
@@ -18,8 +19,6 @@ Item {
     property var removing: null         // the computer being removed
     readonly property bool unlocked: key.state === 'unlocked'
     readonly property bool working: key.working
-    readonly property int untold: key.places.filter(p => p.due === 'here' && !p.inbox).length
-    readonly property int signed: key.places.filter(p => p.due === 'waiting').length
 
     Connections {
         target: page.key
@@ -36,7 +35,7 @@ Item {
         function onChanged() {      // a new everyday key: on to what it leaves to do
             if (page.key.everydayNumber === had) return
             page.replacing = false
-            if (had && page.key.everydayNumber) reveal.of(sign)
+            if (had && page.key.everydayNumber) reveal.of(page.hot.moving ? before : sign)
             had = page.key.everydayNumber
         }
     }
@@ -101,6 +100,11 @@ Item {
                 }
                 Words { words: page.key.text; Layout.fillWidth: true; Layout.topMargin: 10 }
 
+                Words {
+                    visible: page.hot.leaving && !page.unlocked
+                    words: page.hot.moveText; Layout.fillWidth: true; Layout.topMargin: 14
+                }
+
                 Repeater {
                     model: page.key.ports.length > 1 ? page.key.ports : []
                     RadioButton {
@@ -120,7 +124,7 @@ Item {
                     color: Theme.red; Layout.topMargin: 14
                 }
                 Said { visible: page.key.note !== ''; text: page.key.note; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
-                Said { visible: page.key.error !== ''; text: page.key.error; color: Theme.red; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
+                Said { visible: text !== ''; text: page.key.error || page.hot.error; color: Theme.red; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
 
                 Pill {
                     visible: text !== '' && !page.working
@@ -166,10 +170,11 @@ Item {
                         visible: page.key.seedReplaced
                         Layout.fillWidth: true
                         spacing: 0
-                        Head { text: 'Another seed' }
+                        Head { text: page.hot.twin ? 'The same seed' : page.hot.leaving ? 'Move to this device' : page.key.seedsAdded ? 'More seeds' : 'Another seed' }
                         Words { words: page.key.seedText; color: Theme.ink; Layout.fillWidth: true; Layout.topMargin: 6 }
                         Pill {
-                            text: 'Continue with the new seed'
+                            visible: !page.hot.twin
+                            text: page.hot.leaving ? 'Move to this device' : page.key.seedsAdded ? 'Continue with all the seeds' : 'Continue with the new seed'
                             enabled: !page.working
                             Layout.topMargin: 14
                             onClicked: page.key.replaceEveryday()
@@ -252,6 +257,51 @@ Item {
                         }
                     }
                     Line {}
+                    // -- the seed that was on this computer before
+                    ColumnLayout {
+                        id: before
+                        visible: page.hot.moving && !page.key.seedReplaced
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Head { text: 'The seed on this computer' }
+                        Words { words: page.hot.erasable ? page.hot.eraseText : page.hot.movingText; color: Theme.ink; Layout.fillWidth: true; Layout.topMargin: 6 }
+                        Repeater {
+                            model: page.hot.left
+                            RowLayout {
+                                id: still
+                                required property string modelData
+                                property bool sure: false
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 36
+                                spacing: 12
+                                Text { text: still.modelData; color: Theme.ink; font.pixelSize: 15; textFormat: Text.PlainText; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                                Pill {
+                                    plain: !still.sure
+                                    soft: still.sure
+                                    enabled: !page.working
+                                    text: still.sure ? 'Its account may be lost. Leave it?' : 'Leave it behind'
+                                    Accessible.name: text + ' ' + still.modelData
+                                    onClicked: if (still.sure) page.hot.leaveBehind(still.modelData); else still.sure = true
+                                }
+                            }
+                        }
+                        Said {
+                            visible: page.hot.behind.length > 0
+                            text: 'Left behind: ' + page.hot.behind.join(', ')
+                            color: Theme.copper; Layout.topMargin: 8
+                        }
+                        RowLayout {
+                            id: wipe
+                            property bool sure: false
+                            visible: page.hot.erasable
+                            onVisibleChanged: sure = false
+                            Layout.topMargin: 12
+                            spacing: 8
+                            Pill { soft: true; text: wipe.sure ? 'Erase it for good' : 'Erase the old seed'; enabled: !page.working && !page.hot.busy; onClicked: if (wipe.sure) page.hot.erase(); else wipe.sure = true }
+                            Pill { visible: wipe.sure; plain: true; text: 'Cancel'; onClicked: wipe.sure = false }
+                        }
+                        Line {}
+                    }
                     Head { id: sign; text: 'Everyday sign-ins' }
                     Words { words: page.key.everydayText; Layout.fillWidth: true; Layout.topMargin: 6 }
                     Said {
@@ -313,78 +363,7 @@ Item {
                     }
 
                     // -- what a replaced key leaves to do
-                    ColumnLayout {
-                        visible: page.key.everyday && page.key.places.length > 0
-                        Layout.fillWidth: true
-                        Layout.topMargin: 18
-                        spacing: 0
-                        Said { text: 'Places that take this key'; color: Theme.mid; Layout.bottomMargin: 4 }
-                        Repeater {
-                            model: page.key.places
-                            RowLayout {
-                                id: place
-                                required property var modelData
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 36
-                                spacing: 12
-                                Text { text: place.modelData.name; color: Theme.ink; font.pixelSize: 15; textFormat: Text.PlainText; elide: Text.ElideMiddle; Layout.maximumWidth: 260 }
-                                Text {
-                                    textFormat: Text.PlainText
-                                    text: place.modelData.refused !== '' && place.modelData.due ? 'refused the new one'
-                                        : ({ here: 'has the old one', waiting: 'signed, not sent yet', elsewhere: 'an inbox, not in this app' })[place.modelData.due] ?? 'up to date'
-                                    color: place.modelData.due ? Theme.copper : Theme.dim; font.pixelSize: 13
-                                }
-                                Item { Layout.fillWidth: true }
-                                Pill {
-                                    readonly property bool signed: place.modelData.due === 'waiting'
-                                    visible: signed || place.modelData.due === 'here'
-                                    enabled: !page.working && !page.key.seedReplaced
-                                    soft: true
-                                    text: signed ? 'Send it now' : 'Give it the new one'
-                                    Accessible.name: signed ? 'Send it to ' + place.modelData.name + ' now' : 'Give ' + place.modelData.name + ' the new key'
-                                    onClicked: if (signed) page.key.send(place.modelData.name); else page.key.tell(place.modelData.name)
-                                }
-                            }
-                        }
-                        Said {
-                            visible: page.signed > 0
-                            text: 'What is signed goes out by itself, one place at a time, while this app is open.'
-                            color: Theme.mid; Layout.topMargin: 6
-                        }
-                        RowLayout {
-                            visible: page.untold > 0 || page.signed > 0
-                            Layout.topMargin: 10
-                            spacing: 6
-                            CheckBox {
-                                enabled: !page.working
-                                checked: page.key.throughTor
-                                onToggled: { page.key.setTor(checked); checked = Qt.binding(() => page.key.throughTor) }
-                                Accessible.name: 'Go through Tor'; palette.windowText: Theme.ink; Layout.leftMargin: -2
-                            }
-                            Words { words: page.key.torText; Layout.fillWidth: true }
-                        }
-                        RowLayout {
-                            visible: page.untold > 1 && !page.key.seedReplaced
-                            Layout.topMargin: 8
-                            spacing: 8
-                            Pill { text: 'Give it to all now'; enabled: !page.working; onClicked: page.key.tellAll(false) }
-                            Pill { soft: true; text: 'Spread over a week'; enabled: !page.working; onClicked: page.key.tellAll(true) }
-                        }
-                        Said {
-                            visible: page.working && page.key.phase === 'tell'
-                            text: 'Approve it on the device. It may ask more than once.'
-                            color: Theme.ink; Layout.topMargin: 8
-                        }
-                        Said {
-                            visible: page.working && page.key.phase === 'send'
-                            text: 'Sending.' + (page.key.throughTor ? ' Through Tor this can take a minute.' : '')
-                            color: Theme.ink; Layout.topMargin: 8
-                        }
-                        Words {
-                            visible: page.untold > 1 && !page.key.seedReplaced
-                            words: page.key.spreadText; Layout.fillWidth: true; Layout.topMargin: 12
-                        }
-                    }
+                    Places { key: page.key; Layout.fillWidth: true; Layout.topMargin: 18 }
                     RowLayout {
                         visible: page.key.due > 0
                         Layout.fillWidth: true
@@ -451,6 +430,7 @@ Item {
             onClicked: page.setUp()
         }
         Item { Layout.fillWidth: true }
+        Pill { text: 'Not now'; plain: true; visible: page.hot.leaving && !page.hot.begun; enabled: !page.working; onClicked: page.hot.stay() }
         Pill { text: 'Lock'; plain: true; visible: page.unlocked; enabled: !page.working; onClicked: page.key.lock() }
     }
 

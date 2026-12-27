@@ -71,7 +71,8 @@ def _entropy_to_words(entropy: bytes):
 
 
 def new_mnemonic(words: int = 12) -> str:
-    """A fresh random BIP39 mnemonic.  For tests: real seeds belong on the device."""
+    """A fresh random BIP39 mnemonic.  A seed belongs on the device: this is for tests, and for the desktop app's start
+    without one."""
     if words not in (12, 15, 18, 21, 24):
         raise ValueError('words must be 12, 15, 18, 21 or 24')
     return ' '.join(_entropy_to_words(os.urandom(words * 4 // 3)))

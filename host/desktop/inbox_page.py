@@ -10,7 +10,7 @@ from authority.browser import open_browser
 from authority.cli import Home
 from authority.secret_store import make_store
 
-from . import inbox, words
+from . import hot, inbox, replace, words
 from .page import Worker, shown
 from .setup import SetupError
 
@@ -36,6 +36,7 @@ class Inbox(QObject, Worker):
         self.said.connect(self._on_said, Qt.QueuedConnection)
         self.ready.connect(self._on_ready, Qt.QueuedConnection)
         key.finished.connect(self._on_key, Qt.QueuedConnection)
+        key.dropped.connect(self._on_key, Qt.QueuedConnection)
         key.inbox = self
 
     added = Property(bool, lambda self: bool(self._where), notify=changed)
@@ -86,7 +87,8 @@ class Inbox(QObject, Worker):
         if inbox.known(self._home, where['domain']) and not code.strip():
             self._work(lambda: self._run(where), 'start')
         else:
-            self._key.ask('inbox', lambda dev: self._run(where, dev, code))
+            what = 'Create an account at' if code.strip() else 'Look for your account at'
+            self._key.ask('inbox', lambda dev: self._run(where, dev, code), [(what, where['domain'])])
 
     @Slot()
     def open(self):
@@ -116,7 +118,8 @@ class Inbox(QObject, Worker):
     def askMissing(self):
         g, program = self._missing, self._program
         if g is not None and program:
-            self._key.ask('earlier', lambda dev: inbox.key_from_device(dev, self._home, self._store(), program, g))
+            self._key.ask('earlier', lambda dev: inbox.key_from_device(dev, self._home, self._store(), program, g),
+                          hot.shows_everyday(g))
 
     def close(self):
         with self._lock:
@@ -148,7 +151,8 @@ class Inbox(QObject, Worker):
         try:
             if dev:
                 inbox.take(dev, self._home, store, program, code)
-            link = program.yours(self._home, store)
+            # with the keys from before: it may have stopped between the new key and sealing its mail again
+            link = program.yours(self._home, store, *replace.kept(store))
         except BaseException:
             program.close()
             raise
@@ -193,14 +197,14 @@ class Inbox(QObject, Worker):
             self._asked = None
             self._answer(program, number, ok)
         self._asked = program, number
-        self._key.ask('inbox', act)
-        if not self._key.busy:
+        self._key.ask('inbox', act, hot.shows_text(program.domain, statement))
+        if not self._key.working:
             self._on_key('error', self._key.error)
 
     @Slot(str, str)
     def _on_key(self, kind: str, text: str):
         """The device's page is done with something.  If the inbox still waits for an answer, that did not go well."""
-        if self._key.busy:
+        if self._key.working:
             return
         if self._asked:
             (program, number), self._asked = self._asked, None

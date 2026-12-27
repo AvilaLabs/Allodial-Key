@@ -4,7 +4,7 @@ is 'allodial-key', and no others."""
 import ctypes
 from ctypes import c_int32, c_long, c_uint32, c_void_p
 
-from .secret_store import APPLICATION, HINT, KINDS, SecretStoreError, check_kind_name
+from .secret_store import APPLICATION, HINT, KINDS, SecretStoreError, check_kind_name, label
 
 FRAMEWORKS = '/System/Library/Frameworks/{0}.framework/{0}'
 UTF8 = 0x08000100
@@ -121,9 +121,7 @@ class KeychainStore:
             new = {k: v for k, v in self._which(r, kind, name).items() if k != 'kSecMatchSearchList'}
             if self.keychain:
                 new['kSecUseKeychain'] = self.keychain
-            status = r.sec.SecItemAdd(r.dictionary(**new, kSecValueData=data, kSecAttrLabel=(
-                f'Allodial Key everyday key (wallet {name})' if kind == 'everyday' else
-                f'Allodial Key holder secret {name[:8]}')), None)
+            status = r.sec.SecItemAdd(r.dictionary(**new, kSecValueData=data, kSecAttrLabel=label(kind, name)), None)
             if status == DUPLICATE:
                 status = r.sec.SecItemUpdate(r.dictionary(**self._which(r, kind, name)),
                                              r.dictionary(kSecValueData=data))

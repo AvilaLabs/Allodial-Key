@@ -48,7 +48,7 @@ Item {
             Said { visible: page.inbox.trouble !== ''; text: page.inbox.trouble; color: Theme.red; Layout.maximumWidth: 560; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
             Said { visible: text !== ''; text: page.inbox.error || page.key.error; color: Theme.red; Layout.maximumWidth: 560; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
             Said {
-                visible: page.key.working
+                visible: page.key.working && page.key.state !== 'here'
                 text: page.key.phase === 'unlock' ? 'Enter the PIN on the device.' : 'Approve it on the device.'
                 color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage
             }
@@ -92,8 +92,8 @@ Item {
                 Layout.maximumWidth: 560
                 Layout.topMargin: 24
                 spacing: 12
-                Said { text: 'Some mail came under an earlier everyday key, which this computer does not have. The device can give it again.'; color: Theme.ink }
-                Pill { soft: true; text: 'Ask the device'; enabled: !page.working; onClicked: page.inbox.askMissing() }
+                Said { text: 'Some mail came under an earlier everyday key, which this computer does not have. ' + (page.key.state === 'here' ? 'The seed can give it again.' : 'The device can give it again.'); color: Theme.ink }
+                Pill { soft: true; text: page.key.state === 'here' ? 'Get that key' : 'Ask the device'; enabled: !page.working; onClicked: page.inbox.askMissing() }
             }
             ColumnLayout {
                 visible: page.sure && page.inbox.added

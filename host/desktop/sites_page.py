@@ -13,7 +13,7 @@ from authority import sites as S
 from authority.protocol import REPLACE_STEP
 from authority.secret_store import everyday_record, get_everyday, make_store, put_everyday, record_branches
 
-from . import carry, replace, words
+from . import carry, hot, replace, words
 from .clipboard import SECONDS, Clipboard
 from .page import Worker, local_path, shown
 
@@ -286,7 +286,7 @@ class Passwords(QObject, Worker):
             if self._state == 'looking':
                 self._state = 'earlier'
                 self.changed.emit()
-            self._key.ask('earlier', ask)
+            self._key.ask('earlier', ask, hot.shows_everyday(generation))
         elif again:
             again()
 

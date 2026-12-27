@@ -7,6 +7,8 @@ bytes each, by holder id).  A store keeps them by (kind, name):
   kind 'everyday'  name '0', '1', ...      the wallet number; the value is the JSON of everyday-N.json
                    name '0-3'              a wallet's branches kept for a generation (several seeds, cli.py)
   kind 'holder'    name 32 hex characters  the holder id; the value is the 32 secret bytes
+  kind 'seed'      name '0'                a seed that is on this computer and on no device, sealed with a password
+                                           (desktop/hot.py)
 
   put(kind, name, data)     durable: returns only when the value can be read back
   get(kind, name)           the bytes, or None
@@ -46,7 +48,7 @@ from .holder_store import HolderFile, HolderFileError
 from .system import sync_folder
 
 APPLICATION = 'allodial-key'
-KINDS = ('everyday', 'holder', 'earlier')     # earlier: everyday keys since replaced, for the passwords made with them
+KINDS = ('everyday', 'holder', 'earlier', 'seed')     # earlier: everyday keys since replaced, for the passwords made with them
 HINT = 'use --store files (or AUTHORITY_STORE=files) to keep the secrets in --home instead'
 
 
@@ -501,7 +503,14 @@ class SecretService:
 # -- the stores --------------------------------------------------------------------------------------
 
 _NAME = {'everyday': re.compile(r'[0-9]{1,10}(-[0-9]{1,10})?'), 'holder': re.compile(r'[0-9a-f]{32}'),
-         'earlier': re.compile(r'[0-9]{1,10}-[0-9]{1,10}')}
+         'earlier': re.compile(r'[0-9]{1,10}-[0-9]{1,10}'), 'seed': re.compile(r'[0-9]{1,10}')}
+
+
+def label(kind: str, name: str) -> str:
+    """What the person sees it called in their keyring"""
+    return {'everyday': f'Allodial Key everyday key (wallet {name})',
+            'seed': 'Allodial Key SEED. Deleting it can lose every account'}.get(
+                kind, f'Allodial Key holder secret {name[:8]}')
 
 
 def check_kind_name(kind: str, name: str):
@@ -597,12 +606,10 @@ class KeyringStore:
         """Store, then read the value back and compare: raises unless the keyring returns the same bytes."""
         check_kind_name(kind, name)
         data = bytes(data)
-        label = (f'Allodial Key everyday key (wallet {name})' if kind == 'everyday'
-                 else f'Allodial Key holder secret {name[:8]}')
-        ctype = 'application/json' if kind == 'everyday' else 'application/octet-stream'
+        ctype = 'application/json' if kind in ('everyday', 'seed') else 'application/octet-stream'
 
         def f(svc):
-            item = svc.create(label, self._attrs(kind, name), data, ctype)
+            item = svc.create(label(kind, name), self._attrs(kind, name), data, ctype)
             back = svc.get_secret(item)
             if back != data:
                 raise SecretStoreError(f'the keyring did not keep the {kind} secret {name} exactly '
@@ -635,7 +642,7 @@ class FileStore:
     """Files in a directory, byte for byte as before: everyday-N.json, and holder-secrets.json."""
 
     HOLDERS = 'holder-secrets.json'
-    _KEYS = re.compile(r'(everyday|earlier)-([0-9]{1,10}(?:-[0-9]{1,10})?)\.json')
+    _KEYS = re.compile(r'(everyday|earlier|seed)-([0-9]{1,10}(?:-[0-9]{1,10})?)\.json')
 
     @staticmethod
     def _plain(name: str) -> str:
@@ -678,6 +685,8 @@ class FileStore:
         fd = os.open(self._file(f'{kind}-{self._plain(name)}.json'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, 'wb') as f:
             f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
 
     def delete(self, kind: str, name: str):
         check_kind_name(kind, name)
@@ -687,8 +696,11 @@ class FileStore:
             except HolderFileError as e:
                 raise SecretStoreError(str(e))
             return
+        path = self._file(f'{kind}-{self._plain(name)}.json')
         try:
-            os.unlink(self._file(f'{kind}-{self._plain(name)}.json'))
+            if kind == 'seed':
+                self._zero(path)
+            os.unlink(path)
         except FileNotFoundError:
             pass
 
@@ -709,19 +721,22 @@ class FileStore:
 
     def secret_files(self) -> list:
         """The files in this directory that hold secrets."""
-        out = [self._file(f'{k}-{n}.json') for k in ('everyday', 'earlier') for n in self.names(k)]
+        out = [self._file(f'{k}-{n}.json') for k in ('everyday', 'earlier', 'seed') for n in self.names(k)]
         if os.path.exists(self._file(self.HOLDERS)):
             out.append(self._file(self.HOLDERS))
         return out
 
+    @staticmethod
+    def _zero(path: str):
+        with open(path, 'r+b') as f:
+            f.write(b'\0' * os.fstat(f.fileno()).st_size)
+            f.flush()
+            os.fsync(f.fileno())
+
     def erase(self):
         """Overwrite every secret file with zeros, fsync, unlink, fsync the directory."""
         for path in self.secret_files():
-            with open(path, 'r+b') as f:
-                n = os.fstat(f.fileno()).st_size
-                f.write(b'\0' * n)
-                f.flush()
-                os.fsync(f.fileno())
+            self._zero(path)
             os.unlink(path)
         sync_folder(self.dir)
 

@@ -9,7 +9,7 @@ from authority.holder import DeviceUnavailable, HolderError
 from authority.protocol import ProtocolError
 from authority.secret_store import get_everyday
 
-from . import replace
+from . import hot, replace
 from .setup import SetupError
 
 IDENTITY = 0
@@ -27,7 +27,11 @@ def sign(home: str, store, request: dict, dev=None) -> dict:
     context, action = request['context'], request['action']
     info = {'context': context, 'challenge': request['challenge'], 'cutoff': None}
     with replace.STATE:
-        a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=home, open_device=device)
+        seed = dev.seed if isinstance(dev, hot.Seed) else None
+        if action == 'contact' and hot.state(home, store)[0] == hot.LEAVING and context in sum(hot.left(home), []):
+            raise SetupError(f'{context} still has the key of the seed on this computer. Give it the device\'s first, on the '
+                             'Device page.')
+        a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=home, open_device=device, hot_seed=seed)
         holder, _ = cli.open_holder(a, cli.Home(home), lambda: store)
         try:
             if action == 'signin':

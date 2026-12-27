@@ -31,10 +31,27 @@ TERMS = {
     'claim code': 'The server prints it once, when it is first started. Whoever enters it first owns the inbox.',
     'Tor': 'A network that hides from the server where this computer is, and from the internet provider which server it '
            'talks to. It has to be running on this computer already. Tor Browser will do, while it is open.',
+    'password of the seed': 'It was chosen when the seed was put on this computer. It keeps the seed from somebody who only gets '
+                            'at the files, but not from a program that is there while it is typed.',
     'emergency copy': 'The same words on a second sheet, kept in another place, in case the first one burns or is lost.',
 }
 
 HELP = {
+    'hot': [
+        ('Why is a device better?', 'A computer runs many programs, and any one of them that is bad can watch the password being '
+                                    'typed and take the seed. A device shows what it signs on its own screen and never gives '
+                                    'the seed out.'),
+        ('What does the password protect from?', 'From somebody who gets at the files of this computer, such as from a stolen '
+                                                 'disk. The longer it is, the better. It does not help against a program that '
+                                                 'watches this computer.'),
+        ('I forgot the password', 'Enter the words again, and give the seed a new one. Without the words, nothing brings the '
+                                  'accounts back.'),
+        ('Can I use the words on a second computer?', 'No. Two copies would not know of each other\'s accounts, and either can be '
+                                                      'broken into. A device can serve several computers.'),
+        ('What happens when I move to a device?', 'The device makes a new seed of its own. Every place that has an account is '
+                                                  'told to take the device\'s keys from then on, and the passwords made with '
+                                                  'the old everyday key are marked for changing.'),
+    ],
     'device': [
         ('When does the device have to be plugged in?', 'To connect a computer, to sign up somewhere new, '
                                                         'and to approve anything serious, such as a new everyday '
@@ -166,6 +183,8 @@ DEVICE = {      # the device's page, by what it finds
                 '[[pairing file]] to bring here.'),
     'locked': ('The device is locked', 'It opens with the [[PIN]], entered on the device, and this computer\'s '
                                        '[[unlock secret]].'),
+    'here': ('The seed is on this computer', 'There is no device yet. What the owner signs takes the [[password of the seed]], '
+                                             'and ordinary sign-ins only the [[everyday key]].'),
     'unlocked': ('The device is unlocked', 'It locks again by itself when it is left alone, or when it is unplugged.'),
 }
 PASSWORDS = {   # the passwords page, by its state
@@ -188,16 +207,21 @@ INBOX = {       # the inbox's page, by its state
 DEVICE_ONLY = 'Make it [[device only]], for a bank and the like'
 CHANGE = 'Set the new password at the site, where it may ask for the old one too. Then come back and say it is done.'
 EVERYDAY = 'The [[everyday key]] lets this computer sign in without the device, and makes most passwords.'
+DEVICE_TOO = 'The device has to approve it too.'
+PASSWORD_TOO = 'It also takes the password of the seed on this computer.'
 APPROVE = {     # what a site asks for: the question, and what it means
     'signin': ('Sign in to {site}?', 'This takes the [[everyday key]] on this computer, and not the device.'),
     'signup': ('Register at {site}?', 'It gets a key made for this site alone, so two sites cannot tell that they know the '
-                                      'same person. The device has to approve it too.'),
-    'contact': ('Give {site} the address {address}?', 'It can then write to that address. The device has to approve it too.'),
-    'forget': ('Take back the address from {site}?', 'It then has none to write to. The device has to approve it too.'),
+                                      'same person. ' + DEVICE_TOO),
+    'contact': ('Give {site} the address {address}?', 'It can then write to that address. ' + DEVICE_TOO),
+    'forget': ('Take back the address from {site}?', 'It then has none to write to. ' + DEVICE_TOO),
 }
 REPLACE = ('This is for when a computer that had the [[everyday key]] was lost or broken into. The device makes a new one '
            'for this computer. Each place that takes the key is then told, and the passwords made with the old one are '
            'marked for changing.')
+HOT_REPLACE = ('This is for when somebody may have the [[everyday key]] and not the [[seed]]. If this computer was broken into, the '
+               'seed may be gone too: move to a device then, without delay. Each place that takes the key is told of the '
+               'new one, and the passwords made with the old one are marked for changing.')
 TELL_TOR = 'Go through [[Tor]]'
 SPREAD = ('If somebody may have the old key, give them all the new one now. Otherwise spread it. Places told on the same '
           'evening could work out that one person has an account at each. The device signs for all of them at once either '
@@ -208,6 +232,37 @@ SEED_REPLACED = ('A [[seed]] was replaced on the device. This computer still use
 OTHER_SEED = ('This device has another [[seed]] than the one this computer knew. If a word or the [[passphrase]] was entered '
               'wrongly, set the device up again with the right ones. If the seed is new on purpose, continue here, and '
               'the passwords made with the old one are marked for changing.')
+SEEDS_ADDED = ('[[Seeds|seed]] were added on the device. Continue here for a new [[everyday key]] from all of them. Then each place is '
+               'told to take the new seeds too, and until it is, the first ones alone still act for the account there.')
+HOT_WARNING = ('The keys are on this computer. Whoever breaks into it can take every account for good, and nobody can give '
+               'them back. A device is strongly recommended.')
+HOT_EVERYDAY = 'The [[everyday key]] lets this computer sign in without the password of the seed, and makes the passwords.'
+HOT_NEEDS = 'This needs a device.'
+HOT_WAITS = 'This has to wait for the move to the device. Finish it on the Device page, or choose Not now there.'
+HOT_MOVE = ('Every account goes over to the keys of this device. Its [[seed]] has to be new and made on the device, because the '
+            'words from before have been on a computer. This computer gets a new [[everyday key]] first, and then each place '
+            'is told.')
+HOT_TWIN = ('This device has the same [[seed]] as this computer, where it may have been copied. Set the device up again with new '
+            'words, made on the device itself.')
+HOT_MOVING = ('Some accounts still answer to the [[seed]] on this computer. Move them soon: a thief who copied that seed earlier '
+              'can move them first, and nobody can undo that.')
+HOT_ERASE = ('Every place listed here has moved or was left behind. An account that is not in the list, such as one made before the '
+             'words were entered here, still needs the old [[seed]]. After erasing it, only the words on paper bring it back.')
+HOT = {         # starting without a device: the title, the text and the points of each step
+    'warn': ('Start without a device',
+             'The [[seed]] is then made and kept on this computer. It costs nothing, and can move to a device later.',
+             ['Whoever breaks into this computer can take every account for good',
+              'Nobody can give an account back, or stop the thief',
+              'A device from about 8 dollars keeps the seed where no program can reach it. It is strongly recommended']),
+    'words': ('Write these words down', 'On paper, in this order. Whoever has them owns every account, and without them a broken '
+                                        'computer loses all of it. Do not photograph or save them.', []),
+    'confirm': ('Check the paper', 'Enter these words from it.', []),
+    'enter': ('Enter the words', 'All 12 or 24 of the [[seed words]], in order, with spaces between them. A [[passphrase]] cannot be '
+                                 'used here.', []),
+    'password': ('Choose a password', 'The [[seed]] is locked with it, and the app asks for it whenever the owner signs something. '
+                                      'It protects from somebody who gets at the files, such as on a stolen disk. It does not '
+                                      'protect from a bad program on this computer.', []),
+}
 ADD = ('Connect another computer',
        'The device asks for the PIN, then this computer writes a [[pairing file]]. Take it to the other computer, open '
        'this app there with the device plugged in, and choose Open pairing file.')

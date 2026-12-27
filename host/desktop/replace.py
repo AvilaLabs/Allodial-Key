@@ -4,7 +4,10 @@ The everyday key, when a computer that had it was lost or broken into: the devic
 keeps it, every place that takes the key itself is told, and the passwords made with the old one are due for a change.
 
 A seed is replaced on the device.  Then this computer does the same, and tells those places the new seed's keys too;
-the passwords that the device makes are due as well.  Until all is done the device keeps the old seed."""
+the passwords that the device makes are due as well.  Until all is done the device keeps the old seed.
+
+An account can also move to other keys altogether, another number of them maybe: from the seed on this computer to a
+device (hot.py), or on a device to the seeds that were added to its first ones."""
 
 import os
 import threading
@@ -12,25 +15,35 @@ import types
 
 from authority import cli
 from authority import sites as S
-from authority.holder import HolderError
-from authority.protocol import GENERATION_MAX
+from authority.device import DeviceError
+from authority.holder import HolderError, SoftwareHolder
+from authority.protocol import DEVICE_SEQUENCE_MAX, GENERATION_MAX
+from authority.secp import xonly_pubkey
 from authority.secret_store import everyday_record, get_everyday, put_everyday, record_branches
 
+from . import hot
 from .computers import Book
 from .setup import SetupError
 
 IDENTITY = 0
 STATE = threading.RLock()     # held from reading what is known of the accounts to writing it
-SAME, NEW, OTHER = 'same', 'new', 'other'
+SAME, NEW, GROWN, OTHER = 'same', 'new', 'grown', 'other'
+
+
+class Refused(SetupError):
+    pass
 
 
 def compare(book: Book, now: list, old: dict) -> str:
-    """Whether the device has the seeds this computer last saw: the same, some replaced by a new one, or others."""
+    """Whether the device has the seeds this computer last saw: the same, some replaced by a new one, the same and
+    more after them, or others."""
     if not book.seeds or book.seeds == now:
         return SAME
     if len(book.seeds) == len(now) and all(a == b or old.get(slot) == a
                                            for slot, (a, b) in enumerate(zip(book.seeds, now), 1)):
         return NEW
+    if now[:len(book.seeds)] == book.seeds:
+        return GROWN
     return OTHER
 
 
@@ -43,8 +56,14 @@ def earlier(store, generation: int):
     return None
 
 
+def kept(store) -> list:
+    """The generations of the earlier everyday keys on this computer."""
+    return [int(g) for i, _, g in (n.partition('-') for n in store.names('earlier')) if i == str(IDENTITY)]
+
+
 def _holder(dev, home: str, store):
-    a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=home, open_device=lambda: dev)
+    seed = dev.seed if isinstance(dev, hot.Seed) else None
+    a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=home, open_device=lambda: dev, hot_seed=seed)
     return cli.open_holder(a, cli.Home(home), lambda: store)
 
 
@@ -58,6 +77,8 @@ def move(dev, home: str, store, generation: int = None, branches=None):
     if not now < generation <= GENERATION_MAX:
         raise SetupError(f'This computer has number {now + 1} already.')
     seeds, old = dev.seed_marks()
+    if not isinstance(dev, hot.Seed):
+        hot.refuse_twin(home, store, seeds, old)
     branches = branches or dev.get_everyday_branches(generation, IDENTITY)
     with STATE, S.locked(home):
         raw = S.read(home)
@@ -82,6 +103,24 @@ def move(dev, home: str, store, generation: int = None, branches=None):
         book.save()
 
 
+def leave_computer(dev, home: str, store):
+    """Take the everyday key of a device that is to have the accounts of the seed on this computer.  From here on that seed
+    only signs their moves."""
+    hot.refuse_twin(home, store, *dev.seed_marks())
+    try:
+        carried = dev.get_list()[1]
+        if carried:     # made with everyday keys whose numbers this computer has used for others, unless it is from here
+            S.Sites.carried(carried, record_branches(get_everyday(store, IDENTITY)))
+    except DeviceError:
+        pass            # its software carries none
+    except S.SitesError:
+        raise SetupError('This device is in use with another computer already. Take one that was just set up.') from None
+    generation = max(get_everyday(store, IDENTITY)['generation'], Book(home).generation) + 1
+    branches = dev.get_everyday_branches(generation, IDENTITY)      # refused on the device, nothing has begun
+    hot.begin(home)
+    move(dev, home, store, generation, branches)
+
+
 def told(home: str) -> list:
     """The places that take the key itself: [(context, address, whether it has the newest everyday key)].  An inbox has
     no address here: its own program tells it, and seals the mail anew."""
@@ -90,10 +129,20 @@ def told(home: str) -> list:
     return [(c, r.get('url', ''), r.get('generation', 0) >= newest) for c, r in sorted(known.items())]
 
 
-def steps(dev, holder, context: str, info):
+def steps(dev, holder, context: str, info, seed: hot.Seed = None):
     """What the device signs for a place that has an earlier everyday key: ('swap', body) for each seed replaced since it was
     last told, then ('replace', body).  Whoever gets a swap calls holder.swap_applied before asking for the next.
-    `info` gives what the place says of itself."""
+    Where the account answers to `seed`, the one on this computer, or to fewer seeds than the device has now, ('move', body)
+    does it all.  `info` gives what the place says of itself."""
+    known = holder.known[context]
+    if seed and seed.owns(context, known):
+        here = SoftwareHolder(seed.seed, IDENTITY, known['generation'])
+        here.known = holder.known
+        yield 'move', _ours(holder, context, here.move(info(), context, holder, holder.generation))
+        return
+    if len(known['keys']) < holder.slot_count:
+        yield 'move', _ours(holder, context, holder.grow(info(), context, holder.generation))
+        return
     for slot in dev.key_set_info()[3]:
         keys = dev.get_owner_keys(context, IDENTITY, slot)
         rec = holder.known[context]['keys'][slot - 1]
@@ -102,18 +151,68 @@ def steps(dev, holder, context: str, info):
     yield 'replace', holder.replace(info(), context, holder.generation)
 
 
-def tell(dev, home: str, store, context: str, place):
+def _ours(holder, context: str, body: dict) -> dict:
+    """A move, if this computer can sign in with the everyday key it names."""
+    if body['everyday'] != xonly_pubkey(holder.everyday_seckey(context, body['generation'])).hex():
+        raise HolderError('the device gave another everyday key than this computer has')
+    return body
+
+
+def tell(dev, home: str, store, context: str, place, seed: hot.Seed = None):
     """Give the inbox, which `place` reaches, the newest everyday key.  Everywhere else telling.py does it."""
     with STATE:
         holder, save = _holder(dev, home, store)
         try:
-            for name, body in steps(dev, holder, context, lambda: _reach(context, place.info)):
-                _reach(context, place.post, name, body)
-                if name == 'swap':
-                    holder.swap_applied(context, body)
+            for name, body in steps(dev, holder, context, lambda: _reach(context, place.info), seed):
+                try:
+                    _reach(context, place.post, name, body)
+                except Refused:
+                    body = there(place, holder.known[context], name, body)
+                    if not body:
+                        raise
+                applied(holder, context, name, body)
                 save()
         except (HolderError, ValueError) as e:
             raise SetupError(f'{context}: {e}.') from None
+
+
+def applied(holder, context: str, name: str, body: dict):
+    """The place has accepted a step: write it down with the account."""
+    if name == 'swap':
+        return holder.swap_applied(context, body)
+    if name == 'move':
+        more = {k: v for k, v in holder.known[context].items() if k == 'url'}
+        holder.moved(context, body)
+        holder.known[context].update(more)
+    return holder.replaced(context, body['generation'])
+
+
+def there(place, record: dict, name: str, body: dict):
+    """The step as a place has it that now refuses it, because it took it before and the answer was lost, or another computer
+    told it.  None if it has not."""
+    try:
+        for key in [body['curve']] if name == 'swap' else [k['curve'] for k in (body if name == 'move' else record)['keys']]:
+            for a in place.post('find', {'curve': key})['accounts']:
+                if a['account'] != body['account']:
+                    continue
+                if name == 'swap':
+                    return body if a['keys'][body['slot'] - 1]['curve'] == key else None
+                if name == 'move':
+                    return _moved_there(a, record, body)
+                return body if (a['generation'], a['everyday']) == (body['generation'], body['everyday']) else None
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+    return None
+
+
+def _moved_there(a: dict, record: dict, body: dict):
+    """Moved to those keys, if with an everyday key of theirs that came between, as another computer or a lost answer leaves
+    it: the numbers are then the place's own."""
+    generation, sequence = a['generation'], a['swap_sequence']
+    if (a['keys'], a['threshold']) != (body['keys'], body['threshold']) or type(generation) is not int or type(sequence) is not int \
+            or not record['generation'] <= generation <= GENERATION_MAX or not 0 < sequence <= DEVICE_SEQUENCE_MAX:
+        return None
+    return dict(body, generation=generation, sequence=sequence)
 
 
 def plain(text) -> str:
@@ -127,7 +226,7 @@ def _reach(context: str, call, *what) -> dict:
     except (OSError, ValueError):
         raise SetupError(f'{context} could not be reached. Try again later: the old key works there until then.') from None
     if what and not (isinstance(reply, dict) and reply.get('ok')):
-        raise SetupError(f'{context} did not take the new key: {plain(reply.get("error", "no reason given"))}.')
+        raise Refused(f'{context} did not take the new key: {plain(reply.get("error", "no reason given"))}.')
     return reply
 
 

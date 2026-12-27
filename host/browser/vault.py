@@ -13,7 +13,7 @@ from authority.holder_store import HolderFileError, NotOurDevice
 from authority.protocol import ProtocolError
 from authority.secret_store import (SecretStoreError, StoreHolder, everyday_record, get_everyday, make_store,
                                     put_everyday, record_branches)
-from desktop import replace, setup, signing
+from desktop import hot, replace, setup, signing
 
 from . import address
 
@@ -111,6 +111,9 @@ class Vault:
 
     def _ask(self, phase: str, act):
         """Do something with the device, unlocking it first if need be."""
+        if hot.state(self._home, self._store())[0] in (hot.HERE, hot.BEGUN, hot.DAMAGED):
+            raise S.SitesError('The seed is on this computer, and only the app asks for its password. Open the app and '
+                               'choose the key on the page itself.')
         found = self._ports()
         if len(found) != 1:
             raise S.SitesError('Several devices are plugged in. Leave only one.' if found else

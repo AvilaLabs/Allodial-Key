@@ -8,10 +8,11 @@ Item {
     id: page
     required property var key
     required property var list
+    property bool here: false       // the seed is on this computer: there is no device
     property bool adding: false
     readonly property bool working: list.busy || key.working
     readonly property bool ready: list.state === 'list'
-    readonly property string wait: !key.working ? '' : key.phase === 'unlock' ? 'Enter the PIN on the device.'
+    readonly property string wait: !key.working || here ? '' : key.phase === 'unlock' ? 'Enter the PIN on the device.'
         : key.phase === 'password' ? 'Approve it on the device.'
         : key.phase === 'earlier' ? 'This needs an earlier everyday key. Approve it on the device.'
         : key.phase === 'everyday' ? 'Approve it on the device.' : ''
@@ -95,7 +96,7 @@ Item {
         }
         Pill {
             visible: page.list.state === 'earlier'
-            text: 'Ask the device'
+            text: page.here ? 'Get that key' : 'Ask the device'
             enabled: !page.working
             Layout.topMargin: 24
             onClicked: page.list.look()
@@ -134,8 +135,9 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
-                CheckBox { id: device; Accessible.name: 'Make it device only'; palette.windowText: Theme.ink; Layout.leftMargin: -2 }
-                Words { words: page.list.deviceText; Layout.fillWidth: true }
+                CheckBox { id: device; visible: !page.here; Accessible.name: 'Make it device only'; palette.windowText: Theme.ink; Layout.leftMargin: -2 }
+                Words { visible: !page.here; words: page.list.deviceText; Layout.fillWidth: true }
+                Item { visible: page.here; Layout.fillWidth: true }
                 Pill { plain: true; text: 'Cancel'; enabled: !page.working; onClicked: page.adding = false }
                 Pill { id: add; text: 'Add'; enabled: !page.working && site.text.trim() !== ''; onClicked: page.list.add(site.text, login.text, device.checked) }
             }
@@ -225,6 +227,7 @@ Item {
                         spacing: 0
                         Pill { plain: true; text: 'Change password'; enabled: !page.working; onClicked: page.list.change(row.modelData.id) }
                         Pill {
+                            visible: !page.here || row.modelData.kind === 'device'
                             plain: true
                             text: row.modelData.kind === 'device' ? 'Make it on this computer' : 'Make it device only'
                             enabled: !page.working
@@ -282,7 +285,9 @@ Item {
         visible: page.ready
         Pill { plain: true; text: 'Save a copy of the list'; Layout.leftMargin: -18; enabled: !page.working && page.list.sites.length > 0; onClicked: save.open() }
         Pill { plain: true; text: 'Open a saved copy'; enabled: !page.working; onClicked: open.open() }
+        Item { visible: page.here; Layout.fillWidth: true }
         Text {
+            visible: !page.here
             textFormat: Text.PlainText
             text: page.key.phase === 'sync' || page.key.phase === 'carry' ? 'Syncing.' : page.list.carriedText
             color: ['changed', 'newer', 'earlier', 'long'].includes(page.list.carried) ? Theme.copper : Theme.dim
@@ -290,6 +295,7 @@ Item {
         }
         Pill {
             soft: true
+            visible: !page.here
             text: page.list.carried === 'newer' ? 'Get that key' : 'Sync'
             Accessible.name: text + ' with the device'
             enabled: !page.working

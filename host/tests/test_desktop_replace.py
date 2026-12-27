@@ -109,7 +109,8 @@ class Keeping(unittest.TestCase):
         self.assertEqual(replace.compare(book, MARKS[:1], {}), replace.SAME)
         self.assertEqual(replace.compare(book, MARKS[1:], {1: MARKS[0]}), replace.NEW)
         self.assertEqual(replace.compare(book, MARKS[1:], {}), replace.OTHER)
-        self.assertEqual(replace.compare(book, MARKS, {}), replace.OTHER)
+        self.assertEqual(replace.compare(book, MARKS, {}), replace.GROWN)
+        self.assertEqual(replace.compare(book, MARKS[::-1], {}), replace.OTHER)
         book.seeds = [MARKS[0], '03' * 8, '04' * 8]
         self.assertEqual(replace.compare(book, [MARKS[0], '05' * 8, '04' * 8], {2: '03' * 8}), replace.NEW)
         self.assertEqual(replace.compare(book, [MARKS[0], '05' * 8, '04' * 8], {3: '03' * 8}), replace.OTHER)

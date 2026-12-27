@@ -293,8 +293,12 @@ def open_holder(a, home: Home, store):
         state = home.load_optional(name)
         g, branches = everyday_all(store(), w)
         wo = home.watchonly(w) if os.path.exists(home._file(f'watchonly-{w}.json')) else None
-        holder, stored = DeviceHolder(
-            getattr(a, 'open_device', None) or (lambda: connect_known(a, store)), g, branches, w, wo), [g]
+        if getattr(a, 'hot_seed', None):    # the desktop app's, for a seed that is on no device
+            holder, stored = SoftwareHolder(a.hot_seed, w, g), [g]
+            holder.kept[g] = branches
+        else:
+            holder, stored = DeviceHolder(
+                getattr(a, 'open_device', None) or (lambda: connect_known(a, store)), g, branches, w, wo), [g]
         # the branches kept for the generations the recognizers are at (a replaced seed leaves them)
         for kg in state.get('kept_generations', []):
             d = get_everyday(store(), f'{w}-{kg}')
@@ -315,19 +319,23 @@ def open_holder(a, home: Home, store):
                 store().delete('everyday', f'{w}-{g}')       # no recognizer is at it any more
             out['kept_generations'] = sorted(holder.kept)
         else:
-            if holder.generation != stored[0]:
-                put_everyday(store(), w, secret_everyday_record(w, holder.generation, holder.kept[holder.generation]))
-                stored[0] = holder.generation
-            # the other generations in use, as for a software holder
+            # the other generations in use, as for a software holder.  In this order, so that whatever is written down
+            # as in use is there, wherever this stops
             others = {g: b for g, b in holder.kept.items() if g != holder.generation}
             for g, branches in others.items():
                 rec = secret_everyday_record(w, g, branches)
                 if get_everyday(store(), f'{w}-{g}') != rec:
                     put_everyday(store(), f'{w}-{g}', rec)
-            for g in set(state.get('kept_generations', [])) - set(others):
-                store().delete('everyday', f'{w}-{g}')
-            if others or state.get('kept_generations'):
+            unused = set(state.get('kept_generations', [])) - set(others)
+            if others or unused:
+                out['kept_generations'] = sorted(unused | set(others))
+                home.save(name, out)
                 out['kept_generations'] = sorted(others)
+            if holder.generation != stored[0]:
+                put_everyday(store(), w, secret_everyday_record(w, holder.generation, holder.kept[holder.generation]))
+                stored[0] = holder.generation
+            for g in unused:
+                store().delete('everyday', f'{w}-{g}')
         home.save(name, out)
         state['kept_generations'] = out.get('kept_generations', [])
     return holder, save

@@ -18,7 +18,8 @@ from authority.holder import DeviceUnavailable
 from authority.protocol import NO_CONTACT
 from authority.secret_store import make_store
 
-from . import signing, words
+from . import hot, signing, words
+from .computers import Book
 from .page import Worker, shown
 
 QUESTIONS_MAX = 20
@@ -185,7 +186,10 @@ class Approvals(QObject, Worker):
             return ''
         r = self._q.request
         action = 'forget' if r['action'] == 'contact' and r['address'] == NO_CONTACT else r['action']
-        return words.APPROVE[action][i].replace('{site}', r['context']).replace('{address}', r.get('address') or '')
+        text = words.APPROVE[action][i]
+        if self._key.hot.owner:
+            text = text.replace(words.DEVICE_TOO, words.PASSWORD_TOO)
+        return text.replace('{site}', r['context']).replace('{address}', r.get('address') or '')
 
     @Slot(str)
     def deny(self, question_id: str):
@@ -218,7 +222,7 @@ class Approvals(QObject, Worker):
     def _on_device(self, question_id: str):
         if self._q and self._q.id == question_id:
             q = self._q
-            self._key.ask('site', lambda dev: self._sign(q, dev))
+            self._key.ask('site', lambda dev: self._sign(q, dev), hot.shows_request(q.request, Book(self._home).generation))
             self.changed.emit()
 
     @Slot()

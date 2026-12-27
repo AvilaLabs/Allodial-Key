@@ -9,6 +9,7 @@ ApplicationWindow {
     required property var passwords
     required property var approvals
     required property var inbox
+    required property var hot
     property string tab: 'device'
     readonly property bool setup: !key.shown
     property int point: 0       // which of the step's points the drawing shows
@@ -45,7 +46,7 @@ ApplicationWindow {
         Text { textFormat: Text.PlainText; text: 'Allodial Key'; color: Theme.ink; font.pixelSize: 14; font.weight: 500 }
         Item { implicitWidth: 14 }
         Repeater {
-            model: win.setup ? [] : [['device', 'Device'], ['passwords', 'Passwords'], ...(win.inbox.added || win.tab === 'inbox' ? [['inbox', 'Inbox']] : [])]
+            model: win.setup || win.hot.step !== '' ? [] : [['device', 'Device'], ['passwords', 'Passwords'], ...(win.inbox.added || win.tab === 'inbox' ? [['inbox', 'Inbox']] : [])]
             AbstractButton {
                 id: tabButton
                 required property var modelData
@@ -105,7 +106,7 @@ ApplicationWindow {
                         width: parent.width
                         spacing: 4
                         Repeater {
-                            model: win.setup ? win.model.help : win.tab === 'passwords' ? win.passwords.help : win.tab === 'inbox' ? win.inbox.help : win.key.help
+                            model: win.hot.step !== '' ? win.hot.help : win.setup ? win.model.help : win.tab === 'passwords' ? win.passwords.help : win.tab === 'inbox' ? win.inbox.help : win.hot.here ? win.hot.help : win.key.help
                             ColumnLayout {
                                 required property var modelData
                                 required property int index
@@ -124,12 +125,24 @@ ApplicationWindow {
 
     DevicePage {
         key: win.key
+        hot: win.hot
         listening: win.approvals.listening
-        visible: !win.setup && win.tab === 'device'
+        visible: !win.setup && win.tab === 'device' && !win.hot.here
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
         onSetUp: { help.close(); win.model.restart(); win.key.hide() }
         onPasswords: win.tab = 'passwords'
         inbox: win.inbox
+        onAddInbox: win.tab = 'inbox'
+    }
+
+    HotPage {
+        key: win.key
+        hot: win.hot
+        inbox: win.inbox
+        listening: win.approvals.listening
+        visible: !win.setup && win.tab === 'device' && win.hot.here
+        anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
+        onPasswords: win.tab = 'passwords'
         onAddInbox: win.tab = 'inbox'
     }
 
@@ -143,6 +156,7 @@ ApplicationWindow {
 
     PasswordsPage {
         key: win.key
+        here: win.hot.here
         list: win.passwords
         visible: !win.setup && win.tab === 'passwords'
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
@@ -152,7 +166,19 @@ ApplicationWindow {
         target: win.approvals
         function onArrived() { help.close(); win.alert(0); win.raise(); win.requestActivate() }
     }
-    Approve { asked: win.approvals; key: win.key; anchors.fill: parent; z: 2 }
+    Connections {
+        target: win.hot
+        property string last: ''
+        function onChanged() { if (win.hot.step !== last) { last = win.hot.step; help.close() } }
+        function onMade() { win.tab = 'device' }
+    }
+    HotSetup {
+        hot: win.hot
+        anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom }
+        z: 3        // also over what a site asks for: the password may have been forgotten there
+    }
+    Approve { asked: win.approvals; key: win.key; here: win.hot.here; anchors.fill: parent; z: 2 }
+    HotAsk { hot: win.hot; anchors.fill: parent; z: 4 }
 
     // -- the step
     RowLayout {
@@ -260,6 +286,14 @@ ApplicationWindow {
                     }
                 }
 
+                Text {
+                    textFormat: Text.PlainText
+                    visible: win.hot.leaving && win.model.name === 'seed'
+                    text: 'Make a new seed there. The words you have were on a computer, and this app refuses them.'
+                    color: Theme.ink; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
+                    Layout.fillWidth: true; Layout.topMargin: 18
+                }
+
                 // installing
                 ColumnLayout {
                     visible: win.model.name === 'install' && win.model.busy
@@ -327,6 +361,12 @@ ApplicationWindow {
         spacing: 8
         Text { textFormat: Text.PlainText; text: 'Step ' + win.model.number + ' of ' + win.model.count; color: Theme.dim; font.pixelSize: 14 }
         Item { Layout.fillWidth: true }
+        Pill {
+            plain: true
+            text: 'Start without a device'
+            visible: win.model.name === 'welcome' && !win.hot.again
+            onClicked: { help.close(); win.hot.begin() }
+        }
         Pill {
             plain: true
             text: 'I already have one'

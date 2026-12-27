@@ -7,6 +7,7 @@ Rectangle {
     id: page
     required property var asked
     required property var key
+    property bool here: false       // the seed is on this computer: there is no device
     property string ready: ''       // the question that has been in view long enough to be read
     readonly property bool working: asked.busy || key.working
     visible: asked.asking
@@ -63,7 +64,7 @@ Rectangle {
         Text {
             textFormat: Text.PlainText
             visible: page.key.working
-            text: page.key.phase === 'unlock' ? 'Enter the PIN on the device.' : page.key.phase === 'site' ? 'Approve it on the device.' : 'Waiting for the device.'
+            text: page.here ? 'Signing.' : page.key.phase === 'unlock' ? 'Enter the PIN on the device.' : page.key.phase === 'site' ? 'Approve it on the device.' : 'Waiting for the device.'
             color: Theme.ink; font.pixelSize: 15
             Layout.topMargin: 32
         }
