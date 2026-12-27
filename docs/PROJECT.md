@@ -122,8 +122,10 @@ phone. This is Jade's PIN server design, with the server replaced by something t
 
 The device makes the secret, 32 random bytes, when the PIN is set. It hands the secret to the
 computer and records a tag of it only after the computer confirms that it was saved. At unlock
-it asks for the secret, refuses a wrong one before any PIN attempt is counted, and derives the
-key that opens the seed from the PIN and the secret together.
+it first proves to the computer that it knows that tag, so a false device is found out before a
+PIN is entered on it. Then it asks for the secret, which comes masked, refuses a wrong one
+before any PIN attempt is counted, and derives the key that opens the seed from the PIN and the
+secret together.
 
 Up to four holders can unlock one device. The seed is stored under a random key, and each
 holder has its own copy of that key, locked by the PIN and that holder's secret. They share

@@ -21,7 +21,7 @@ With a device on USB:
 
 ```
 C="python3 -m authority.cli --device serial:/dev/ttyACM0"
-$C unlock                          # the PIN is typed on the device
+$C unlock                          # the device proves it is yours, then the PIN is typed on it
 $C watchonly                       # this computer keeps the watch-only key
 $C everyday 0                      # and the everyday key, generation 0
 $C address shop.example            # owner and everyday key at a site, no device needed
@@ -31,7 +31,8 @@ $C replace shop.example 1          # after a computer was lost: generation 1
 ```
 
 `python3 -m authority.cli --help` lists the rest. A debug build takes `test-seed`, which loads
-the public test seed.
+the public test seed. A test seed has no unlock secret to prove, so the commands after it need
+`--unproved`.
 
 **Unlocking** takes the PIN, typed on the device, and a secret that this computer keeps
 ([PROJECT.md](../docs/PROJECT.md) section 5). `add-holder`, `holders` and `remove-holder`
@@ -180,7 +181,8 @@ DEVICE=ble:AA:BB:CC:DD:EE:FF/public python3 -m unittest tests.test_device
 |---|---|
 | `test_crypto`, `test_hashsig`, `test_message`, `test_examples` | the key tree, both signatures, the message rules and [examples.json](../docs/examples.json) |
 | `test_protocol`, `test_threshold`, `test_web` | the protocol, sets of seeds, the browser flow |
-| `test_device`, `test_device_*` | the device: approvals, unlocking, storage, sets of seeds, damaged and hostile messages |
+| `test_device`, `test_device_*`, `test_holder` | the device: approvals, the proof before the PIN, unlocking, storage, sets of seeds, damaged and hostile messages |
+| `test_write_limit` | how often the list may be rewritten; a device it is run on has to be freshly started |
 | `test_qr_airgap`, `test_webcam` | the QR codes, on an emulator built with `--camera` |
 | `test_passwords`, `test_browser`, `test_browser_real` | passwords, the list of sites, the extension |
 | `test_inbox`, `test_inbox_*` | the inbox |

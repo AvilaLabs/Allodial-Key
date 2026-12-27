@@ -17,7 +17,8 @@ The device has to be set up on a computer first.
 1. On the computer, **Device**, then **Add a phone**.  The device asks for its PIN
    and makes an unlock secret for the phone.  The computer shows it as a QR code.
 2. The phone reads the code.
-3. The device goes into the phone with a USB-C cable.  After the PIN and an
+3. The device goes into the phone with a USB-C cable.  It proves that it made the
+   secret, and the app says to enter the PIN only then.  After the PIN and an
    approval on its screen, it gives the phone the everyday key.
 4. The list of sites comes over the same cable, if the device was at the computer
    since the list was last changed.

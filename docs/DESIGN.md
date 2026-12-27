@@ -265,6 +265,7 @@ hash-based keys have no public derivation.
 | Request | Shows | Returns |
 |---|---|---|
 | `authority_get_keyset {}` | nothing; it needs an unlocked device and gives no whole key | number of seeds, threshold, which are on the device only, which slots have an old seed, and a mark for each seed and old seed (section 6) |
+| `authority_prove {id, nonce}` | nothing; locked or unlocked | a nonce of its own, and the proof that it made the unlock secret with that id (below) |
 | `authority_get_watchonly {wallet, slot}` | "Share the watch-only key of identity #w?" | chain code and public key of `m/P'/w'/0'` from that seed |
 | `authority_get_everyday {wallet, generation}` | "Give this computer the everyday key...", "It can sign as you until the key is replaced." | chain code and private key of `m/P'/w'/1'/g'`, one for each seed |
 | `authority_get_pubkey {wallet, context, slot, old}` | the context, and "old seed" if it is one | that seed's owner key pair |
@@ -275,7 +276,7 @@ hash-based keys have no public derivation.
 | `authority_contact {wallet, context, address, sequence, ae_host_commitment}` | "Set contact address at" the context, the address, "Sequence #n" (or "Remove contact address"), ID | commitments, then both signatures |
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
 | `authority_get_list {part}` | nothing; it needs an unlocked device | the sealed list of sites it carries, 2048 bytes at a time, with the size and SHA-256 of the whole |
-| `authority_put_list {was, size, hash, part, data}` | nothing; the same | done, or refused if the list it replaces is no longer the one whose hash is `was` |
+| `authority_put_list {was, size, hash, part, data}` | nothing; the same | done, or refused if the list it replaces is no longer the one whose hash is `was`, or if there were too many: 20 at once, then one more every 10 minutes |
 
 With several seeds, each request that signs also takes `signers`, the slots
 that sign: exactly as many as the threshold, the first ones if left out.  The
@@ -322,6 +323,19 @@ the messages are as in the table.
   next message from the source that sent the request.  A message from another
   source (the camera while USB has the exchange, say) is answered with an error
   and the exchange goes on: it is not ended, and no PIN attempt is counted.
+- **The device proves itself before the PIN.**  It keeps a tag of each holder's
+  secret, `tag = TH("authority/v0/holder/tag", secret)`, which the holder can
+  make too and neither ever sends.  `authority_prove` returns
+  `TH("authority/v0/holder/proof", tag || id || host nonce || device nonce)`.
+  The holder's software asks for it before every unlock, and once on every
+  connection before it relies on anything the device says.  There is no way
+  round it for older firmware, since a look-alike would claim to be old.
+- **The secret goes back masked.**  `holder_get {ids, nonce}` is the device's
+  question at an unlock.  The answer is `authority_holder {id, nonce, secret}`
+  with the secret XORed with `TH("authority/v0/holder/mask", tag || id ||
+  device nonce || host nonce)`.  The device takes the mask off and compares the
+  tag before it counts a PIN attempt.  A new secret (`holder_store`) goes in the clear, as
+  nothing is shared before it.
 - Adding a holder asks for the PIN again, and counts it as an unlock does: an
   attempt is used before the check and restored if the PIN is right, and the
   last wrong one erases the device.
@@ -392,11 +406,13 @@ no cable and no radio.  Choose "Air gap (QR)" on the device's home screen.
   device's top-left button and the device is back to scanning.  The top-left
   button on the scan screen leaves the loop.
 - **What it will run.**  `get_version_info`, `auth_user`, every `authority_*`
-  message (the holder answers, the add, remove and list holder requests and
+  message (the holder answers, the proof, the add, remove and list holder requests and
   the key and signature requests), and `cancel`.  Anything else is refused,
   every `debug_*` method included, and so are `logout`, `add_entropy` and
   `set_epoch`.  A payload that is not exactly one complete request is not
   passed on at all.
+- **No proof first.**  The computer does not ask for `authority_prove` here, which would be two
+  more codes to hold up.  The secret is masked as always.
 - **Nothing changes on the device.**  Every confirmation screen is as on
   USB and Bluetooth; the PIN is typed on the device; unlock is `auth_user`
   and the holder exchange, with the same rules for wrong secrets (refused
@@ -518,9 +534,6 @@ signature on.
   [broken](https://documentation.espressif.com/AR2023-005%20Security%20Advisory%20Concerning%20Bypassing%20Secure%20Boot%20and%20Flash%20Encryption%20Using%20EMFI%20EN.html)
   with an electromagnetic pulse.  Espressif has fixed that only in later chips.  The S3's
   encryption may still be open to measuring its power use, which takes a laboratory.
-- **A device that proves itself.**  A computer or phone cannot tell a look-alike from the real
-  device before it sends its half of the unlock ([THREATS.md](THREATS.md) section 2).  The
-  answer is a device that first proves it knows the unlock secret.
 - **Release keys.**  Neither the firmware nor the Android app has one yet, so there are no
   releases.
 - **Everyday signing once the curve is cut off.**  After a recognizer's cutoff only owner

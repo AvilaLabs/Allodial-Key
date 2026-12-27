@@ -55,11 +55,21 @@ sites, which shows its size in steps of 512 bytes and nothing else.
 **Other firmware.** Boards are open, so someone alone with the device for a few minutes can load
 firmware that records the PIN and the seed the next time it is used.
 
-**A look-alike.** Neither a computer nor a phone can tell a false device from the real one. One
-that claims to be locked gets that computer's unlock secret. One that claims to be unlocked gets
-the sealed list, and can hand over an everyday key that its maker knows. Its owner still has to
-plug it in. The answer is a device that proves it knows the unlock secret first, which is not
-built.
+**A look-alike.** A computer or phone has the device prove that it made their unlock secret, before
+anybody is told to enter a PIN and before anything it says is believed. One that cannot gets
+nothing, and the app says so. The secret itself is masked on the way with something only the two
+of them can make. What is left:
+
+- **A PIN typed anyway.** A false device can show the same PIN screen. The app says not to enter
+  a PIN, and the person has to look there first.
+- **A false device that passes everything on** to the real one, stolen, in the thief's hands. It
+  passes the proof, learns the PIN as it is typed, and the real device unlocks for the thief that
+  once.
+- **Someone who has read the flash chip** knows what the proof is made from.
+- **The first setup,** when there is nothing yet to compare with. The secret also goes over the
+  cable in the clear that one time, and again when a computer is added.
+- **Over QR codes** the proof is left out, since every message is two codes held up by hand. The
+  secret is masked there too, but a false device that claims to be unlocked is not found out.
 
 
 ## 3. Malware on the computer
@@ -87,7 +97,8 @@ wait for an approval on the device's own screen. These rules keep that approval 
 
 Malware that the device is unlocked for can also erase the sealed list it carries, put an old
 one back, or write it over and over. The next sync brings back what the other computers know.
-Nothing limits the writing, which wears out the flash.
+The device takes 20 new lists at once and then one every ten minutes, so the writing cannot wear
+out its flash.
 
 
 ## 4. A breached site

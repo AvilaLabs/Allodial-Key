@@ -91,9 +91,11 @@ replacement is put right when it is merged.
 others through the device.  It keeps one sealed copy (`main/list_store.c`), which
 it does not open.  Whenever an unlocked device is at a computer with the app open, or
 at a phone, its copy and the list there are merged and both keep the result.  The
-app says when the device lacks something.  Nothing needs approving for this.
+app says when the device lacks something.  Nothing needs approving for this.  The
+device takes 20 changes at once and then one every ten minutes, to spare its flash.
+One that has to wait is not lost, and goes over with the next sync.
 
-Only one thing stops it.  If the everyday key was replaced on another computer,
+Otherwise only one thing stops it.  If the everyday key was replaced on another computer,
 the copy is sealed with the newer key, and the app offers to get that key first.
 Anyone the device was unlocked for can have written that copy, so the app takes the
 key only if it opens the copy, and never one more than 16 numbers ahead.
