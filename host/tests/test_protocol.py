@@ -263,6 +263,70 @@ class ByEverydayKey(Base):
         self.assertEqual(len(self.rec.accounts), 2)
 
 
+class Move(Base):
+    """An account goes to other keys, and another number of them."""
+    SEEDS = [bytes([i]) * 64 for i in (11, 12, 13)]
+
+    def body(self, to, **more):
+        return self.h.move(self.info(), CTX, to, **more)
+
+    def test_from_one_seed_to_three(self):
+        self.signup()
+        to = SoftwareHolder(self.SEEDS, threshold=2)
+        account = self.h._account_id(CTX)
+        self.assertTrue(self.rec.chain(self.h.register_chain(self.info(), CTX, 1, 10))['ok'])
+        body = self.body(to)
+        self.assertEqual(len(body['sigs']), 1)
+        self.assertEqual(len(body['new_sigs']), 2)
+        self.assertEqual(self.rec.move(body), {'ok': True})
+        to.moved(CTX, body)
+        self.assertEqual(list(self.rec.accounts), [account])
+        self.assertEqual((self.acct()['threshold'], len(self.acct()['keys']), self.acct()['generation']), (2, 3, 1))
+        # the new keys do everything, under the old name, and the old ones nothing
+        self.assertEqual(self.rec.signin(to.signin(self.info(), CTX))['account'], account)
+        self.assertTrue(self.rec.contact(to.set_contact(self.info(), CTX, 'me@mail.example', 1))['ok'])
+        self.assertTrue(self.rec.chain(to.register_chain(self.info(), CTX, 2, 10))['ok'])
+        self.refused(self.rec.signin(self.h.signin(self.info(), CTX)), 'bad signature')
+        self.refused(self.rec.contact(self.h.set_contact(self.info(), CTX, 'thief@mail.example', 2)))
+        self.refused(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX)))
+        self.refused(self.rec.move(body), 'grow')
+        # and one set can move to the next, here with a seed that stays
+        third = SoftwareHolder([self.SEEDS[0], b'\x21' * 64], threshold=1)
+        body = to.move(self.info(), CTX, third)
+        self.assertEqual(self.rec.move(body), {'ok': True})
+        third.moved(CTX, body)
+        self.assertTrue(self.rec.signin(third.signin(self.info(), CTX))['ok'])
+
+    def test_both_sides_sign(self):
+        self.signup()
+        to, other = SoftwareHolder(self.SEEDS, threshold=2), SoftwareHolder(b'\x31' * 64)
+        good = self.body(to)
+        before = copy.deepcopy(self.rec.accounts)
+        for change in ({'sigs': []}, {'new_sigs': []}, {'sigs': good['new_sigs']}, {'new_sigs': good['sigs'] * 2},
+                       {'new_sigs': good['new_sigs'][:1]}, {'new_sigs': good['new_sigs'][:1] * 2}, {'threshold': 1}, {'threshold': 4},
+                       {'threshold': 3}, {'keys': good['keys'][:2]}, {'keys': good['keys'][::-1]}, {'keys': good['keys'][:1] * 3},
+                       {'keys': []}, {'everyday': good['keys'][0]['curve']}, {'everyday': '00' * 32}, {'generation': 2}, {'sequence': 2},
+                       {'generation': 0}, {'generation': 17}, {'sequence': 0}, {'sequence': 1025}, {'account': '00' * 32}):
+            self.refused(self.rec.move(dict(good, **change)))
+        self.assertEqual(self.rec.accounts, before)
+        for f in good:
+            self.refused(self.rec.move({k: v for k, v in good.items() if k != f}))
+        # somebody else's account does not take it, nor keys that sign nothing
+        self.assertTrue(self.rec.signup(other.signup(self.info(), CTX))['ok'])
+        self.refused(self.rec.move(dict(good, account=other._account_id(CTX))), 'bad owner signature')
+        with patch.object(to, '_owner_sign', SoftwareHolder([bytes([i]) * 64 for i in (41, 42, 43)])._owner_sign):
+            self.refused(self.rec.move(self.body(to)), 'bad owner signature')
+        self.assertTrue(self.rec.move(good)['ok'])
+
+    def test_an_everyday_key_in_use(self):
+        self.signup()
+        to = SoftwareHolder(self.SEEDS[0])
+        body = self.body(to)
+        to.generation = body['generation']
+        self.assertTrue(self.rec.signup(to.signup(self.info(), CTX))['ok'])
+        self.refused(self.rec.move(body), 'has that everyday key')
+
+
 class Replace(Base):
     def test_everyday_leak(self):
         self.signup()

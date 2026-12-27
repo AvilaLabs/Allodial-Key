@@ -26,9 +26,9 @@ SIGNUP_GENERATION_MAX = 1023    # sign-up: a generation below 1024
 REPLACE_STEP = 16               # replace: greater than the stored generation, at most this much more
 COUNTER_STEP = 1024             # contact sequence and chain series: greater than stored, at most this much more
 DEVICE_SEQUENCE_MAX = 2**20     # the most the device signs for a sequence or a series
-STATEMENT_STARTS = ('sign up', 'sign in', 'contact', 'chain', 'swap')
-REQUESTS = ('signup', 'signin', 'replace', 'contact', 'chain', 'swap', 'signin-chain', 'find')
-SWAP_STEP = COUNTER_STEP        # swap: sequence greater than the stored swap sequence, at most this much more
+STATEMENT_STARTS = ('sign up', 'sign in', 'contact', 'chain', 'swap', 'move')
+REQUESTS = ('signup', 'signin', 'replace', 'contact', 'chain', 'swap', 'move', 'signin-chain', 'find')
+SWAP_STEP = COUNTER_STEP        # swap and move: sequence greater than the stored swap sequence, at most this much more
 
 
 class ProtocolError(ValueError):
@@ -96,7 +96,7 @@ def signin_statement(challenge: bytes) -> str:
 
 def statement_start(message: str) -> bool:
     """True if the message begins with the first words of a statement defined here
-    ('sign up', 'sign in', 'contact', 'chain', 'swap'): the device signs those only through the
+    ('sign up', 'sign in', 'contact', 'chain', 'swap', 'move'): the device signs those only through the
     requests that build them itself (mirrors main/authority_message.c)."""
     return isinstance(message, str) and any(
         message == w or message.startswith(w + ' ') for w in STATEMENT_STARTS)
@@ -125,6 +125,17 @@ def swap_statement(slot: int, curve: bytes, hash_pk: bytes, sequence: int) -> st
     hash_pk = bytes_field(hash_pk, 32, 'hash key')
     int_field(sequence, 0, 2**63 - 1, 'sequence')
     return _checked(f'swap slot {slot} curve {curve.hex()} hash {hash_pk.hex()} sequence {sequence}')
+
+
+def move_statement(key_set: bytes, everyday_pk: bytes, generation: int, sequence: int) -> str:
+    """The account's keys, their number and the threshold are now those of this key set, and its everyday key this one.
+    Signed by the keys there are and by the new ones."""
+    key_set = bytes_field(key_set, 32, 'key set')
+    everyday_pk = bytes_field(everyday_pk, 32, 'everyday key')
+    int_field(generation, 0, INDEX_MAX, 'generation')
+    int_field(sequence, 0, 2**63 - 1, 'sequence')
+    return _checked(f'move keys {key_set.hex()} everyday {everyday_pk.hex()} generation {generation} '
+                    f'sequence {sequence}')
 
 
 # -- hash chain (section 6) ----------------------------------------------------

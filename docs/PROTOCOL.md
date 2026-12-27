@@ -24,7 +24,7 @@ for byte in section 11.
 3. **Every owner action is a statement a person reads.**  The device shows
    the exact text before signing; the recognizer rebuilds the same text and
    checks the signature against it.  Nothing is signed that was not shown.
-   A statement that names a key (sign-up, a swap) or a value derived from one
+   A statement that names a key (sign-up, a swap, a move) or a value derived from one
    (a chain's anchor) is composed by the device itself from keys it derives, so
    the holder's computer cannot put a key of its own in it, and the device
    signs no free text that begins like a statement (section 2).  The
@@ -56,7 +56,7 @@ for byte in section 11.
   multisig does (DESIGN.md section 6).  The account holds one owner key pair
   per seed, in slots numbered from 1: the curve key and the hash-based key.
   Its **threshold** `m`, from 1 to the number of slots `n`, is how many
-  different slots must sign each owner action, and is fixed at sign-up.  With
+  different slots must sign each owner action.  Only a move changes it (section 5).  With
   2 of 3, one stolen seed signs nothing and one lost seed costs nothing.
   How the seeds are backed up and which devices hold them is the holder's
   choice (DESIGN.md section 6); the recognizer cannot tell.
@@ -72,7 +72,7 @@ for byte in section 11.
   characters, no space at either end, no two together), signed as
   `TH("authority/v0/message", len(context) || context || statement)`.
 - **Statements the protocol defines** begin with `sign up `, `sign in `,
-  `contact `, `chain ` or `swap `.  The device signs a statement only through its own
+  `contact `, `chain `, `swap ` or `move `.  The device signs a statement only through its own
   request for it (sections 3 and 5), and refuses any other message that begins
   with one of these (or is exactly one of these words).
 - Hex is lowercase.  Numbers are decimal, without leading zeros.
@@ -178,8 +178,8 @@ device holds the seeds for them.
   someone else would be the same swap, once per seed, but the statement would
   name a key that another person's device derived, which breaks rule 3 as it
   stands; DESIGN.md section 6 gives Bitcoin's answer, registering the other
-  devices first.  Changing the number of seeds or the threshold is not defined
-  yet.  The everyday key comes from all the account's seeds together
+  devices first.  Changing the number of seeds or the threshold is a
+  move, below.  The everyday key comes from all the account's seeds together
   (DESIGN.md section 3), so a generation made after a seed is replaced is a
   different key.  The computer keeps the everyday branches it already has, so
   sign-in goes on working at recognizers not yet swapped.  After a swap,
@@ -188,6 +188,27 @@ device holds the seeds for them.
   A device that keeps the old seed until every recognizer has the swap
   (DESIGN.md section 6) can sign the swap with it, so a lone seed and a set
   where every seed must sign can be replaced as well.
+
+- **Move to other keys:**
+
+  `move keys <key set> everyday <everyday key> generation <g> sequence <n>`
+
+  gives the account a whole new key set, with any number of seeds and any
+  threshold, and its everyday key, in one step.  It takes an account from a seed
+  on a computer to a device, or from one seed to a set.  The key set is that of
+  section 2, over the new pairs.  The statement is signed twice.  `sigs` are the
+  owner signatures of the keys the account has, as for a swap.  `new_sigs` are
+  those of the new set, from as many of its slots as its own threshold, because
+  an account moved to keys that nobody holds would be lost for good.  `g` follows
+  the rule of a replacement and `n` that of a swap, with the same counter.  The old
+  keys and the old everyday key stop working at once, the sessions and the chain
+  end, and the account keeps its name.
+
+  The device composes the statement from the keys it holds, as at sign-up, so it
+  can only be asked to sign for its own.  A seed on a computer signs its half
+  there.  Whoever copied that seed can make the same move to keys of their own,
+  and the first one counts.  Between two devices a move is not defined yet, for the
+  reason given for a swap.
 
 - **Find the account.**  An account keeps its first name through every swap,
   and a restored device can only derive its current keys.  So a holder whose
@@ -276,6 +297,7 @@ Version 0 runs over HTTP with JSON bodies, hex for bytes, under
 | `POST contact` | `{account, address, sequence, sigs}` | `{ok}` |
 | `POST chain` | `{account, generation, series, anchor, length, sigs}` | `{ok}` |
 | `POST swap` | `{account, slot, curve, hash, sequence, sigs}` | `{ok}` |
+| `POST move` | `{account, keys, threshold, everyday, generation, sequence, sigs, new_sigs}` | `{ok}` |
 | `POST signin-chain` | `{account, value}` | `{ok, position}` |
 | `POST find` | `{curve}` | `{ok, accounts}` |
 
@@ -350,7 +372,7 @@ Sec-Fetch-Site headers, and forbids framing.  The context is the site's host
 as the browser sees it, and a site serves over https.
 
 **Replacing a key.**  A site also answers `GET info`, `POST replace` and `POST
-swap` of section 8 directly, so that the holder's program can give it a new key
+swap` and `POST move` of section 8 directly, so that the holder's program can give it a new key
 with no browser.  Each carries the owner's signatures and needs nothing else.
 There is no challenge in them and they do not run out, so they can be signed in
 one go and sent later, through any network.  Sending them all at once lets sites

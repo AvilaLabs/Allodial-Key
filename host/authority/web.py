@@ -9,7 +9,7 @@ challenge from Recognizer.info() and a return URL on this origin; the app
 answers with a POST of the protocol body to /authority/v0/return/<action>.
 
 The holder's program also replaces keys here, with no browser: GET info, POST
-replace and POST swap of docs/PROTOCOL.md section 8, each carrying the owner's
+replace, POST swap and POST move of docs/PROTOCOL.md section 8, each carrying the owner's
 own signatures.
 
 The site's context is its host as the browser sees it, so it must be the
@@ -71,7 +71,7 @@ PRE_TTL = 600
 TOKEN_TTL = 300
 TABLE_MAX = 10000
 BODY_MAX = 1 << 16
-OWNER_BODY_MAX = 1 << 20     # the hash-based signatures of up to 15 seeds
+OWNER_BODY_MAX = 1 << 20     # the hash-based signatures of up to 15 seeds, twice for a move
 COOKIE = 'sid'
 PRE_COOKIE = 'pre'
 RETURN_PREFIX = RETURN_PATH
@@ -320,7 +320,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlsplit(self.path)
-        if u.path in (P.PATH + 'replace', P.PATH + 'swap'):
+        if u.path in (P.PATH + 'replace', P.PATH + 'swap', P.PATH + 'move'):
             return self._owner(u.path[len(P.PATH):])
         form = self._form()
         if form is None:

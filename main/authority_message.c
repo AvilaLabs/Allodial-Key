@@ -45,7 +45,7 @@ bool auth_message_valid(const char* message, const size_t len)
 
 bool auth_message_is_statement(const char* message, const size_t len)
 {
-    static const char* const firsts[] = { "sign up", "sign in", "contact", "chain", "swap" };
+    static const char* const firsts[] = { "sign up", "sign in", "contact", "chain", "swap", "move" };
     if (!message) {
         return false;
     }

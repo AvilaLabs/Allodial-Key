@@ -328,6 +328,38 @@ class Holder:
         rec['keys'][body['slot'] - 1] = {'curve': body['curve'], 'hash': body['hash']}
         rec['swap_sequence'] = body['sequence']
 
+    def _move_signed(self, context: str, generation: int, sequence: int, slots):
+        """([(owner key, hash-based owner key)] per slot, everyday key, [(slot, sig, hash_sig)]): an account moves to
+        this holder's keys"""
+        everyday = xonly_pubkey(K.everyday_seckey_from_branches(self._everyday_branches(generation), context))
+        pairs = self._all_keys(context)
+        return pairs, everyday, self._owner_sign(context, slots, P.move_statement(
+            K.key_set(pairs, self.threshold), everyday, generation, sequence))
+
+    def move(self, info, expect: str, to: 'Holder', generation: int = None) -> dict:
+        """Give the account the keys that `to` holds, another number of them maybe (PROTOCOL.md section 5).  This holder
+        signs in software; `to` signs that it has the new ones.  Call moved() once the recognizer has accepted it."""
+        context = self._check_context(info, expect)
+        rec = self.known.get(context)
+        if rec is None:
+            raise HolderError('no record of an account at this recognizer')
+        generation = max(to.generation, rec['generation'] + 1) if generation is None else generation
+        if not rec['generation'] < generation <= min(rec['generation'] + P.REPLACE_STEP, P.GENERATION_MAX):
+            raise HolderError('that everyday key is too far from the one the recognizer has')
+        sequence = rec['swap_sequence'] + 1
+        pairs, everyday, new = to._move_signed(context, generation, sequence, list(range(1, to.threshold + 1)))
+        statement = P.move_statement(K.key_set(pairs, to.threshold), everyday, generation, sequence)
+        return {'account': rec['account'], 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs],
+                'threshold': to.threshold, 'everyday': everyday.hex(), 'generation': generation, 'sequence': sequence,
+                'sigs': self._sigs(self._owner_sign(context, self._signers(context), statement)),
+                'new_sigs': self._sigs(new)}
+
+    def moved(self, context: str, body: dict):
+        """Record, in the holder that has the new keys, that the recognizer accepted a body made by move."""
+        self.known[context] = {'account': body['account'], 'threshold': body['threshold'], 'keys': body['keys'],
+                               'swap_sequence': body['sequence'], 'generation': body['generation']}
+        self.chains.pop(context, None)
+
     # find ----------------------------------------------------------------------
     def find_keys(self, context: str, old: bool = False):
         """The curve keys to ask a recognizer's `find` with: each slot's current key, or (`old`) the keys of the

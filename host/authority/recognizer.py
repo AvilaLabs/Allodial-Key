@@ -26,6 +26,7 @@ BODY_FIELDS = {
     'contact': ('account', 'address', 'sequence', 'sigs'),
     'chain': ('account', 'generation', 'series', 'anchor', 'length', 'sigs'),
     'swap': ('account', 'slot', 'curve', 'hash', 'sequence', 'sigs'),
+    'move': ('account', 'keys', 'threshold', 'everyday', 'generation', 'sequence', 'sigs', 'new_sigs'),
     'signin-chain': ('account', 'value'),
 }
 
@@ -126,11 +127,11 @@ class Recognizer:
         """(curve key, hash-based key) as bytes, from hex."""
         return P.hex_field(curve, 32, 'curve key'), P.hex_field(hash_pk, hashsig.PK_LEN, 'hash key')
 
-    def _owner_sigs(self, acct, body, h: bytes):
-        """Check the owner signatures in body['sigs'] over the hash h: from exactly m different slots, the
+    def _owner_sigs(self, acct, body, h: bytes, field: str = 'sigs'):
+        """Check the owner signatures in body[field] over the hash h: from exactly m different slots, the
         account's threshold, each with both its signatures, by the key pair the slot holds now."""
         keys = acct['keys']
-        sigs = body.get('sigs')
+        sigs = body.get(field)
         need = acct['threshold']
         if not isinstance(sigs, list) or len(sigs) != need:
             raise Refuse(f'needs signatures from {need} slot' + ('s' if need > 1 else ''))
@@ -179,22 +180,30 @@ class Recognizer:
     def signup(self, body):
         return self._run('signup', self._signup, body)
 
-    def _signup(self, body):
+    def _new_keys(self, body) -> tuple:
+        """The key pairs and the threshold that a sign-up or a move brings."""
         raw = body.get('keys')
         if not isinstance(raw, list) or not 1 <= len(raw) <= SLOTS_MAX or not all(isinstance(k, dict) for k in raw):
             raise Refuse(f'1 to {SLOTS_MAX} key pairs')
         pairs = [self._key_pair(k.get('curve'), k.get('hash')) for k in raw]
-        threshold = P.int_field(body.get('threshold'), 1, len(pairs), 'threshold')
+        return pairs, P.int_field(body.get('threshold'), 1, len(pairs), 'threshold')
+
+    @staticmethod
+    def _sound(pairs, everyday: bytes):
+        if not (all(is_xonly_pubkey(c) for c, _ in pairs) and is_xonly_pubkey(everyday)):
+            raise Refuse('bad key')
+        if len({c for c, _ in pairs}) != len(pairs) or len({h for _, h in pairs}) != len(pairs):
+            raise Refuse('the slots must hold different keys')
+
+    def _signup(self, body):
+        pairs, threshold = self._new_keys(body)
         everyday = P.hex_field(body.get('everyday'), 32, 'everyday key')
         generation = P.int_field(body.get('generation'), 0, P.SIGNUP_GENERATION_MAX, 'generation')
         challenge = self._consume(body)
         account = key_set(pairs, threshold)
         if account.hex() in self.accounts:
             raise Refuse('account exists')
-        if not (all(is_xonly_pubkey(c) for c, _ in pairs) and is_xonly_pubkey(everyday)):
-            raise Refuse('bad key')
-        if len({c for c, _ in pairs}) != len(pairs) or len({h for _, h in pairs}) != len(pairs):
-            raise Refuse('the slots must hold different keys')
+        self._sound(pairs, everyday)
         statement = P.signup_statement(account, everyday, generation, challenge)
         acct = {'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs], 'threshold': threshold}
         sigs = self._owner_message(acct, body, statement)
@@ -306,6 +315,31 @@ class Recognizer:
         acct['keys'][slot - 1] = {'curve': curve.hex(), 'hash': hash_pk.hex()}
         acct['swap_sequence'] = sequence
         self._save()
+        return {'ok': True}
+
+    def move(self, body):
+        return self._run('move', self._move, body)
+
+    def _move(self, body):
+        """All the keys at once, as from a seed on a computer to a device, or from one seed to a set.  The new keys
+        sign too: keys that nobody has would lose the account for good."""
+        account, acct = self._account(body)
+        pairs, threshold = self._new_keys(body)
+        everyday = P.hex_field(body.get('everyday'), 32, 'everyday key')
+        generation = P.int_field(body.get('generation'), 0, INDEX_MAX, 'generation')
+        sequence = P.int_field(body.get('sequence'), 0, SEQUENCE_MAX, 'sequence')
+        if not acct['generation'] < generation <= acct['generation'] + P.REPLACE_STEP:
+            raise Refuse(f'generation must grow by at most {P.REPLACE_STEP}')
+        if not acct['swap_sequence'] < sequence <= acct['swap_sequence'] + P.SWAP_STEP:
+            raise Refuse(f'sequence must grow by at most {P.SWAP_STEP}')
+        self._sound(pairs, everyday)
+        h = message_hash(self.context, P.move_statement(key_set(pairs, threshold), everyday, generation, sequence))
+        new = {'keys': [{'curve': c.hex(), 'hash': k.hex()} for c, k in pairs], 'threshold': threshold}
+        self._owner_sigs(acct, body, h)
+        self._owner_sigs(new, body, h, 'new_sigs')
+        self._free(everyday)
+        acct.update(new, everyday=everyday.hex(), generation=generation, swap_sequence=sequence)
+        self._save()        # the chain, bound to the old everyday key, ends
         return {'ok': True}
 
     def signin_chain(self, body):
