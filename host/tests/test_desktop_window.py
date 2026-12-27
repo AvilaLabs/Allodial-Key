@@ -113,6 +113,14 @@ class Window(unittest.TestCase):
         if (took := time.monotonic() - start) > 5:
             print(f'[waited {took:.1f} s]', end=' ', flush=True)
 
+    def still(self):
+        """The words of a new page get their places a frame after it is there."""
+        places, same = None, 0
+        while same < 5:
+            QTest.qWait(20)
+            now = [(t.property('meaning'), self.middle(t)) for t in self.shown('meaning')]
+            places, same = now, same + 1 if now == places else 0
+
     def reachable(self):
         """Every word on the page can be seen, by scrolling where the page scrolls."""
         for i in self.shown('text'):
@@ -161,7 +169,7 @@ class Window(unittest.TestCase):
         self.model.onTheDevice = lambda: None
         for i, name in enumerate(words.STEPS):
             self.model._go(i)
-            QTest.qWait(60)
+            self.still()
             marked = self.shown('meaning')
             self.assertEqual({t.property('meaning') for t in marked},
                              {m for t in (words.STEPS[name][1], *words.STEPS[name][2])
