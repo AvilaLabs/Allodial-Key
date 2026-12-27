@@ -8,7 +8,7 @@ set -euo pipefail
 KIND="${1:-release}"
 [ "$KIND" = release ] || [ "$KIND" = debug ] || { echo "build.sh [debug]"; exit 1; }
 OUT="$HERE/build/$KIND"
-VERSION=0.1 NUMBER=1
+VERSION=0.1.0 NUMBER=1
 rm -rf "$OUT"
 mkdir -p "$OUT"/{gen,classes,dex,apk/lib}
 cd "$OUT"

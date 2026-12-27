@@ -1,0 +1,13 @@
+Package: allodial-key
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Avila Labs <71647020+Connoravila1@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: python3 (>= 3.10), libc6 (>= 2.34), libssl3t64 | libssl3, libegl1, libgl1, libdbus-1-3, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1, libxcb-shape0, libxcb-xkb1
+Section: utils
+Priority: optional
+Homepage: https://github.com/Connoravila1/Allodial-Key
+Description: sets up and looks after an Allodial Key
+ An Allodial Key is a small device that holds the seed of a person's keys, as a
+ hardware wallet does. This puts the software on a board, and uses the device for
+ passwords, passkeys and signing in.

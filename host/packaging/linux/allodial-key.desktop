@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Allodial Key
+Comment=Set up and look after an Allodial Key
+Exec=allodial-key
+Icon=allodial-key
+Terminal=false
+Categories=Utility;Security;

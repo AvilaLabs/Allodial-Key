@@ -1,7 +1,7 @@
-# A version tag builds the firmware the app installs, one file for each board.  The files are only kept with the run:
-# the list of them still has to be signed on a device, and the signed list and the files put on the releases page by
-# hand (docs/BUILDING.md).
-name: Release firmware
+# A version tag builds the firmware the app installs, one file for each board, and then the app for Linux with that
+# firmware in it.  The files are only kept with the run: the list of them still has to be signed on a device, and the
+# signed list and the files put on the releases page by hand (docs/BUILDING.md).
+name: Release
 on:
   push:
     tags: ['[0-9]+.[0-9]+.[0-9]+']
@@ -36,3 +36,10 @@ jobs:
         name: ${{ matrix.board }}
         path: ${{ matrix.board }}.zip
         if-no-files-found: error
+
+  app:
+    needs: build
+    uses: ./.github/workflows/linux-app.yml
+    with:
+      version: ${{ github.ref_name }}
+      firmware: true

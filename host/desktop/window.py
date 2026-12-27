@@ -760,6 +760,7 @@ def make_app(argv=()):
         # program when one of its objects is removed outside this one
         gc.disable()
         QTimer(app, interval=60_000, timeout=gc.collect).start()
+    app.setApplicationName('allodial-key')      # and with it the name of its folder in ~/.cache
     app.setApplicationDisplayName('Allodial Key')
     app.setDesktopFileName('allodial-key')
     app.setWindowIcon(QIcon(os.path.join(UI, 'logo.svg')))

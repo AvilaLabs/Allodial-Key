@@ -1,0 +1,14 @@
+#!/bin/sh
+# Starts the app with the system's Python, and with nothing from the folder it is started in or from the user's own packages.
+here="$(dirname "$(readlink -f "$0")")"
+python=/usr/bin/python3
+[ -x "$python" ] || python="$(command -v python3)" || { echo 'Python 3 is missing.' >&2; exit 1; }
+exec "$python" -I -c '
+import runpy, sys
+if sys.version_info < (3, 10):
+    sys.exit("This needs Python 3.10 or newer.")
+here = sys.argv.pop(1)
+sys.path[:0] = [here + "/host", here + "/lib"]
+sys.dont_write_bytecode = True
+runpy.run_module("desktop", run_name="__main__", alter_sys=True)
+' "$here" "$@"
