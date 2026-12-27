@@ -1,45 +1,46 @@
 # Recognizer protocol, version 0
 
-This is what a site has to do so that people can sign up, sign in and manage their account with keys
-alone, without an email address, a password or a reset. It doesn't have to be a site. It could be a
-program, or a person checking a signature, so in this document whoever does the checking is called
-the **recognizer**, and the person with the keys is the **holder**.
+This is what a site has to do so that people can sign up, sign in and manage their account with
+keys. It doesn't have to be a site. It could be a program, or a person checking a signature, so in
+this document whoever does the checking is called the **recognizer**, and the person with the keys
+is the **holder**.
 
-How the keys and signatures are made is in [DESIGN.md](DESIGN.md), and the reasons are in
-[PROJECT.md](PROJECT.md). Version 0 is for testing. It can still change, until something real
-depends on it.
+When somebody signs up, the recognizer stores their public keys. There are two kinds. The everyday
+key is on the holder's computer and signs them in. The owner keys are on their device, and only they
+can change the account. For each action the holder signs a short text, and the recognizer checks the
+signature against the keys it stored.
 
-If you want to write your own version of this, follow this page and DESIGN.md. You'll get the same
-keys from the same seed words, so you can open the same accounts. [examples.json](examples.json) has
-seeds with the keys, statements and signatures they have to give, and you can check yours against
-it. We test both the firmware and the code in `host/` that way. The hash-based signature is
-described byte for byte in section 11.
+How the keys and signatures are made is in [DESIGN.md](DESIGN.md). If you write your own version
+from that page and this one, you'll get the same keys from the same seed words.
+[examples.json](examples.json) has seeds with the keys, statements and signatures they have to give,
+so you can check yours against it. We test both the firmware and the code in `host/` that way.
+
+Version 0 is for testing. It can still change, until something real depends on it.
 
 
 ## 1. Rules
 
-1. **The recognizer verifies everything itself,** from its own record. It doesn't ask anyone else.
-2. **It only stores public data.** Nobody can use its record to sign or log in as anyone (section
-   7).
+1. **The recognizer checks everything itself,** from its own record. It doesn't ask anyone else, and
+   the record only has public data in it (section 7).
+2. **Owner actions need both owner signatures,** BIP340 and hash-based, over the same hash, from as
+   many of the account's seeds as its threshold (section 2). Everyday actions need one everyday
+   signature, until the recognizer's curve cutoff (section 6).
 3. **Every owner action is a statement that a person can read.** The device shows the exact text
-   before it signs. The recognizer writes the same text itself and checks the signature against it.
-   If a statement names a key (sign-up, a swap, a move) or something derived from one (a chain's
-   anchor), the device makes it from keys it derives itself. Otherwise malware on the holder's
-   computer could put its own key in, and a person can't tell one key from another by looking. For
-   the same reason, the device won't sign free text that begins like one of these statements
-   (section 2). The one exception is the replacement, which isn't text. The device shows its fields
-   instead (DESIGN.md section 7).
-4. **Owner actions need both owner signatures,** BIP340 and hash-based, over the same hash, always,
-   from as many of the account's seeds as its threshold (section 2). Everyday actions need one
-   everyday signature, until the recognizer's curve cutoff (section 6).
-5. **Nothing can be replayed.** Sign-up and everyday sign-in answer a fresh challenge, a hash-chain
-   sign-in uses up a value, and everything else carries a number that has to grow. If an owner
-   statement was signed but never delivered, it stays good until a later one with a higher number is
-   accepted, so a computer that kept one back can still use it. Statements name the context and the
-   number. They don't name the account.
-6. **No number can be pushed to its limit.** Each counter can only grow a little at a time (sections
-   3 and 5). Without that, someone who gets to sign once could use the highest number there is, and
-   every owner action after that would be refused for good.
+   before it signs, and the recognizer writes the same text itself and checks the signature against
+   it. A person can't tell one key from another by looking, so if a statement names a key (sign-up,
+   a swap, a move) or something derived from one (a chain's anchor), the device makes it from keys
+   it derives itself. Otherwise malware on the holder's computer could put its own key in. For the
+   same reason, the device won't sign free text that begins like one of these statements (section
+   2). The one exception is the replacement, which isn't text. The device shows its fields instead
+   (DESIGN.md section 7).
+4. **Nothing can be used twice.** Sign-up and everyday sign-in answer a fresh challenge, a
+   hash-chain sign-in uses up a value, and everything else carries a number that has to grow. If an
+   owner statement was signed but never delivered, it stays good until a later one with a higher
+   number is accepted, so a computer that kept one back can still use it. Statements name the
+   context and the number. They don't name the account.
+5. **Numbers only grow a little at a time** (sections 3 and 5). Without that, someone who gets to
+   sign once could use the highest number there is, and every owner action after that would be
+   refused for good.
 
 
 ## 2. Names and values
@@ -51,15 +52,13 @@ described byte for byte in section 11.
 - **Seeds and slots.** A holder has from 1 to 15 seeds, as Bitcoin multisig does (DESIGN.md section
   6). The account holds one owner key pair per seed, in slots numbered from 1: the curve key and the
   hash-based key. Its **threshold** `m`, from 1 to the number of slots `n`, is how many different
-  slots must sign each owner action. Only a move changes it (section 5). With 2 of 3, a thief needs
-  two of the seeds, and you can lose one. How the seeds are backed up and which devices hold them is
-  up to the holder (DESIGN.md section 6), and the recognizer can't tell.
+  slots must sign each owner action. Only a move changes it (section 5). The recognizer can't tell
+  how the seeds are backed up or which devices hold them.
 - **Key set:** `TH("authority/v0/keyset", m || n || curve_1 || hash_1 || ...
   || curve_n || hash_n)`, `m` and `n` one byte each. It changes when a seed
   is swapped (section 5).
-- **Account:** identified by the key set it was created with, which never changes afterwards. That's
-  all the recognizer learns about the holder. It doesn't learn which wallet this is or what other
-  contexts there are.
+- **Account:** identified by the key set it was created with, which never changes afterwards. The
+  recognizer doesn't learn which wallet this is or what other contexts the holder has.
 - **Challenge:** 16 random bytes from the recognizer, single use, valid for five minutes.
 - **Statement:** a message by the message rules (printable ASCII, 1 to 512 characters, no space at
   either end, no two together), signed as `TH("authority/v0/message", len(context) || context ||
@@ -75,26 +74,28 @@ described byte for byte in section 11.
 1. The recognizer sends its context and a challenge.
 2. The holder's computer gives the device the context, the generation and the challenge
    (`authority_signup`). The device derives, for that context, the owner key pair from each seed it
-   holds, and the everyday key for that generation, composes the statement
+   holds, and the everyday key for that generation, and composes the statement
 
    `sign up keys <key set> everyday <everyday key> generation <g> challenge <challenge>`
 
-   and signs it with the owner keys of as many slots as the threshold. It returns the key pairs, the
-   everyday key and the signatures. It shows "Create an account at <context>", the wallet if not the
-   first, the threshold and number of seeds ("2 of 3"), "Everyday key generation #g" and the
-   challenge. The computer rebuilds the key set and the statement from the keys the device reports
-   and checks that it is what the device signed, and that the everyday key is the one it holds. The
-   key set names every hash-based key so that the curve signatures cover them. If it didn't, someone
-   relaying the sign-up could keep the curve signatures and attach hash keys of their own, and
-   they'd own the account once the curve is cut off. The computer can't name any other key either,
-   because the device derives them all.
+   It shows "Create an account at <context>", the wallet if not the first, the threshold and number
+   of seeds ("2 of 3"), "Everyday key generation #g" and the challenge. After the holder approves,
+   it signs the statement with the owner keys of as many slots as the threshold, and returns the key
+   pairs, the everyday key and the signatures.
+
+   The computer rebuilds the key set and the statement from the keys the device reports. It checks
+   that this is what the device signed, and that the everyday key is the one it holds.
 3. The recognizer checks the challenge, that the generation is below 1024, that there are 1 to 15
    key pairs and a threshold from 1 to their number, that no account exists for this key set, and
    the signatures. It stores the key pairs, the everyday key and its generation, under the key set
    as the account.
 
-That's all there is to an account. The owner's signatures cover the everyday key from the start, so
-anyone who reads the record can check it without trusting whoever kept it.
+The key set names every hash-based key so that the curve signatures cover them. If it didn't,
+someone relaying the sign-up could keep the curve signatures and attach hash keys of their own, and
+they'd own the account once the curve is cut off.
+
+The signatures also cover the everyday key, so anyone who reads the record can check it without
+trusting whoever kept it.
 
 
 ## 4. Sign-in
@@ -112,91 +113,112 @@ The device isn't needed for this.
 
 ## 5. Managing the account
 
-These are all owner actions, so each one needs the device and is signed by as many slots as the
-account requires (section 2). The computer says which slots sign, and the device has the seeds for
-them.
+Everything here except the last is an owner action. Each one needs the device and is signed by as
+many slots as the account requires (section 2). The computer says which slots sign, and the device
+has the seeds for them.
 
-- **Replace the everyday key.** The device signs the replacement (DESIGN.md section 6) for
-  generation `g` and the new everyday key. The recognizer accepts only `g` greater than the stored
-  generation and at most 16 more, so an old replacement replayed changes nothing and no replacement
-  can jump to the top of the range. The old everyday key stops working at once. **A site must end
-  the sessions it started with the old key**: a session records the everyday generation it was begun
-  with, and is ended once the record's generation is greater (the reference site, `web.py`, does
-  this on each request).
-- **Contact address.** The statement
+### Replace the everyday key
 
-  `contact <address> sequence <n>`
+The holder does this when a computer or phone is lost. The device signs the replacement (DESIGN.md
+section 6) for generation `g` and the new everyday key.
 
-  sets where the recognizer may send notices (an email address, say), or `contact none sequence <n>`
-  to remove it. Accepted only if `n` is greater than the stored sequence and at most 1024 more. It
-  takes an owner signature because otherwise someone who stole the everyday key could have your
-  notices sent to them. The device composes it from the address and the number (`authority_contact`)
-  and shows "Set contact address at <context> to <address>" (or "Remove contact address") and
-  "Sequence #n".
-- **Register a hash chain** (section 6):
+The recognizer accepts only `g` greater than the stored generation and at most 16 more. The old
+everyday key stops working at once. **A site must end the sessions it started with the old key.** A
+session records the everyday generation it was begun with, and is ended once the record's generation
+is greater (the reference site, `web.py`, does this on each request).
 
-  `chain generation <g> series <s> anchor <anchor> length <n>`
+### Set the contact address
 
-  accepted only if `g` is the current generation and `s` is greater than the stored series (0 if
-  none) and at most 1024 more. The device derives the chain from the everyday key it holds, computes
-  the anchor and composes the statement (`authority_chain`), showing "Register a sign-in chain at
-  <context>", the series, the length and the generation.
+`contact <address> sequence <n>`
 
-- **Swap a seed:**
+sets where the recognizer may send notices (an email address, say), and `contact none sequence <n>`
+removes it. It's accepted only if `n` is greater than the stored sequence and at most 1024 more. It
+takes an owner signature because otherwise someone who stole the everyday key could have the notices
+sent to them.
 
-  `swap slot <i> curve <curve key> hash <hash-based key> sequence <n>`
+The device composes it from the address and the number (`authority_contact`) and shows "Set contact
+address at <context> to <address>" (or "Remove contact address") and "Sequence #n".
 
-  puts the owner key pair of a new seed into slot `i`, signed by as many current slots as the
-  threshold, which may include slot `i` itself. A key already in another slot is refused. Accepted
-  only if `n` is greater than the stored swap sequence and at most 1024 more. The device derives the
-  new pair from the seed it now holds in slot `i` and composes the statement (`authority_swap`),
-  showing "Replace seed #i at <context>" and "Sequence
-  #n". The old key pair stops counting at once, and the account keeps its
-  name. If a seed was stolen or lost, or you don't want to use it any more, you swap it at every
-  recognizer, one by one, and the computer keeps the list. You can stop halfway, because until a
-  recognizer has the swap, the other slots can still sign there if they meet the threshold. You
-  could give an account to someone else with the same swap, once per seed, but the statement would
-  then name a key that another person's device derived, and rule 3 doesn't allow that. DESIGN.md
-  section 6 has the way Bitcoin wallets deal with it, which is to register the other devices first.
-  Changing the number of seeds or the threshold is a move, below. The everyday key comes from all
-  the account's seeds together (DESIGN.md section 3), so a generation made after a seed is replaced
-  is a different key. The computer keeps the everyday branches it already has, so sign-in goes on
-  working at recognizers not yet swapped. After a swap, replace the everyday key there too, before
-  registering a new chain. While a seed is lost, no new everyday generation can be made until it is
-  replaced. A device that keeps the old seed until every recognizer has the swap (DESIGN.md section
-  6) can sign the swap with it, so a lone seed and a set where every seed must sign can be replaced
-  as well.
+### Register a hash chain
 
-- **Move to other keys:**
+`chain generation <g> series <s> anchor <anchor> length <n>`
 
-  `move keys <old key set> to <key set> everyday <everyday key> generation <g> sequence <n>`
+registers another way to sign in, in case the curve is broken (section 6). It's accepted only if `g`
+is the current generation and `s` is greater than the stored series (0 if none) and at most 1024
+more.
 
-  gives the account a whole new key set, with any number of seeds and any threshold, and its
-  everyday key, in one step. It takes an account from a seed on a computer to a device, or from one
-  seed to a set. A key set is that of section 2, over the pairs and the threshold of an account. The
-  recognizer puts in the one the account has now as the old one. So if someone kept back a move that
-  was signed, it's no use to them once the account has other keys, even if it carries enough
-  signatures for those. The statement is signed twice. `sigs` are the owner signatures of the keys
-  the account has, as for a swap. `new_sigs` are those of the new set, from as many of its slots as
-  its own threshold, because if you moved an account to keys that nobody has, it would be lost for
-  good. `g` follows the rule of a replacement and `n` that of a swap, with the same counter. The old
-  keys and the old everyday key stop working at once, the sessions and the chain end, and the
-  account keeps its name.
+The device derives the chain from the everyday key it holds, computes the anchor and composes the
+statement (`authority_chain`), showing "Register a sign-in chain at <context>", the series, the
+length and the generation.
 
-  The device composes the statement from the keys it holds, as at sign-up, so it can only be asked
-  to sign for its own. If the old seed is on a computer, it signs its half there. Someone who has
-  copied that seed can make the same move to keys of their own, and the first one to arrive counts.
-  A move between two devices isn't defined yet, for the same reason as with a swap.
+### Swap a seed
 
-- **Find the account.** An account keeps the name it was created with through every swap, but a
-  device you've restored can only derive its current keys. So if you've lost the computer, the new
-  one asks with one curve key (`find`), and the recognizer returns every account holding that key in
-  a slot now, with its public record: the key pairs, the threshold and the counters. The contact
-  address is left out. The request isn't signed, since someone who knows an owner key could already
-  recognize it. Anyone can put your public key in an account of their own, so your software only
-  accepts an account that has the number of seeds and the threshold it expects, and where every slot
-  holds a key it can derive from a current or an old seed. If it doesn't know one of the slots, it
-  asks you.
+`swap slot <i> curve <curve key> hash <hash-based key> sequence <n>`
+
+puts the owner key pair of a new seed into slot `i`. The holder does this when a seed was stolen or
+lost. It's signed by as many current slots as the threshold, which may include slot `i` itself, and
+accepted only if `n` is greater than the stored swap sequence and at most 1024 more. A key already
+in another slot is refused. The old key pair stops counting at once, and the account keeps its name.
+
+The device derives the new pair from the seed it now holds in slot `i` and composes the statement
+(`authority_swap`), showing "Replace seed #i at <context>" and "Sequence #n". If it keeps the old
+seed until every recognizer has the swap (DESIGN.md section 6), it can sign the swap with that, so a
+lone seed can be replaced as well, and so can one in a set where every seed must sign.
+
+The holder swaps the seed at every recognizer, one by one, and the computer keeps the list. They can
+stop halfway, because until a recognizer has the swap, the other slots can still sign there if they
+meet the threshold.
+
+The everyday key comes from all the account's seeds together (DESIGN.md section 3), so a generation
+made after a seed is replaced is a different key. The computer keeps the everyday branches it
+already has, so sign-in goes on working at recognizers not yet swapped. After a swap, replace the
+everyday key there too, before registering a new chain. While a seed is lost, no new everyday
+generation can be made until it is replaced.
+
+An account could be given to someone else with a swap for each seed, but the statement would then
+name a key that another person's device derived, and rule 3 doesn't allow that. The devices would
+have to be registered with each other first (DESIGN.md section 6).
+
+### Move to other keys
+
+`move keys <old key set> to <key set> everyday <everyday key> generation <g> sequence <n>`
+
+gives the account a whole new key set, with any number of seeds and any threshold, and its everyday
+key, in one step. The holder does this to go from a seed on a computer to a device, or from one seed
+to a set.
+
+A key set is that of section 2, over the pairs and the threshold of an account. The recognizer puts
+in the one the account has now as the old one. So if someone kept back a move that was signed, it's
+no use to them once the account has other keys, even if it carries enough signatures for those.
+
+The statement is signed twice. `sigs` are the owner signatures of the keys the account has, as for a
+swap. `new_sigs` are those of the new set, from as many of its slots as its own threshold. That
+shows that somebody has the new keys. An account moved to keys that nobody has would be lost for
+good.
+
+`g` follows the rule of a replacement and `n` that of a swap, with the same counter. The old keys
+and the old everyday key stop working at once, the sessions and the chain end, and the account keeps
+its name.
+
+The device composes the statement from the keys it holds, as at sign-up, so it can only be asked to
+sign for its own. If the old seed is on a computer, it signs its half there. Someone who has copied
+that seed can make the same move to keys of their own, and the first one to arrive counts. A move
+between two devices isn't defined yet, for the same reason as with a swap.
+
+### Find the account
+
+An account keeps the name it was created with through every swap, but a device that was restored
+from the words can only derive its current keys. So a new computer asks with one curve key (`find`),
+and the recognizer returns every account holding that key in a slot now, with its public record: the
+key pairs, the threshold and the counters. The contact address is left out. The request isn't
+signed, since someone who knows an owner key could already recognize it.
+
+Anyone can put somebody else's public key in an account of their own. So the holder's software only
+accepts an account that has the number of seeds and the threshold it expects, and where every slot
+holds a key it can derive from a current or an old seed. If it doesn't know one of the slots, it
+asks.
+
+### Limits
 
 The device itself signs no generation above 1023 and no sequence or series above 2^20, and no chain
 longer than 10,000; the reference recognizer bounds the length the same way.
@@ -205,11 +227,9 @@ longer than 10,000; the reference recognizer bounds the length the same way.
 ## 6. The curve cutoff and hash-chain sign-in
 
 If the curve is broken some day, a recognizer can stop trusting signatures that only use it. Each
-one decides that for itself by setting a **cutoff date**. From then on:
-
-- owner actions work as before, because they have the hash-based signature as well;
-- everyday signatures are refused;
-- to sign in you use a hash chain if you've registered one, or else the device.
+one decides that for itself by setting a **cutoff date**. From then on it refuses everyday
+signatures. Owner actions work as before, because they have the hash-based signature as well. To
+sign in, the holder uses a hash chain if they've registered one, or else the device.
 
 **Hash-chain sign-in** (Lamport, 1981) uses SHA-256 alone. The holder's computer derives, from the
 everyday private key `k` for the context,
@@ -222,19 +242,17 @@ the same derivation, so the anchor is the one for the everyday key it holds. The
 the anchor as the current value, at position `n`. To sign in, the computer sends the value one
 position lower; the recognizer hashes it back up, compares with the current value, and on a match
 stores the new value and position. It tries up to 16 positions, so that a sign-in lost on the way,
-which the computer counts as used, does not end the series. This means that:
-
-- the record only has values that were already used, which are no good to anyone;
-- someone who saw a sign-in go by can't use it again;
-- when the chain is running out, the owner registers a new series.
+which the computer counts as used, does not end the series. The record only has values that were
+already used, so someone who copies it can't sign in with them, and neither can someone who saw a
+sign-in go by. When the chain is running out, the owner registers a new series.
 
 The position is in each step's hash so the same value cannot serve at two positions. A chain belongs
 to one everyday generation; replacing the everyday key ends it.
 
 If someone intercepts a chain value before it arrives, they can use it themselves, as they could
 with a password, so the connection has to protect it. An everyday signature over a fresh challenge
-doesn't have that weakness. That's why we only use the chain after a cutoff. You can register one
-and test it before then.
+doesn't have that weakness. That's why the chain is only used after a cutoff. It can be registered
+and tested before then.
 
 
 ## 7. What the recognizer stores
@@ -280,21 +298,21 @@ For this to work, no two accounts at a recognizer may hold the same everyday key
 at a site, not one for each threshold. Refusals are `{ok: false, error}` with a short reason. Other
 carriers (the passkey standard with secp256k1, for instance) can carry the same statements later.
 
-If a site had to remember every challenge it gave out, someone could ask for a huge number of them
-and push out everyone else's. The reference in `host/authority/recognizer.py` doesn't need to. Its
-challenge is the time, a random part and a seal made with a key of its own, and it only remembers
-the ones that came back.
+If you build on the reference in `host/authority/recognizer.py`, there are two things it doesn't
+deal with. Anyone can create as many accounts as they like, and it writes its whole file at each
+change. If your site is open to the public, you'll have to limit sign-ups and keep the accounts in a
+database.
 
-There are two things the reference doesn't deal with. Anyone can create as many accounts as they
-like, and it writes its whole file at each change. If your site is open to the public, you'll have
-to limit sign-ups and keep the accounts in a database.
+It doesn't keep a list of the challenges it gave out. If it did, someone could ask for a huge number
+of them and push out everyone else's. Its challenge is the time, a random part and a seal made with
+a key of its own, and it only remembers the ones that came back.
 
 
 ## 9. In a browser
 
-You can do this without a browser extension or any help from the browser's maker. When you sign in
-to a site with Google, the site sends your browser to Google and Google sends it back with an
-answer. This works the same way, except that the browser is sent to an app on your own computer.
+When you sign in to a site with Google, the site sends your browser to Google and Google sends it
+back with an answer. This works the same way, except that the browser is sent to an app on your own
+computer. It doesn't need an extension or any help from the browser's maker.
 
 1. The site's page links to `http://127.0.0.1:47110/authorize` with the context, a fresh challenge,
    the action (`signin`, `signup` or `contact`, with its address and sequence) and a return URL,
@@ -360,11 +378,11 @@ answers this `GET` like the `POST`, by storing the body and redirecting, and sho
 out of its logs. Until the challenge is used or too old, the body is worth something to whoever
 began that sign-in.
 
-A malicious app on the phone could open that link itself, with a challenge it got from the site, and
-if it received the signed answer it would be in your account. Android has no reliable way of telling
-us who opened a link. So the answer only goes to a browser, and the browser's name is on the button
-you press. An app that isn't a browser gets nothing. If one pretends to be a browser, it's in the
-list under the name it gives itself, with the name of its package below.
+A malicious app on the phone could open that link itself, with a challenge it got from the site. If
+it received the signed answer, it would be in the holder's account, and Android has no reliable way
+of telling us who opened a link. So the answer only goes to a browser, and the browser's name is on
+the button you press. If an app pretends to be a browser, it's in the list under the name it gives
+itself, with the name of its package below.
 
 This doesn't work from a private tab, because the answer opens in an ordinary one, and that isn't
 the one the site gave the challenge to.
@@ -375,20 +393,21 @@ on Linux, over the Tor network). An onion address needs https like any other.
 
 **The fixed local port.** The app listens on a fixed port, `127.0.0.1:47110`, because the site has
 to know where to send the browser. If you share the computer with someone, they could run a program
-that takes that port before your app does, or while your app isn't running, and then their program
-gets the sign-in links. It would see what's being asked (the context, the challenge, the action),
-and it could refuse, or show you an Approve page of its own for something you didn't ask for. It
-can't sign anything, because it doesn't have the keys, and a signed answer is only ever posted to
-the site's own return address. So on a shared computer, start the app yourself, in your own session,
-before you use a site that needs it. A different port, or a socket that only you can reach, would be
-better. Version 0 doesn't have that.
+that takes that port before your app does, and then their program gets the sign-in links. It would
+see the context, the challenge and the action, and it could show you an Approve page of its own for
+something you didn't ask for. It can't sign anything, because it doesn't have the keys, and a signed
+answer is only ever posted to the site's own return address.
+
+So on a shared computer, start the app yourself, in your own session, before you use a site that
+needs it. A different port, or a socket that only you can reach, would be better. Version 0 doesn't
+have that.
 
 
 ## 10. What the protocol does not promise
 
-A key isn't a person. Keys cost nothing to make, like Bitcoin addresses, and nothing here limits how
-many someone can have. It's up to the site how much it trusts a new account when it comes to votes,
-reviews or who can message whom, but it shouldn't count keys as people.
+Keys cost nothing to make, like Bitcoin addresses, and nothing here limits how many someone can
+have. So a site shouldn't count keys as people, for example when it counts votes or reviews. How
+much it trusts a new account is up to the site.
 
 
 ## 11. The hash-based signature, byte by byte
@@ -464,9 +483,9 @@ Fields that are not named below are 0.
 1. **Refuse** any signature that is not 9,536 bytes long, and any public key that is not 32.
 2. **The small trees.** All addresses here have layer 0, `tree`, and key pair `leaf`. For each `t`
    from 0 to 35, with `c` its number from the message, let `i = 64 t + c`. Start with `T(kind 3,
-   height 0, index i; secret)`. Then for `h` from 1 to 6, join the value with the next neighbour,
-   the value on the left if bit `h - 1` of `i` is 0 and on the right if it is 1, and hash the 32
-   bytes with `T(kind 3, height h, index i >> h)`. This gives the top of tree `t`.
+   height 0, index i; secret)`. Then for `h` from 1 to 6, join the value with the next neighbor, the
+   value on the left if bit `h - 1` of `i` is 0 and on the right if it is 1, and hash the 32 bytes
+   with `T(kind 3, height h, index i >> h)`. This gives the top of tree `t`.
 3. **Join the 36 tops** in order and hash them with `T(kind 4)`, at the same layer 0, `tree` and key
    pair `leaf`. The result is the value `m` that the lowest layer signs.
 4. **Each layer,** from 0 to 6, with its number, `tree` and `leaf` in the addresses:
@@ -477,7 +496,7 @@ Fields that are not named below are 0.
       digit to 6, hash it with `T(kind 0, key pair leaf, chain c, step s)`.  A digit of 7 needs no
       hash.
    3. Join the 46 ends in order and hash them with `T(kind 1, key pair leaf)`.
-   4. Go up the layer's tree. For `h` from 1 to 3, join the value with the next neighbour, on the
+   4. Go up the layer's tree. For `h` from 1 to 3, join the value with the next neighbor, on the
       left if bit `h - 1` of `leaf` is 0 and on the right if it is 1, and hash with `T(kind 2, key
       pair 0, height h, index leaf >> h)`.
    5. The result is the new `m`. The new `leaf` is the lowest 3 bits of `tree`, and the new `tree`

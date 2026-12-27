@@ -1,28 +1,18 @@
 # Key tree design
 
-This is how one seed phrase turns into all the keys you use, who holds which of them, and what still
-works when you lose one.
-
-It keeps to a few rules. The reasons for them are in [PROJECT.md](PROJECT.md) section 3.
-
-- Keys are BIP32 on secp256k1, from a BIP39 seed.
-- Only primitives that Bitcoin uses. That means the answer to quantum computers has to be
-  hash-based.
-- Every owner signature comes with a second one made with SHA-256 alone, and recognizers require
-  both (section 8).
-- There's no network. The way of holding keys comes from Bitcoin, but Bitcoin itself isn't used.
-- The key tree is for signing. Where something has to be encrypted, that has a branch of its own.
-- Nobody can reset a key or issue it again.
-- Nobody has to run anything for anyone else. Whoever recognizes a key enforces the rules from their
-  own record, the way a full node checks the chain for itself. A shared record is only allowed if
-  everyone who uses it can verify it.
+This is how all of your keys are made from one seed, who holds which of them, and what still works
+when you lose one. The keys are BIP32 on secp256k1, and every owner signature comes with a second
+one made only with SHA-256. The reasons for those choices are in [PROJECT.md](PROJECT.md) section 3.
 
 
 ## 1. What this is for
 
-The device holds a seed and derives a tree of keys from it. It can hand out the ones further down,
-which can do less, and if one of those leaks the ones above it are still safe. Any application could
-use the tree. What to use it for isn't part of this document.
+If you had one key for everything, you'd have to keep it on your computer to use it, and whoever got
+into the computer would have it all. So we make a tree of keys from the seed. The device keeps the
+top of the tree and hands out keys from further down that can do less. If one of those leaks, the
+ones above it are still safe, and the device can replace it.
+
+Any application could use the tree. In this project it's used for accounts.
 
 
 ## 2. Words
@@ -72,16 +62,14 @@ m / P' / w'                                wallet w
   The holder's software is given every everyday branch and combines them. With one seed the everyday
   key is `k1`.
 
-The owner branch is non-hardened below `0'` and the everyday branch is hardened, for these reasons:
+The owner branch isn't hardened below `0'`. Your computer has to be able to work out owner public
+keys from the watch-only key, and that's only possible with non-hardened steps. The catch is that
+somebody who has the parent xpub and any one child private key can work out the parent's private
+key. So no private key on or under `0'` ever leaves the device, only signatures do.
+`tests/test_crypto.py` shows how this works.
 
-- Your computer has to be able to work out owner public keys from the watch-only key, and that's
-  only possible with non-hardened steps. The catch is that if someone has the parent xpub and any
-  one child private key, they can work out the parent's private key. So no private key on or under
-  `0'` ever leaves the device. All it gives out is signatures. (`tests/test_crypto.py` shows how
-  this works.)
-- Nobody needs to work out everyday keys from a public key, so there it's better to use hardened
-  steps. You can then give an agent or another program the everyday key for one context without
-  giving away any of the others.
+Nobody needs to work out everyday keys from a public key, so that branch is hardened. You can give
+an agent or another program the everyday key for one context without giving away any of the others.
 
 A context name is 1 to 64 characters from `a-z 0-9 . _ : / @ -`. The device shows the name before it
 uses any key under it, so the name is what you're approving.
@@ -96,42 +84,40 @@ uses any key under it, so the name is what you're approving.
 | Computer | the watch-only key; an everyday branch, if given one | make owner keys for any context; sign as the everyday key | owner signatures; replace keys |
 | Anything else | the watch-only key, or one context's everyday key | recognize the owner keys; or act for that one context | sign anywhere else |
 
-You approve every export on the device. The everyday export is the one to be careful with, since
-whoever has that key can sign as you, and the screen says so.
+You approve every export on the device. Be careful with the everyday key, since whoever has it can
+sign as you. The screen says so.
 
 
 ### Without a device
 
 The desktop app can make the 24 words itself and keep the seed on your computer, like a hot wallet
-does. That's the easy way to start, and it gives up everything you'd get a device for
-([THREATS.md](THREATS.md) section 4).
+does. You can start right away like that, but there's nothing to protect the seed from malware
+([THREATS.md](THREATS.md) section 4). The keys are the same as a device would make from those words.
+You need a device for device-only passwords, for passkeys, and for connecting a second computer or a
+phone.
 
-- **It's kept encrypted** with ChaCha20-Poly1305, under a key made from your password with 1.2
-  million rounds of PBKDF2-HMAC-SHA512, in the same store as the computer's other secrets. You have
-  to enter the password each time the owner signs.
-- **The keys are the same** as a device would make from those words.
-- **Some things need a device,** which are device-only passwords, passkeys, and connecting a second
-  computer or a phone.
-- **When you move to a device,** every account gets the device's own keys, using the move in
-  [PROTOCOL.md](PROTOCOL.md) section 5. The app takes the device's everyday key first, and after
-  that the seed on the computer only signs moves. It writes down what's left to move before it sends
-  anything, so you can stop at any point and go on later. Once no account needs the seed, you can
-  erase it. If a site no longer exists you can leave it behind, and the app asks you twice about
-  that.
+The seed is encrypted with ChaCha20-Poly1305, under a key made from your password with 1.2 million
+rounds of PBKDF2-HMAC-SHA512, in the same store as the computer's other secrets. You enter the
+password each time the owner signs.
+
+When you get a device, every account is moved to the device's own keys ([PROTOCOL.md](PROTOCOL.md)
+section 5). The app takes the device's everyday key first, and after that the seed on the computer
+only signs moves. It writes down what's left to move before it sends anything, so you can stop at
+any point and go on later. Once no account needs the seed, you can erase it. If a site no longer
+exists you can leave it behind, and the app asks you twice about that.
 
 
 ## 5. An address in use
 
-When you sign up somewhere, your computer registers two things:
+When you sign up somewhere, your computer registers two keys. The everyday key signs you in day to
+day. The owner key pair is the only thing that can replace the everyday key later.
 
-- the **everyday key**, which signs you in day to day;
-- the **owner key pair**, which is the only thing that can replace the everyday key later. The curve
-  key in it is worked out from the watch-only key. The hash-based key has no public derivation, so
-  it can only come from the device, once per address, after you approve it.
+The curve key of the pair can be worked out from the watch-only key. The hash-based one has no
+public derivation, so it can only come from the device, once per address, after you approve it.
 
-People who hold bitcoins often keep a little in a hot wallet and the rest in cold storage. It's the
-same arrangement here, for each account. The computer does the daily work, and the site trusts the
-device in your drawer over the computer.
+It's like keeping a little bitcoin in a hot wallet and the rest in cold storage. You use the
+computer every day, and if it disagrees with the device in your drawer, the site believes the
+device.
 
 
 ## 6. When something is lost
@@ -148,11 +134,11 @@ The replacement: `TH("authority/v0/replace", len(context) || context || be32(g) 
 key)`, signed by the owner key. The device derives the new everyday key itself, so malware on the
 computer can't put in a key of its own.
 
-**In the desktop app** you replace the everyday key on the Device page. The computer keeps the old
-one for as long as there's a password in your list that was made with it. Under the button, the page
-lists the sites that take the key itself, each with a button to give it the new one, and says how
-many passwords you still have to change. If you have another computer with the old key, it can get
-the new one by its number, which the first computer shows.
+In the desktop app you do this on the Device page. The page lists the sites that take the key
+itself, each with a button to give it the new one, and says how many passwords you still have to
+change. The computer keeps the old key for as long as there's a password in your list that was made
+with it. If you have another computer with the old key, it can get the new one by its number, which
+the first computer shows.
 
 The app also notices when a seed has changed. The device gives a mark for each seed, which is the
 first 8 bytes of a public key that no site uses (`authority_get_keyset`), and the app compares the
@@ -164,11 +150,10 @@ them.
 
 ### Bitcoin's arrangements
 
-If someone gets hold of your only Bitcoin seed there's nothing you can do except move the coins
-before they do. So people arrange things so that one leaked or lost secret isn't enough, and there
-are several ways of doing that. They all work here too, and you can pick the one that suits you. In
-the protocol, all of them come down to a key set of `n` seeds, 1 to 15, with a threshold `m`
-(PROTOCOL.md section 2).
+If someone gets hold of your only Bitcoin seed, all you can do is move the coins before they do. So
+people arrange things so that one leaked or lost secret isn't enough. The same arrangements work
+here. In the protocol they're all a key set of `n` seeds, 1 to 15, with a threshold `m` (PROTOCOL.md
+section 2).
 
 | Bitcoin | Here | State |
 |---|---|---|
@@ -181,46 +166,41 @@ the protocol, all of them come down to a key set of `n` seeds, 1 to 15, with a t
 | Timelocked recovery (Liana), decaying multisig, inheritance | recovery keys that count once the account has gone a set time with no owner action | planned, sketched below |
 | Vaults (BIP345, proposed, not active) | key changes wait a set time and can be cancelled | planned, sketched below |
 
-There's one more that's built, which isn't common in Bitcoin. You write down two seeds, and the
-device makes a third one that it never shows. If you lose the device, the two papers restore onto a
-new one, which makes a fresh third seed that you swap in everywhere. If you lose the device and one
-of the papers, you only have one seed left and can't sign as the owner any more. In Bitcoin you
-wouldn't want a key without a backup. Here the third can be replaced as long as you have both
-papers. The device refuses any set where the seeds you wrote down couldn't reach the threshold by
-themselves.
+**A set of seeds.** Say you have 2 of 3. When you sign up, the site stores an owner key pair for
+each of the three seeds, curve and hash-based, and the number two. From then on, every owner action
+has to be signed by two of them. A thief who finds one seed can't sign as the owner. They can't sign
+in either, because the everyday key is made from all three (section 3). You use the other two to
+swap the stolen seed for a new one, at every site, one by one, from the computer's list. If you've
+lost a seed you do the same.
 
-**What a key set does.** At sign-up the recognizer stores one owner key pair per seed, curve and
-hash-based, and the threshold. After that, every owner action has to be signed by that many
-different slots. Signing in works as before, with the everyday key, which is made from all the seeds
-together (section 3). With 2 of 3, a thief who has one seed can't sign as the owner and can't sign
-in, so you have time to replace it, and if you lose one you haven't lost anything. Swapping a seed
-is an ordinary owner action that says the keys from this seed are now these. You do it at every
-recognizer, one by one, from the computer's list. You can still use a single seed, and then it's a
-race with the thief, as it is in Bitcoin.
+This only helps if the seeds are kept apart. If they're all on one device behind one PIN, somebody
+who breaks into the device has all of them. If the papers are all in one drawer, that's no better
+than one seed.
 
-**Several devices.** By rule 3 of the protocol, the device makes any statement that names a key
-itself, from keys it derives. If some of the keys are on other devices, or belong to another person,
-it can't do that. Bitcoin's multisig wallets have this problem too, and they solve it by
-registering. Each device shows you the other devices' keys once, as short fingerprints, and you
-compare them across the screens. After that the device only signs for sets it has registered. We'd
-do the same here.
+**A seed without a paper.** You can write down two seeds and have the device make a third one that
+it never shows. If you lose the device, you restore the two papers onto a new one, which makes a
+fresh third seed, and you swap that in everywhere. In Bitcoin you wouldn't want a key without a
+backup, but here the third can be replaced as long as you have both papers. If you lose the device
+and one of the papers, you only have one seed left and can't sign as the owner any more. The device
+refuses any set where the seeds you wrote down couldn't reach the threshold by themselves.
 
-**Timelocked recovery.** An account could have a second set of keys for recovery, with its own
-threshold and a delay in days. Its signatures only count if the main set hasn't done anything for
-that long. Bitcoin measures this in block time. Here each recognizer goes by its own record and its
-own clock. You'd reset the clock with an owner statement that says you're still here, the way moving
-coins resets a timelock in Bitcoin. Signing in with the everyday key can't reset it, or someone who
-stole that key could put off recovery forever.
+**Several devices.** This isn't built. The device makes any statement that names a key itself, from
+keys it derives, so it couldn't make one that names a key on somebody else's device. Bitcoin's
+multisig wallets have the same problem, and they solve it by registering. Each device shows you the
+other devices' keys once, as short fingerprints, and you compare them across the screens. After that
+the device only signs for sets it has registered. We'd do the same here.
+
+**Timelocked recovery.** This isn't built either. An account could have a second set of keys for
+recovery, which only count if the main set hasn't done anything for a certain number of days. Each
+site would go by its own record and its own clock. You'd reset the clock with an owner statement
+that says you're still here, the way moving coins resets a timelock in Bitcoin. Signing in with the
+everyday key can't reset it, or someone who stole that key could put off recovery forever.
 
 **Delayed key changes.** An account could also ask that a swap waits a number of days before it
 counts, with a notice to the contact address, and that a certain set can cancel it during that time,
-like the recovery key of a vault.
+like the recovery key of a vault. This isn't built.
 
-None of this helps if all the seeds are on one device behind one PIN and someone breaks into it,
-because then they have all of them. For that you'd need one seed per device. In the same way, if you
-keep all your papers in one place, they're as good as one seed.
-
-Each extra signer costs some time. It adds another pair of signatures, and the hash-based one is
+**How long it takes.** Each extra signer adds another pair of signatures, and the hash-based one is
 about 9.5 KB that the device has to make and send. At sign-up it also has to make a hash-based key
 for every seed. These were measured on the LilyGO T-Display over USB, one run each, with the test
 build that approves everything by itself after a short pause on every screen:
@@ -233,57 +213,57 @@ build that approves everything by itself after a short pause on every screen:
 | 3 of 5 | 12.5 s | 9.1 s |
 | 8 of 15 | 31.0 s | 22.5 s |
 
-**Replacing a seed on the device** is like moving to a new Bitcoin wallet, where you keep the old
-one until it's empty. The new seed takes the slot. The old one stays next to it, marked as old,
-until you remove it on the device. For a recognizer that hasn't been told about the swap yet, the
-old seed can sign in place of the new one, and the screen says that it does. Without this you
-couldn't replace a single seed at all, or one in a set where every seed has to sign, because it
-takes the old seed to sign its own swap. The device doesn't know which recognizers have been told.
-The computer's list does.
+**Replacing a seed on the device.** When you move to a new Bitcoin wallet, you keep the old one
+until it's empty. Here the new seed takes the slot, and the old one stays next to it, marked as old,
+until you remove it. A site that hasn't been told about the swap yet still wants the old seed's
+signature, so the old one can sign there in place of the new one, and the screen says that it does.
+Without this you couldn't replace a single seed at all, because it takes the old seed to sign its
+own swap.
 
-- A slot can only hold one old seed. To replace the same slot again you have to remove the old one
-  first. You can change other slots in the meantime.
-- The old seed only signs owner actions. Sign-ups and everyday keys come from the current seeds.
-- When you remove it, the device asks you to confirm and tells you what's at stake. If a recognizer
-  still needs it, you can never act as the owner there again.
-- Keep the old words on paper until then too. If you lose the device halfway through, you restore
-  the old set on a new one and replace the seed again, entering the new seed's words.
+The old seed only signs owner actions. Sign-ups and everyday keys come from the current seeds. A
+slot can only hold one old seed, so to replace the same slot again you have to remove the old one
+first. You can change other slots in the meantime.
+
+The device doesn't know which sites have been told. The computer's list does. When you remove the
+old seed, the device asks you to confirm, because if a site still needs it, you can never act as the
+owner there again. Keep the old words on paper until then too. If you lose the device halfway
+through, you restore the old set on a new one and replace the seed again, entering the new seed's
+words.
 
 The most it ever has to store is 15 seeds and 15 old ones. That fits in the T-Display's 16 KB of
 storage, and we've rewritten it there a dozen times in a row.
 
-**Adding seeds.** If you started with one seed you can add more later, under Settings. The seeds you
-have keep their slots and aren't shown again. The new ones are made or entered the same way as at
-setup, and you choose how many have to sign from then on. The seeds you've written down still have
-to be enough to reach the threshold without the device. You can't add seeds while the device is
-keeping a replaced one, because a recognizer only accepts that swap under the old threshold.
+**Adding seeds.** If you started with one seed you can add more later, under Settings. The new ones
+are made or entered the same way as at setup, and you choose how many have to sign from then on. The
+seeds you have keep their slots and aren't shown again. The ones you've written down still have to
+be enough to reach the threshold without the device.
 
-- **You have to move every account** (PROTOCOL.md section 5), because each site still only counts
-  the first seeds. Until you've moved an account, those can act for it alone, the same as before, so
-  a thief who has the first seed can still take it.
-- **You approve both halves at once.** The seeds that the account has and the new set sign the same
-  statement, and a seed that's in both signs once.
-- **The everyday key changes with the move,** since it's made from all the seeds. The computer keeps
-  the old one for accounts that haven't moved.
-- **Device-only passwords** you made before are still made from the first seeds. The request says
-  how many, and the screen shows it.
-- `authority_move` is refused for a seed that's only loaded for the moment, for a passphrase that's
-  only asked for this once, and while the device keeps a replaced seed. If an account still only
-  counts the first seeds, move it before you replace one of those. The app reminds you for as long
-  as there is one. If you replace the seed anyway, you'd need a device set up with the old words to
-  get that account back.
+Each site still only counts the first seeds, so you have to move every account (PROTOCOL.md section
+5). Until you've moved an account, a thief who has the first seed can still take it. You approve a
+move once. The seeds that the account has and the new set sign the same statement, and a seed that's
+in both signs once. The everyday key changes with the move, since it's made from all the seeds, and
+the computer keeps the old one for accounts that haven't moved. Device-only passwords you made
+before are still made from the first seeds. The request says how many, and the screen shows it.
 
-**A passphrase for each seed** is possible, as it is for each key of a Bitcoin multisig. When you
-set up, restore or replace a seed that has words, you can choose to have no passphrase, one that the
-device asks for at every unlock and never stores, or one that stays on the device. If it's stored,
-it protects you when someone finds the paper. If you enter it each time, it also protects you when
-someone breaks into the device. As in BIP39, any passphrase gives some valid seed, so the device
-can't tell you if you mistype it. The keys just won't match anything, and the computer notices that
-before anything is signed. An old seed keeps the arrangement it had.
+You can't add seeds while the device is keeping a replaced one, because a recognizer only accepts
+that swap under the old threshold. `authority_move` is also refused for a seed that's only loaded
+for the moment, for a passphrase that's only asked for this once, and while the device keeps a
+replaced seed.
+
+If an account still only counts the first seeds, move it before you replace one of those. The app
+reminds you for as long as there is one. If you replace the seed anyway, you'd need a device set up
+with the old words to get that account back.
+
+**A passphrase for each seed.** When you set up, restore or replace a seed that has words, you can
+give it a passphrase. The device can store it, or ask for it at every unlock and never store it. If
+it's stored, it protects you when someone finds the paper. If you enter it each time, it also
+protects you when someone breaks into the device. As in BIP39, any passphrase gives some valid seed,
+so the device can't tell you if you mistype it. The keys just won't match anything, and the computer
+notices that before anything is signed. An old seed keeps the arrangement it had.
 
 We also considered having the account commit to a fingerprint of the next owner key at sign-up
-(pre-rotation, as in KERI). It would still leave the thief some time to act. The public form of the
-next key also couldn't include the hash-based key, since those have no public derivation.
+(pre-rotation, as in KERI). It would still leave the thief some time to act, and the fingerprint
+would have to come from the device, because the hash-based key has no public derivation.
 
 
 ## 7. What the device does
@@ -364,34 +344,34 @@ signer the messages are as in the table.
 ### Making a seed
 
 If someone can guess the random numbers a seed was made from, they can make the same seed. That
-happened in 2026, when a wrong build setting left Coldcard wallets using a software generator in
-place of the chip's, and coins were stolen from seeds that people had guessed. So we mix randomness
-from several places and check it at three points.
+happened in 2026. A wrong build setting left Coldcard wallets using a software generator in place of
+the chip's, and coins were stolen from seeds that people had guessed.
 
-- **What goes in.** First there's the chip's noise source, which is read at every start before
-  anything else uses it. Then come timings, sensor readings and whatever the computer sends, and
-  it's all hashed together (`main/random.c`, which is Jade's design). It only takes one good source,
-  and a bad one can't spoil the others.
-- **Before every new seed** the device reads 4 KB of fresh noise and checks that it looks like
-  noise. Each bit should be set about half the time, and hardly any word should be the same as the
-  one before (`main/noise_check.c`). If the source is stuck or repeating, it refuses to make a seed.
-  A good imitation of noise would pass, which is why there's another check at build time.
-- **At every build** `tools/check_randomness.py` reads the finished firmware and follows the calls
-  from where a seed is made down to that chip's noise register. If they end up anywhere else, the
-  build fails. A release also fails if a debug setting was left on.
-- **You can use dice** if you'd rather not depend on any of that. Under Advanced Setup you roll a
-  die 50 times for 12 words or 100 times for 24. The rolls are mixed in with the rest and are enough
-  by themselves.
+So we don't depend on one source. The device reads the chip's noise source at every start, before
+anything else uses it, then adds timings, sensor readings and whatever the computer sends, and
+hashes it all together (`main/random.c`, which is Jade's design). It only takes one good source, and
+a bad one can't spoil the others.
+
+Before every new seed the device reads 4 KB of fresh noise and checks that it looks like noise. Each
+bit should be set about half the time, and hardly any word should be the same as the one before
+(`main/noise_check.c`). If the source is stuck or repeating, it refuses to make a seed. A software
+generator would pass this too, so at every build, `tools/check_randomness.py` reads the finished
+firmware and follows the calls from where a seed is made down to that chip's noise register. If they
+end up anywhere else, the build fails. A release also fails if a debug setting was left on.
+
+You can use dice if you'd rather not depend on any of that. Under Advanced Setup you roll a die 50
+times for 12 words or 100 times for 24. The rolls are mixed in with the rest and are enough by
+themselves.
 
 
 ### The serial line
 
 If one byte of a site's name got garbled on the way, you'd get a wrong password and have no idea
-why. A serial line doesn't check for this, and it does happen. In testing, a request of 130 bytes
-arrived with its first byte changed. The ESP32 collects 128 bytes in hardware, and its driver didn't
-empty that until there were 120. If the interrupt came more than 0.7 ms late, the next bytes were
-written over the first ones. We empty it at 32 now. In case anything else goes wrong on a line,
-messages also carry a checksum both ways (`main/wire.c`, `host/authority/device.py`).
+why. A serial line doesn't check for this. In testing, a request of 130 bytes arrived with its first
+byte changed. The ESP32 collects 128 bytes in hardware, and its driver didn't empty that until there
+were 120. If the interrupt came more than 0.7 ms late, the next bytes were written over the first
+ones. We empty it at 32 now, and messages also carry a checksum both ways (`main/wire.c`,
+`host/authority/device.py`).
 
 - **`sum`** is the first entry of a message's map: the text `sum`, then the first 4 bytes of the
   double SHA-256 of the message as it would be without that entry. Bitcoin's own network messages
@@ -403,8 +383,9 @@ messages also carry a checksum both ways (`main/wire.c`, `host/authority/device.
   twice, and you aren't asked twice on the screen.
 - **A request that arrives in part** is rejected once nothing more has come for 3 seconds, and the
   computer sends it again if the rejected bytes are as many as it sent.
-- This is for accidents. It won't stop somebody who has access to the cable. Bluetooth and the QR
-  codes check what they carry themselves.
+
+This is for accidents. It won't stop somebody who has access to the cable. Bluetooth and the QR
+codes check what they carry themselves.
 
 ### The air-gap QR transport
 
@@ -464,26 +445,27 @@ radio. This works for the T-Display S3 Pro with the camera, and for the emulator
 ## 8. Quantum
 
 If somebody builds a large enough quantum computer, they'll be able to work out a private key from
-its public key and forge signatures on the curve. The thing they must not be able to forge is an
-owner signature. The owner key decides which everyday key counts, so with one forged owner signature
-they'd have the account. If they forge an everyday signature you can still replace that key.
+its public key and forge signatures on the curve. If they forge an everyday signature, you can still
+replace that key. If they forge an owner signature, they have the account, because the owner decides
+which everyday key counts.
 
 So the owner signs everything twice from the start, once with BIP340 and once with a hash-based
-signature. A recognizer stores both owner keys at sign-up and requires both signatures. Everyday
-signatures only use the curve, because they have to be fast.
+signature. A recognizer stores both owner keys at sign-up and requires both signatures. If the curve
+comes into doubt one day, each recognizer decides for itself when to stop trusting it, and nobody
+has to register again. The hash-based signatures have been there since sign-up and still hold.
 
-If the curve comes into doubt, each recognizer decides for itself when to stop trusting it. Nobody
-has to send anything or register again. The hash-based half was there with every owner signature
-since sign-up, and it still holds. The device and the seed don't do anything different.
+Everyday signatures only use the curve, because they have to be fast.
 
 ### The signature
 
-It's a stateless hash-based signature that only uses SHA-256. The structure is that of SPHINCS+
-(Bernstein et al., 2019), with our own parameters and our own tweakable hash, so it isn't the
-version that NIST standardized. Simpler hash-based signatures have to keep track of which one-time
-keys they've used, and if you restore one from a backup it might use a key again, and that lets
-someone forge a signature. A stateless one doesn't have to remember anything, so a device you've
-restored from the seed signs the same as before.
+It's a hash-based signature that only uses SHA-256. The structure is that of SPHINCS+ (Bernstein et
+al., 2019), with our own parameters and our own tweakable hash, so it isn't the version that NIST
+standardized.
+
+Simpler hash-based signatures have to keep track of which one-time keys they've used. If you
+restored one from a backup, it might use a key again, and that lets someone forge a signature. This
+kind is stateless, which means that it doesn't have to remember anything. A device you've restored
+from the seed signs the same as before.
 
 | | |
 |---|---|
@@ -506,51 +488,55 @@ LilyGO T-Display (ESP32 at 240 MHz):
 | Sending the 9,536 bytes | 1.05 s |
 | From the host's entropy to the last byte | 1.85 s |
 
-Checking a signature takes about 1,500 hashes, which is no time at all on a computer.
+Checking a signature takes about 1,500 hashes.
 
 **Anti-exfil.** There's one value in the signature that the signer is free to choose, a 16-byte
-randomizer, and dishonest firmware could use it to hide bits of the seed. So both sides choose it
-together. With its commitment the device sends `rdev`, which is derived from its key, the host's
-commitment and the message. Then the host reveals its entropy, and the randomizer is `TH(rdev ||
-host entropy)`. Neither side can steer that. Everything else in the signature follows from the key,
-the randomizer and the message, so the host can check every byte before it passes the signature on.
-
-A stolen seed is still a stolen seed, as in Bitcoin (section 6).
+randomizer, and dishonest firmware could use it to hide bits of the seed. So the device and the
+computer choose it together. With its commitment the device sends `rdev`, which is derived from its
+key, the host's commitment and the message. Then the host reveals its entropy, and the randomizer is
+`TH(rdev || host entropy)`. Neither side can steer that. Everything else in the signature follows
+from the key, the randomizer and the message, so the host can check every byte before it passes the
+signature on.
 
 
 ## 9. Open
 
-- **Locking a board to approved software.** The boards are open, so anyone who has your device for a
-  few minutes can put other firmware on it that records your PIN and seed the next time you use it.
-  Someone who has the device and the computer's secret can also read the flash chip and try PINs on
-  another machine ([THREATS.md](THREATS.md) section 2). Someone who can write to the chip can put
-  back an earlier copy, which resets the count of wrong PINs and can bring back a seed you've
-  replaced since. The chips have something against both. Secure boot only runs firmware signed with
-  a chosen key, and flash encryption makes the chip unreadable. They both burn fuses that you can't
-  change back. There are three things we could do.
+**Locking a board to approved software.** The boards are open. Anyone who has your device for a few
+minutes can put other firmware on it that records your PIN and seed the next time you use it.
+Someone who has the device and the computer's secret can read the flash chip and try PINs on another
+machine ([THREATS.md](THREATS.md) section 2). If they can write to the chip, they can put back an
+earlier copy, which resets the count of wrong PINs and can bring back a seed you've replaced since.
 
-  | | For | Against |
-  |---|---|---|
-  | Leave boards open | Anyone can load anything, their own changes included | The device has to be kept as carefully as the seed words |
-  | Lock to the project's key | Simple | Nobody can run firmware of their own, and a lost key ends all updates |
-  | Lock to the owner's key as well | Takes the project's releases and what the owner has signed | Needs an ESP32-S3, which has room for three keys. The ESP32 has room for one |
+The chips have something against both. Secure boot only runs firmware signed with a chosen key, and
+flash encryption makes the chip unreadable. They both burn fuses that you can't change back. There
+are three things we could do.
 
-  I'd leave boards open unless the owner chooses otherwise, and have setup offer the third one on S3
-  boards, with a page that says what can't be undone. There's no point doing it on the T-Display and
-  other boards with the older ESP32. People have
-  [broken](https://documentation.espressif.com/AR2023-005%20Security%20Advisory%20Concerning%20Bypassing%20Secure%20Boot%20and%20Flash%20Encryption%20Using%20EMFI%20EN.html)
-  its protections with an electromagnetic pulse, and Espressif only fixed that in later chips. It
-  may still be possible to get past the S3's encryption by measuring its power use, but you'd need a
-  laboratory.
-- **Release keys.** There isn't one yet for the firmware or for the Android app, so there are no
-  releases.
-- **Everyday signing once the curve is cut off.** After a recognizer's cutoff only owner signatures
-  and sign-in chains count for it ([PROTOCOL.md](PROTOCOL.md) section 6). Whether everyday keys
-  should have a hash-based form too depends on how often they'd have to sign.
-- **Bluetooth** is off until it is turned on in the device's settings, and every device then gives
-  the same name, *Allodial Key*. We might take it out altogether.
-- **One seed for this and a Bitcoin wallet.** You can do that, because the purpose number keeps the
-  two trees apart. If you use separate seeds, you lose less when one of them is lost or stolen.
+| | For | Against |
+|---|---|---|
+| Leave boards open | Anyone can load anything, their own changes included | The device has to be kept as carefully as the seed words |
+| Lock to the project's key | Simple | Nobody can run firmware of their own, and a lost key ends all updates |
+| Lock to the owner's key as well | Takes the project's releases and what the owner has signed | Needs an ESP32-S3, which has room for three keys. The ESP32 has room for one |
+
+I'd leave boards open unless the owner chooses otherwise, and have setup offer the third one on S3
+boards, with a page that says what can't be undone. There's no point doing it on the T-Display and
+other boards with the older ESP32. People have
+[broken](https://documentation.espressif.com/AR2023-005%20Security%20Advisory%20Concerning%20Bypassing%20Secure%20Boot%20and%20Flash%20Encryption%20Using%20EMFI%20EN.html)
+its protections with an electromagnetic pulse, and Espressif only fixed that in later chips. It may
+still be possible to get past the S3's encryption by measuring its power use, but you'd need a
+laboratory.
+
+**Release keys.** There isn't one yet for the firmware or for the Android app, so there are no
+releases.
+
+**Everyday signing once the curve is cut off.** After a recognizer's cutoff only owner signatures
+and sign-in chains count for it ([PROTOCOL.md](PROTOCOL.md) section 6). Everyday keys could have a
+hash-based form too. Whether that's worth it depends on how often they'd have to sign.
+
+**Bluetooth.** It's off until it is turned on in the device's settings, and every device then gives
+the same name, *Allodial Key*. We might take it out altogether.
+
+**One seed for this and a Bitcoin wallet.** You can do that, because the purpose number keeps the
+two trees apart. If you use separate seeds, you lose less when one of them is lost or stolen.
 
 
 ## 10. Related work
