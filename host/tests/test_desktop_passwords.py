@@ -103,10 +103,11 @@ class Page(D.Page):
         V.QTest.mouseClick(self.win, V.Qt.LeftButton, V.Qt.NoModifier, self.middle(found[0]))
 
     def ready(self, seconds=20):
+        """Nothing runs any more, also not what the app does by itself: Windows lets nobody touch a file in use."""
         V.QTest.qWait(60)
-        self.until(lambda: not self.page.busy and not self.key.working, seconds)
+        self.until(lambda: not self.page.busy and not self.key.busy, seconds)
         V.QTest.qWait(60)
-        self.until(lambda: not self.page.busy and not self.key.working, seconds)
+        self.until(lambda: not self.page.busy and not self.key.busy, seconds)
 
     def text_copied(self):
         return self.page._clipboard._offer.text if self.page._clipboard._offer else None
