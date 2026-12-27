@@ -416,10 +416,12 @@ from several places, and checked at three points.
 ### The serial line
 
 A UART has no checksum of its own.  In testing one request of 130 bytes arrived with
-its first byte changed, somewhere between the computer and the ESP32's serial
-driver.  A wrong byte in a site's name or in a key would make a wrong
-password, so messages carry a checksum both ways (`main/wire.c`,
-`host/authority/device.py`).
+its first byte changed.  The ESP32 collects 128 bytes in hardware, and its driver
+emptied that at 120.  When the interrupt came more than 0.7 ms late, the next
+bytes were written over the first.  It is emptied at 32 now, and the checksum
+stays for whatever else can happen on a line.  A wrong byte in a site's name or
+in a key would make a wrong password, so messages carry a checksum both ways
+(`main/wire.c`, `host/authority/device.py`).
 
 - **`sum`** is the first entry of a message's map: the text `sum`, then the
   first 4 bytes of the double SHA-256 of the message as it would be without
