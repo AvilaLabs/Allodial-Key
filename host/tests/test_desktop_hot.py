@@ -992,7 +992,7 @@ class Page(A.Page):
         self.until(lambda: not self.passwords.busy and self.passwords.sites)
         entry = self.passwords.chosen
         self.passwords.show(entry)
-        self.until(lambda: self.passwords.revealedText)
+        self.until(lambda: self.passwords.revealedText and not self.passwords.busy)
         self.passwords.setDeviceOnly(entry, True)       # as a copy of a list from elsewhere may have it
         self.until(lambda: not self.passwords.busy)
         self.passwords.copy(entry)
