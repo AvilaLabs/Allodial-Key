@@ -959,6 +959,7 @@ class Page(Moves, A.Page):
 
     def test_moving_to_a_device(self):
         self.begin_hot(*NAMES)
+        StoreHolder(self.store).save(bytes.fromhex(D.A), b's' * 32)     # it was set up here
         self.device = Target(seeds=[K.bip39_seed(E.ZOO)])
         self.found = ['/dev/ttyACM0']
         V.QTest.qWait(1000)
