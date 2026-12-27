@@ -12,7 +12,7 @@ import threading
 import time
 
 from . import protocol as P
-from .keys import INDEX_MAX, SLOTS_MAX, key_set, replace_hash
+from .keys import INDEX_MAX, SLOTS_MAX, key_set, key_set_of, replace_hash
 from .message import context_valid, message_hash, verify, verify_owner
 from .secp import is_xonly_pubkey
 from . import hashsig
@@ -67,12 +67,18 @@ class Recognizer:
         if not self.store_path:
             return
         tmp = f'{self.store_path}.tmp{os.getpid()}'
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, 'w') as f:
-            json.dump({'context': self.context, 'accounts': self.accounts}, f, indent=1)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.store_path)
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'w') as f:
+                json.dump({'context': self.context, 'accounts': self.accounts}, f, indent=1)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.store_path)
+        except BaseException:       # the request is refused, so nothing of it may count here either
+            self.accounts = {}
+            if os.path.exists(self.store_path):
+                self._load()
+            raise
 
     # -- helpers ---------------------------------------------------------------
 
@@ -333,7 +339,8 @@ class Recognizer:
         if not acct['swap_sequence'] < sequence <= acct['swap_sequence'] + P.SWAP_STEP:
             raise Refuse(f'sequence must grow by at most {P.SWAP_STEP}')
         self._sound(pairs, everyday)
-        h = message_hash(self.context, P.move_statement(key_set(pairs, threshold), everyday, generation, sequence))
+        h = message_hash(self.context, P.move_statement(key_set_of(acct), key_set(pairs, threshold), everyday,
+                                                         generation, sequence))
         new = {'keys': [{'curve': c.hex(), 'hash': k.hex()} for c, k in pairs], 'threshold': threshold}
         self._owner_sigs(acct, body, h)
         self._owner_sigs(new, body, h, 'new_sigs')

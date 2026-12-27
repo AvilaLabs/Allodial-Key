@@ -5,13 +5,13 @@ key from the everyday branch that the device can always give again, and a copy o
 An entry:
   id       names it on every computer that has the list
   site, login      as shown.  The login is a note and changes no password
-  now      how its password is made: {kind: everyday | device, style, generation, number, old}
+  now      how its password is made: {kind: everyday | device, style, generation, number, old, seeds}.  `seeds`: from
+           how many, the first ones.  The device may have got more since
   before   the same for the password it is being changed from, until the site has the new one, or null
   changed  when, in seconds: of two versions the later one counts
   gone     removed.  Kept, so that its number is never given out again
 
-Beside the entries it says since which everyday key the seeds are the ones they are now, and which were made before
-seeds were added, from how many.
+Beside the entries it says which seeds were replaced, and what the first everyday key since then was.
 """
 
 import base64
@@ -60,12 +60,14 @@ def _int(v, top: int) -> int:
 
 
 def _how(d) -> dict:
-    if set(d) != {'kind', 'style', 'generation', 'number', 'old'} or d['kind'] not in (EVERYDAY, DEVICE) \
+    if set(d) | {'seeds'} != {'kind', 'style', 'generation', 'number', 'old', 'seeds'} or d['kind'] not in (EVERYDAY, DEVICE) \
             or d['style'] not in passwords.STYLES or not isinstance(d['old'], bool):
         raise ValueError('how')
     _int(d['generation'], P.GENERATION_MAX)
     _int(d['number'], passwords.NUMBER_MAX)
-    return {k: d[k] for k in ('kind', 'style', 'generation', 'number', 'old')}
+    if not _int(d.get('seeds', 1), P.SLOTS_MAX):        # (written before it was a part: there was one)
+        raise ValueError('seeds')
+    return {k: d.get(k, 1) for k in ('kind', 'style', 'generation', 'number', 'old', 'seeds')}
 
 
 def clean_login(text: str) -> str:
@@ -85,13 +87,13 @@ def _entry(d) -> dict:
     return dict(d, changed=changed if changed <= CHANGED_MAX else 1, now=_how(d['now']), before=None if d['before'] is None else _how(d['before']))
 
 
-def _added(d, generation: int) -> dict:
-    """{seeds: generation}, as [[generation, seeds], ...] in a list: both go up, and more than one seed came of each"""
-    out, last = {}, 0
-    for g, n in d:
-        if not last < _int(g, generation) or not max(out, default=0) < _int(n, P.SLOTS_MAX - 1):
-            raise ValueError('added')
-        out[n] = last = g
+def _replaced(d) -> dict:
+    """{slot: generation}, as [[slot, generation], ...] in a list, by slot"""
+    out = {}
+    for slot, g in d:
+        if not max(out, default=0) < _int(slot, P.SLOTS_MAX) or not _int(g, P.GENERATION_MAX):
+            raise ValueError('replaced')
+        out[slot] = g
     return out
 
 
@@ -113,7 +115,7 @@ def fitted(branches, opened) -> tuple:
 def _rank(e: dict) -> tuple:
     """Of two versions the later counts.  Of two made in the same second, one that is still there, and else either, as
     long as every computer picks the same."""
-    how = [e['site'], e['login']] + [f'{h["kind"]}|{h["style"]}|{h["generation"]}|{h["number"]}|{int(h["old"])}' if h else '-'
+    how = [e['site'], e['login']] + [f'{h["kind"]}|{h["style"]}|{h["generation"]}|{h["number"]}|{int(h["old"])}|{h["seeds"]}' if h else '-'
                                      for h in (e['now'], e['before'])]
     return e['changed'], not e['gone'], hashlib.sha256('\n'.join(how).encode()).digest()
 
@@ -121,14 +123,13 @@ def _rank(e: dict) -> tuple:
 def _weaker(e: dict, mine: dict) -> bool:
     new, now = e['now'], mine['now']
     return not mine['gone'] and (e['gone'] or new['kind'] == EVERYDAY and (
-        now['kind'] == DEVICE or new['generation'] < now['generation']))
+        now['kind'] == DEVICE or (new['generation'], new['seeds']) < (now['generation'], now['seeds'])))
 
 
 class Sites:
-    def __init__(self, entries=(), since: int = 0, added=None):
+    def __init__(self, entries=(), replaced=None):
         self.entries = {e['id']: e for e in entries}
-        self.since = since      # the first everyday key made from the seeds held now: the device cannot give earlier ones
-        self.added = dict(added or {})      # {seeds: the first everyday key made from more than these, the first ones}
+        self.replaced = dict(replaced or {})        # {slot: the first everyday key made from the seed it has now}
 
     # -- what is in it
 
@@ -161,23 +162,26 @@ class Sites:
         self.entries[e['id']] = e
         return e
 
-    def add(self, site: str, generation: int, login: str = '', kind: str = EVERYDAY, style: str = passwords.LONG) -> dict:
+    def add(self, site: str, generation: int, login: str = '', kind: str = EVERYDAY, style: str = passwords.LONG,
+            seeds: int = 1) -> dict:
+        """`generation`, `seeds`: the newest everyday key here, and from how many seeds it is."""
         login = clean_login(login)
         if any(e['site'] == site and e['login'] == login for e in self.shown()):
             raise SitesError(f'{site} is in the list already. For a second account there, add the name it signs in with.')
         if len(self.entries) >= SITES_MAX:
             raise SitesError('The list is full.')
-        how = _how({'kind': kind, 'style': style, 'generation': generation, 'number': self._next(site), 'old': False})
+        how = _how({'kind': kind, 'style': style, 'generation': generation, 'number': self._next(site), 'old': False,
+                    'seeds': seeds})
         return self._put({'id': os.urandom(8).hex(), 'site': site, 'login': login, 'now': how, 'before': None,
                           'gone': False})
 
-    def change(self, entry_id: str, generation: int, kind: str = None, style: str = None) -> dict:
+    def change(self, entry_id: str, generation: int, kind: str = None, style: str = None, seeds: int = 1) -> dict:
         """Give a site a new password, and keep how to make the one it has until done() or undo()."""
         e = self.entries[entry_id]
         if e['before']:
             raise SitesError('Its password is being changed already.')
         new = {'kind': kind or e['now']['kind'], 'style': style or e['now']['style'], 'generation': generation,
-               'number': self._next(e['site']), 'old': False}
+               'number': self._next(e['site']), 'old': False, 'seeds': seeds}
         return self._put(e, now=_how(new), before=e['now'])
 
     def done(self, entry_id: str) -> dict:
@@ -187,33 +191,20 @@ class Sites:
         e = self.entries[entry_id]
         return self._put(e, now=e['before'], before=None) if e['before'] else e
 
-    def seed_replaced(self, generation: int):
-        """A seed was replaced: the passwords the device makes come from the old one until they are changed, and
-        everyday keys before this generation cannot be made again."""
-        self.since = generation
+    def seed_replaced(self, generation: int, slots=(1,)):
+        """The seeds in these slots were replaced, and this is the first everyday key since.  The passwords the device made
+        with them come from the old ones until they are changed, and it cannot give the everyday keys before this one again."""
+        self.replaced = dict(sorted((self.replaced | {n: max(generation, self.replaced.get(n, 0)) for n in slots}).items()))
         self.entries = {i: self._marked(e) for i, e in self.entries.items()}
 
-    def seeds_added(self, generation: int, before: int):
-        """Seeds were added to the `before` there were, and this is the first everyday key made from all."""
-        self.added[before] = max(generation, self.added.get(before, 0))
-        self._in_order()
-
-    def _in_order(self):
-        added, last = {}, 0
-        for n, g in sorted(self.added.items()):
-            if g > last:        # else two lists disagree, and one of them is wrong
-                added[n] = last = g
-        self.added = added
-
-    def seeds(self, generation: int, now: int) -> int:
-        """How many seeds, from the first, the passwords of this everyday key's time are made from.  `now`: how many the
-        newest key here is made from."""
-        return next((n for n, g in self.added.items() if generation < g), now)
+    def gone(self, generation: int, seeds: int) -> list:
+        """The slots, of the first so many, whose seed was replaced since this everyday key."""
+        return [n for n, g in self.replaced.items() if n <= seeds and generation < g]
 
     def _marked(self, e: dict) -> dict:
         """With what an old seed made marked so.  That follows from the numbers, wherever the entry comes from, and is
         no change of the person's: one made on another computer meanwhile must not lose to it."""
-        return dict(e, **{k: h and dict(h, old=h['old'] or h['kind'] == DEVICE and h['generation'] < self.since)
+        return dict(e, **{k: h and dict(h, old=h['old'] or h['kind'] == DEVICE and bool(self.gone(h['generation'], h['seeds'])))
                           for k, h in (('now', e['now']), ('before', e['before']))})
 
     def rename(self, entry_id: str, login: str) -> dict:
@@ -225,13 +216,10 @@ class Sites:
     def merge(self, other: 'Sites', earlier: bool = False) -> int:
         """Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
         `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
-        it, so such a list may add sites, and may not remove any or give one a weaker password."""
+        it, so such a list may add sites, and may not remove any, give one a weaker password, or say that a seed was replaced."""
         n = 0
-        self.seed_replaced(max(self.since, other.since))
-        for k, g in other.added.items():
-            if not earlier or all(k != m and g != h and (k < m) == (g < h) for m, h in self.added.items()):
-                self.added[k] = max(g, self.added.get(k, 0))
-        self._in_order()
+        for slot, g in other.replaced.items() if not earlier else ():
+            self.seed_replaced(g, (slot,))
         same = {(e['site'], e['login'], str(e['now'])): e['id'] for e in self.shown()}
         for i, e in other.entries.items():
             e = self._marked(e)
@@ -292,16 +280,15 @@ class Sites:
     def _read(cls, inside: bytes, generation: int) -> 'Sites':
         try:
             d = json.loads(inside)
-            entries, since = [_entry(e) for e in d['sites']], _int(d.get('since', 0), P.GENERATION_MAX)
-            added = _added(d.get('added', []), P.GENERATION_MAX)
+            entries, replaced = [_entry(e) for e in d['sites']], _replaced(d.get('replaced', []))
             if len(entries) > SITES_MAX or len({e['id'] for e in entries}) != len(entries):
                 raise ValueError('entries')
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise NewerApp('That list is from a newer version of the app, or it is damaged.') from None
         # nothing in a list comes from a later key than the one it is sealed with
-        if max([since, *added.values()] + [h['generation'] for e in entries for h in (e['now'], e['before']) if h]) > generation:
+        if max([0, *replaced.values()] + [h['generation'] for e in entries for h in (e['now'], e['before']) if h]) > generation:
             raise SitesError('That list is damaged.')
-        return cls(entries, since, added)
+        return cls(entries, replaced)
 
     # -- carried by the device, which has little room and sends it slowly: the same, packed
 
@@ -309,8 +296,7 @@ class Sites:
         return self._inside(sorted(self.entries.values(), key=lambda e: e['id']))
 
     def _inside(self, entries) -> dict:
-        added = {'added': [[g, n] for n, g in self.added.items()]} if self.added else {}
-        return {'since': self.since, **added, 'sites': list(entries)}
+        return {**({'replaced': [list(p) for p in self.replaced.items()]} if self.replaced else {}), 'sites': list(entries)}
 
     def carry(self, branches, generation: int) -> bytes:
         plain = zlib.compress(json.dumps(self.inside(), separators=(',', ':')).encode(), 9)

@@ -46,6 +46,9 @@ void keychain_persist_key_flags(void);
 
 void keychain_set_temporary(void);
 bool keychain_has_temporary(void);
+// The passphrase of this keychain was asked for this once: it is another one after the next unlock
+void keychain_set_passphrase_once(void);
+bool keychain_has_passphrase_once(void);
 uint8_t keychain_get_userdata(void);
 
 // Temporarily cache mnemonic entropy (if using passphrase)

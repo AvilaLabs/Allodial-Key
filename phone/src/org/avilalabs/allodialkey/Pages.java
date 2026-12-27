@@ -233,8 +233,7 @@ final class Pages {
 
         private void add() {
             try {
-                Sites.Entry e = Vault.keep.sites().add(Passwords.siteName(site), Vault.keep.generation(), login,
-                    device);
+                Sites.Entry e = Vault.keep.add(Passwords.siteName(site), login, device);
                 Vault.saveList(on);
                 on.leave(this);
                 on.go(new SitePage(on, e.id));

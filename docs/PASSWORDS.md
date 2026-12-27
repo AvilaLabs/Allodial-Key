@@ -85,15 +85,18 @@ key opens the file.  The file's size is rounded up, so that it says little.
 
 A saved copy is the same file.  On another computer it opens once that one has
 the everyday key; for an earlier generation the app asks the device.  Two lists
-merge, the later change of a site winning.  Which device-only passwords come from a
-replaced seed follows from their generation, so a list that has not heard of the
-replacement is put right when it is merged.
+merge, the later change of a site winning.
 
-When seeds are added to the device, the list notes it as
-`"added": [[generation, seeds], ...]`.  Everyday keys before that generation, and
-device-only passwords of that time, are made from the first `seeds` seeds alone.
-The device always gives an everyday key made from all the seeds it has, one part
-for each, so the app drops the parts a list was not sealed with.
+Seeds may be added to the device later, or replaced.  So the list says of each
+password from how many seeds it is made, the first ones, as `seeds`.  And it notes
+which seeds were replaced, as `"replaced": [[slot, generation], ...]`, with the
+first everyday key since then.  Which device-only passwords come from a replaced
+seed follows from that, so a list that has not heard of the replacement is put
+right when it is merged.  The device always gives an everyday key made from all the
+seeds it has, one part for each, and the app takes the first parts of it.
+
+Two computers must not give the same number to different everyday keys.  So a new
+one also goes past the number on the list that the device carries.
 
 **The device carries it.**  A list changed on one computer or phone reaches the
 others through the device.  It keeps one sealed copy (`main/list_store.c`), which
@@ -108,8 +111,8 @@ the copy is sealed with the newer key, and the app offers to get that key first.
 Anyone the device was unlocked for can have written that copy, so the app takes the
 key only if it opens the copy, and never one more than 16 numbers ahead.
 
-A copy sealed with an earlier everyday key may add sites, and may not remove one or
-give it a weaker password.  That key may have been replaced because somebody has it.
+A copy sealed with an earlier everyday key may add sites, and may not remove one,
+give it a weaker password, or say that a seed was replaced.  That key may have been replaced because somebody has it.
 A change dated after the year 2100 counts as the oldest, so that no made-up date
 wins for ever.
 
@@ -147,7 +150,8 @@ device-only ones can be changed at leisure.  The new ones need every seed.
 
 When a seed is replaced, both kinds change.  The device goes on giving the
 earlier device-only ones while it holds the old seed (`old` in the request, and
-its screen says so).
+its screen says so).  It uses every old seed it holds, so with several replaced the
+app first checks that those are the ones, and says so when they are not.
 
 
 ## 5. The clipboard

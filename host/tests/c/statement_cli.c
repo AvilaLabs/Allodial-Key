@@ -43,8 +43,9 @@ int main(void)
         } else if (!strcmp(f[0], "move")) {
             unhex(f[1], strlen(f[1]), a, sizeof(a));
             unhex(f[2], strlen(f[2]), b, sizeof(b));
-            n = auth_move_statement(out, sizeof(out), (const uint8_t*)a, (const uint8_t*)b,
-                (uint32_t)strtoul(f[3], NULL, 10), (uint32_t)strtoul(f[4], NULL, 10));
+            unhex(f[3], strlen(f[3]), c, sizeof(c));
+            n = auth_move_statement(out, sizeof(out), (const uint8_t*)a, (const uint8_t*)b, (const uint8_t*)c,
+                (uint32_t)strtoul(f[4], NULL, 10), (uint32_t)strtoul(f[5], NULL, 10));
         } else if (!strcmp(f[0], "chain")) {
             unhex(f[3], strlen(f[3]), a, sizeof(a));
             n = auth_chain_statement(out, sizeof(out), (uint32_t)strtoul(f[1], NULL, 10),

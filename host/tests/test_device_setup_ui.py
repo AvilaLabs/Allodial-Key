@@ -136,16 +136,17 @@ class SetupUi(unittest.TestCase):
         self.ui.shot('pin-2-confirm')
         self.ui.pin(self.pin)
         res = self.ui.wait(self.auth, timeout=60)
-        self.assertTrue(self.ui.dev._holder_exchange(res, self.holder, 60))
+        self.assertTrue(self.ui.dev._holder_exchange(res, self.holder, 60, True))
         time.sleep(1)
 
     def unlock(self):
         self.back_on_options = False
+        self.ui.dev.prove(self.holder)
         rid = self.ui.send('auth_user', {'network': 'mainnet', 'epoch': int(time.time())})
         time.sleep(2)
         self.ui.pin(self.pin)
         res = self.ui.wait(rid, timeout=60)
-        self.assertTrue(self.ui.dev._holder_exchange(res, self.holder, 60))
+        self.assertTrue(self.ui.dev._holder_exchange(res, self.holder, 60, False))
 
     def logout_and_unlock(self):
         self.ui.call('logout')
@@ -781,6 +782,98 @@ class SetupUi(unittest.TestCase):
         self.logout_and_unlock()
         self.assertEqual(self.slot_key(1), owner_key(15, 'pass1'))
         self.assertEqual(self.slot_key(1, old=True), owner_key(0, 'pass1'))
+
+    # -- the power goes, or a write fails ----------------------------------------------------------------------
+
+    def view(self):
+        """What the device holds, as a holder sees it."""
+        n, _, _, old = keyset = self.keyset()
+        return keyset, [self.slot_key(i) for i in range(1, n + 1)], [self.slot_key(i, old=True) for i in old]
+
+    def from_storage(self, image):
+        """The device after a cut that left this, unlocked."""
+        try:
+            self.ui.call('logout', timeout=3)
+        except (TimeoutError, RuntimeError):
+            pass
+        self.ui.libjade('set_nvs', bytes=image)
+        self.unlock()
+        return self.view()
+
+    def everywhere(self, act, allowed=()):
+        """`act` with the power cut after each write it makes, and then with each of them failing.  Whatever is left has
+        to be what there was before it or after it (or one of the states in `allowed`), and still unlock with the same PIN."""
+        start, before = self.ui.libjade('get_nvs'), self.view()
+        self.ui.libjade('watch_nvs')
+        act()
+        after, images = self.view(), []
+        self.assertNotEqual(before, after)
+        while True:
+            try:
+                images.append(self.ui.libjade('get_watched_nvs', step=len(images)))
+            except RuntimeError:
+                break
+        self.assertGreater(len(images), 0)
+        fine = [before, after, *allowed]
+        for i, image in enumerate(images):
+            with self.subTest(cut_after=i + 1, of=len(images)):
+                self.assertIn(self.from_storage(image), fine)
+        for i in range(len(images)):
+            with self.subTest(failing=i + 1, of=len(images)):
+                self.assertEqual(self.from_storage(start), before)
+                self.ui.libjade('watch_nvs', fail=i + 1)
+                act()
+                self.ui.libjade('watch_nvs')
+                now = self.view()
+                self.assertIn(now, fine)
+                self.assertEqual(self.from_storage(self.ui.libjade('get_nvs')), now)        # what it says is what it kept
+        return len(images)
+
+    def test_cut_while_adding_seeds(self):
+        self.one_seed_wallet()
+
+        def act():
+            self.add_seeds()
+            self.finish_add()
+        self.everywhere(act)
+
+    def test_cut_while_adding_seeds_to_a_set(self):
+        self.set_up_two_of_three()
+
+        def act():
+            self.add_seeds(hows=('new',))
+            self.finish_add()
+        self.everywhere(act)
+
+    def test_cut_while_replacing_a_seed(self):
+        self.set_up_two_of_three()
+        both = ((3, 2, [], [1]), [owner_key(i) for i in range(3)], [owner_key(0)])      # the old one twice, which works
+        for slot, allowed in ((2, []), (1, [both])):
+            start = self.ui.libjade('get_nvs')
+
+            def act():
+                self.replace(slot)
+                self.finish_replace()
+                self.leave_options(after_action=True)
+            self.everywhere(act, allowed)
+            self.from_storage(start)
+
+    def test_cut_while_removing_the_old_seed(self):
+        self.one_seed_wallet()
+        self.replace(None)
+        self.finish_replace()
+        self.leave_options(after_action=True)
+
+        def act():
+            self.to_options()
+            self.step('right')
+            self.step()
+            self.step()
+            self.step('right')
+            self.step()
+            self.step()
+            self.leave_options(after_action=True)
+        self.everywhere(act)
 
 
 if __name__ == '__main__':

@@ -159,5 +159,5 @@ def first_unlock(dev, holder, say=lambda phase: None, timeout: float = 3600):
         raise SetupError('Setup was stopped on the device. Nothing was saved.')
     if reply.get('result') is not False:
         say('link')
-    if not dev._holder_exchange(reply.get('result'), holder, 30):
+    if not dev._holder_exchange(reply.get('result'), holder, 30, True):
         raise SetupError('Setup was stopped on the device. Nothing was saved.')

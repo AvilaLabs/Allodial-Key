@@ -14,6 +14,7 @@ import types
 import unittest
 from unittest import mock
 
+from authority import cli
 from authority import keys as K
 from authority import passwords as W
 from authority import protocol as P
@@ -101,11 +102,12 @@ class Target(D.FakeDevice):
         new, sigs = self._holder()._owner_replace(context, generation, kw['slots'])
         return new, self._out(sigs)
 
-    def move(self, context, generation, sequence, wallet=0, slots=None, old_slots=(), key_set_info=None, old_keys=None):
+    def move(self, context, old_key_set, generation, sequence, wallet=0, slots=None, old_slots=(), key_set_info=None, old_keys=None):
         self._asked('move', context)
         h = self._holder(generation)
-        pairs, everyday, sigs = h._move_signed(context, generation, sequence, slots)
-        old = h._owner_sign(context, old_slots, P.move_statement(K.key_set(pairs, self.m), everyday, generation, sequence))
+        pairs, everyday, sigs = h._move_signed(context, old_key_set, generation, sequence, slots)
+        old = h._owner_sign(context, old_slots, P.move_statement(old_key_set, K.key_set(pairs, self.m), everyday, generation,
+                                                                  sequence))
         return types.SimpleNamespace(keys=pairs, everyday=everyday, signatures=self._out(sigs), old_signatures=self._out(old))
 
 
@@ -256,6 +258,28 @@ class Sealed(unittest.TestCase):
                 if book:
                     replace.move(hot.Seed(self.seed), self.home, self.store)
 
+    def test_stopped_while_it_is_kept(self):
+        for step in range(3):
+            with self.subTest(step=step):
+                home, left = os.path.join(self.home, str(step)), [step]
+                store, book = FileStore(home), computers.Book(home)
+                book.seeds = ['11' * 8]     # of a device this computer had before
+                book.save()
+
+                def stops(real, left=left):
+                    def f(*a, **k):
+                        if not left[0]:
+                            raise KeyboardInterrupt
+                        left[0] -= 1
+                        return real(*a, **k)
+                    return f
+                with mock.patch.object(computers.Book, 'save', stops(computers.Book.save)), \
+                        mock.patch.object(store, 'put', stops(store.put)), self.assertRaises(KeyboardInterrupt):
+                    hot.keep(home, store, OLD, PASSWORD)
+                self.assertEqual(hot.state(home, store)[0], hot.HERE if step == 2 else hot.NONE)
+                hot.keep(home, store, OLD, PASSWORD)
+                self.assertEqual(hot.state(home, store)[0], hot.HERE)
+
     def test_not_beside_a_device(self):
         replace.move(Target(), self.home, self.store)
         self.refused('everyday key of a device', hot.keep, self.home, self.store, OLD, PASSWORD)
@@ -331,7 +355,7 @@ class Life(unittest.TestCase, T.Sites):
         replace.leave_computer(self.dev, self.home, self.store)
         self.assertEqual((self.state(), hot.left(self.home), hot.may_erase(self.home, self.store)), (hot.LEAVING, (list(NAMES), []), False))
         self.assertTrue(all(self.signs_in(n) for n in NAMES))       # with the key each place has
-        self.assertEqual((replace.unfinished(self.home, self.store), self.list().since), (1, 1))
+        self.assertEqual((replace.unfinished(self.home, self.store), self.list().replaced), (1, {1: 1}))
         self.assertIn(e, self.list().entries)
         self.came.clear()
         self.tell('a.example')
@@ -472,6 +496,56 @@ class Life(unittest.TestCase, T.Sites):
         self.assertIn('still has the key', str(e.exception))
         self.tell('a.example')
         self.assertEqual(signing.sign(self.home, self.store, r, self.dev)['sequence'], 1)
+
+    def sign_up(self, name, dev=None):
+        return signing.sign(self.home, self.store, {'action': 'signup', 'context': name, 'challenge': '00' * P.CHALLENGE_LEN,
+                                                    'return': f'https://{name}/back'}, dev or self.dev)
+
+    def known(self):
+        with open(os.path.join(self.home, 'protocol-0.json')) as f:
+            return json.load(f)['recognizers']
+
+    def test_a_sign_up_does_not_count_as_a_move(self):
+        """A place that has the account refuses another one, and the account is where it was."""
+        before = self.known()['a.example']
+        self.sign_up('a.example', self.seed)        # the same keys: nothing to lose
+        self.assertEqual(self.known()['a.example'], dict(before, url='https://a.example'))
+        cli.Home(self.home).save('protocol-0.json', {'recognizers': dict(self.known(), **{'a.example': before})})
+        replace.leave_computer(self.dev, self.home, self.store)
+        for name in NAMES:
+            with self.assertRaises(setup.SetupError) as e:
+                self.sign_up(name)
+            self.assertIn('earlier keys', str(e.exception))
+        self.assertEqual(hot.left(self.home)[0], sorted(NAMES))
+        self.assertEqual(self.known()['a.example'], before)
+        # given up, or refused: it may start anew
+        hot.leave_behind(self.home, 'a.example')
+        self.sign_up('a.example')
+        self.assertEqual(hot.left(self.home)[0], ['b.example', 'c.example'])
+        self.sites['b.example'].accounts.clear()
+        with self.assertRaises(setup.SetupError):
+            self.tell('b.example')
+        body = self.sign_up('b.example')
+        self.assertEqual([k['curve'] for k in body['keys']], self.keys('b.example'))
+        self.assertEqual(hot.left(self.home)[0], ['c.example'])
+
+    def test_the_accounts_are_not_written_down_any_more(self):
+        replace.leave_computer(self.dev, self.home, self.store)
+        os.unlink(os.path.join(self.home, 'protocol-0.json'))
+        self.assertEqual(hot.left(self.home)[0], sorted(NAMES))
+        self.assertFalse(hot.may_erase(self.home, self.store))
+
+    def test_replaced_again_while_a_move_waits(self):
+        """The place may take it later, and then its everyday key is the one named there."""
+        replace.leave_computer(self.dev, self.home, self.store)
+        telling.sign(self.dev, self.home, self.store, 'a.example', self.seed)
+        first = get_everyday(self.store, 0)['generation']
+        self.tell('b.example', 'c.example')
+        replace.move(self.dev, self.home, self.store)
+        self.tell('b.example', 'c.example')
+        telling.send(self.home, self.store, 'a.example')
+        self.assertEqual(self.generation('a.example'), first)
+        self.assertTrue(self.signs_in('a.example'))
 
     def test_what_says_where_it_moved_is_damaged(self):
         replace.leave_computer(self.dev, self.home, self.store)

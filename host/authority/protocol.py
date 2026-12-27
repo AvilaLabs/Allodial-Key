@@ -127,15 +127,16 @@ def swap_statement(slot: int, curve: bytes, hash_pk: bytes, sequence: int) -> st
     return _checked(f'swap slot {slot} curve {curve.hex()} hash {hash_pk.hex()} sequence {sequence}')
 
 
-def move_statement(key_set: bytes, everyday_pk: bytes, generation: int, sequence: int) -> str:
-    """The account's keys, their number and the threshold are now those of this key set, and its everyday key this one.
-    Signed by the keys there are and by the new ones."""
+def move_statement(old_key_set: bytes, key_set: bytes, everyday_pk: bytes, generation: int, sequence: int) -> str:
+    """The account that has the first key set now: its keys, their number and the threshold become those of the second, and
+    its everyday key this one.  Signed by the keys there are and by the new ones."""
+    old_key_set = bytes_field(old_key_set, 32, 'key set')
     key_set = bytes_field(key_set, 32, 'key set')
     everyday_pk = bytes_field(everyday_pk, 32, 'everyday key')
     int_field(generation, 0, INDEX_MAX, 'generation')
     int_field(sequence, 0, 2**63 - 1, 'sequence')
-    return _checked(f'move keys {key_set.hex()} everyday {everyday_pk.hex()} generation {generation} '
-                    f'sequence {sequence}')
+    return _checked(f'move keys {old_key_set.hex()} to {key_set.hex()} everyday {everyday_pk.hex()} '
+                    f'generation {generation} sequence {sequence}')
 
 
 # -- hash chain (section 6) ----------------------------------------------------

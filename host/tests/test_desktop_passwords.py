@@ -291,7 +291,7 @@ class Page(D.Page):
         replace.move(dev, other, store, 1)
         self.assertEqual(carry.sync(dev, other, store), 2)
         theirs = S.Sites.open(S.read(other), [K.everyday_branch(s, 0, 1) for s in more], 0, 1)
-        self.assertEqual((theirs.added, theirs.entries[a]['now']['number']), ({1: 1}, 1))
+        self.assertEqual([(theirs.entries[a][k]['number'], theirs.entries[a][k]['seeds']) for k in ('now', 'before')], [(1, 3), (0, 1)])
 
         # and this one, with the earlier key gone
         for n in self.store.names('earlier'):

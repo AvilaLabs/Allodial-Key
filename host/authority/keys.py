@@ -248,6 +248,11 @@ def key_set(pairs, threshold: int) -> bytes:
     return tagged_hash(KEYSET_TAG, bytes([threshold, len(pairs)]) + b''.join(c + h for c, h in pairs))
 
 
+def key_set_of(account: dict) -> bytes:
+    """The key set an account has now, from its record."""
+    return key_set([(bytes.fromhex(k['curve']), bytes.fromhex(k['hash'])) for k in account['keys']], account['threshold'])
+
+
 def everyday_combine(seckeys) -> bytes:
     """The everyday private key from the seeds' everyday keys for one context: with one seed that key
     itself, with more the integer TH("authority/v0/everyday-multi", k1 || ... || kn) modulo the curve order

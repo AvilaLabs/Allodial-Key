@@ -108,7 +108,7 @@ def _sync(dev, home: str, store, ask, damaged: bool) -> int:
         return 0
     if made_with is not None:
         keys = branches if made_with == now else replace.earlier(store, made_with)
-        if not keys and made_with >= _opened(S.read(home), store).since:
+        if not keys and not _opened(S.read(home), store).gone(made_with, 1):
             if not ask:
                 _note(home, state=EARLIER_KEY)
                 return 0
@@ -154,7 +154,7 @@ def _opened(raw, store) -> S.Sites:
     keys = replace.earlier(store, generation)
     if not keys:
         raise SetupError('Open the passwords page first: the list there needs an earlier key.')
-    return S.Sites.open(raw, keys, IDENTITY, generation)
+    return S.fitted(keys, lambda b: S.Sites.open(raw, b, IDENTITY, generation))[1]
 
 
 def _generation(raw: bytes):

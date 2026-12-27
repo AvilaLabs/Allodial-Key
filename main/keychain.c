@@ -43,6 +43,7 @@ static size_t mnemonic_entropy_len = 0;
 
 // Cached key flags
 static uint8_t key_flags = 0;
+static bool passphrase_once = false;
 
 // The key set beyond slot 1 (see keychain.h): the current seeds of slots 2 to n, the old seed of each slot
 // that has one, the threshold, and the device-only bits
@@ -143,6 +144,7 @@ static void clear_keychain(void)
 
     keychain_userdata = 0;
     keychain_temporary = false;
+    passphrase_once = false;
 }
 
 const keychain_t* keychain_get(void) { return keychain_data; }
@@ -232,6 +234,9 @@ bool keychain_has_temporary(void)
     JADE_ASSERT(!keychain_temporary || keychain_data);
     return keychain_temporary;
 }
+
+void keychain_set_passphrase_once(void) { passphrase_once = true; }
+bool keychain_has_passphrase_once(void) { return passphrase_once; }
 
 uint8_t keychain_get_userdata(void) { return keychain_userdata; }
 

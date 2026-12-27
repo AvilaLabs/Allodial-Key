@@ -17,7 +17,7 @@ from authority import cli
 from authority import sites as S
 from authority.device import DeviceError
 from authority.holder import HolderError, SoftwareHolder
-from authority.protocol import DEVICE_SEQUENCE_MAX, GENERATION_MAX
+from authority.protocol import DEVICE_SEQUENCE_MAX, GENERATION_MAX, REPLACE_STEP
 from authority.secp import xonly_pubkey
 from authority.secret_store import everyday_record, get_everyday, put_everyday, record_branches
 
@@ -47,11 +47,11 @@ def compare(book: Book, now: list, old: dict) -> str:
     return OTHER
 
 
-def earlier(store, generation: int):
-    """The branches of the everyday key of a generation this computer has, or None."""
+def earlier(store, generation: int, seeds: int = 1):
+    """The branches of the everyday key of a generation this computer has, or None.  `seeds`: at least from so many."""
     for kind, name in (('everyday', str(IDENTITY)), ('earlier', f'{IDENTITY}-{generation}')):
         record = get_everyday(store, name, kind)
-        if record and record['generation'] == generation:
+        if record and record['generation'] == generation and len(record_branches(record)) >= seeds:
             return record_branches(record)
     return None
 
@@ -64,7 +64,19 @@ def kept(store) -> list:
 def _holder(dev, home: str, store):
     seed = dev.seed if isinstance(dev, hot.Seed) else None
     a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=home, open_device=lambda: dev, hot_seed=seed)
-    return cli.open_holder(a, cli.Home(home), lambda: store)
+    holder, save = cli.open_holder(a, cli.Home(home), lambda: store)
+    from . import telling
+    holder.signed = {w['generation'] for w in telling.load(home)['waiting'].values()}
+    return holder, save
+
+
+def _listed(dev, now: int) -> int:
+    """The number on the device's list, unless it is one that no key can have got to."""
+    try:
+        g = S.Sites.carried_generation(dev.get_list()[1])
+        return g if g <= now + REPLACE_STEP else now
+    except (DeviceError, S.SitesError):
+        return now
 
 
 def move(dev, home: str, store, generation: int = None, branches=None):
@@ -73,7 +85,8 @@ def move(dev, home: str, store, generation: int = None, branches=None):
     book, record = Book(home), get_everyday(store, IDENTITY)
     now = record['generation'] if record else -1
     if generation is None:
-        generation = max(now, book.generation) + 1 if record else book.generation
+        # past the one on the device's list too: another computer may have given that number to a key this one never heard of
+        generation = max(now, book.generation, _listed(dev, now)) + 1 if record else book.generation
     if not now < generation <= GENERATION_MAX:
         raise SetupError(f'This computer has number {now + 1} already.')
     seeds, old = dev.seed_marks()
@@ -96,15 +109,20 @@ def move(dev, home: str, store, generation: int = None, branches=None):
         else:
             put_everyday(store, IDENTITY, everyday_record(IDENTITY, generation, branches))
         if sites:
-            if compare(book, seeds, old) not in (SAME, GROWN):
-                sites.seed_replaced(generation)
-            before = len(record_branches(record)) if record else len(branches)
-            if before < len(branches):
-                sites.seeds_added(generation, before)
+            sites.seed_replaced(generation, [n for n, mark in enumerate(book.seeds, 1) if seeds[n - 1:n] != [mark]])
             S.write(os.path.join(home, S.NAME), sites.seal(branches, IDENTITY, generation))
         book.generation = generation
         book.seeds = seeds
         book.save()
+
+
+def password_key(dev, site: str, how: dict, gone: list) -> bytes:
+    """What the device makes a password from.  `gone`: the slots whose seed was replaced since (Sites.gone).  It uses every old
+    seed it has, so they have to be those, or the password would be another one."""
+    if how['old'] and gone and [n for n in sorted(dev.seed_marks()[1]) if n <= how['seeds']] != gone:
+        raise SetupError('This password was made from seeds that the device no longer has together. Use the site\'s own way to '
+                         'reset it.')
+    return dev.get_password_key(site, how['number'], IDENTITY, how['old'], how['seeds'])
 
 
 def leave_computer(dev, home: str, store):
@@ -248,7 +266,10 @@ def unfinished(home: str, store) -> int:
     try:
         generation = S.Sites.head(raw)['generation']
         branches = earlier(store, generation)
-        return len(S.Sites.open(raw, branches, IDENTITY, generation).due(record['generation'])) if branches else -1
+        if not branches:
+            return -1
+        sites = S.fitted(branches, lambda b: S.Sites.open(raw, b, IDENTITY, generation))[1]
+        return len(sites.due(record['generation']))
     except S.SitesError:
         return -1
 

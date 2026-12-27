@@ -435,8 +435,9 @@ def parse_statement(s):
         if t[0] == 'swap' and len(t) == 9 and t[1] == 'slot' and t[3] == 'curve' and t[5] == 'hash' \
                 and t[7] == 'sequence':
             return ('swap', int(t[2]), t[4], t[6], int(t[8]))
-        if t[:2] == ['move', 'keys'] and len(t) == 9 and t[3] == 'everyday' and t[5] == 'generation' and t[7] == 'sequence':
-            return ('move', t[2], t[4], int(t[6]), int(t[8]))
+        if t[:2] == ['move', 'keys'] and len(t) == 11 and t[3] == 'to' and t[5] == 'everyday' and t[7] == 'generation' \
+                and t[9] == 'sequence':
+            return ('move', t[2], t[4], t[6], int(t[8]), int(t[10]))
         if t[:3] == ['sign', 'in', 'challenge'] and len(t) == 4:
             return ('signin', t[3])
         if t[0] == 'contact' and len(t) == 4 and t[2] == 'sequence':
@@ -482,8 +483,8 @@ def target_protocol(rng, seconds, fnd):
                 sl, cv, hk, sq = rng.choice([1, 2, 3]), b32(), b32(), rand_int(rng, 2**63 - 1)
                 tup, text = ('swap', sl, cv.hex(), hk.hex(), sq), P.swap_statement(sl, cv, hk, sq)
             elif kind == 'move':
-                a, hk, g, sq = b32(), b32(), rand_int(rng, imax), rand_int(rng, 2**63 - 1)
-                tup, text = ('move', a.hex(), hk.hex(), g, sq), P.move_statement(a, hk, g, sq)
+                was, a, hk, g, sq = b32(), b32(), b32(), rand_int(rng, imax), rand_int(rng, 2**63 - 1)
+                tup, text = ('move', was.hex(), a.hex(), hk.hex(), g, sq), P.move_statement(was, a, hk, g, sq)
             elif kind == 'signin':
                 c = rng.randbytes(16)
                 tup, text = ('signin', c.hex()), P.signin_statement(c)

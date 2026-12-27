@@ -283,9 +283,10 @@ class Statements(unittest.TestCase):
                 reqs.append(f'swap {slot} {cu.hex()} {h.hex()} {seq}')
                 want.append(P.swap_statement(slot, cu, h, seq))
             elif kind == 'move':
-                k, e, g, seq = b32(), b32(), r.choice([0, 1, 1023, r.randrange(1024)]), r.choice([0, 1, 2**20, r.randrange(2**20)])
-                reqs.append(f'move {k.hex()} {e.hex()} {g} {seq}')
-                want.append(P.move_statement(k, e, g, seq))
+                o, k, e = b32(), b32(), b32()
+                g, seq = r.choice([0, 1, 1023, r.randrange(1024)]), r.choice([0, 1, 2**20, r.randrange(2**20)])
+                reqs.append(f'move {o.hex()} {k.hex()} {e.hex()} {g} {seq}')
+                want.append(P.move_statement(o, k, e, g, seq))
             elif kind == 'chain':
                 g, s, a, n = r.randrange(1024), r.choice([0, 1, 2**20, r.randrange(2**20)]), b32(), r.choice([1, 10000, r.randrange(1, 10001)])
                 reqs.append(f'chain {g} {s} {a.hex()} {n}')
@@ -302,7 +303,8 @@ class Statements(unittest.TestCase):
         a, c = ('02' * 32), ('07' * 16)
         reqs = [f'signup {a} {a} 1024 {c}', f'signup {a} {a} 2147483647 {c}', f'signup {a} {a} 0 {"07" * 15}',
                 f'swap 0 {a} {a} 1', f'swap 16 {a} {a} 1', f'swap 1 {a} {a} 1048577',
-                f'move {a} {a} 1024 1', f'move {a} {a} 2147483647 1', f'move {a} {a} 0 1048577', f'chain 1024 1 {a} 3', f'chain 0 1048577 {a} 3', f'chain 0 1 {a} 0', f'chain 0 1 {a} 10001',
+                f'move {a} {a} {a} 1024 1', f'move {a} {a} {a} 2147483647 1', f'move {a} {a} {a} 0 1048577',
+                f'chain 1024 1 {a} 3', f'chain 0 1048577 {a} 3', f'chain 0 1 {a} 0', f'chain 0 1 {a} 10001',
                 'contact 6d 1048577', 'contact - 1048577', 'contact 20 1',
                 f'contact {("61" * 257)} 1']
         for req, got in zip(reqs, run_statements(reqs)):

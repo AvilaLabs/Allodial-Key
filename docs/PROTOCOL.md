@@ -191,12 +191,15 @@ device holds the seeds for them.
 
 - **Move to other keys:**
 
-  `move keys <key set> everyday <everyday key> generation <g> sequence <n>`
+  `move keys <old key set> to <key set> everyday <everyday key> generation <g> sequence <n>`
 
   gives the account a whole new key set, with any number of seeds and any
   threshold, and its everyday key, in one step.  It takes an account from a seed
-  on a computer to a device, or from one seed to a set.  The key set is that of
-  section 2, over the new pairs.  The statement is signed twice.  `sigs` are the
+  on a computer to a device, or from one seed to a set.  A key set is that of
+  section 2, over the pairs and the threshold of an account.  The recognizer puts
+  in the one the account has now as the old one.  So a move that was signed and
+  held back is worth nothing once the account has other keys, even if it carries
+  enough signatures for those.  The statement is signed twice.  `sigs` are the
   owner signatures of the keys the account has, as for a swap.  `new_sigs` are
   those of the new set, from as many of its slots as its own threshold, because
   an account moved to keys that nobody holds would be lost for good.  `g` follows

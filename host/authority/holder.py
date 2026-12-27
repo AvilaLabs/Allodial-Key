@@ -70,6 +70,7 @@ class Holder:
         # working at every recognizer still at that generation.  A generation is dropped once no recognizer in
         # `known` is at it (and it is not the newest).  The caller keeps them in the secret store.
         self.kept = {}
+        self.signed = set()     # generations in statements that are signed and may still get to a recognizer
 
     # backend ------------------------------------------------------------------
     def _slot_keys(self, context: str, slot: int):
@@ -102,7 +103,7 @@ class Holder:
 
     def _prune(self):
         """Drop the kept branches of a generation no recognizer is at any more."""
-        need = {self.generation} | {r['generation'] for r in self.known.values() if 'generation' in r}
+        need = {self.generation, *self.signed} | {r['generation'] for r in self.known.values() if 'generation' in r}
         for g in [g for g in self.kept if g not in need]:
             del self.kept[g]
 
@@ -345,13 +346,13 @@ class Holder:
         rec['keys'][body['slot'] - 1] = {'curve': body['curve'], 'hash': body['hash']}
         rec['swap_sequence'] = body['sequence']
 
-    def _move_signed(self, context: str, generation: int, sequence: int, slots):
-        """([(owner key, hash-based owner key)] per slot, everyday key, [(slot, sig, hash_sig)]): an account moves to
-        this holder's keys"""
+    def _move_signed(self, context: str, old: bytes, generation: int, sequence: int, slots):
+        """([(owner key, hash-based owner key)] per slot, everyday key, [(slot, sig, hash_sig)]): the account that has
+        the key set `old` moves to this holder's keys"""
         everyday = xonly_pubkey(K.everyday_seckey_from_branches(self._everyday_branches(generation), context))
         pairs = self._all_keys(context)
         return pairs, everyday, self._owner_sign(context, slots, P.move_statement(
-            K.key_set(pairs, self.threshold), everyday, generation, sequence))
+            old, K.key_set(pairs, self.threshold), everyday, generation, sequence))
 
     def move(self, info, expect: str, to: 'Holder', generation: int = None) -> dict:
         """Give the account the keys that `to` holds, another number of them maybe (PROTOCOL.md section 5).  This holder
@@ -367,8 +368,9 @@ class Holder:
         if not rec['generation'] < generation <= min(rec['generation'] + P.REPLACE_STEP, P.GENERATION_MAX):
             raise HolderError('that everyday key is too far from the one the recognizer has')
         sequence = rec['swap_sequence'] + 1
-        pairs, everyday, new = to._move_signed(context, generation, sequence, list(range(1, to.threshold + 1)))
-        statement = P.move_statement(K.key_set(pairs, to.threshold), everyday, generation, sequence)
+        old = K.key_set_of(rec)
+        pairs, everyday, new = to._move_signed(context, old, generation, sequence, list(range(1, to.threshold + 1)))
+        statement = P.move_statement(old, K.key_set(pairs, to.threshold), everyday, generation, sequence)
         return {'account': rec['account'], 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs],
                 'threshold': to.threshold, 'everyday': everyday.hex(), 'generation': generation, 'sequence': sequence,
                 'sigs': self._sigs(self._owner_sign(context, slots, statement)),
@@ -443,7 +445,7 @@ class Holder:
         if any(self._seed_to_sign(context, s) != self.seeds[s - 1] for s in new):
             raise HolderError('swap the replaced seed there first')
         # one signature of a slot serves for both
-        pairs, everyday, sigs = self._move_signed(context, generation, sequence, sorted({*old, *new}))
+        pairs, everyday, sigs = self._move_signed(context, K.key_set_of(rec), generation, sequence, sorted({*old, *new}))
         self.generation = max(self.generation, generation)
         return pairs, everyday, [s for s in sigs if s[0] in old], [s for s in sigs if s[0] in new]
 
@@ -501,7 +503,8 @@ class Holder:
                 mine[c['account']] = ours(c)
             ok = [c for c in same if mine[c['account']]]
             if len(ok) != 1:
-                lines = [f'  {c["account"]}  ({"every slot is derived from a seed here" if mine[c["account"]] else "some slot is not"})'
+                lines = [f'  {c["account"]}  ({c["threshold"]} of {len(c["keys"])}, '
+                         f'{"every slot is derived from a seed here" if mine[c["account"]] else "some slot is not"})'
                          for c in same]
                 raise HolderError(('no account' if not ok else f'{len(ok)} accounts') + f' with {self.slot_count} seeds, '
                                   f'threshold {self.threshold}, every slot one of this holder\'s: '
@@ -819,9 +822,9 @@ class DeviceHolder(Holder):
             self._keys[(context, i + 1)] = pair
         return list(r.keys), r.everyday, self._each(slots, r.signatures)
 
-    def _move_signed(self, context, generation, sequence, slots):
+    def _move_signed(self, context, old, generation, sequence, slots):
         everyday = xonly_pubkey(K.everyday_seckey_from_branches(self._everyday_branches(generation), context))
-        r = self.device.move(context, generation, sequence, self.wallet, slots=slots, key_set_info=self._held())
+        r = self.device.move(context, old, generation, sequence, self.wallet, slots=slots, key_set_info=self._held())
         if r.everyday != everyday:
             raise HolderError('the device\'s everyday key is not the one of the branches it gave this computer')
         for i, pair in enumerate(r.keys, 1):
@@ -847,7 +850,7 @@ class DeviceHolder(Holder):
                 raise HolderError(f'{rec["threshold"]} seeds that match the keys this recognizer holds are needed; '
                                   f'have {len(old)}')
             try:
-                r = self.device.move(context, generation, sequence, self.wallet, slots=new, old_slots=old,
+                r = self.device.move(context, K.key_set_of(rec), generation, sequence, self.wallet, slots=new, old_slots=old,
                                      key_set_info=(n, m), old_keys=[self._stored(context, s) for s in old])
                 break
             except KeyMismatch as e:

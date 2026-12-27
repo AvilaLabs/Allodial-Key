@@ -150,6 +150,36 @@ class Wire(unittest.TestCase):
         self.assertTrue(self.unlock(new, new=True))
         self.assertEqual((self.holder.get(ID), self.holder.get(OTHER)), (self.secret, b's' * 32))
 
+    def test_no_secret_is_taken_unasked(self):
+        """Else a look-alike's own would be here, and it would be the real device from then on."""
+        def store(i, secret=b's' * 32):
+            return LookAlike('LOCKED', {'auth_user': {'holder_store': {'id': i, 'secret': secret}}, 'authority_holder': True})
+        for i in (OTHER, ID):
+            false = store(i)
+            false.by_hand = True        # where nothing is proved
+            with self.assertRaises(NotOurDevice):
+                self.unlock(false)
+            self.assertEqual(false.heard(), ['auth_user', 'cancel'])
+        board = Board({ID: self.secret})        # not from one that is known either: it has no reason to
+        real, board.reply = board.reply, lambda m, p: {'holder_store': {'id': OTHER, 'secret': b's' * 32}} if m == 'auth_user' else real(m, p)
+        with self.assertRaises(NotOurDevice):
+            self.unlock(board)
+        # a new device brings its own, and never in the place of another
+        with self.assertRaises(NotOurDevice):
+            self.unlock(store(ID), new=True)
+        self.assertEqual((self.holder.ids(), self.holder.get(ID)), ([ID], self.secret))
+        self.assertTrue(self.unlock(store(ID, self.secret), new=True))
+        by_hand = store(OTHER)
+        by_hand.by_hand = True
+        self.assertTrue(self.unlock(by_hand, new=True))
+        self.assertEqual(self.holder.ids(), [ID, OTHER])
+        # the first device of all, over codes
+        empty = HolderFile(self.holder.path + '-none')
+        by_hand = store(OTHER)
+        by_hand.by_hand = True
+        self.assertTrue(self.unlock(by_hand, holder=empty))
+        self.assertEqual(empty.ids(), [OTHER])
+
     def test_a_computer_with_no_secret(self):
         empty = HolderFile(self.holder.path + '-none')
         for state in ('LOCKED', 'READY'):

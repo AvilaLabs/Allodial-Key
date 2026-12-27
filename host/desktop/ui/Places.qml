@@ -6,6 +6,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: places
     required property var key
+    property bool moving: false         // away from the seed on this computer, which should not wait a week
     readonly property int untold: key.places.filter(p => p.due === 'here' && !p.inbox).length
     readonly property int signed: key.places.filter(p => p.due === 'waiting').length
     visible: key.everyday && key.places.length > 0
@@ -69,7 +70,7 @@ ColumnLayout {
         Layout.topMargin: 8
         spacing: 8
         Pill { text: 'Give it to all now'; enabled: !places.key.working; onClicked: places.key.tellAll(false) }
-        Pill { soft: true; text: 'Spread over a week'; enabled: !places.key.working; onClicked: places.key.tellAll(true) }
+        Pill { soft: true; visible: !places.moving; text: 'Spread over a week'; enabled: !places.key.working; onClicked: places.key.tellAll(true) }
     }
     Said {
         visible: places.key.working && places.key.phase === 'tell'
@@ -82,7 +83,7 @@ ColumnLayout {
         color: Theme.ink; Layout.topMargin: 8
     }
     Words {
-        visible: places.untold > 1 && !places.key.seedReplaced
+        visible: places.untold > 1 && !places.key.seedReplaced && !places.moving
         words: places.key.spreadText; Layout.fillWidth: true; Layout.topMargin: 12
     }
 }

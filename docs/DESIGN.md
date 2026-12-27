@@ -282,8 +282,8 @@ that swap from the old threshold only.
   seeds.  The computer keeps the old one for the accounts that have not moved.
 - **Device-only passwords** made before are still made from the first seeds.  The
   request says how many, and the screen shows it.
-- `authority_move` is refused for a seed that is only loaded for the moment, and
-  while a replaced seed is kept.  An account that still counts only the first
+- `authority_move` is refused for a seed that is only loaded for the moment, for a
+  passphrase that is asked for only this once, and while a replaced seed is kept.  An account that still counts only the first
   seeds has to be moved before one of those is replaced.  The app says so for
   as long as there is one; after a replacement such an account needs a device
   set up with the old words.
@@ -318,7 +318,7 @@ hash-based keys have no public derivation.
 | `authority_chain {wallet, context, generation, series, length, ae_host_commitment}` | "Register a sign-in chain at" the context, series, length, generation, ID | the anchor it computed, commitments, then both signatures |
 | `authority_contact {wallet, context, address, sequence, ae_host_commitment}` | "Set contact address at" the context, the address, "Sequence #n" (or "Remove contact address"), ID | commitments, then both signatures |
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
-| `authority_move {wallet, context, generation, sequence, slots, old_slots, ae_host_commitments}` | "Move to this device the account at" the context, how many seeds and how many are needed if there are several, generation, sequence, which seeds sign for the new keys and which for the old, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
+| `authority_move {wallet, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}` | "Move to this device the account at" the context, how many seeds and how many are needed if there are several, generation, sequence, which seeds sign for the new keys and which for the old, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
 | `authority_get_list {part}` | nothing; it needs an unlocked device | the sealed list of sites it carries, 2048 bytes at a time, with the size and SHA-256 of the whole |
 | `authority_put_list {was, size, hash, part, data}` | nothing; the same | done, or refused if the list it replaces is no longer the one whose hash is `was`, or if there were too many: 20 at once, then one more every 10 minutes |
 
@@ -380,7 +380,8 @@ the messages are as in the table.
   with the secret XORed with `TH("authority/v0/holder/mask", tag || id ||
   device nonce || host nonce)`.  The device takes the mask off and compares the
   tag before it counts a PIN attempt.  A new secret (`holder_store`) goes in the clear, as
-  nothing is shared before it.
+  nothing is shared before it.  The software takes one only when it expects one, at a
+  setup or when a holder is added, and never in the place of another.
 - Adding a holder asks for the PIN again, and counts it as an unlock does: an
   attempt is used before the check and restored if the PIN is right, and the
   last wrong one erases the device.

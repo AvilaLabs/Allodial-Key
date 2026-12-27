@@ -40,6 +40,7 @@ esp_err_t libjade_load_nvs(const uint8_t* bytes, const size_t bytes_len)
         goto error;
     }
     p += sizeof(NVS_FILE_MAGIC);
+    nvs_flash_erase(); // what the image does not have is not there
     while (p < end) {
         // ns_len(1), ns(ns_len)
         char ns[NVS_NS_NAME_MAX_SIZE] = { 0 };
@@ -128,6 +129,46 @@ esp_err_t libjade_save_nvs(uint8_t** output, size_t* output_len)
     return ESP_OK;
 }
 
+// For tests of what a cut of the power leaves: the storage as it was after each write since libjade_watch_nvs.
+// The write numbered `fail` from there on fails, as one to a worn flash would (0: none does).
+#define NVS_WATCHED_MAX 64
+static struct {
+    uint8_t* image;
+    size_t len;
+} nvs_watched[NVS_WATCHED_MAX];
+static size_t nvs_num_watched;
+static bool nvs_watching;
+static size_t nvs_fail;
+
+static void nvs_written(void)
+{
+    if (nvs_watching && nvs_num_watched < NVS_WATCHED_MAX
+        && libjade_save_nvs(&nvs_watched[nvs_num_watched].image, &nvs_watched[nvs_num_watched].len) == ESP_OK) {
+        ++nvs_num_watched;
+    }
+}
+
+static bool nvs_fails(void) { return nvs_fail && !--nvs_fail; }
+
+void libjade_watch_nvs(const size_t fail)
+{
+    while (nvs_num_watched) {
+        free(nvs_watched[--nvs_num_watched].image);
+    }
+    nvs_watching = true;
+    nvs_fail = fail;
+}
+
+bool libjade_get_watched_nvs(const size_t step, const uint8_t** image, size_t* len)
+{
+    if (step >= nvs_num_watched) {
+        return false;
+    }
+    *image = nvs_watched[step].image;
+    *len = nvs_watched[step].len;
+    return true;
+}
+
 esp_err_t nvs_flash_init(void) { return ESP_OK; }
 
 esp_err_t nvs_open(const char* ns, nvs_open_mode_t open_mode, nvs_handle_t* out_handle)
@@ -138,8 +179,11 @@ esp_err_t nvs_open(const char* ns, nvs_open_mode_t open_mode, nvs_handle_t* out_
 
 esp_err_t nvs_set_blob(nvs_handle_t handle, const char* key, const void* value, size_t length)
 {
-    int ret = wally_map_replace(handle, (const unsigned char*)key, strlen(key), value, length);
-    return ret == WALLY_OK ? ESP_OK : ESP_FAIL;
+    if (nvs_fails() || wally_map_replace(handle, (const unsigned char*)key, strlen(key), value, length) != WALLY_OK) {
+        return ESP_FAIL;
+    }
+    nvs_written();
+    return ESP_OK;
 }
 
 // A simplified emulation of nvs_find_key with no type support.
@@ -192,9 +236,13 @@ esp_err_t nvs_get_u32(nvs_handle_t handle, const char* key, uint32_t* out_value)
 
 esp_err_t nvs_erase_key(nvs_handle_t handle, const char* key)
 {
+    if (nvs_fails()) {
+        return ESP_FAIL;
+    }
     if (wally_map_remove(handle, (const unsigned char*)key, strlen(key)) != WALLY_OK) {
         return ESP_ERR_NVS_NOT_FOUND;
     }
+    nvs_written();
     return ESP_OK;
 }
 

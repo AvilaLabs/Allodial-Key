@@ -561,6 +561,11 @@ void keyset_add_seeds(void)
         await_error_2("No saved seed", "to change here");
         return;
     }
+    if (keychain_has_passphrase_once()) {
+        // The seeds there are would be others after the next unlock, and the accounts moved to this set lost
+        await_error_3("This passphrase is", "for one unlock. Lock,", "then try again.");
+        return;
+    }
     if (keychain_has_old()) {
         // A recognizer without the swap takes it from the old threshold only, and that is about to change
         await_error_3("A replaced seed is", "still here. Finish,", "then remove it.");

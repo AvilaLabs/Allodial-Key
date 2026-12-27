@@ -33,6 +33,7 @@ CTX, OTHER = 'shop.example', 'bank.example'
 WORDS = [fixed_words(i) for i in range(15)]
 SEEDS = [K.bip39_seed(w) for w in WORDS]
 HOT = b'\x41' * 64
+WAS = b'\x55' * 32       # the key set of some account
 PROTOCOL_ERROR = -32002
 
 
@@ -92,7 +93,7 @@ class Request(MoveBase):
         self.assertEqual((r.keys, r.threshold), (pairs, m))
         self.assertEqual(r.key_set, K.key_set(pairs, m))
         self.assertEqual(r.everyday, K.everyday_pubkey_from_seeds(SEEDS[:n], wallet, generation, context))
-        text = P.move_statement(r.key_set, r.everyday, generation, sequence)
+        text = P.move_statement(WAS, r.key_set, r.everyday, generation, sequence)
         for who, sigs in ((slots, r.signatures), (old, r.old_signatures)):
             self.assertEqual(len(who), len(sigs))
             for slot, sig in zip(who, sigs):
@@ -108,24 +109,24 @@ class Request(MoveBase):
             olds = [c for k in range(n + 1) for c in itertools.combinations(range(1, n + 1), k)]
             for s, o in itertools.product(slots, olds):
                 with self.subTest(n=n, m=m, slots=s, old=o):
-                    r = self.dev.move(CTX, 3, 7, slots=s, old_slots=o)
+                    r = self.dev.move(CTX, WAS, 3, 7, slots=s, old_slots=o)
                     self.check(n, m, s, o, r, 3, 7)
 
     def test_order_limits_and_another_identity(self):
         self.load(5, 3)
-        r = self.dev.move('x' * 64, 1023, 2**20, wallet=2**31 - 1 - 1, slots=(5, 2, 4), old_slots=(4, 1))
+        r = self.dev.move('x' * 64, WAS, 1023, 2**20, wallet=2**31 - 1 - 1, slots=(5, 2, 4), old_slots=(4, 1))
         self.check(5, 3, (5, 2, 4), (4, 1), r, 1023, 2**20, 2**31 - 2, 'x' * 64)
-        self.check(5, 3, (1, 2, 3), (), self.dev.move(CTX, 0, 0), 0, 0)
+        self.check(5, 3, (1, 2, 3), (), self.dev.move(CTX, WAS, 0, 0), 0, 0)
 
     def test_fifteen_of_fifteen_and_all_the_old_ones(self):
         every = tuple(range(1, 16))
         self.load(15, 15)
-        self.check(15, 15, every, every, self.dev.move(CTX, 1, 1, old_slots=every), 1, 1)
+        self.check(15, 15, every, every, self.dev.move(CTX, WAS, 1, 1, old_slots=every), 1, 1)
         self.load(15, 1)
-        self.check(15, 1, (15,), every, self.dev.move(CTX, 1, 1, slots=(15,), old_slots=every), 1, 1)
+        self.check(15, 1, (15,), every, self.dev.move(CTX, WAS, 1, 1, slots=(15,), old_slots=every), 1, 1)
 
     def params(self, count=2, **more):
-        return dict({'context': CTX, 'generation': 1, 'sequence': 1, 'slots': [1, 2], 'old_slots': [],
+        return dict({'context': CTX, 'old_key_set': WAS, 'generation': 1, 'sequence': 1, 'slots': [1, 2], 'old_slots': [],
                      'ae_host_commitments': [ae_host_commit(os.urandom(32)) for _ in range(count)]}, **more)
 
     def test_refusals(self):
@@ -142,7 +143,8 @@ class Request(MoveBase):
             self.refused(p, f'Invalid {name}')
         for more in ({'generation': 1024}, {'generation': -1}, {'generation': 2**32}, {'sequence': 2**20 + 1}, {'sequence': -1},
                      {'sequence': 2**32 + 1}, {'wallet': 2**31}, {'context': 'Shop.example'}, {'context': ''},
-                     {'context': 'x' * 65}, {'context': 'a\0b'}, {'generation': 'x'}, {'sequence': None}):
+                     {'context': 'x' * 65}, {'context': 'a\0b'}, {'generation': 'x'}, {'sequence': None},
+                     {'old_key_set': None}, {'old_key_set': bytes(31)}, {'old_key_set': bytes(33)}, {'old_key_set': 'x' * 32}, {'old_key_set': 7}):
             with self.subTest(more=more):
                 self.refused(self.params(**more))
         # one commitment for each that signs: slots 1 and 2, and 3 for the old keys
@@ -191,7 +193,7 @@ class Request(MoveBase):
         # the pages and the approval go before any of it, and free text cannot say the same
         with self.assertRaises(DeviceError):
             self.dev.call('authority_signature', {'ae_host_entropies': rhos})
-        text = P.move_statement(bytes(32), b'\3' * 32, 1, 1)
+        text = P.move_statement(WAS, bytes(32), b'\3' * 32, 1, 1)
         with self.assertRaises(DeviceError) as cm:
             self.dev.call('authority_sign', {'context': CTX, 'message': text, 'ae_host_commitments': p['ae_host_commitments'][:2]})
         self.assertIn('protocol statement', cm.exception.message)
@@ -202,8 +204,8 @@ class Request(MoveBase):
             for kw in ({'slots': (1,)}, {'slots': (1, 1)}, {'slots': (1, 4)}, {'slots': ()}, {'old_slots': (4,)},
                        {'old_slots': (1, 1)}, {'old_slots': (1,), 'old_keys': []}, {'wallet': -1}):
                 with self.subTest(kw=kw), self.assertRaises(MessageError):
-                    self.dev.move(CTX, 1, 1, key_set_info=(3, 2), **kw)
-            for a in (('Bad', 1, 1), (CTX, 1024, 1), (CTX, 1, 2**20 + 1), (CTX, -1, 1)):
+                    self.dev.move(CTX, WAS, 1, 1, key_set_info=(3, 2), **kw)
+            for a in (('Bad', WAS, 1, 1), (CTX, WAS, 1024, 1), (CTX, WAS, 1, 2**20 + 1), (CTX, WAS, -1, 1), (CTX, WAS[1:], 1, 1), (CTX, None, 1, 1)):
                 with self.subTest(a=a), self.assertRaises(MessageError):
                     self.dev.move(*a, key_set_info=(3, 2))
         self.assertEqual(seen, [])
@@ -223,19 +225,19 @@ class Request(MoveBase):
                 'no key': {'everyday_pubkey': None}, 'the id': {'id': bytes(32)}, 'nothing': {'keys': None}}.items():
             with self.subTest(name), self.calls(lie('authority_move', **change)) as seen:
                 with self.assertRaises(DeviceError):
-                    self.dev.move(CTX, 1, 1, old_slots=(1,))
+                    self.dev.move(CTX, WAS, 1, 1, old_slots=(1,))
                 self.assertNotIn('authority_signature', [m for m, _ in seen])    # our entropy was not given away
             self.alive()
         with self.calls(lambda method, r: {k: v for k, v in r.items() if k != 'key_set'} if method == 'authority_move' else r):
             with self.assertRaises(DeviceError):
-                self.dev.move(CTX, 1, 1)
+                self.dev.move(CTX, WAS, 1, 1)
         # signatures that are not the ones
         with self.calls(lambda method, r: dict(r, signatures=r['signatures'][::-1]) if method == 'authority_signature' else r):
             with self.assertRaises(DeviceError):
-                self.dev.move(CTX, 1, 1)
+                self.dev.move(CTX, WAS, 1, 1)
         with self.calls(lambda method, r: r[:-1] + bytes([r[-1] ^ 1]) if method == 'authority_hash_signature' else r):
             with self.assertRaises(DeviceError):
-                self.dev.move(CTX, 1, 1)
+                self.dev.move(CTX, WAS, 1, 1)
         self.alive()
 
     def test_old_keys_that_are_not_the_devices(self):
@@ -243,10 +245,10 @@ class Request(MoveBase):
         good, evil = pairs_of(SEEDS[:3], 0, CTX), pairs_of([HOT], 0, CTX)[0]
         with self.calls() as seen:
             with self.assertRaises(KeyMismatch) as cm:
-                self.dev.move(CTX, 1, 1, slots=(1, 2), old_slots=(3, 1), old_keys=[evil, good[0]])
+                self.dev.move(CTX, WAS, 1, 1, slots=(1, 2), old_slots=(3, 1), old_keys=[evil, good[0]])
             self.assertEqual(cm.exception.signers, [0])
             with self.assertRaises(KeyMismatch) as cm:      # the hash-based key alone
-                self.dev.move(CTX, 1, 1, slots=(1, 2), old_slots=(3, 1), old_keys=[good[2], (good[0][0], evil[1])])
+                self.dev.move(CTX, WAS, 1, 1, slots=(1, 2), old_slots=(3, 1), old_keys=[good[2], (good[0][0], evil[1])])
             self.assertEqual(cm.exception.signers, [1])
         self.assertNotIn('authority_signature', [m for m, _ in seen])
         self.alive()
@@ -397,7 +399,8 @@ class Accounts(MoveBase):
         self.assertFalse(recs[CTX].move(first)['ok'])
         # asked with no old_slots, the device still signs with the keys it had: an account of slot 1 alone takes that
         # as its own yes.  The pages said that the account goes to this device's keys, and it can go nowhere else.
-        r = self.dev.move(OTHER, 1, 1)
+        was = K.key_set_of(h.known[OTHER])
+        r = self.dev.move(OTHER, was, 1, 1)
         body = {'account': h._account_id(OTHER), 'keys': [{'curve': a.hex(), 'hash': b.hex()} for a, b in r.keys],
                 'threshold': 2, 'everyday': r.everyday.hex(), 'generation': 1, 'sequence': 1,
                 'sigs': h._sigs(h._each((1,), r.signatures[:1])), 'new_sigs': h._sigs(h._each((1, 2), r.signatures))}
@@ -483,7 +486,7 @@ class CommandLine(MoveBase):
         self.addCleanup(self.reconnect)
         recs = {c: self.serve(c) for c in ('a.example', 'b.example', 'c.example')}
         with tempfile.TemporaryDirectory() as home:
-            base = ['--home', home, '--store', 'files', '--device', os.environ.get('DEVICE', 'tcp:localhost:30121')]
+            base = ['--home', home, '--store', 'files', '--unproved', '--device', os.environ.get('DEVICE', 'tcp:localhost:30121')]
             hot = ['--software-seed', fixed_words(40)]
             self.setter(1, 1)
             self.assertEqual(self.run_cli(*base, 'everyday', '0')[0], 0)

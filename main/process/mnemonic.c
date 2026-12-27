@@ -1238,7 +1238,11 @@ bool derive_keychain(const bool temporary_restore, const char* mnemonic)
     const size_t passphrase_len = strnlen(passphrase, sizeof(passphrase));
     JADE_ASSERT(passphrase_len < sizeof(passphrase));
 
+    const bool once = passphrase_len && keychain_get_passphrase_freq() == PASSPHRASE_ONCE;
     const bool wallet_created = derive_keychain_with(temporary_restore, mnemonic, passphrase);
+    if (wallet_created && once) {
+        keychain_set_passphrase_once();
+    }
     SENSITIVE_POP(passphrase);
     return wallet_created;
 }

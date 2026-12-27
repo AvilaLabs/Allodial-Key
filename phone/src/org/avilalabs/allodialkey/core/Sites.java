@@ -36,22 +36,29 @@ public final class Sites {
         public final boolean device, old;
         public final Style style;
         public final int generation, number;
+        /** From how many seeds, the first ones.  The device may have got more since. */
+        public final int seeds;
 
-        How(boolean device, Style style, int generation, int number, boolean old) {
+        How(boolean device, Style style, int generation, int number, boolean old, int seeds) {
             this.device = device;
             this.style = style;
             this.generation = generation;
             this.number = number;
             this.old = old;
+            this.seeds = seeds;
         }
 
         static How read(Object o) throws Json.Bad {
-            Map<?, ?> d = map(o, "kind", "style", "generation", "number", "old");
+            // `seeds` was not written before it was a part: there was one
+            Map<?, ?> d = o instanceof Map && !((Map<?, ?>) o).containsKey("seeds")
+                ? map(o, "kind", "style", "generation", "number", "old")
+                : map(o, "kind", "style", "generation", "number", "old", "seeds");
+            int seeds = d.containsKey("seeds") ? (int) number(d.get("seeds"), Passwords.SEEDS_MAX) : 1;
             boolean device = "device".equals(d.get("kind"));
             Style style = Style.of(d.get("style"));
-            if (!device && !"everyday".equals(d.get("kind")) || style == null) throw new Json.Bad("how");
+            if (!device && !"everyday".equals(d.get("kind")) || style == null || seeds == 0) throw new Json.Bad("how");
             return new How(device, style, (int) number(d.get("generation"), GENERATION_MAX),
-                (int) number(d.get("number"), Passwords.NUMBER_MAX), bool(d.get("old")));
+                (int) number(d.get("number"), Passwords.NUMBER_MAX), bool(d.get("old")), seeds);
         }
 
         Map<String, Object> json() {
@@ -61,11 +68,11 @@ public final class Sites {
             d.put("generation", generation);
             d.put("number", number);
             d.put("old", old);
+            d.put("seeds", seeds);
             return d;
         }
 
-        /** As it is once a seed was replaced. */
-        How since(int first) { return new How(device, style, generation, number, old || device && generation < first); }
+        How marked(boolean gone) { return new How(device, style, generation, number, old || device && gone, seeds); }
 
         @Override public boolean equals(Object o) { return o instanceof How && json().equals(((How) o).json()); }
 
@@ -129,13 +136,14 @@ public final class Sites {
         byte[] rank() {
             StringBuilder t = new StringBuilder(site + '\n' + login);
             for (How h : new How[] {now, before}) t.append('\n').append(h == null ? "-" : (h.device ? "device|"
-                : "everyday|") + h.style.key() + '|' + h.generation + '|' + h.number + '|' + (h.old ? 1 : 0));
+                : "everyday|") + h.style.key() + '|' + h.generation + '|' + h.number + '|' + (h.old ? 1 : 0) + '|' + h.seeds);
             return Bytes.sha256(t.toString().getBytes(StandardCharsets.UTF_8));
         }
 
         /** Whether it takes this one away, or gives it a password from an older key or an easier one to get at. */
         private boolean isWeaker(Entry mine) {
-            return !mine.gone && (gone || !now.device && (mine.now.device || now.generation < mine.now.generation));
+            return !mine.gone && (gone || !now.device && (mine.now.device || now.generation < mine.now.generation
+                || now.generation == mine.now.generation && now.seeds < mine.now.seeds));
         }
 
         /** Whether its password comes from a key that was replaced since. */
@@ -143,15 +151,13 @@ public final class Sites {
     }
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
-    private int since;      // the first everyday key made from the seeds held now: the device cannot give earlier ones
-    /** Seeds -> the first everyday key made from more than these, the first ones. */
-    private TreeMap<Integer, Integer> added = new TreeMap<>();
+    /** Slot -> the first everyday key made from the seed it has now. */
+    private final TreeMap<Integer, Integer> replaced = new TreeMap<>();
 
     Sites copy() {
         Sites out = new Sites();
         out.entries.putAll(entries);
-        out.since = since;
-        out.added.putAll(added);
+        out.replaced.putAll(replaced);
         return out;
     }
 
@@ -168,8 +174,6 @@ public final class Sites {
         Entry e = entries.get(id);
         return e == null || e.gone ? null : e;
     }
-
-    int since() { return since; }
 
     // -- changing it
 
@@ -198,23 +202,24 @@ public final class Sites {
         return n;
     }
 
-    public Entry add(String site, int generation, String login, boolean device) throws Trouble {
+    /** `generation`, `seeds`: the newest everyday key here, and from how many seeds it is. */
+    Entry add(String site, int generation, int seeds, String login, boolean device) throws Trouble {
         login = cleanLogin(login);
         if (login == null) throw new Trouble(What.LOGIN_LONG);
         for (Entry e : shown()) if (e.site.equals(site) && e.login.equals(login)) throw new Trouble(What.IN_LIST);
         if (entries.size() >= SITES_MAX) throw new Trouble(What.LIST_FULL);
         if (!Passwords.nameValid(site)) throw new Trouble(What.NOT_A_SITE);
-        How how = new How(device, Style.LONG, generation, nextNumber(site), false);
+        How how = new How(device, Style.LONG, generation, nextNumber(site), false, seeds);
         byte[] id = new byte[8];
         new SecureRandom().nextBytes(id);
         return put(new Entry(Bytes.hex(id), site, login, how, null, 0, false), login, how, null, false);
     }
 
     /** Give a site a new password, and keep how to make the one it has until done() or undo(). */
-    public Entry change(String id, int generation, boolean device, Style style) throws Trouble {
+    Entry change(String id, int generation, int seeds, boolean device, Style style) throws Trouble {
         Entry e = need(id);
         if (e.before != null) throw new Trouble(What.CHANGING);
-        return put(e, e.login, new How(device, style, generation, nextNumber(e.site), false), e.now, false);
+        return put(e, e.login, new How(device, style, generation, nextNumber(e.site), false, seeds), e.now, false);
     }
 
     public Entry done(String id) throws Trouble {
@@ -233,58 +238,33 @@ public final class Sites {
         put(e, "", e.now, null, true);
     }
 
-    /** A seed was replaced on the device, and this is the first everyday key since. */
-    void seedReplaced(int generation) {
-        since = generation;
+    /** The seed in this slot was replaced on the device, and this is the first everyday key since. */
+    void seedReplaced(int generation, int slot) {
+        replaced.merge(slot, generation, Math::max);
         entries.replaceAll((id, e) -> marked(e));
     }
 
-    /** Seeds were added to the `before` there were, and this is the first everyday key made from all. */
-    void seedsAdded(int generation, int before) {
-        added.merge(before, generation, Math::max);
-        inOrder();
-    }
-
-    private boolean fits(int seeds, int generation) {
-        for (Map.Entry<Integer, Integer> e : added.entrySet())
-            if (Integer.compare(seeds, e.getKey()) * Integer.compare(generation, e.getValue()) != 1) return false;
-        return true;
-    }
-
-    private void inOrder() {
-        TreeMap<Integer, Integer> out = new TreeMap<>();
-        int last = 0;
-        for (Map.Entry<Integer, Integer> e : added.entrySet()) {
-            if (e.getValue() <= last) continue;     // two lists disagree, and one of them is wrong
-            last = e.getValue();
-            out.put(e.getKey(), last);
-        }
-        added = out;
-    }
-
-    /** How many seeds, from the first, the passwords of this everyday key's time are made from.  `now`: how many the
-     * newest key here is made from. */
-    int seeds(int generation, int now) {
-        for (Map.Entry<Integer, Integer> e : added.entrySet()) if (generation < e.getValue()) return e.getKey();
-        return now;
+    /** The slots, of the first so many, whose seed was replaced since this everyday key. */
+    Set<Long> gone(int generation, int seeds) {
+        Set<Long> out = new HashSet<>();
+        replaced.headMap(seeds, true).forEach((slot, g) -> { if (generation < g) out.add((long) slot); });
+        return out;
     }
 
     /** With what an old seed made marked so.  That follows from the numbers, wherever the entry comes from, and is no
      * change of the person's: one made on a computer meanwhile must not lose to it. */
     private Entry marked(Entry e) {
-        return new Entry(e.id, e.site, e.login, e.now.since(since), e.before == null ? null : e.before.since(since),
-            e.changed, e.gone);
+        return new Entry(e.id, e.site, e.login, e.now.marked(!gone(e.now.generation, e.now.seeds).isEmpty()), e.before == null ? null
+            : e.before.marked(!gone(e.before.generation, e.before.seeds).isEmpty()), e.changed, e.gone);
     }
 
     /** Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
      * `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
-     * it, so such a list may add sites, and may not remove any or give one a weaker password. */
+     * it, so such a list may add sites, and may not remove any, give one a weaker password, or say that a seed was
+     * replaced. */
     int merge(Sites other, boolean earlier) {
         int n = 0;
-        seedReplaced(Math.max(since, other.since));
-        for (Map.Entry<Integer, Integer> e : other.added.entrySet())
-            if (!earlier || fits(e.getKey(), e.getValue())) added.merge(e.getKey(), e.getValue(), Math::max);
-        inOrder();
+        if (!earlier) other.replaced.forEach((slot, generation) -> seedReplaced(generation, slot));
         Map<List<Object>, String> same = new HashMap<>();
         for (Entry e : shown()) same.put(e.what(), e.id);
         for (Entry theirs : other.entries.values()) {
@@ -329,11 +309,10 @@ public final class Sites {
         List<Object> all = new ArrayList<>();
         for (Entry e : in) all.add(e.json());
         Map<String, Object> d = new LinkedHashMap<>();
-        d.put("since", since);
-        if (!added.isEmpty()) {
-            List<Object> more = new ArrayList<>();
-            for (Map.Entry<Integer, Integer> e : added.entrySet()) more.add(Arrays.asList(e.getValue(), e.getKey()));
-            d.put("added", more);
+        if (!replaced.isEmpty()) {
+            List<Object> slots = new ArrayList<>();
+            replaced.forEach((slot, generation) -> slots.add(Arrays.asList(slot, generation)));
+            d.put("replaced", slots);
         }
         d.put("sites", all);
         return Bytes.ascii(Json.write(d));
@@ -404,20 +383,18 @@ public final class Sites {
                 Entry e = Entry.read(o);
                 out.entries.put(e.id, e);
             }
-            out.since = d.containsKey("since") ? (int) number(d.get("since"), GENERATION_MAX) : 0;
             if (all.size() > SITES_MAX || out.entries.size() != all.size()) throw new Json.Bad("entries");
-            latest = out.since;
-            if (d.containsKey("added")) {
-                if (!(d.get("added") instanceof List)) throw new Json.Bad("added");
-                int last = 0;
-                for (Object o : (List<?>) d.get("added")) {
-                    if (!(o instanceof List) || ((List<?>) o).size() != 2) throw new Json.Bad("added");
-                    int g = (int) number(((List<?>) o).get(0), GENERATION_MAX);
-                    int n = (int) number(((List<?>) o).get(1), Passwords.SEEDS_MAX - 1);
-                    if (g <= last || n <= (out.added.isEmpty() ? 0 : out.added.lastKey())) throw new Json.Bad("added");
-                    out.added.put(n, last = g);
+            latest = 0;
+            if (d.containsKey("replaced")) {
+                if (!(d.get("replaced") instanceof List)) throw new Json.Bad("replaced");
+                for (Object o : (List<?>) d.get("replaced")) {
+                    if (!(o instanceof List) || ((List<?>) o).size() != 2) throw new Json.Bad("replaced");
+                    int slot = (int) number(((List<?>) o).get(0), Passwords.SEEDS_MAX);
+                    int g = (int) number(((List<?>) o).get(1), GENERATION_MAX);
+                    if (g == 0 || slot <= (out.replaced.isEmpty() ? 0 : out.replaced.lastKey())) throw new Json.Bad("replaced");
+                    out.replaced.put(slot, g);
+                    latest = Math.max(latest, g);
                 }
-                latest = Math.max(latest, last);
             }
             for (Entry e : out.entries.values()) latest = Math.max(latest, Math.max(e.now.generation, e.before == null
                 ? 0 : e.before.generation));

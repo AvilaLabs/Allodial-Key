@@ -35,7 +35,7 @@ def packed(plain: bytes, generation=0) -> bytes:
 
 class Packed(unittest.TestCase):
     def test_there_and_back(self):
-        a = S.Sites(since=2)
+        a = S.Sites(replaced={1: 2})
         for i in range(40):
             a.add(f'shop{i}.example', 3, 'me@mail.example')
         raw = a.carry(branches(3), 3)

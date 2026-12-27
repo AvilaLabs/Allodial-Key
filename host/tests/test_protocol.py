@@ -69,6 +69,23 @@ class Base(unittest.TestCase):
 
 
 class Basics(Base):
+    def test_a_disk_that_is_full(self):
+        """What could not be written down did not happen, whatever is written after it."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'accounts.json')
+            rec = Recognizer(CTX, path, now=self.clock)
+            with patch('os.replace', side_effect=OSError(28, 'full')):
+                self.refused(rec.signup(self.h.signup(rec.info(), CTX)))
+            self.assertEqual(rec.accounts, {})
+            self.assertTrue(rec.signup(self.h.signup(rec.info(), CTX))['ok'])
+            before = json.loads(json.dumps(rec.accounts))
+            body = self.h.replace(rec.info(), CTX, 1)
+            with patch('os.replace', side_effect=OSError(28, 'full')):
+                self.refused(rec.replace(body))
+            self.assertEqual(rec.accounts, before)
+            self.assertTrue(rec.replace(body)['ok'])
+            self.assertEqual(Recognizer(CTX, path).accounts, rec.accounts)
+
     def test_signup_then_signin(self):
         self.signup()
         a = self.acct()
@@ -317,6 +334,22 @@ class Move(Base):
         with patch.object(to, '_owner_sign', SoftwareHolder([bytes([i]) * 64 for i in (41, 42, 43)])._owner_sign):
             self.refused(self.rec.move(self.body(to)), 'bad owner signature')
         self.assertTrue(self.rec.move(good)['ok'])
+
+    def test_one_that_was_held_back(self):
+        """Signed with more of the old keys than were needed, it would else pass for their word once more are needed, and
+        bring back a set that fewer open."""
+        five = [bytes([i]) * 64 for i in range(21, 26)]
+        self.h = SoftwareHolder(five[:3], threshold=2)
+        self.signup()
+        account = self.h._account_id(CTX)
+        old = K.key_set_of(self.rec.accounts[account])
+        pairs, everyday, sigs = self.h._move_signed(CTX, old, 5, 9, [1, 2, 3])
+        held = {'account': account, 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs], 'threshold': 2,
+                'everyday': everyday.hex(), 'generation': 5, 'sequence': 9, 'sigs': self.h._sigs(sigs), 'new_sigs': self.h._sigs(sigs[:2])}
+        more = SoftwareHolder(five, threshold=3)
+        self.assertTrue(self.rec.move(self.body(more))['ok'])
+        self.refused(self.rec.move(held), 'bad owner signature')
+        self.assertEqual((len(self.rec.accounts[account]['keys']), self.rec.accounts[account]['threshold']), (5, 3))
 
     def test_an_everyday_key_in_use(self):
         self.signup()

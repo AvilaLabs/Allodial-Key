@@ -9,7 +9,7 @@ from authority.holder import DeviceUnavailable, HolderError
 from authority.protocol import ProtocolError
 from authority.secret_store import get_everyday
 
-from . import hot, replace
+from . import hot, replace, telling
 from .setup import SetupError
 
 IDENTITY = 0
@@ -47,11 +47,23 @@ def sign(home: str, store, request: dict, dev=None) -> dict:
     return body
 
 
+def _again(home: str, context: str, old: dict, new: dict) -> dict:
+    """What is written down of an account that is here already, when a sign-up for it is signed.  The site may refuse
+    that, and then it has the keys and the everyday key it had."""
+    if (old['keys'], old['threshold']) == (new['keys'], new['threshold']):
+        return dict(old, url=new['url'])
+    if context in hot.left(home)[1] or telling.waiting(home).get(context):       # it took no others, so it may start anew
+        return new
+    raise SetupError(f'This computer has an account at {context} already, and it still has earlier keys. Give it the '
+                     'device\'s on the Device page. If the place refuses them, it can be registered again.')
+
+
 def _keep(home: str, context: str, record: dict):
     """Write down a new account.  Only that is changed, as the other program may have written meanwhile."""
     name = f'protocol-{IDENTITY}.json'
     with S.locked(home):
         state = cli.Home(home).load_optional(name)
         state.setdefault('chains', {})
-        state.setdefault('recognizers', {})[context] = record
+        known = state.setdefault('recognizers', {})
+        known[context] = _again(home, context, known[context], record) if context in known else record
         cli.Home(home).save(name, state)

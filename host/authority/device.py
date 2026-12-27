@@ -468,18 +468,21 @@ class Device:
         The device has to prove itself first (prove), or nobody is asked for a
         PIN: `asking` is called once it has.  Only one that has no PIN yet
         cannot.  It is taken for new if this computer has no secret at all, and
-        otherwise only with `new`, as a look-alike would claim to be new too."""
-        if not new and (holder is None or holder.ids() or self.by_hand or self.version_info().get('JADE_HAS_PIN')):
+        otherwise only with `new`, as a look-alike would claim to be new too.
+        Only then is a secret taken from it."""
+        first = holder is not None and not holder.ids()
+        if not new and (not first or self.by_hand or self.version_info().get('JADE_HAS_PIN')):
             self.prove(holder)
         else:
             self.proved = False
         asking()
         result = self.call('auth_user', {'network': network, 'epoch': int(time.time()) if epoch is None else epoch},
                            timeout)
-        return self._holder_exchange(result, holder, timeout)
+        return self._holder_exchange(result, holder, timeout, new or first)
 
-    def _holder_exchange(self, result, holder, timeout):
-        """Answer the device's holder requests until it gives a final result."""
+    def _holder_exchange(self, result, holder, timeout, new: bool):
+        """Answer the device's holder requests until it gives a final result.  `new`: it is to make a secret for this
+        computer.  Else none is taken, and one that is here is never changed."""
         while isinstance(result, dict) and ('holder_store' in result or 'holder_get' in result):
             if holder is None:
                 self._cancel_holder()
@@ -493,6 +496,9 @@ class Device:
                 if not (isinstance(hid, bytes) and len(hid) == 16 and isinstance(secret, bytes) and len(secret) == 32):
                     self._cancel_holder()
                     raise DeviceError(0, 'bad holder_store request')
+                if not new or holder.get(hid) not in (None, secret):
+                    self._cancel_holder()
+                    raise NotOurDevice
                 holder.save(hid, secret)  # on disk before the device is told
                 result = self.call('authority_holder', {'id': hid, 'stored': True}, timeout)
             else:
@@ -525,7 +531,7 @@ class Device:
         the PIN on it, then sends a new secret, which is saved to 'holder' (a HolderFile) BEFORE the
         device is told it is stored.  The device must be unlocked.  Returns the new holder's id."""
         before = set(holder.ids()) if holder is not None else set()
-        if not self._holder_exchange(self.call('authority_add_holder', None, timeout), holder, timeout):
+        if not self._holder_exchange(self.call('authority_add_holder', None, timeout), holder, timeout, True):
             raise DeviceError(0, 'the device did not add a holder')
         (new,) = set(holder.ids()) - before
         return new
@@ -925,9 +931,9 @@ class Device:
                                             expect_pubkey, expect_hash_pubkey, slots, listed=n > 1)
         return SignupResult(reply['all_keys'], m, reply['the_key_set'], reply['everyday_pubkey'], sigs)
 
-    def move(self, context: str, generation: int, sequence: int, wallet: int = 0, slots=None, old_slots=(),
+    def move(self, context: str, old_key_set: bytes, generation: int, sequence: int, wallet: int = 0, slots=None, old_slots=(),
              key_set_info=None, old_keys=None) -> MoveResult:
-        """Move an account to the keys of all the seeds here: the device derives them and the everyday key as for a
+        """Move the account that has `old_key_set` to the keys of all the seeds here: the device derives them and the everyday key as for a
         sign-up, composes the move statement (docs/PROTOCOL.md section 5) and signs it with `slots` (as many as its
         threshold, the first ones by default) for the new keys and with `old_slots` for the keys the account has now:
         none when those are not on this device.  One approval covers both.  The statement is rebuilt here from the
@@ -936,6 +942,8 @@ class Device:
         nothing was signed.  `key_set_info` as for signup."""
         if not context_valid(context):
             raise MessageError('invalid context')
+        if not (isinstance(old_key_set, bytes) and len(old_key_set) == 32):
+            raise MessageError('invalid key set')
         if not (isinstance(generation, int) and 0 <= generation <= P.GENERATION_MAX):
             raise MessageError('invalid generation')
         if not (isinstance(sequence, int) and 0 <= sequence <= P.DEVICE_SEQUENCE_MAX):
@@ -952,12 +960,13 @@ class Device:
         signers = slots + tuple(s for s in olds if s not in slots)
         want = dict(zip(olds, old_keys or ()))
         curves, hashes = ([want.get(s, (None, None))[i] for s in signers] for i in (0, 1))
-        params = dict(self._base(wallet), context=context, generation=generation, sequence=sequence,
+        params = dict(self._base(wallet), context=context, old_key_set=old_key_set, generation=generation, sequence=sequence,
                       slots=list(slots), old_slots=list(olds))
         try:
             reply, sigs = self._owner_signature(
                 'authority_move', params,
-                lambda r: message_hash(context, P.move_statement(*self._account_keys(r, n, m, True), generation, sequence)),
+                lambda r: message_hash(context, P.move_statement(old_key_set, *self._account_keys(r, n, m, True), generation,
+                                                                  sequence)),
                 curves, hashes, signers, listed=True, named=True)
         except KeyMismatch as e:
             raise KeyMismatch('key', [olds.index(signers[i]) for i in e.signers]) from None

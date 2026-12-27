@@ -151,13 +151,13 @@ class Listing(unittest.TestCase):
         a.seed_replaced(1)
         a.change(x['id'], 1)
         a.done(x['id'])
-        first, second = (S.Sites(s.entries.values(), s.since) for s in (a, b))
+        first, second = (S.Sites(s.entries.values(), s.replaced) for s in (a, b))
         b.seed_replaced(1)          # b hears of it last, or not at all
         for one, two in ((a, b), (first, second)):
             one.merge(two)
             two.merge(one)
             self.assertEqual(one.entries, two.entries)
-            self.assertEqual((one.since, two.since), (1, 1))
+            self.assertEqual((one.replaced, two.replaced), ({1: 1}, {1: 1}))
             self.assertEqual((one.entries[x['id']]['now']['generation'], one.entries[x['id']]['now']['old']), (1, False))
             changed = one.entries[y['id']]
             self.assertEqual((changed['now']['number'], changed['now']['old'], changed['before']['old']), (1, True, True))
@@ -208,45 +208,50 @@ class Listing(unittest.TestCase):
         S.Sites.open(b.seal(branches(), 0, 0), branches(), 0, 0)
 
     def test_a_number_above_its_own_key_is_damage(self):
-        for since, generation in ((5, 0), (0, 5)):
+        for replaced, generation in (({1: 5}, 0), ({}, 5)):
             s = S.Sites()
             s.add('a.example', generation)
-            s.since = since
+            s.replaced = replaced
             for read in (lambda: S.Sites.open(s.seal(branches(), 0, 0), branches(), 0, 0),
                          lambda: S.Sites.carried(s.carry(branches(), 0), branches())):
                 with self.assertRaises(S.SitesError):
                     read()
 
     def test_seeds_that_were_added(self):
+        """Each password says from how many seeds it is made, so that no list and no other computer can change that."""
         a = S.Sites()
-        self.assertNotIn('added', a.inside())           # the file is as it was while there are none
-        self.assertEqual([a.seeds(g, 3) for g in (0, 7)], [3, 3])
-        a.seeds_added(2, 1)
-        a.seeds_added(5, 3)
-        self.assertEqual([a.seeds(g, 5) for g in range(7)], [1, 1, 3, 3, 3, 5, 5])
-        for read in (lambda: S.Sites.open(a.seal(branches(6), 0, 6), branches(6), 0, 6),
-                     lambda: S.Sites.carried(a.carry(branches(6), 6), branches(6))):
-            self.assertEqual((read().added, read().inside()), ({1: 2, 3: 5}, a.inside()))
+        x, y = a.add('x.example', 0, kind=S.DEVICE), a.add('y.example', 0)
+        a.change(x['id'], 2, seeds=3)
+        x = a.entries[x['id']]
+        self.assertEqual((x['now']['seeds'], x['before']['seeds'], y['now']['seeds']), (3, 1, 1))
+        for read in (lambda: S.Sites.open(a.seal(branches(2), 0, 2), branches(2), 0, 2),
+                     lambda: S.Sites.carried(a.carry(branches(2), 2), branches(2))):
+            self.assertEqual(read().inside(), a.inside())
+        # an added seed is replaced: what the first one makes is as it was
+        a.seed_replaced(3, (2,))
+        x = a.entries[x['id']]
+        self.assertEqual((x['now']['old'], x['before']['old']), (True, False))
+        self.assertEqual([a.gone(g, n) for g, n in ((0, 1), (2, 1), (2, 2), (3, 3))], [[], [], [2], []])
+        a.seed_replaced(4)
+        self.assertTrue(a.entries[x['id']]['before']['old'])
+        self.assertEqual(S.Sites.carried(a.carry(branches(4), 4), branches(4)).replaced, {1: 4, 2: 3})
 
-        # a computer that heard of it later, and one that sealed its list with an earlier key
-        b, c = S.Sites(), S.Sites()
-        b.seeds_added(3, 1)
-        for one, two in ((a, b), (b, a)):
-            one.merge(two)
-        self.assertEqual((a.added, b.added), ({1: 3, 3: 5}, {1: 3, 3: 5}))
-        c.seeds_added(4, 1)
-        c.seeds_added(5, 2)
-        a.merge(c, earlier=True)
-        self.assertEqual(a.added, {1: 3, 3: 5})         # 2 cannot have been before 5 if 3 was too
-
-    def test_what_is_said_of_added_seeds_is_checked(self):
+    def test_what_is_said_of_seeds_is_checked(self):
         real = S.Sites.inside
-        for bad in ([[2, 1], [2, 3]], [[3, 1], [2, 3]], [[2, 3], [3, 1]], [[0, 1]], [[2, 0]], [[2, 15]], [[2]], [2], 7, [[True, 1]],
-                    [['2', 1]], [[9, 1]]):
-            with unittest.mock.patch.object(S.Sites, 'inside', lambda s, bad=bad: dict(real(s), added=bad)):
+        for bad in ([[2, 1], [2, 3]], [[3, 1], [2, 3]], [[0, 1]], [[2, 0]], [[16, 2]], [[2]], [2], 7, [[True, 1]], [['2', 1]], [[1, 9]]):
+            with unittest.mock.patch.object(S.Sites, 'inside', lambda s, bad=bad: dict(real(s), replaced=bad)):
                 raw = S.Sites().carry(branches(8), 8)
             with self.assertRaises(S.SitesError, msg=bad):
                 S.Sites.carried(raw, branches(8))
+        for bad in (0, 16, True, '1', None):
+            s = S.Sites()
+            e = s.add('a.example', 0)
+            e['now']['seeds'] = bad
+            with self.assertRaises(S.SitesError, msg=bad):
+                S.Sites.carried(s.carry(branches(), 0), branches())
+        s = S.Sites()
+        del s.add('a.example', 0)['now']['seeds']       # as written before there was more than one
+        self.assertEqual(S.Sites.carried(s.carry(branches(), 0), branches()).shown()[0]['now']['seeds'], 1)
 
     def test_a_list_from_before_seeds_were_added(self):
         a = S.Sites()
@@ -260,16 +265,18 @@ class Listing(unittest.TestCase):
     def test_an_earlier_key_may_only_add(self):
         a = S.Sites()
         x, y, z = a.add('x.example', 1), a.add('y.example', 0, kind=S.DEVICE), a.add('z.example', 0)
-        b = S.Sites([dict(e) for e in a.entries.values()], a.since)
+        b = S.Sites([dict(e) for e in a.entries.values()], a.replaced)
         for e in b.entries.values():
             e['changed'] += 1000
         b.entries[x['id']]['gone'] = True
         b.entries[y['id']]['now'] = dict(y['now'], kind=S.EVERYDAY)
         b.add('new.example', 0)
+        b.replaced = {1: 1}
         before = {k: dict(v) for k, v in a.entries.items()}
         a.merge(b, earlier=True)
         self.assertEqual([a.entries[i] for i in (x['id'], y['id'])], [before[i] for i in (x['id'], y['id'])])
         self.assertIn('new.example', [e['site'] for e in a.shown()])
+        self.assertEqual((a.replaced, a.entries[y['id']]['now']['old']), ({}, False))
 
     def test_never_more_than_can_be_read_again(self):
         a, b = S.Sites(), S.Sites()

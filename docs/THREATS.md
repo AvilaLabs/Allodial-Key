@@ -43,6 +43,10 @@ password is stretched with 1.2 million rounds of PBKDF2, and a short or common o
 guessing all the same. A copy of the home folder made earlier keeps the sealed seed after the
 app has erased it here.
 
+**What was in memory.** While they are in use, keys and passwords are in the app's memory, which
+the system may write to the disk, to its swap space or into a crash report. Nothing here prevents
+that, so the disk is best encrypted.
+
 
 ## 2. A stolen or false device
 
@@ -77,7 +81,8 @@ of them can make. What is left:
 - **The first setup,** when there is nothing yet to compare with. The secret also goes over the
   cable in the clear that one time, and again when a computer is added.
 - **Over QR codes** the proof is left out, since every message is two codes held up by hand. The
-  secret is masked there too, but a false device that claims to be unlocked is not found out.
+  secret is masked there too, but a false device that claims to be unlocked is not found out. It
+  cannot leave a secret of its own here for later, since one is taken only at a setup.
 
 
 ## 3. Malware on the computer

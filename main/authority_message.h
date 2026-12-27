@@ -49,9 +49,10 @@ size_t auth_signup_statement(char* out, size_t out_len, const uint8_t* key_set, 
 // "swap slot <i> curve <hex> hash <hex> sequence <n>": slot i (1 to 15) now holds this key pair
 size_t auth_swap_statement(char* out, size_t out_len, uint32_t slot, const uint8_t* curve_pubkey,
     const uint8_t* hash_pubkey, uint32_t sequence);
-// "move keys <hex> everyday <hex> generation <g> sequence <n>": the account now belongs to this key set
-size_t auth_move_statement(char* out, size_t out_len, const uint8_t* key_set, const uint8_t* everyday_pubkey,
-    uint32_t generation, uint32_t sequence);
+// "move keys <hex> to <hex> everyday <hex> generation <g> sequence <n>": the account that had the first key set now
+// belongs to the second
+size_t auth_move_statement(char* out, size_t out_len, const uint8_t* old_key_set, const uint8_t* key_set,
+    const uint8_t* everyday_pubkey, uint32_t generation, uint32_t sequence);
 size_t auth_chain_statement(
     char* out, size_t out_len, uint32_t generation, uint32_t series, const uint8_t* anchor, uint32_t length);
 // 'address' NULL removes the contact ("contact none sequence n")

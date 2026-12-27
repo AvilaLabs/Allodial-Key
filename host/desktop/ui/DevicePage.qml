@@ -363,7 +363,7 @@ Item {
                     }
 
                     // -- what a replaced key leaves to do
-                    Places { key: page.key; Layout.fillWidth: true; Layout.topMargin: 18 }
+                    Places { key: page.key; moving: page.hot.moving; Layout.fillWidth: true; Layout.topMargin: 18 }
                     RowLayout {
                         visible: page.key.due > 0
                         Layout.fillWidth: true

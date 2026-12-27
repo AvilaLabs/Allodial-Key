@@ -429,6 +429,22 @@ void process_libjade_request(const cbor_msg_t* const ctx)
             free(output);
             return;
         }
+    } else if (IS_JADE_REQUEST("watch_nvs")) {
+        uint32_t fail = 0; // (stays 0 if it is not given)
+        if (!rpc_get_uint32("fail", &params, &fail)) {
+            fail = 0;
+        }
+        libjade_watch_nvs(fail);
+        jade_process_reply_to_message_ok_ex(ctx);
+        return;
+    } else if (IS_JADE_REQUEST("get_watched_nvs")) {
+        const uint8_t* image = NULL;
+        size_t image_len = 0;
+        uint32_t step = 0;
+        if (rpc_get_uint32("step", &params, &step) && libjade_get_watched_nvs(step, &image, &image_len)) {
+            jade_process_reply_to_message_bytes(ctx, image, image_len);
+            return;
+        }
     } else if (IS_JADE_REQUEST("set_nvs")) {
         const uint8_t* bytes = NULL;
         size_t bytes_len = 0;

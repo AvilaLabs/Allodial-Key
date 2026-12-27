@@ -10,6 +10,7 @@ import os
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 from authority import cli
 from authority import keys as K
@@ -74,7 +75,7 @@ class Keeping(unittest.TestCase):
         self.assertEqual(self.store.names('earlier'), ['0-0', '0-1'])
         self.assertEqual(replace.unfinished(self.home, self.store), 1)
         sites = self.list()
-        self.assertEqual((self.password(sites.entries[e['id']]['now']), sites.since), (was, 0))
+        self.assertEqual((self.password(sites.entries[e['id']]['now']), sites.replaced), (was, {}))
         replace.prune(self.store, sites)
         self.assertEqual(self.store.names('earlier'), ['0-0'])
         sites.change(e['id'], 2)
@@ -96,11 +97,11 @@ class Keeping(unittest.TestCase):
         self.assertEqual(computers.Book(self.home).seeds, MARKS[1:])
         self.assertEqual(replace.unfinished(self.home, self.store), 2)
         sites = self.list()
-        self.assertEqual((sites.since, sites.entries[b]['now']['old'], sites.entries[a]['now']['old']), (1, True, False))
+        self.assertEqual((sites.replaced, sites.entries[b]['now']['old'], sites.entries[a]['now']['old']), ({1: 1}, True, False))
         sites.change(b, 1)
         self.assertEqual([sites.entries[b][k]['old'] for k in ('now', 'before')], [False, True])
         self.assertEqual(S.Sites.open(sites.seal(replace.earlier(self.store, 1), 0, 1),
-                                      replace.earlier(self.store, 1), 0, 1).since, 1)
+                                      replace.earlier(self.store, 1), 0, 1).replaced, {1: 1})
 
     def test_which_seeds(self):
         book = computers.Book(self.home)
@@ -218,6 +219,31 @@ class WithADevice(unittest.TestCase):
 
 
 @unittest.skipUnless(V.window, 'PySide6-Essentials is not installed')
+class TwoReplaced(unittest.TestCase):
+    """The device makes a password with every old seed it has, and those may not be the ones it was made from."""
+
+    def test_the_wrong_one_is_never_given(self):
+        dev = mock.Mock()
+        for old, how_old, gone, seeds, given in (
+                ({}, False, [], 3, True), ({2: 'm'}, True, [2], 3, True), ({1: 'm', 2: 'm'}, True, [1, 2], 3, True),
+                ({1: 'm', 2: 'm'}, True, [1], 1, True),      # made from the first alone
+                ({2: 'm'}, True, [1, 2], 3, False),          # one of them is gone
+                ({1: 'm', 2: 'm'}, True, [2], 3, False),     # made after the first was replaced
+                ({}, True, [1], 1, False),
+                ({1: 'm'}, True, [], 1, True)):              # marked on another computer
+            with self.subTest(old=old, gone=gone):
+                dev.reset_mock()
+                dev.seed_marks.return_value = (['a', 'b', 'c'], old)
+                how = {'number': 4, 'old': how_old, 'seeds': seeds}
+                if given:
+                    replace.password_key(dev, 'bank.example', how, gone)
+                    dev.get_password_key.assert_called_once_with('bank.example', 4, 0, how_old, seeds)
+                else:
+                    with self.assertRaisesRegex(setup.SetupError, 'no longer has together'):
+                        replace.password_key(dev, 'bank.example', how, gone)
+                    dev.get_password_key.assert_not_called()
+
+
 class Page(P.Page):
     locals().update({k: None for k in dir(P.Page) if k.startswith('test_')})
 

@@ -179,7 +179,7 @@ def ok_request(method, p):
             c = all_ok(len(cs) == 1, *(ok_bytes(x, 32) for x in cs))
         else:
             c = None if isinstance(cs, (Raw, DictList)) else False
-        return all_ok(w, ctx, ok_index(p, 'generation', True, GENERATION_MAX), ok_index(p, 'sequence', True, 2**20), c,
+        return all_ok(w, ctx, ok_index(p, 'generation', True, GENERATION_MAX), ok_index(p, 'sequence', True, 2**20), c, ok_bytes(p.get('old_key_set'), 32),
                       p.get('ae_host_commitment') is None or None, ok_list(p.get('slots'), [1]), ok_list(p.get('old_slots'), [], [1]))
     c = ok_bytes(p.get('ae_host_commitment'), 32)
     if method == 'authority_sign':
@@ -379,7 +379,7 @@ class Fuzzer:
             if r.random() < 0.2:
                 p['old'] = []
         if method == 'authority_move':
-            p.update(sequence=r.choice([0, 1, 2**20]), slots=[1], old_slots=r.choice([[], [1]]),
+            p.update(old_key_set=r.randbytes(32), sequence=r.choice([0, 1, 2**20]), slots=[1], old_slots=r.choice([[], [1]]),
                      ae_host_commitments=[ae_host_commit(r.randbytes(32))])
         if method == 'authority_get_password':
             p.update(site=r.choice(['a', 'bank.example', 'x' * 64]), number=r.choice([0, 1, 9, W.NUMBER_MAX]))
@@ -812,7 +812,7 @@ class Fuzzer:
         """Only that the device lives and answers."""
         r = self.rng
         full = {'wallet': 0, 'context': 'a.example', 'generation': 1, 'challenge': bytes(16), 'series': 1, 'length': r.choice([1, 2, 50]),
-                'address': 'me@mail.example', 'sequence': 1, 'slot': 1, 'signers': r.choice([[1], [1, 1], [0], [2], [1, 2], list(range(300))]),
+                'address': 'me@mail.example', 'sequence': 1, 'slot': 1, 'old_key_set': bytes(32), 'signers': r.choice([[1], [1, 1], [0], [2], [1, 2], list(range(300))]),
                 'slots': r.choice([[1], [1], [1, 1], [2], list(range(300))]), 'old_slots': r.choice([[], [1], [1, 1], [16], list(range(300))]),
                 'ae_host_commitment': r.choice([ae_host_commit(bytes(32)), [ae_host_commit(bytes(32))] * r.choice([1, 2, 20])]), 'part': 0}
         method = r.choice(['authority_signup', 'authority_chain', 'authority_contact', 'authority_swap', 'authority_move', 'authority_get_keyset',

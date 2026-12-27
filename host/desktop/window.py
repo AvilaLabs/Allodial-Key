@@ -1,6 +1,7 @@
 """The desktop app's window (Qt Quick, from PySide6-Essentials).  The pages are in ui/, what they say in words.py, and
 what they do in setup.py, on a thread of its own so that the window never waits."""
 
+import gc
 import json
 import os
 import tempfile
@@ -752,6 +753,11 @@ def make_app(argv=()):
     if not QGuiApplication.instance():
         QQuickStyle.setStyle('Basic')
     app = QGuiApplication.instance() or QGuiApplication(list(argv) or ['allodial-key'])
+    if gc.isenabled():
+        # Python clears away what nothing uses any more in whichever thread it happens to notice, and Qt may stop the whole
+        # program when one of its objects is removed outside this one
+        gc.disable()
+        QTimer(app, interval=60_000, timeout=gc.collect).start()
     app.setApplicationDisplayName('Allodial Key')
     app.setDesktopFileName('allodial-key')
     app.setWindowIcon(QIcon(os.path.join(UI, 'logo.svg')))

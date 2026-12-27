@@ -3,9 +3,11 @@ package org.avilalabs.allodialkey.core;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.avilalabs.allodialkey.core.Trouble.What;
@@ -122,17 +124,30 @@ public final class Keep {
 
     // -- the list
 
-    private List<Branch> branches(int g) throws Trouble.NeedsKey {
+    /** From the first so many seeds. */
+    private List<Branch> branches(int g, int seeds) throws Trouble {
         List<Branch> b = keys.get(g);
         if (b == null) throw new Trouble.NeedsKey(g);
-        return b;
+        if (b.size() < seeds) throw new Trouble(What.KEY_GONE);
+        return b.subList(0, seeds);
+    }
+
+    /** How many seeds the everyday key in use is made from. */
+    private int size() { return keys.get(generation).size(); }
+
+    public Sites.Entry add(String site, String login, boolean device) throws Trouble {
+        return sites.add(site, generation, size(), login, device);
+    }
+
+    public Sites.Entry change(String id, boolean device, Passwords.Style style) throws Trouble {
+        return sites.change(id, generation, size(), device, style);
     }
 
     /** Open this phone's own list. */
     public void load(byte[] raw) throws Trouble {
         Sites.Head h = Sites.Head.read(raw);
         if (lacks(h.generation)) throw new Trouble(What.SEALED_OTHERWISE);
-        sites = Sites.open(h, keys.get(h.generation));
+        sites = fitted(keys.get(h.generation), key -> Sites.open(h, key));
         good = sites.copy();
         file = raw;
         text = sites.text();
@@ -154,7 +169,7 @@ public final class Keep {
     public int merge(byte[] raw) throws Trouble {
         Sites.Head h = Sites.Head.read(raw);
         if (h.generation > generation + STEP) throw new Trouble(What.LIST_DAMAGED);
-        Sites other = Sites.open(h, branches(h.generation));
+        Sites other = fitted(branches(h.generation, 1), key -> Sites.open(h, key));
         startEmpty();
         return sites.merge(other, h.generation < generation);
     }
@@ -184,6 +199,19 @@ public final class Keep {
 
     private interface Opener { Sites open(List<Branch> key) throws Trouble; }
 
+    /** The device gives an everyday key made from all the seeds it has now, and a list from before some were added was
+     * sealed with the one from the first of them (fitted() in sites.py). */
+    private static Sites fitted(List<Branch> key, Opener list) throws Trouble {
+        for (int n = key.size(); n > 1; n--) {
+            try {
+                return list.open(key.subList(0, n));
+            } catch (Trouble t) {
+                if (t.what != What.SEALED_OTHERWISE) throw t;
+            }
+        }
+        return list.open(key.subList(0, 1));
+    }
+
     private static void check(byte[] text, Reader sealed) throws Trouble {
         try {
             if (Arrays.equals(sealed.read().text(), text)) return;
@@ -196,8 +224,8 @@ public final class Keep {
     public String password(Sites.Entry e, boolean before) throws Trouble {
         Sites.How how = before ? e.before : e.now;
         if (how.device) throw new IllegalArgumentException("device only");
-        if (!keys.containsKey(how.generation) && how.generation < sites.since()) throw new Trouble(What.KEY_GONE);
-        byte[] key = Passwords.everydayKey(branches(how.generation), e.site, how.number);
+        if (!keys.containsKey(how.generation) && !sites.gone(how.generation, how.seeds).isEmpty()) throw new Trouble(What.KEY_GONE);
+        byte[] key = Passwords.everydayKey(branches(how.generation, how.seeds), e.site, how.number);
         try {
             return Passwords.write(key, how.style);
         } finally {
@@ -206,7 +234,7 @@ public final class Keep {
     }
 
     /** The address that takes the answer back to the site. */
-    public String signIn(SignIn asked) throws Trouble { return asked.answer(branches(generation)); }
+    public String signIn(SignIn asked) throws Trouble { return asked.answer(branches(generation, size())); }
 
     // -- the device
 
@@ -274,12 +302,13 @@ public final class Keep {
 
     /** Keep it; a newer one is used from now on. */
     private void take(Given k) {
-        int before = hasKey() ? keys.get(generation).size() : k.key.size();
         keys.put(k.generation, k.key);
         unkept = true;
         if (k.generation < generation) return;
-        if (before < k.key.size()) for (Sites s : new Sites[] {sites, good}) if (s != null) s.seedsAdded(k.generation, before);
-        if (k.seen != Seeds.SAME && k.seen != Seeds.MORE) for (Sites s : new Sites[] {sites, good}) if (s != null) s.seedReplaced(k.generation);
+        for (int i = 0; i < seeds.size(); i++) {
+            if (i < k.marks.now.size() && Arrays.equals(seeds.get(i), k.marks.now.get(i))) continue;
+            for (Sites s : new Sites[] {sites, good}) if (s != null) s.seedReplaced(k.generation, i + 1);
+        }
         generation = k.generation;
         seeds = new ArrayList<>(k.marks.now.subList(0, Math.min(k.key.size(), k.marks.now.size())));
     }
@@ -296,8 +325,6 @@ public final class Keep {
                 k.only(0);
                 throw new Trouble(What.SEALED_OTHERWISE);
             }
-        } else if (sites != null) {
-            k.only(sites.seeds(g, keys.get(generation).size()));
         }
         take(k);
     }
@@ -378,7 +405,7 @@ public final class Keep {
             int g = Sites.carriedGeneration(there.raw);
             if (g > generation + STEP) g = -1;      // no key is so far ahead: somebody wants the numbers used up
             boolean gone = false;                   // of a key that nobody has any more
-            if (g > generation || g >= sites.since() && !keys.containsKey(g)) {
+            if (g > generation || g >= 0 && sites.gone(g, 1).isEmpty() && !keys.containsKey(g)) {
                 asking.run();
                 try {
                     Given k = ask(d, g, otherSeed);
@@ -395,7 +422,7 @@ public final class Keep {
             Sites theirs = null;
             if (keys.containsKey(g)) {
                 try {
-                    theirs = Sites.carried(there.raw, keys.get(g));
+                    theirs = fitted(keys.get(g), key -> Sites.carried(there.raw, key));
                 } catch (Trouble t) {
                     if (t.what == What.NEWER_LIST) throw new Trouble(What.NEWER_APP);
                 }
@@ -426,8 +453,11 @@ public final class Keep {
         Device.Marks marks = d.marks();
         Seeds seen = compare(marks);
         if (seen != Seeds.SAME && seen != Seeds.MORE) throw new Trouble(What.SEED_REPLACED);
-        if (how.old && marks.old.isEmpty()) throw new Trouble(What.KEY_GONE);
-        byte[] key = d.passwordKey(e.site, how.number, how.old, sites.seeds(how.generation, keys.get(generation).size()));
+        // it uses every old seed it has, so they have to be those that were replaced since
+        Set<Long> old = new HashSet<>(marks.old.keySet()), gone = sites.gone(how.generation, how.seeds);
+        old.removeIf(slot -> slot > how.seeds);
+        if (how.old && (old.isEmpty() || !gone.isEmpty() && !old.equals(gone))) throw new Trouble(What.KEY_GONE);
+        byte[] key = d.passwordKey(e.site, how.number, how.old, how.seeds);
         try {
             return Passwords.write(key, how.style);
         } finally {

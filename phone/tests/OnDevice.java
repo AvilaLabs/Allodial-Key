@@ -93,9 +93,9 @@ public final class OnDevice {
             // two phones, changed apart
             tablet.fetchPaired(d, false);
             Main.same(tablet.sync(d, false, () -> asked[0]++), 4, "the other phone");
-            phone.sites().add("phone.example", 1, "", false);
-            phone.sites().add("both.example", 1, "", false);
-            tablet.sites().add("both.example", 1, "", false);
+            phone.sites().add("phone.example", 1, 1, "", false);
+            phone.sites().add("both.example", 1, 1, "", false);
+            tablet.sites().add("both.example", 1, 1, "", false);
             tablet.sites().done(of(tablet, "forum.example").id);
             tablet.sites().remove(of(tablet, "mail.example").id);
             Main.same(phone.sync(d, false, () -> asked[0]++), 0, "the first puts its own there");

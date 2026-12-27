@@ -86,6 +86,9 @@ class FileDevice:
         self.calls.append(('everyday', generation))
         return [K.everyday_branch(SEED, wallet, generation)]
 
+    def seed_marks(self):
+        return ['22' * 8], {1: '11' * 8}
+
     def get_password_key(self, site, number, wallet, old, seeds):
         self._approved()
         self.calls.append(('password', site, number, old))
@@ -271,7 +274,7 @@ class Helper(unittest.TestCase):
         self.assertEqual(self.password(b, 'bank.example')['password'], device('bank.example'))
         self.assertIn(('password', 'bank.example', 0, True), self.devices[-1].calls)       # from the old seed
         self.ask('add', 'new.example', login='', device=False)
-        self.assertEqual(S.Sites.open(S.read(self.home), [K.everyday_branch(SEED, 0, 1)], 0, 1).since, 1)
+        self.assertEqual(S.Sites.open(S.read(self.home), [K.everyday_branch(SEED, 0, 1)], 0, 1).replaced, {1: 1})
         self.save(2)            # sealed where the key is newer already
         self.assertIn('newer everyday key', self.ask('look')['text'])
         self.assertEqual((len(self.devices), self.store.names('earlier')), (1, []))

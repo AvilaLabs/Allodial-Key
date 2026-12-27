@@ -141,10 +141,13 @@ def keep(home: str, store, words: list, password: str) -> Seed:
         if not again:
             if os.path.exists(os.path.join(home, MOVING)):
                 os.unlink(os.path.join(home, MOVING))       # of a seed that has been erased
-            book = Book(home)
-            book.seeds = [mark_of(seed)]
+            book = Book(home)       # in this order, so that wherever this stops the same words can be given again
+            book.seeds = []
             book.save()
         store.put('seed', NAME, seal(seed, password))
+        if not again:
+            book.seeds = [mark_of(seed)]
+            book.save()
     return open_it(store, password)
 
 
@@ -233,7 +236,9 @@ def left(home: str) -> tuple:
         d = cli.Home(home).load_optional(MOVING)
         if not isinstance(d['behind'], list):
             raise ValueError('behind')
-        still = [c for c, r in sorted(known.items()) if any(k['curve'] == d['places'].get(c) for k in r['keys'])]
+        # one that is written down no more, or not yet, does not count as moved
+        still = [c for c in sorted({*known, *d['places']})
+                 if c not in known or any(k['curve'] == d['places'].get(c) for k in known[c]['keys'])]
         return [c for c in still if c not in d['behind']], [c for c in still if c in d['behind']]
     except (ValueError, KeyError, TypeError, AttributeError):
         return sorted(known), []        # not written down any more: then none counts as moved

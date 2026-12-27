@@ -42,7 +42,7 @@ bool show_authority_request_activity(const auth_request_t* req);
 //                                                          -> {signer_commitment, pubkey, id, ...}
 //   authority_swap           {wallet?, context, slot, sequence, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id, slot_keys, ...}
-//   authority_move           {wallet?, context, generation, sequence, slots, old_slots, ae_host_commitments}
+//   authority_move           {wallet?, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}
 //                                                          -> {signing, keys, threshold, key_set, id, everyday_pubkey}
 //   then, after any of the last seven:
 //   authority_signature      {ae_host_entropy}             -> 64-byte BIP340 signature over id
@@ -60,7 +60,8 @@ bool show_authority_request_activity(const auth_request_t* req);
 //
 // authority_move takes the listed exchange only.  'slots' are exactly m distinct slots, whose signatures are the new
 // keys'; 'old_slots' are up to n distinct slots, whose signatures are the keys' the account has now (none if those are
-// not on this device).  Both sign the same id with the same keys, so a slot in both signs once: the signers are
+// not on this device).  'old_key_set' names all of those: signed for an account of that key set, it moves no other, not
+// even the same account once it has other keys.  Both sign the same id with the same keys, so a slot in both signs once: the signers are
 // 'slots', then those of 'old_slots' that are not among them, and commitments, signatures and parts go by that order.
 //
 // The sign-up, chain, contact, swap and move requests compose their statements (docs/PROTOCOL.md) from keys and
@@ -1415,8 +1416,17 @@ void authority_move_process(void* process_ptr)
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Not with a temporary seed");
         goto cleanup;
     }
+    if (keychain_has_passphrase_once()) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Not with a passphrase for one unlock");
+        goto cleanup;
+    }
     if (keychain_has_old()) {
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Remove the old seed first");
+        goto cleanup;
+    }
+    uint8_t old_key_set[SHA256_LEN];
+    if (!rpc_get_n_bytes("old_key_set", &params, sizeof(old_key_set), old_key_set)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid old_key_set");
         goto cleanup;
     }
     signing_t sg = { .n = keychain_slot_count(), .m = keychain_threshold() };
@@ -1452,8 +1462,8 @@ void authority_move_process(void* process_ptr)
     display_processing_message_activity();
     statement = JADE_MALLOC(AUTH_MESSAGE_MAX_LEN + 1);
     const size_t statement_len = derive_account_keys(wallet, generation, context, context_len, reply)
-        ? auth_move_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, reply->key_set, reply->everyday_pubkey, generation,
-              sequence)
+        ? auth_move_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, old_key_set, reply->key_set, reply->everyday_pubkey,
+              generation, sequence)
         : 0;
     if (!statement_len) {
         jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");

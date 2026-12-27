@@ -153,7 +153,7 @@ final class SitePage extends Page {
 
     private void change(boolean device, Style style) {
         styles = false;
-        act(() -> Vault.keep.sites().change(id, Vault.keep.generation(), device, style));
+        act(() -> Vault.keep.change(id, device, style));
     }
 
     private interface Act { void run() throws Trouble; }
