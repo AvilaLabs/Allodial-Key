@@ -104,6 +104,10 @@ class SetupUi(unittest.TestCase):
         time.sleep(1)
         self.ui.shot('dice-8-after')
         self.assertTrue(self.ui.pixels() == without, 'no seed after the last roll')
+        # back to the start, or the next test finds a device that asks for these words
+        for i in range(4):
+            self.step('left')
+            self.step(name=f'dice-9-out-{i}')
 
     # -- helpers -----------------------------------------------------------
 

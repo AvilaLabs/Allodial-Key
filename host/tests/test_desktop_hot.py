@@ -954,6 +954,7 @@ class Page(A.Page):
         self.click('Keep the seed here')
         self.settle('here')
         self.assertEqual((self.hot.step, q.state), ('', A.A.WAITING))
+        self.until(lambda: self.shown('text', 'Deny'))
         self.click('Deny')
         self.assertEqual(q.state, A.A.DENIED)
 
