@@ -31,4 +31,4 @@ jobs:
     - name: host unit tests (no device needed)
       env:
         QT_QPA_PLATFORM: offscreen
-      run: python -W ignore -m unittest discover -v -s tests -t .
+      run: python -X faulthandler -W ignore -m unittest discover -v -s tests -t .
