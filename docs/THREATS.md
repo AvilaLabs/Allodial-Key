@@ -5,8 +5,9 @@ computer.
 
 There are two kinds of keys. The owner keys decide who an account belongs to. They come from your
 seed and stay on the signing device, a small board that isn't used for anything else. The everyday
-key is on your computer and phone, and all it can do is sign you in. If somebody gets the everyday
-key, you use the device to replace it. If they get the seed, they can take your accounts.
+key is on your computer and phone. It signs you in and makes your everyday passwords, but it can't
+change the owner. If somebody gets the everyday key, you use the device to replace it. If they get
+the seed, they can take your accounts.
 
 Nobody outside the project has reviewed any of this yet. The inbox is covered separately in
 [INBOX.md](INBOX.md) section 4.
@@ -23,22 +24,28 @@ key, and it stops accepting the old one. They can also make the passwords that c
 everyday key, and somebody who has your password to a site can usually change it, so change those as
 soon as you can. It's the same with a phone.
 
-Even from a locked laptop they can find out which sites you use, since that list isn't encrypted. A
-key could also end up on the disk if the app crashes, or if the system runs short of memory while
-the key is in use. Encrypting the whole disk covers both. If you told the app to keep its keys in
-plain files (`--store files`), then disk encryption is the only thing protecting them.
+Even from a locked laptop they can find out which sites you use the key with, since those files
+aren't encrypted. The list for your passwords is. A key could also end up on the disk if the app
+crashes, or if the system runs short of memory while the key is in use. Encrypting the whole disk
+covers both. If you told the app to keep its keys in plain files (`--store files`), then disk
+encryption is the only thing protecting them.
+
+If you don't have a device and the seed itself is on the laptop, they get that too, encrypted with
+your password. They can try passwords for as long as they like. Each try is slow, but a short or
+common password will still be found. Erasing the seed later doesn't help if they already have a copy
+of your files, or an old backup.
 
 
 ## 2. Stolen device
 
 Say someone steals your device. They need the PIN to use it, and it erases itself after three wrong
-ones. It also won't check a PIN until it gets a secret that's stored on your computer, so with only
-the device they can't even start guessing.
+ones. It also won't check a PIN until it gets a secret that's stored on your computer or phone, so
+with only the device they can't even start guessing.
 
-It's different if they take your computer too, and it was unlocked. Now they have the secret. They
-still only get three tries on the device itself, but someone who knows how could copy the contents
-of its memory chip to another machine, where nothing counts the tries. A six-digit PIN only has a
-million possibilities. A computer can go through all of them in about half an hour.
+It's different if they take your computer too, and it was unlocked. Now they have the secret. The
+device still only gives them three tries, but someone who knows how could copy the contents of its
+memory chip to another machine, where nothing counts the tries. A six-digit PIN only has a million
+possibilities. A computer can go through all of them in about half an hour.
 
 The chip can encrypt its memory, which would prevent this. Once that's turned on it can never be
 turned off, so we've left it off for now ([DESIGN.md](DESIGN.md) section 9). If you lose both at
@@ -57,10 +64,12 @@ prove that it knows the secret before the app tells you to enter your PIN. A fak
 warns you. The fake can still show you a PIN screen, so look at the computer first.
 
 Somebody determined can get around this. If they still have your real device, the fake can pass the
-question on to it and pass the answer back. They could also have copied the secret from the memory
-chip. There's no check the first time you set up a device, because there's no secret yet, and none
-when you use QR codes in place of a cable, because you'd have to hold up extra codes every time.
-Keep the device somewhere other people can't get to it, like the paper with your words.
+question on to it and pass the answer back. Then they see your PIN as you enter it, and the real
+device unlocks for them that one time. They could also have copied what the proof is made from out
+of the memory chip. There's no check the first time you set up a device, because there's no secret
+yet, and none when you use QR codes in place of a cable, because you'd have to hold up extra codes
+every time. With QR codes you also wouldn't notice a fake that says it's already unlocked. Keep the
+device somewhere other people can't get to it, like the paper with your words.
 
 
 ## 4. Malware
@@ -79,10 +88,15 @@ You do have to trust the software on the device. Every signature has a random nu
 dishonest software could use that to give away the seed a little at a time. When the owner signs,
 the computer helps choose the number, so it would notice. Passkeys don't allow for that.
 
+The device doesn't ask you about everything. It carries your encrypted list of sites from one
+computer to the next, and while it's unlocked, malware can erase that list or put back an old one.
+Your other computers bring back what they know the next time you plug it in.
+
 If you don't have a device and keep the seed on your computer, malware only has to wait until you
 type the password. Then it has the seed and all of your accounts. You can move to a device later,
-and the app makes sure it has new words. If somebody already has the old ones, it comes down to
-which of you gets to each site first.
+and the app makes sure it has new words. It can only move the accounts it knows about, and any
+others stay with the old words. If somebody already has the old ones, it comes down to which of you
+gets to each site first.
 
 
 ## 5. Stolen or lost seed
@@ -100,10 +114,10 @@ A site doesn't know that you've replaced a seed until you tell it, and it keeps 
 one until then. Keep the old seed on the device until you've told every site, or you could lose the
 account at one you missed. The computer has the list, and `swap-all` shows you which are left.
 
-If you lose the device, you can get everything back from the words. If you lose the words, replace
-the seed while the device still works. If you lose both, the accounts are gone and nobody can reset
-them for you. If you use a passphrase, forgetting it is the same as losing the words. Typing it
-wrong doesn't give you an error, just different keys.
+If you lose the device, the words give you all of your keys back. You may have to add your sites to
+the list again. If you lose the words, replace the seed while the device still works. If you lose
+both, the accounts are gone and nobody can reset them for you. If you use a passphrase, forgetting
+it is the same as losing the words. Typing it wrong doesn't give you an error, just different keys.
 
 
 ## 6. Sites
@@ -134,9 +148,13 @@ email address.
 The timing can give it away too. If you replace your key at twenty sites in one evening and those
 sites compare notes, it's not hard to guess that the twenty accounts belong together. The app can
 spread it over about a week and use a separate Tor route for each site. If the key was stolen you
-don't have a week, so tell them all at once.
+don't have a week, so tell them all at once. Passwords have the same problem, since you change them
+by hand at each site.
+
+A site can also see how many seeds your account has and how many of them have to sign. If you use an
+unusual number, that makes you easier to recognize.
 
 Bluetooth is off unless you turn it on. While it's on, anyone nearby can tell that you have a
-device. A program on your computer can recognize your device while it's unlocked, and a web page may
-be able to tell that the app is running. If you move your everyday key by QR code, it's shown on the
-screen, where a camera could pick it up.
+device. A program on your computer can recognize your device while it's unlocked and ask whether a
+passkey was made by it, and a web page may be able to tell that the app is running. If you move your
+everyday key by QR code, it's shown on the screen, where a camera could pick it up.

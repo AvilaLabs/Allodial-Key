@@ -7,8 +7,8 @@ is the **holder**.
 
 When somebody signs up, the recognizer stores their public keys. There are two kinds. The everyday
 key is on the holder's computer and signs them in. The owner keys are on their device, and only they
-can change the account. For each action the holder signs a short text, and the recognizer checks the
-signature against the keys it stored.
+can change the account. For almost every action the holder signs a short text, and the recognizer
+checks the signature against the keys it stored.
 
 How the keys and signatures are made is in [DESIGN.md](DESIGN.md). If you write your own version
 from that page and this one, you'll get the same keys from the same seed words.
@@ -113,9 +113,9 @@ The device isn't needed for this.
 
 ## 5. Managing the account
 
-Everything here except the last is an owner action. Each one needs the device and is signed by as
-many slots as the account requires (section 2). The computer says which slots sign, and the device
-has the seeds for them.
+Everything here except finding the account is an owner action. Each one needs the device and is
+signed by as many slots as the account requires (section 2). The computer says which slots sign, and
+the device has the seeds for them.
 
 ### Replace the everyday key
 
@@ -393,10 +393,10 @@ on Linux, over the Tor network). An onion address needs https like any other.
 
 **The fixed local port.** The app listens on a fixed port, `127.0.0.1:47110`, because the site has
 to know where to send the browser. If you share the computer with someone, they could run a program
-that takes that port before your app does, and then their program gets the sign-in links. It would
-see the context, the challenge and the action, and it could show you an Approve page of its own for
-something you didn't ask for. It can't sign anything, because it doesn't have the keys, and a signed
-answer is only ever posted to the site's own return address.
+that takes that port before your app does, or while your app isn't running, and then their program
+gets the sign-in links. It would see the context, the challenge and the action, and it could show
+you an Approve page of its own for something you didn't ask for. It can't sign anything, because it
+doesn't have the keys, and a signed answer is only ever posted to the site's own return address.
 
 So on a shared computer, start the app yourself, in your own session, before you use a site that
 needs it. A different port, or a socket that only you can reach, would be better. Version 0 doesn't

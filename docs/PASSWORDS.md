@@ -84,9 +84,10 @@ with at each site. [Passkeys](PASSKEYS.md) are kept in the same list.
 There are no passwords in the list, but it shows where you have accounts, so the file is encrypted.
 The key for that comes from the everyday branch at `m/P'/w'/1'/g'/l0'/l1'/l2'/l3'`, with the words
 of `TH("authority/v0/password/list", "")`, and the cipher is ChaCha20-Poly1305. The generation is
-written outside in the clear, because the app has to know which everyday key opens the file. For a
-backup, you copy the file. Another computer can open it once it has the everyday key, and if the
-file was made with an earlier key, the app asks the device for that one.
+written outside in the clear, because the app has to know which everyday key opens the file. The
+size is rounded up so that it doesn't say much. For a backup, you copy the file. Another computer
+can open it once it has the everyday key, and if the file was made with an earlier key, the app asks
+the device for that one.
 
 **The device carries it.** You'll want the same list on all your computers and your phone. There's
 no server to sync it, so the device takes it from one to the next. It keeps one encrypted copy
@@ -176,8 +177,8 @@ a site takes the key itself, the extension signs in with that ([PROTOCOL.md](PRO
 The extension does nothing until you click its button or press Ctrl+Shift+L, and then it can only
 see that one tab. It doesn't have your key or your list, and it can't use the network. It gives the
 address of the page, as the browser reports it, to a helper on your computer. The helper says which
-accounts you have there, and once you pick one it gives out that password. For a device-only one you
-approve it on the device.
+accounts you have there and gives out one password. If you have more than one account, you pick. For
+a device-only one you approve it on the device.
 
 If `shop.example` is in your list, it's also filled in at `login.shop.example`. That would be wrong
 for something like `github.io` or `co.uk`, where anybody can have a name below. Those only cover

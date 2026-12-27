@@ -28,8 +28,8 @@ load and replace the seed, and the home screen says "DEBUG BUILD". Only use it w
 seed. There's also a test build that approves every request by itself.
 
 The release files turn debug mode off. They don't turn on flash encryption and secure boot, because
-those burn fuses in the chip that you can't change back. [THREATS.md](THREATS.md) section 2 says
-what can happen without them. Don't put a real seed on any board yet.
+those burn fuses in the chip that you can't change back. [THREATS.md](THREATS.md) sections 2 and 3
+say what can happen without them. Don't put a real seed on any board yet.
 
 
 ## The firmware

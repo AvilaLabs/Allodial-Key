@@ -41,8 +41,8 @@ important yet.
 ## How it works
 
 There are two kinds of keys, and both come from the seed. The owner keys can change an account, so
-they stay on the device. The everyday key can only sign you in, and it goes to your computer and
-your phone.
+they stay on the device. The everyday key signs you in and makes your passwords, but it can't change
+the owner. It goes to your computer and your phone.
 
 ![One seed gives every key. Owner keys and device-only passwords stay on the device. The everyday key goes to the computer and the phone.](docs/drawings/keys.svg)
 

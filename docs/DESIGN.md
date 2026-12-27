@@ -10,7 +10,7 @@ one made only with SHA-256. The reasons for those choices are in [PROJECT.md](PR
 If you had one key for everything, you'd have to keep it on your computer to use it, and whoever got
 into the computer would have it all. So we make a tree of keys from the seed. The device keeps the
 top of the tree and hands out keys from further down that can do less. If one of those leaks, the
-ones above it are still safe, and the device can replace it.
+ones above it are still safe.
 
 Any application could use the tree. In this project it's used for accounts.
 
@@ -97,8 +97,9 @@ You need a device for device-only passwords, for passkeys, and for connecting a 
 phone.
 
 The seed is encrypted with ChaCha20-Poly1305, under a key made from your password with 1.2 million
-rounds of PBKDF2-HMAC-SHA512, in the same store as the computer's other secrets. You enter the
-password each time the owner signs.
+rounds of PBKDF2-HMAC-SHA512, in the same store as the computer's other secrets. That slows down
+somebody who is guessing, but a short or common password will still be found. You enter the password
+each time the owner signs.
 
 When you get a device, every account is moved to the device's own keys ([PROTOCOL.md](PROTOCOL.md)
 section 5). The app takes the device's everyday key first, and after that the seed on the computer
@@ -308,9 +309,10 @@ signer the messages are as in the table.
   the device reports and checks it hashes to what was signed.
 - **Counters stay low.** The device signs no generation above 1023 (also for
   `authority_get_everyday` and `authority_replace`) and no sequence or series above 2^20, so nobody
-  can push one so high that there's no next number. It shows each in words ("generation #g",
-  "Sequence #n", "Series #s"). A chain is at most 10,000 steps; on the LilyGO the longest adds about
-  a third of a second to the request.
+  can push one so high that there's no next number. The app and the phone apply the same limits to
+  numbers they read from lists and files. It shows each in words ("generation #g", "Sequence #n",
+  "Series #s"). A chain is at most 10,000 steps; on the LilyGO the longest adds about a third of a
+  second to the request.
 - The device chooses every line break and never breaks next to a space, so every space is visible;
   text it cannot show that way is refused.
 - Anti-exfil (this project's own standard, BIP340 part) on every owner signature, so a dishonest
@@ -335,8 +337,9 @@ signer the messages are as in the table.
   The answer is `authority_holder {id, nonce, secret}` with the secret XORed with
   `TH("authority/v0/holder/mask", tag || id || device nonce || host nonce)`. The device takes the
   mask off and compares the tag before it counts a PIN attempt. A new secret (`holder_store`) goes
-  in the clear, as nothing is shared before it. The software takes one only when it expects one, at
-  a setup or when a holder is added, and never in the place of another.
+  in the clear, as nothing is shared before it, and the device records its tag only after the holder
+  has said that it stored the secret. The software takes one only when it expects one, at a setup or
+  when a holder is added, and never in the place of another.
 - Adding a holder asks for the PIN again, and counts it as an unlock does: an attempt is used before
   the check and restored if the PIN is right, and the last wrong one erases the device.
 - `wallet` is optional (default 0). Malformed input is refused, never crashes the device.
@@ -507,9 +510,9 @@ Someone who has the device and the computer's secret can read the flash chip and
 machine ([THREATS.md](THREATS.md) section 2). If they can write to the chip, they can put back an
 earlier copy, which resets the count of wrong PINs and can bring back a seed you've replaced since.
 
-The chips have something against both. Secure boot only runs firmware signed with a chosen key, and
-flash encryption makes the chip unreadable. They both burn fuses that you can't change back. There
-are three things we could do.
+The chips have two protections. Secure boot only runs firmware signed with a chosen key, and flash
+encryption makes the chip unreadable. They both burn fuses that you can't change back. There are
+three things we could do.
 
 | | For | Against |
 |---|---|---|

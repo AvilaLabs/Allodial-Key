@@ -122,11 +122,13 @@ When you unlock the device, the computer gives it the secret. Before it does, th
 prove that it was the one that made the secret. A fake can't do that, so it doesn't get the secret,
 and you find out before you've typed your PIN into it.
 
-You can connect up to four computers and phones to one device, each with a secret of its own. To add
-one, the device has to be unlocked and you enter the PIN again. If you lose a phone, you remove it
-and its secret is no use any more. The device doesn't let you remove the last one. If you change the
-PIN, only the computer you're using stays connected, because the device would need the secrets of
-the others to encrypt the seed for them again. It tells you that first.
+You can connect up to four computers and phones to one device, each with a secret of its own. The
+seed is encrypted once with a random key, and the device keeps a copy of that key for each of them,
+locked with the PIN and their secret. They all share one count of wrong PINs. To add one, the device
+has to be unlocked and you enter the PIN again. If you lose a phone, you remove it and its secret is
+no use any more. The device doesn't let you remove the last one. If you change the PIN, only the
+computer you're using stays connected, because the device would need the secrets of the others to
+encrypt the seed for them again. It tells you that first.
 
 
 ## 6. Sites that do not know the key

@@ -10,7 +10,7 @@ domain and a server this way and lived with it for a while, so test this guide b
 You'll be dealing with a few companies, and the idea is that each one only sees a piece. The domain
 company sees how the domain was paid for. The server company sees mail arrive and sees that Tor
 collects it. A site sees the address and what you do there. Your internet provider at home sees that
-you use Tor, and when. None of them has your name.
+you use Tor, and when. None of them can connect the inbox to your name.
 
 It can't undo a mistake. If you visit once without Tor, pay with a coin that leads back to you, or
 use a password, a name or an SSH key you've used before, then all of it is connected to you,
@@ -114,7 +114,7 @@ stand out from the others. Leave it out if you need to stay unknown.
 Don't leave the laptop on. If someone takes it while it's running, it's open to them. The folder for
 the inbox names the domain and says when mail came, so the disk has to be encrypted as well.
 
-Your habits can give you away. The inbox fetches mail at irregular times, 15 to 45 minutes apart
+Your habits can give you away. Your computer fetches mail at irregular times, 15 to 45 minutes apart
 through Tor, and it asks two public resolvers about the domain every few hours, also through Tor.
 The server can still see when your computer is on at all. The hours when an address goes quiet say
 something about where you are, and how you write says something about who you are.

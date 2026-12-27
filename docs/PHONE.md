@@ -59,12 +59,14 @@ When you tap a password field, Android asks the app, and the app shows one line.
 pick an account, and until then it doesn't say anything about what's in your list.
 
 In an app, you say once which site the app belongs to. Any app can call itself whatever it likes, so
-after that we recognize it by its package and the certificate it was signed with.
+after that we recognize it by its package and the certificate it was signed with. If the app shows a
+web page inside itself, with Android's own web view, that only gets the password of the site you
+picked for the app.
 
 In a browser it goes by the address, with the rules in PASSWORDS.md section 6. That means trusting
 the browser to tell the truth about the address, so we only accept browsers whose certificate we've
 read from the maker's own copy. So far that's only Chrome. A browser that doesn't say which page
-it's on gets nothing. It also works in a page that an app shows with Android's own web view.
+it's on gets nothing.
 
 You have to tell Chrome to ask, in its settings under Autofill services, with *Autofill using
 another service*. Google says it works from version 135 on. Version 124 never asked when we tested
