@@ -141,6 +141,19 @@ class Window(unittest.TestCase):
             os.makedirs(os.environ['PICTURES'], exist_ok=True)
             self.win.grabWindow().save(os.path.join(os.environ['PICTURES'], name + '.png'))
 
+    def test_the_window_reaches_no_other_computer(self):
+        self.open()
+        c = QQmlComponent(self.engine)
+        c.setData(b'import QtQuick\nItem { Image { source: "http://192.0.2.1/a" } '
+                  b'Text { textFormat: Text.RichText; text: "<img src=http://192.0.2.1/b>" } }', QUrl())
+        item = c.create()
+        self.assertIsNotNone(item, c.errorString())
+        item.setParentItem(self.win.contentItem())
+        self.until(lambda: len(self.said) == 2)
+        # at once and by this computer: without the proxy that is not there, nothing would answer for minutes
+        self.assertEqual([t for t in self.said if 'refused' not in t], [])
+        self.said.clear()
+
     def test_every_definition_opens_above_its_word(self):
         self.open()
         self.model.onTheDevice = lambda: None

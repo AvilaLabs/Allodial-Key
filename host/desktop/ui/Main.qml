@@ -42,7 +42,7 @@ ApplicationWindow {
         anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 32; rightMargin: 24; topMargin: 20 }
         spacing: 10
         Image { source: 'logo.svg'; sourceSize: Qt.size(22, 22); Accessible.ignored: true }
-        Text { text: 'Allodial Key'; color: Theme.ink; font.pixelSize: 14; font.weight: 500 }
+        Text { textFormat: Text.PlainText; text: 'Allodial Key'; color: Theme.ink; font.pixelSize: 14; font.weight: 500 }
         Item { implicitWidth: 14 }
         Repeater {
             model: win.setup ? [] : [['device', 'Device'], ['passwords', 'Passwords'], ...(win.inbox.added || win.tab === 'inbox' ? [['inbox', 'Inbox']] : [])]
@@ -56,7 +56,7 @@ ApplicationWindow {
                 Accessible.role: Accessible.PageTab
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                 onClicked: win.tab = modelData[0]
-                contentItem: Text { text: tabButton.text; font: tabButton.font; color: tabButton.checked ? Theme.ink : Theme.mid }
+                contentItem: Text { textFormat: Text.PlainText; text: tabButton.text; font: tabButton.font; color: tabButton.checked ? Theme.ink : Theme.mid }
                 background: Rectangle {
                     radius: height / 2
                     color: tabButton.checked || tabButton.hovered ? Theme.on : 'transparent'
@@ -73,6 +73,7 @@ ApplicationWindow {
             HoverHandler { cursorShape: Qt.PointingHandCursor }
             onClicked: help.opened ? help.close() : help.open()
             contentItem: Text {
+                textFormat: Text.PlainText
                 text: '?'
                 font.pixelSize: 16; font.weight: 500
                 color: help.opened ? Theme.main : Theme.ink
@@ -111,8 +112,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.topMargin: index ? 14 : 0
                                 spacing: 3
-                                Text { text: modelData.ask; color: Theme.ink; font.pixelSize: 14; font.weight: 500; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                                Text { text: modelData.answer; color: Theme.mid; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                Text { textFormat: Text.PlainText; text: modelData.ask; color: Theme.ink; font.pixelSize: 14; font.weight: 500; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                                Text { textFormat: Text.PlainText; text: modelData.answer; color: Theme.mid; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap; Layout.fillWidth: true }
                             }
                         }
                     }
@@ -179,6 +180,7 @@ ApplicationWindow {
                 width: scroll.width - 24
                 spacing: 0
                 Text {
+                    textFormat: Text.PlainText
                     text: win.model.title
                     color: Theme.ink
                     font.pixelSize: 28; font.letterSpacing: -0.5
@@ -208,6 +210,7 @@ ApplicationWindow {
                             TapHandler { enabled: row.steps; onTapped: win.point = row.index }
                             HoverHandler { enabled: row.steps; cursorShape: Qt.PointingHandCursor }
                             Text {
+                                textFormat: Text.PlainText
                                 y: 9
                                 text: row.steps ? row.index + 1 : '\u2013'
                                 color: row.now ? Theme.ink : Theme.dim
@@ -234,10 +237,11 @@ ApplicationWindow {
                                 color: 'transparent'; border.color: Theme.ink; border.width: 1.4
                                 Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: Theme.ink }
                             }
-                            Text { text: modelData; color: Theme.ink; font.pixelSize: 15 }
+                            Text { textFormat: Text.PlainText; text: modelData; color: Theme.ink; font.pixelSize: 15 }
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         Layout.topMargin: 14
                         text: win.model.ports.length === 0 ? 'Waiting for it to be plugged in'
                             : win.model.ports.length === 1 ? 'Found, at ' + win.model.port : 'More than one is plugged in. Which one?'
@@ -272,9 +276,10 @@ ApplicationWindow {
                             Behavior on width { NumberAnimation { duration: 120 } }
                         }
                     }
-                    Text { text: win.model.phaseText + (win.model.phase === 'write' ? ', ' + Math.floor(win.model.share * 100) + '%' : ''); color: Theme.mid; font.pixelSize: 14 }
+                    Text { textFormat: Text.PlainText; text: win.model.phaseText + (win.model.phase === 'write' ? ', ' + Math.floor(win.model.share * 100) + '%' : ''); color: Theme.mid; font.pixelSize: 14 }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     id: wait
                     visible: false
                     text: 'The window can be closed once the installation is finished.'
@@ -282,12 +287,14 @@ ApplicationWindow {
                     Layout.fillWidth: true; Layout.topMargin: 10
                 }
                 Text {
+                    textFormat: Text.PlainText
                     visible: win.model.testSoftware && (win.model.name === 'install' || win.model.name === 'seed') && !win.model.busy
                     text: 'This is test software. A connected computer can change the seed on it, so never keep a real one there.'
                     color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
                     Layout.fillWidth: true; Layout.topMargin: 18
                 }
                 Text {
+                    textFormat: Text.PlainText
                     visible: win.model.error !== ''
                     text: win.model.error
                     color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
@@ -318,7 +325,7 @@ ApplicationWindow {
         visible: win.setup
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
         spacing: 8
-        Text { text: 'Step ' + win.model.number + ' of ' + win.model.count; color: Theme.dim; font.pixelSize: 14 }
+        Text { textFormat: Text.PlainText; text: 'Step ' + win.model.number + ' of ' + win.model.count; color: Theme.dim; font.pixelSize: 14 }
         Item { Layout.fillWidth: true }
         Pill {
             plain: true
@@ -334,6 +341,7 @@ ApplicationWindow {
             onClicked: win.model.back()
         }
         Text {
+            textFormat: Text.PlainText
             visible: win.model.name === 'seed' && win.model.busy
             text: 'Waiting for the device'
             color: Theme.dim; font.pixelSize: 14

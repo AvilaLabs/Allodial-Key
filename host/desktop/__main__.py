@@ -4,7 +4,7 @@ import argparse
 import os
 import sys
 
-from authority import secp
+from authority import aead, secp
 from authority.system import data_folder
 
 
@@ -23,6 +23,8 @@ def main():
         sys.exit(f'The window needs PySide6-Essentials (pip install PySide6-Essentials): {e}')
     if not secp.native():
         sys.exit('The signing library is missing. Build it with host/curve/build.sh.')
+    if not aead._ssl:
+        sys.exit('OpenSSL is missing: this Python was built without it.')
     app = window.make_app(sys.argv[:1])
     model = window.Setup(a.firmware, a.home, a.store)
     key = window.Key(a.home, a.store, bundle=a.firmware)

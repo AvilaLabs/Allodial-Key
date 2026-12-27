@@ -11,7 +11,7 @@ import re
 
 from authority import protocol as P
 from authority.secret_store import StoreHolder
-from authority.system import replace
+from authority.sites import write
 
 from .setup import SetupError
 
@@ -66,10 +66,7 @@ class Book:
 
     def save(self):
         os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
-        tmp = self.path + '.new'
-        with open(tmp, 'w') as f:
-            json.dump({'names': self.names, 'generation': self.generation, 'seeds': self.seeds}, f, indent=1)
-        replace(tmp, self.path)
+        write(self.path, json.dumps({'names': self.names, 'generation': self.generation, 'seeds': self.seeds}, indent=1).encode())
 
 
 class PairingFile:
@@ -174,11 +171,14 @@ def accept(path: str, store, book: Book) -> bool:
     except (ValueError, KeyError, TypeError, RecursionError, SetupError):
         raise SetupError('That is not a pairing file, or it is damaged.') from None
     holder = StoreHolder(store)
+    if holder.get(holder_id) not in (None, secret):
+        raise SetupError('This file has another secret for a device this computer can unlock already. Nothing was changed.')
     holder.save(holder_id, secret)
     if holder.get(holder_id) != secret:
         raise SetupError('The secret could not be kept on this computer. The file is unchanged.')
-    book.names.update(names)
-    book.generation = max(book.generation, generation)
+    book.names = {**names, **book.names}
+    if generation <= book.generation + P.REPLACE_STEP:      # one far ahead would use up all the numbers there are
+        book.generation = max(book.generation, generation)
     book.save()
     try:
         erase(path)

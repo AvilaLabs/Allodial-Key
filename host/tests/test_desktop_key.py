@@ -165,6 +165,23 @@ class Files(unittest.TestCase):
             self.assertTrue(os.path.exists(self.path))
         self.assertEqual(StoreHolder(self.stores[1]).ids(), [])
 
+    def test_a_made_up_file_changes_nothing_here(self):
+        self.add(FakeDevice([A]))
+        with open(self.path) as f:
+            good = json.load(f)
+        store, book = self.stores[0], computers.Book(self.homes[0])
+        book.names, book.generation = {B: 'Desk'}, 3
+
+        def accept(**change):
+            with open(self.path, 'w') as f:
+                json.dump(dict(good, **change), f)
+            return computers.accept(self.path, store, book)
+        with self.assertRaisesRegex(setup.SetupError, 'Nothing was changed'):       # another secret for a device it has
+            accept(id=A, secret='11' * 32)
+        self.assertEqual(StoreHolder(store).get(bytes.fromhex(A)), b'a' * 32)
+        accept(names={B: 'Not the desk', C: 'New'}, generation=1023)
+        self.assertEqual((book.names[B], book.names[C], book.generation), ('Desk', 'New', 3))
+
     def test_a_damaged_name_book_is_an_empty_one(self):
         os.makedirs(self.homes[1])
         for raw in ('', '{}', '[]', '{"names": {"x": "y"}, "generation": 0}'):

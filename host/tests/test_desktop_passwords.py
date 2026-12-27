@@ -5,6 +5,7 @@
                                                                                 itself: an emulator or a board
 PICTURES=dir saves the pages."""
 
+import json
 import os
 import unittest
 
@@ -332,6 +333,39 @@ class Page(D.Page):
         self.ready()
         self.assertIn(('everyday', 1), dev.calls)
         self.assertEqual((self.page.carried, S.Sites.carried_generation(dev.carried)), ('same', 2))
+
+    def test_a_made_up_number_moves_nothing(self):
+        dev = FakeDevice([D.A])
+        dev.carried = b''
+        self.start(dev)
+        self.add('shop.example')
+        for number, asked in ((1023, False), (17, False), (3, True)):
+            dev.carried = b'AKL1' + number.to_bytes(4, 'big') + bytes(60)
+            dev.calls.clear()
+            self.click('Sync')
+            self.ready()
+            if asked:       # near enough to be true: its key tells
+                self.assertEqual(self.page.carried, 'newer')
+                self.click('Get that key')
+                self.until(lambda: self.key.error)
+                self.assertIn('damaged', self.key.error)
+            self.assertEqual((('everyday', number) in dev.calls, self.key.everydayNumber), (asked, 1), number)
+            self.assertEqual([x['site'] for x in self.on_the_device().shown()], ['shop.example'])
+        path = os.path.join(self.home, 'copy.sealed')
+        for number, says in ((1023, 'not a list'), (2, '')):
+            raw = json.loads(self.page_list().seal([K.everyday_branch(SEED, 0, 0)], 0, 0))
+            with open(path, 'w') as f:
+                json.dump(dict(raw, generation=number), f)
+            self.page.openCopy(self.url(path))
+            self.ready()
+            self.assertEqual(self.key.everydayNumber, 1, number)
+            self.assertTrue(self.page.error or self.key.error, number)
+            self.assertIn(says, self.page.error)
+
+    def page_list(self):
+        s = S.Sites()
+        s.add('planted.example', 0)
+        return s
 
     def test_the_first_key_is_the_one_the_others_have(self):
         dev, list_ = FakeDevice([D.A]), S.Sites()

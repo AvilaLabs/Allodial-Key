@@ -73,6 +73,29 @@ class Updating(unittest.TestCase):
             self.assertEqual((bytes(chip.flash), chip.running), (before, 'app'))
 
 
+class Silent(T.Talker):
+    def write(self, data):
+        pass
+
+
+class NotAnswering(unittest.TestCase):
+    def test_a_board_that_may_hold_a_key_is_not_erased_unasked(self):
+        chip, b = T.Chip(), bundle()
+        chip.flash[0x9000:0x9000 + 3072] = LAYOUT
+        before = bytes(chip.flash)
+
+        def run(chip, **kw):
+            talkers = ([] if kw else [Silent(False)]) + [T.Talker(False, b.version)]
+            chip.host_rate = flash.SLOW         # a port opened anew
+            return setup.install('/dev/x', b, open_port=lambda p: chip, open_device=lambda p: T.Device(talkers.pop(0)), **kw)
+        with self.assertRaisesRegex(setup.HasKey, 'may hold a key'):
+            run(chip)
+        self.assertEqual((bytes(chip.flash), chip.running), (before, 'app'))
+        self.assertEqual(run(chip, erase_key=True)['JADE_STATE'], 'UNINIT')
+        self.assertEqual(run(chip)['JADE_STATE'], 'UNINIT')         # nothing in its storage any more
+        self.assertEqual(run(T.Chip())['JADE_STATE'], 'UNINIT')     # another maker's software
+
+
 class Release(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

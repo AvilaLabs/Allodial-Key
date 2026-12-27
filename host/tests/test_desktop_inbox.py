@@ -93,10 +93,9 @@ class Program(I.Running):
 
     def page(self, link: str, request: str, /, **body) -> dict:
         """What the inbox's page in the browser asks its program."""
-        base, key = link.split('/?key=')
-        port = base.rpartition(':')[2]
+        base, key = link.split('/#key=')
         r = urllib.request.Request(f'{base}/api/{request}', json.dumps(body).encode(), {
-            'Content-Type': 'application/json', 'Origin': base, 'Cookie': f'inbox-{port}={key}'})
+            'Content-Type': 'application/json', 'Origin': base, 'X-Key': key})
         try:
             with urllib.request.urlopen(r, timeout=30) as reply:
                 return json.load(reply)

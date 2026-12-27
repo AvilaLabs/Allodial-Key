@@ -40,7 +40,7 @@ Item {
         onAccepted: page.list.openCopy(selectedFile)
     }
 
-    component Said: Text { font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    component Said: Text { textFormat: Text.PlainText; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap; Layout.fillWidth: true }
     component Field: TextField {
         id: field
         Layout.fillWidth: true
@@ -79,6 +79,7 @@ Item {
         anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: 30 }
         spacing: 0
         Text {
+            textFormat: Text.PlainText
             text: page.list.title
             color: Theme.ink; font.pixelSize: 28; font.letterSpacing: -0.5
             Layout.fillWidth: true
@@ -181,6 +182,7 @@ Item {
                             Text { text: row.modelData.site; textFormat: Text.PlainText; color: Theme.ink; font.pixelSize: 15; font.weight: row.chosen ? 500 : 400; elide: Text.ElideMiddle; Layout.maximumWidth: 340 }
                             Text { text: row.modelData.login; textFormat: Text.PlainText; color: Theme.dim; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
                             Text {
+                                textFormat: Text.PlainText
                                 text: row.changing ? 'being changed' : row.modelData.due === 'old' ? 'to change' : row.modelData.kind === 'device' ? 'device only' : ''
                                 color: row.modelData.due !== '' ? Theme.copper : Theme.dim
                                 font.pixelSize: 13
@@ -244,6 +246,7 @@ Item {
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         visible: !row.changing && actions.styles
                         text: 'Some sites have rules of their own. Pick a kind that this one takes:'
                         color: Theme.dim; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
@@ -280,6 +283,7 @@ Item {
         Pill { plain: true; text: 'Save a copy of the list'; Layout.leftMargin: -18; enabled: !page.working && page.list.sites.length > 0; onClicked: save.open() }
         Pill { plain: true; text: 'Open a saved copy'; enabled: !page.working; onClicked: open.open() }
         Text {
+            textFormat: Text.PlainText
             text: page.key.phase === 'sync' || page.key.phase === 'carry' ? 'Syncing.' : page.list.carriedText
             color: ['changed', 'newer', 'earlier', 'long'].includes(page.list.carried) ? Theme.copper : Theme.dim
             font.pixelSize: 13; horizontalAlignment: Text.AlignRight; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.rightMargin: 12

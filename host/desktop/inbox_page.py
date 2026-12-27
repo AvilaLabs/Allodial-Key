@@ -152,7 +152,7 @@ class Inbox(QObject, Worker):
         except BaseException:
             program.close()
             raise
-        Home(self._home).save(inbox.SETTINGS, where, secret=True)
+        Home(self._home).save(inbox.SETTINGS, where)
         with self._lock:
             old, self._program = self._program, program
         if old:

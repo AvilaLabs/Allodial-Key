@@ -10,6 +10,7 @@ from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 
 from authority import passwords as W
 from authority import sites as S
+from authority.protocol import REPLACE_STEP
 from authority.secret_store import everyday_record, get_everyday, make_store, put_everyday, record_branches
 
 from . import carry, replace, words
@@ -23,7 +24,7 @@ class NeedsKey(Exception):
     """An everyday key of an earlier generation, which only the device can give again."""
     def __init__(self, generation: int):
         super().__init__(generation)
-        self.generation = generation
+        self.generation, self.raw = generation, b''
 
 
 class Passwords(QObject, Worker):
@@ -43,7 +44,7 @@ class Passwords(QObject, Worker):
         self._home, self._store_kind, self._key = home, store, key
         self._state, self._list, self._chosen, self._note = 'looking', [], '', ''
         self._copied, self._revealed = ('', ''), ('', '', '')
-        self._again, self._saved, self._came = {}, False, -1
+        self._again, self._saved, self._came, self._unopened = {}, False, -1, b''
         self._carried = (carry.NEVER, 0)
         key.synced.connect(self._on_synced)
         self._clipboard = Clipboard(self, self._forgotten)
@@ -174,7 +175,7 @@ class Passwords(QObject, Worker):
             with open(path, 'rb') as f:
                 raw = f.read(S.SIZE_MAX + 1)
             store = make_store(self._store_kind, self._home)
-            n = sites.merge(self._opened(raw, store))
+            n = sites.merge(self._opened(raw, store), earlier=S.Sites.head(raw)['generation'] < generation)
             return 'Nothing in it was new.' if not n else _sites(n, 'added or brought up to date')
         self._do(work, say=True, again=lambda: self._open_copy(path))
 
@@ -193,7 +194,14 @@ class Passwords(QObject, Worker):
         if head['identity'] != IDENTITY:
             raise S.SitesError('That list belongs to another identity.')
         generation = head['generation']
-        return S.Sites.open(raw, self._branches(store, generation), IDENTITY, generation)
+        if generation > get_everyday(store, IDENTITY)['generation'] + REPLACE_STEP:     # no key gets so far ahead
+            raise S.SitesError('That is not a list of sites, or it is damaged.')
+        try:
+            branches = self._branches(store, generation)
+        except NeedsKey as e:
+            e.raw = raw
+            raise
+        return S.Sites.open(raw, branches, IDENTITY, generation)
 
     def _do(self, act, save: bool = True, choose: bool = False, say: bool = False, again=None):
         """Open the list, do something with it, and keep it.  `act` gets the list and the everyday key's generation."""
@@ -210,6 +218,7 @@ class Passwords(QObject, Worker):
                     sites = S.Sites() if raw is None else self._opened(raw, store)
                     out = act(sites, generation)
                 except NeedsKey as e:
+                    self._unopened = e.raw
                     self.wanted.emit(e.generation, name)
                     return
                 if save or (raw is not None and S.Sites.head(raw)['generation'] != generation):
@@ -260,12 +269,15 @@ class Passwords(QObject, Worker):
     @Slot(int, str)
     def _on_wanted(self, generation: int, name: str):
         """Get an earlier everyday key from the device, keep it, and do again what needed it."""
-        again = self._again.get(name)
+        again, raw = self._again.get(name), self._unopened
 
         def ask(dev):
             store = make_store(self._store_kind, self._home)
             if generation > get_everyday(store, IDENTITY)['generation']:    # it was replaced on another computer
-                replace.move(dev, self._home, store, generation=generation)
+                branches = dev.get_everyday_branches(generation, IDENTITY)
+                if raw:         # anybody can write a number on a list: it counts if the key opens it
+                    S.Sites.open(raw, branches, IDENTITY, generation)
+                replace.move(dev, self._home, store, generation, branches)
             else:
                 put_everyday(store, f'{IDENTITY}-{generation}', everyday_record(
                     IDENTITY, generation, dev.get_everyday_branches(generation, IDENTITY)), 'earlier')

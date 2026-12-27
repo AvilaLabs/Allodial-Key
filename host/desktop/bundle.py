@@ -15,6 +15,7 @@ import zipfile
 
 FORMAT = 1
 PART_MAX = 4 << 20
+PARTS_MAX = 16
 SIZES = {'4MB': 4 << 20, '8MB': 8 << 20, '16MB': 16 << 20}
 
 
@@ -71,6 +72,8 @@ class Bundle:
                     about = json.loads(cls._part(z, 'firmware.json'))
                     if about['format'] != FORMAT:
                         raise BundleError('made for a newer version of this app')
+                    if len(about['parts']) > PARTS_MAX:
+                        raise BundleError('the file is damaged')
                     parts = []
                     for p in about['parts']:
                         data = cls._part(z, p['file'])

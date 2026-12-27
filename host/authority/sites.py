@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
 import zlib
 
@@ -29,6 +30,7 @@ KIND = 'allodial-key sites 1'
 NAME = 'sites.sealed'
 EVERYDAY, DEVICE = 'everyday', 'device'
 SIZE_MAX, SITES_MAX, LOGIN_MAX = 4_000_000, 5000, 100
+CHANGED_MAX = 4_102_444_800     # the year 2100: no change is later
 CARRIED, CARRIED_MAX = b'AKL1', 28608        # as the device keeps it (main/list_store.h)
 UNKNOWN_METHOD = -32601     # from a device whose software cannot carry a list
 
@@ -75,8 +77,9 @@ def _entry(d) -> dict:
             or len(d['id']) != 16 or not context_valid(d['site']) or clean_login(d['login']) != d['login'] \
             or not isinstance(d['gone'], bool):
         raise ValueError('entry')
-    _int(d['changed'], 1 << 53)
-    return dict(d, now=_how(d['now']), before=None if d['before'] is None else _how(d['before']))
+    # a time that cannot be counts as the earliest: it would win over every other change
+    changed = _int(d['changed'], 1 << 53)
+    return dict(d, changed=changed if changed <= CHANGED_MAX else 1, now=_how(d['now']), before=None if d['before'] is None else _how(d['before']))
 
 
 def _rank(e: dict) -> tuple:
@@ -85,6 +88,12 @@ def _rank(e: dict) -> tuple:
     how = [e['site'], e['login']] + [f'{h["kind"]}|{h["style"]}|{h["generation"]}|{h["number"]}|{int(h["old"])}' if h else '-'
                                      for h in (e['now'], e['before'])]
     return e['changed'], not e['gone'], hashlib.sha256('\n'.join(how).encode()).digest()
+
+
+def _weaker(e: dict, mine: dict) -> bool:
+    new, now = e['now'], mine['now']
+    return not mine['gone'] and (e['gone'] or new['kind'] == EVERYDAY and (
+        now['kind'] == DEVICE or new['generation'] < now['generation']))
 
 
 class Sites:
@@ -117,7 +126,8 @@ class Sites:
     # -- changing it
 
     def _put(self, e: dict, **changes) -> dict:
-        now = max(int(time.time()), e.get('changed', 0) + 1)    # later than the version it replaces, whatever the clock
+        # later than the version it replaces, whatever the clock says
+        now = min(max(int(time.time()), e.get('changed', 0) + 1), CHANGED_MAX)
         e = dict(e, **changes, changed=now)
         self.entries[e['id']] = e
         return e
@@ -166,8 +176,10 @@ class Sites:
     def remove(self, entry_id: str) -> dict:
         return self._put(self.entries[entry_id], gone=True, before=None, login='')
 
-    def merge(self, other: 'Sites') -> int:
-        """Take what the other list has that this one has not, or has older.  How many sites that adds or changes."""
+    def merge(self, other: 'Sites', earlier: bool = False) -> int:
+        """Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
+        `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
+        it, so such a list may add sites, and may not remove any or give one a weaker password."""
         n = 0
         self.seed_replaced(max(self.since, other.since))
         same = {(e['site'], e['login'], str(e['now'])): e['id'] for e in self.shown()}
@@ -181,6 +193,8 @@ class Sites:
                 twin = same[(e['site'], e['login'], str(e['now']))] = min(twin, i)
                 self.entries[twin] = dict(e, id=twin)
                 continue
+            if mine is None and len(self.entries) >= SITES_MAX or mine and earlier and _weaker(e, mine):
+                continue
             if mine is None or _rank(e) > _rank(mine):
                 self.entries[i] = e
                 n += not (e['gone'] and (mine is None or mine['gone']))
@@ -193,7 +207,10 @@ class Sites:
         inside = json.dumps({'since': self.since, 'sites': list(self.entries.values())}, separators=(',', ':')).encode()
         inside += b' ' * (-len(inside) % 4096)      # so that the size says little about how many there are
         ct = aead.encrypt(passwords.list_key(branches), bytes.fromhex(head['nonce']), _aad(head), inside)
-        return (json.dumps(dict(head, sealed=base64.b64encode(ct).decode()), indent=1) + '\n').encode()
+        out = (json.dumps(dict(head, sealed=base64.b64encode(ct).decode()), indent=1) + '\n').encode()
+        if len(out) > SIZE_MAX:
+            raise SitesError('The list is full.')
+        return out
 
     @staticmethod
     def head(raw: bytes) -> dict:
@@ -219,10 +236,10 @@ class Sites:
                                   base64.b64decode(d['sealed'], validate=True))
         except (aead.BadTag, ValueError, TypeError):
             raise SitesError('This list was sealed with the key of other seed words, or it is damaged.') from None
-        return cls._read(inside)
+        return cls._read(inside, generation)
 
     @classmethod
-    def _read(cls, inside: bytes) -> 'Sites':
+    def _read(cls, inside: bytes, generation: int) -> 'Sites':
         try:
             d = json.loads(inside)
             entries, since = [_entry(e) for e in d['sites']], _int(d.get('since', 0), P.GENERATION_MAX)
@@ -230,6 +247,9 @@ class Sites:
                 raise ValueError('entries')
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise NewerApp('That list is from a newer version of the app, or it is damaged.') from None
+        # nothing in a list comes from a later key than the one it is sealed with
+        if max([since] + [h['generation'] for e in entries for h in (e['now'], e['before']) if h]) > generation:
+            raise SitesError('That list is damaged.')
         return cls(entries, since)
 
     # -- carried by the device, which has little room and sends it slowly: the same, packed
@@ -265,7 +285,7 @@ class Sites:
                 raise ValueError('packed')
         except (zlib.error, ValueError):
             raise NewerApp('The list on the device is from a newer version of the app.') from None
-        return cls._read(inside)
+        return cls._read(inside, generation)
 
 
 def _aad(head: dict) -> bytes:
@@ -312,10 +332,14 @@ def locked(home: str):
 
 def write(path: str, raw: bytes):
     os.makedirs(os.path.dirname(path) or '.', mode=0o700, exist_ok=True)
-    tmp = path + '.new'
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, 'wb') as f:
-        f.write(raw)
-        f.flush()
-        os.fsync(f.fileno())
-    replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(prefix='.' + os.path.basename(path) + '.', dir=os.path.dirname(path) or '.')     # a name of its own, readable by this user only
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise

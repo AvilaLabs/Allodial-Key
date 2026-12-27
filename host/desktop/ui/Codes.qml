@@ -22,6 +22,7 @@ Rectangle {
         width: Math.min(460, parent.width - 128)
         spacing: 0
         Text {
+            textFormat: Text.PlainText
             text: page.title
             color: Theme.ink; font.pixelSize: 28; font.letterSpacing: -0.5
             Layout.fillWidth: true
@@ -45,6 +46,7 @@ Rectangle {
             }
         }
         Text {
+            textFormat: Text.PlainText
             visible: page.codes.length > 1
             text: page.codes.length + ' codes, over and over'
             color: Theme.dim; font.pixelSize: 14; wrapMode: Text.Wrap

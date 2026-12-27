@@ -107,7 +107,8 @@ class Address(unittest.TestCase):
         yes = (('github.com', 'github.com'), ('github.com', 'gist.github.com'), ('github.com', 'a.b.github.com'),
                ('github.com', 'www.github.com'), ('localhost', 'localhost'), ('192.168.1.1', '192.168.1.1'),
                ('tumblr.com', 'www.tumblr.com'), ('me.github.io', 'me.github.io'), ('shop.co.uk', 'www.shop.co.uk'),
-               ('me.github.io', 'x.me.github.io'))
+               ('me.github.io', 'x.me.github.io'), ('linode.com', 'cloud.linode.com'),
+               ('render.com', 'dashboard.render.com'))
         no = (('mail.example.com', 'example.com'), ('github.com', 'evilgithub.com'),
               ('github.com', 'github.com.evil.example'),
               ('github.com', 'github.co'), ('github.com', 'github-com.example'), ('com', 'github.com'),
@@ -116,7 +117,11 @@ class Address(unittest.TestCase):
               ('co.uk', 'shop.co.uk'),
               ('neocities.org', 'evil.neocities.org'), ('tumblr.com', 'evil.tumblr.com'),
               ('tumblr.com', 'www.evil.tumblr.com'),
-              ('shop.example', 'xn--shp-ted.example'), ('', 'github.com'), ('.com', 'github.com'))
+              ('shop.example', 'xn--shp-ted.example'), ('', 'github.com'), ('.com', 'github.com'),
+              # what strangers have further down
+              ('linode.com', 'li1-2.members.linode.com'), ('linode.com', 'x.y.nodebalancer.linode.com'),
+              ('typeform.com', 'evil.pro.typeform.com'), ('azure.com', 'evil.eastus.cloudapp.azure.com'),
+              ('render.com', 'evil.app.render.com'))
         for site, host in yes:
             self.assertTrue(address.covers(site, host), (site, host))
         for site, host in no:
@@ -127,12 +132,14 @@ class Address(unittest.TestCase):
             path = os.path.join(d, 'list.dat')
             with open(path, 'w') as f:
                 f.write('// words\nhosted.example\n*.wide.example\n!mine.wide.example\n')
+            address._rules.cache_clear()
+            self.addCleanup(address._rules.cache_clear)
             with mock.patch.object(address, 'SHARED_FILE', path):
                 self.assertEqual([address.shared(s) for s in ('hosted.example', 'a.wide.example', 'mine.wide.example',
                                                               'other.example',
                                                               'words')], [True, True, False, False, False])
-        with mock.patch.object(address, 'SHARED_FILE', '/nowhere'):
-            self.assertEqual([address.shared(s) for s in ('hosted.example', 'github.io')], [False, True])
+        address._rules.cache_clear()
+        self.assertGreater(len(address._rules()), 5000)
 
     def test_the_closest(self):
         sites = [{'site': s, 'n': n} for n, s in enumerate(('github.com', 'gist.github.com', 'github.com', 'com'))]

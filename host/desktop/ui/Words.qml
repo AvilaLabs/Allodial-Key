@@ -29,7 +29,7 @@ Flow {
                     }
                     Component {
                         id: unmarked
-                        Text { text: piece.modelData.text; font.pixelSize: self.size; lineHeight: 1.2; color: self.color }
+                        Text { textFormat: Text.PlainText; text: piece.modelData.text; font.pixelSize: self.size; lineHeight: 1.2; color: self.color }
                     }
                 }
             }

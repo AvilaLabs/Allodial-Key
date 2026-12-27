@@ -95,6 +95,7 @@ def install(path: str, bundle, say=lambda phase, share: None, erase_key: bool = 
             open_port=flash.Port, open_device=Device.serial, keep: bool = False) -> dict:
     """Put the firmware on the board at `path` and return what it says of itself afterwards.  A board that already
     holds a key is refused unless `erase_key`: its seed goes with everything else.  With `keep` the key stays."""
+    careful = False
     try:
         if not erase_key and not keep:
             with open_device(path) as dev:
@@ -102,9 +103,10 @@ def install(path: str, bundle, say=lambda phase, share: None, erase_key: bool = 
             if info and info.get('JADE_HAS_PIN'):
                 raise HasKey('This device already holds a key. Installing again erases it, and only its seed words '
                                  'bring it back.')
+            careful = not info
         port = open_port(path)
         try:
-            flash.install(port, bundle, say, keep)
+            flash.install(port, bundle, say, keep, careful)
         finally:
             port.close()
         say('start', 1)
@@ -114,6 +116,9 @@ def install(path: str, bundle, say=lambda phase, share: None, erase_key: bool = 
         raise SetupError('This user may not use the port. The question mark says how to allow it.') from None
     except DeviceBusy:
         raise SetupError('Another program is using the board. Close it and try again.') from None
+    except flash.InUse:
+        raise HasKey('This device does not answer, and it may hold a key. Installing again erases it, and only its seed '
+                     'words bring it back.') from None
     except flash.FlashError as e:
         raise SetupError(str(e)) from None
     except OSError:

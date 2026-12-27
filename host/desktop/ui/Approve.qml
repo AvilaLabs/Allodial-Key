@@ -40,11 +40,13 @@ Rectangle {
         }
         Words { words: page.asked.text; Layout.fillWidth: true; Layout.topMargin: 10 }
         Text {
+            textFormat: Text.PlainText
             text: 'The page in the browser shows ' + page.asked.code + '. If it does not, choose Deny.'
             color: Theme.ink; font.pixelSize: 15; wrapMode: Text.Wrap
             Layout.fillWidth: true; Layout.topMargin: 18
         }
         Text {
+            textFormat: Text.PlainText
             visible: text !== ''
             text: page.asked.error || page.key.error
             color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
@@ -59,6 +61,7 @@ Rectangle {
             Pill { plain: true; text: 'Deny'; enabled: !page.working; onClicked: page.asked.deny(page.asked.question) }
         }
         Text {
+            textFormat: Text.PlainText
             visible: page.key.working
             text: page.key.phase === 'unlock' ? 'Enter the PIN on the device.' : page.key.phase === 'site' ? 'Approve it on the device.' : 'Waiting for the device.'
             color: Theme.ink; font.pixelSize: 15

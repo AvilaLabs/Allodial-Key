@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import unittest
+import unittest.mock
 
 from authority import keys as K
 from authority import passwords as W
@@ -33,7 +34,9 @@ class Names(unittest.TestCase):
 
     def test_what_is_not_a_site(self):
         for text in ('', '   ', 'my bank', 'https://', '/', 'a..b', '.', 'x' * 65, 'a/../b c', 'http://[::1', '\u2603.\x00',
-                     'shop!.example', 'me@', '\u00fc' * 70):
+                     'shop!.example', 'me@', '\u00fc' * 70,
+                     # two spellings of one name to some programs, two names to a browser
+                     'fu\u00df.example', 'FU\u1e9e.example', '\u03bf\u03c2.example', 'a\u200cb.example', 'a\u200db.example'):
             with self.assertRaises(ValueError, msg=text):
                 W.site_name(text)
 
@@ -192,12 +195,68 @@ class Listing(unittest.TestCase):
             with self.assertRaises(S.SitesError, msg=change):
                 S.Sites.open(s.seal(branches(), 0, 0), branches(), 0, 0)
 
+    def test_a_time_that_cannot_be_never_wins(self):
+        a = S.Sites()
+        e = a.add('a.example', 0)
+        b = S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0)
+        for far in (S.CHANGED_MAX + 1, 1 << 53):
+            b.entries[e['id']] = dict(b.entries[e['id']], login='planted', changed=far)
+            came = S.Sites.open(b.seal(branches(), 0, 0), branches(), 0, 0)
+            self.assertEqual((came.entries[e['id']]['changed'], a.merge(came)), (1, 0))
+        b.entries[e['id']] = dict(e, changed=S.CHANGED_MAX)     # the latest there is can still be written after a change
+        b.change(e['id'], 0)
+        S.Sites.open(b.seal(branches(), 0, 0), branches(), 0, 0)
+
+    def test_a_number_above_its_own_key_is_damage(self):
+        for since, generation in ((5, 0), (0, 5)):
+            s = S.Sites()
+            s.add('a.example', generation)
+            s.since = since
+            for read in (lambda: S.Sites.open(s.seal(branches(), 0, 0), branches(), 0, 0),
+                         lambda: S.Sites.carried(s.carry(branches(), 0), branches())):
+                with self.assertRaises(S.SitesError):
+                    read()
+
+    def test_an_earlier_key_may_only_add(self):
+        a = S.Sites()
+        x, y, z = a.add('x.example', 1), a.add('y.example', 0, kind=S.DEVICE), a.add('z.example', 0)
+        b = S.Sites([dict(e) for e in a.entries.values()], a.since)
+        for e in b.entries.values():
+            e['changed'] += 1000
+        b.entries[x['id']]['gone'] = True
+        b.entries[y['id']]['now'] = dict(y['now'], kind=S.EVERYDAY)
+        b.add('new.example', 0)
+        before = {k: dict(v) for k, v in a.entries.items()}
+        a.merge(b, earlier=True)
+        self.assertEqual([a.entries[i] for i in (x['id'], y['id'])], [before[i] for i in (x['id'], y['id'])])
+        self.assertIn('new.example', [e['site'] for e in a.shown()])
+
+    def test_never_more_than_can_be_read_again(self):
+        a, b = S.Sites(), S.Sites()
+        with unittest.mock.patch.object(S, 'SITES_MAX', 3):
+            for n in range(3):
+                a.add(f'a{n}.example', 0)
+                b.add(f'b{n}.example', 0)
+            a.merge(b)
+            self.assertEqual(len(a.entries), 3)
+            S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0)
+        with unittest.mock.patch.object(S, 'SIZE_MAX', 500), self.assertRaisesRegex(S.SitesError, 'full'):
+            a.seal(branches(), 0, 0)
+
     def test_on_the_disk(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(S.read(d))
             S.write(os.path.join(d, S.NAME), b'x')
             self.assertEqual((S.read(d), os.stat(os.path.join(d, S.NAME)).st_mode & 0o777), (b'x', FILE))
             self.assertEqual(os.listdir(d), [S.NAME])
+            if hasattr(os, 'symlink') and os.name == 'posix':       # a link left where the new file is prepared
+                other = os.path.join(d, 'other')
+                with open(other, 'w') as f:
+                    f.write('mine')
+                os.symlink(other, os.path.join(d, S.NAME + '.new'))
+                S.write(os.path.join(d, S.NAME), b'y')
+                with open(other) as f:
+                    self.assertEqual((f.read(), S.read(d)), ('mine', b'y'))
 
 
 if __name__ == '__main__':

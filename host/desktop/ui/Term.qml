@@ -21,6 +21,7 @@ FocusScope {
     TapHandler { onTapped: self.held = !self.held }
 
     Text {
+        textFormat: Text.PlainText
         id: label
         text: self.word
         font.pixelSize: self.size
@@ -47,6 +48,7 @@ FocusScope {
         x: (self.width - width) / 2
         y: -height - 6
         contentItem: Text {
+            textFormat: Text.PlainText
             text: self.meaning
             wrapMode: Text.Wrap
             font.pixelSize: 13

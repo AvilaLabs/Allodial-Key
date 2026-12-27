@@ -7,11 +7,13 @@ import tempfile
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon
+from PySide6.QtNetwork import QNetworkProxy
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from authority.device import Device, DeviceBusy, DeviceError
 from authority.holder_store import HolderFileError
+from authority.protocol import GENERATION_MAX, REPLACE_STEP
 from authority.secret_store import SecretStoreError, StoreHolder, get_everyday, make_store
 from authority.sites import SitesError
 
@@ -370,14 +372,28 @@ class Key(QObject, Worker):
     @Slot()
     def addEveryday(self):
         def act(dev):       # the device's list tells which one the others have
-            replace.move(dev, self._home, self._store(),
-                         generation=max(computers.Book(self._home).generation, carry.generation(dev)))
+            least = computers.Book(self._home).generation
+            generation, branches = carry.newer(dev, least, GENERATION_MAX) or (least, None)
+            replace.move(dev, self._home, self._store(), generation=generation, branches=branches)
         self.ask('everyday', act)
 
     @Slot(int)
     def getEveryday(self, number: int):
-        """The one another computer has: its number is shown there."""
-        self.ask('everyday', lambda dev: replace.move(dev, self._home, self._store(), generation=number - 1))
+        """The one another computer has: its number is shown there, or on the device's list."""
+        def act(dev):
+            store, generation = self._store(), number - 1
+            if generation > computers.Book(self._home).generation + REPLACE_STEP:
+                raise setup.SetupError('That number is too far ahead of the one here. Look at it again on the other '
+                                       'computer.')
+            branches = None
+            if carry.listed(dev) == generation:     # anybody can write a number on a list: the key has to open it
+                _, branches = carry.newer(dev, generation, generation) or (None, None)
+                if not branches:
+                    carry.sync(dev, self._home, store, damaged=True)
+                    raise setup.SetupError('The list on the device was damaged. The one here has taken its place, and '
+                                           'nothing else was changed.')
+            replace.move(dev, self._home, store, generation, branches)
+        self.ask('everyday', act)
 
     @Slot()
     def replaceEveryday(self):
@@ -569,6 +585,8 @@ def make_app(argv=()):
     app.setApplicationDisplayName('Allodial Key')
     app.setDesktopFileName('allodial-key')
     app.setWindowIcon(QIcon(os.path.join(UI, 'logo.svg')))
+    # The window reaches no other computer, whatever a text in it asks for: nobody answers at this address
+    QNetworkProxy.setApplicationProxy(QNetworkProxy(QNetworkProxy.HttpProxy, '127.0.0.1', 1))
     font = QFontDatabase.addApplicationFont(FONT)
     if font >= 0:
         app.setFont(QFont(QFontDatabase.applicationFontFamilies(font)[0]))

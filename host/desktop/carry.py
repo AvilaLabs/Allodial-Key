@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 
+from authority import protocol as P
 from authority import sites as S
 from authority.device import DeviceError
 from authority.secret_store import get_everyday, record_branches
@@ -49,20 +50,42 @@ def state(home: str) -> tuple:
     return last['state'], last['number']
 
 
-def generation(dev) -> int:
-    """Of the everyday key that the device's list is sealed with, or 0."""
+def listed(dev):
+    """The number written on the device's list, true or not, or None."""
     try:
-        return _generation(dev.get_list()[1]) or 0
+        return _generation(dev.get_list()[1])
     except DeviceError:
-        return 0
+        return None
 
 
-def sync(dev, home: str, store, ask=None) -> int:
+def newer(dev, least: int, most: int):
+    """The everyday key that the device's list is sealed with, if its number is in this range: (the number, the key),
+    or None.  Anybody the device was unlocked for can have put a list there, so its number is believed only when the
+    key opens it.  Its owner approves on the device."""
+    try:
+        raw = dev.get_list()[1]
+        generation = _generation(raw)
+    except DeviceError:
+        return None
+    if generation is None or not least <= generation <= most:
+        return None
+    branches = dev.get_everyday_branches(generation, IDENTITY)
+    try:
+        S.Sites.carried(raw, branches)
+    except S.NewerApp:
+        pass            # the key was right
+    except S.SitesError:
+        return None
+    return generation, branches
+
+
+def sync(dev, home: str, store, ask=None, damaged: bool = False) -> int:
     """Merge the two lists.  How many sites here that adds or changes.  `ask` is called before the device is asked for an
-    earlier everyday key, which its owner has to approve; without it the lists are left as they are then."""
+    earlier everyday key, which its owner has to approve; without it the lists are left as they are then.  With `damaged`
+    the device's list is known to be, and this computer's takes its place."""
     for last_try in (False, True):
         try:
-            return _sync(dev, home, store, ask)
+            return _sync(dev, home, store, ask, damaged)
         except DeviceError as e:
             if e.code == S.UNKNOWN_METHOD:
                 _note(home, state=OLD_SOFTWARE)
@@ -71,14 +94,16 @@ def sync(dev, home: str, store, ask=None) -> int:
                 raise
 
 
-def _sync(dev, home: str, store, ask) -> int:
+def _sync(dev, home: str, store, ask, damaged: bool) -> int:
     record, last = get_everyday(store, IDENTITY), _last(home)
     now, branches = record['generation'], record_branches(record)
     same = last['state'] == SAME and last['file'] == _hash(S.read(home))
     digest, raw = dev.get_list(unless=bytes.fromhex(last['device']) if same and last['device'] else None)
     if raw is None:
         return 0
-    theirs, made_with = None, _generation(raw)
+    theirs, made_with = None, None if damaged else _generation(raw)
+    if made_with is not None and made_with > now + P.REPLACE_STEP:
+        made_with = None        # no key gets so far ahead: whoever wrote that wants all the numbers used up
     if made_with is not None and made_with > now:
         _note(home, state=NEWER_KEY, number=made_with + 1)
         return 0
@@ -102,7 +127,7 @@ def _sync(dev, home: str, store, ask) -> int:
         ours, n = _opened(file, store), 0
         if theirs:
             before = ours.inside()
-            n = ours.merge(theirs)
+            n = ours.merge(theirs, earlier=made_with < now)
             if ours.inside() != before or (file is None and theirs.entries):
                 file = ours.seal(branches, IDENTITY, now)
                 S.write(os.path.join(home, S.NAME), file)

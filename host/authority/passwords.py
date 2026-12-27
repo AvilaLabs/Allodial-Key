@@ -33,7 +33,8 @@ def site_name(text: str) -> str:
     """The site in what a person typed or pasted, an address or a name: 'https://www.Shop.example/login' is
     'shop.example'.  ValueError if there is none."""
     text = text.strip()
-    if not text or re.search(r'\s', text):
+    # the four letters that browsers keep apart, and that the older way to write a name in ASCII takes for others
+    if not text or re.search(r'[\sß\u1e9eς\u200c\u200d]', text):
         raise ValueError('not a site')
     try:
         host = urlsplit(text if '://' in text else '//' + text).hostname or ''

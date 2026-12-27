@@ -81,7 +81,7 @@ import os
 import sys
 
 from . import keys as K
-from . import passwords, screen, secp
+from . import passwords, screen, secp, sites
 from .device import Device, DeviceError
 from .holder import AlreadySwapped, DeviceHolder, HolderError, SoftwareHolder
 from .holder_store import HolderFileError
@@ -132,11 +132,9 @@ class Home:
     def _file(self, name: str) -> str:
         return os.path.join(self.path, name)
 
-    def save(self, name: str, data: dict, secret: bool = False):
-        os.makedirs(self.path, mode=0o700, exist_ok=True)
-        fd = os.open(self._file(name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if secret else 0o644)
-        with os.fdopen(fd, 'w') as f:
-            json.dump(data, f, indent=1)
+    def save(self, name: str, data: dict):
+        """Readable by this user only, also when nothing in it is secret: it says which places know the key."""
+        sites.write(self._file(name), json.dumps(data, indent=1).encode())
 
     def save_bytes(self, name: str, data: bytes) -> str:
         os.makedirs(self.path, mode=0o700, exist_ok=True)

@@ -46,9 +46,9 @@ def _holder(dev, home: str, store):
     return cli.open_holder(a, cli.Home(home), lambda: store)
 
 
-def move(dev, home: str, store, generation: int = None):
+def move(dev, home: str, store, generation: int = None, branches=None):
     """Get the next everyday key from the device, or the one of `generation`, and use it here from now on.  Everything old
-    is kept as long as something needs it."""
+    is kept as long as something needs it.  `branches`: that key, when the device has given it already."""
     book, record = Book(home), get_everyday(store, IDENTITY)
     now = record['generation'] if record else -1
     if generation is None:
@@ -56,7 +56,7 @@ def move(dev, home: str, store, generation: int = None):
     if not now < generation <= GENERATION_MAX:
         raise SetupError(f'This computer has number {now + 1} already.')
     seeds, old = dev.seed_marks()
-    branches = dev.get_everyday_branches(generation, IDENTITY)
+    branches = branches or dev.get_everyday_branches(generation, IDENTITY)
     with S.locked(home):
         raw = S.read(home)
         head = S.Sites.head(raw) if raw else None
@@ -112,13 +112,18 @@ def tell(dev, home: str, store, context: str, client=cli.Client, place=None):
         raise SetupError(f'{context}: {e}.') from None
 
 
+def plain(text) -> str:
+    """What another computer said, fit to be shown: one line of its first characters"""
+    return ''.join(c if c.isprintable() else ' ' for c in str(text)[:200])
+
+
 def _reach(context: str, call, *what) -> dict:
     try:
         reply = call(*what)
     except (OSError, ValueError):
         raise SetupError(f'{context} could not be reached. Try again later: the old key works there until then.') from None
     if what and not (isinstance(reply, dict) and reply.get('ok')):
-        raise SetupError(f'{context} did not take the new key: {reply.get("error", "no reason given")}.')
+        raise SetupError(f'{context} did not take the new key: {plain(reply.get("error", "no reason given"))}.')
     return reply
 
 

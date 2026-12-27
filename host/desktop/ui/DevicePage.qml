@@ -61,7 +61,7 @@ Item {
         onAccepted: page.key.openPairing(selectedFile)
     }
 
-    component Head: Text { color: Theme.ink; font.pixelSize: 15; font.weight: 500; Layout.fillWidth: true; Accessible.role: Accessible.Heading }
+    component Head: Text { textFormat: Text.PlainText; color: Theme.ink; font.pixelSize: 15; font.weight: 500; Layout.fillWidth: true; Accessible.role: Accessible.Heading }
     component Line: Rectangle { color: Theme.line; Layout.fillWidth: true; implicitHeight: 1; Layout.topMargin: 18; Layout.bottomMargin: 18 }
     component Field: TextField {
         id: field
@@ -70,7 +70,7 @@ Item {
         leftPadding: 14; rightPadding: 14; topPadding: 9; bottomPadding: 9
         background: Rectangle { radius: height / 2; color: 'transparent'; border.color: field.activeFocus ? Theme.dim : Theme.line }
     }
-    component Said: Text { font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    component Said: Text { textFormat: Text.PlainText; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap; Layout.fillWidth: true }
 
     RowLayout {
         anchors { left: parent.left; right: parent.right; top: parent.top; bottom: foot.top; bottomMargin: 12 }
@@ -91,6 +91,7 @@ Item {
                 spacing: 0
 
                 Text {
+                    textFormat: Text.PlainText
                     text: page.key.title
                     color: Theme.ink; font.pixelSize: 28; font.letterSpacing: -0.5
                     wrapMode: Text.Wrap; Layout.fillWidth: true
@@ -144,7 +145,7 @@ Item {
                         color: Theme.on
                         Rectangle { height: 6; radius: 3; color: Theme.copper; width: Math.max(6, parent.width * page.key.share) }
                     }
-                    Text { text: page.key.phaseText + (page.key.phase === 'write' ? ', ' + Math.floor(page.key.share * 100) + '%' : ''); color: Theme.mid; font.pixelSize: 14 }
+                    Text { textFormat: Text.PlainText; text: page.key.phaseText + (page.key.phase === 'write' ? ', ' + Math.floor(page.key.share * 100) + '%' : ''); color: Theme.mid; font.pixelSize: 14 }
                     Said { text: 'Leave it plugged in, and this window open.'; color: Theme.ink }
                 }
                 Said {
@@ -188,7 +189,7 @@ Item {
                             Layout.preferredHeight: 36
                             spacing: 12
                             Text { text: row.modelData.name; color: Theme.ink; font.pixelSize: 15; textFormat: Text.PlainText; elide: Text.ElideRight; Layout.maximumWidth: 300 }
-                            Text { text: row.modelData.code; color: Theme.dim; font.pixelSize: 13; font.family: 'monospace' }
+                            Text { textFormat: Text.PlainText; text: row.modelData.code; color: Theme.dim; font.pixelSize: 13; font.family: 'monospace' }
                             Item { Layout.fillWidth: true }
                             Pill {
                                 plain: true
@@ -326,6 +327,7 @@ Item {
                                 spacing: 12
                                 Text { text: place.modelData.name; color: Theme.ink; font.pixelSize: 15; textFormat: Text.PlainText; elide: Text.ElideMiddle; Layout.maximumWidth: 260 }
                                 Text {
+                                    textFormat: Text.PlainText
                                     text: ({ here: 'has the old one', elsewhere: 'an inbox, not in this app' })[place.modelData.due] ?? 'up to date'
                                     color: place.modelData.due ? Theme.copper : Theme.dim; font.pixelSize: 13
                                 }

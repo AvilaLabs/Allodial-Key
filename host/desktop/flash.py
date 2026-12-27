@@ -42,6 +42,10 @@ class LockedChip(FlashError):
     pass
 
 
+class InUse(FlashError):
+    """It runs this firmware already, and there is something in its storage."""
+
+
 class Port:
     """A serial port with the two lines that reset the chip."""
     def __init__(self, path: str):
@@ -253,9 +257,16 @@ def _keeps(rom, bundle):
                          'key. Nothing was changed.')
 
 
-def install(port, bundle, say=lambda phase, share: None, keep: bool = False):
+def _in_use(rom, bundle) -> bool:
+    table = dict(bundle.parts).get(TABLE, b'')
+    return bool(table) and rom.md5(TABLE, len(table)) == hashlib.md5(table).hexdigest() \
+        and any(rom.md5(o, n) != hashlib.md5(b'\xff' * n).hexdigest() for o, n in storage(table))
+
+
+def install(port, bundle, say=lambda phase, share: None, keep: bool = False, careful: bool = False):
     """Erase the board and put `bundle` (bundle.Bundle) on it.  `say` hears connect, erase, write and check, each with
-    the share of the whole that is done.  With `keep` it is an update: the key and the settings stay."""
+    the share of the whole that is done.  With `keep` it is an update: the key and the settings stay.  With `careful` a
+    board that may hold a key is left alone: InUse."""
     rom = Rom(port)
     say('connect', 0)
     rom.connect()
@@ -269,6 +280,8 @@ def install(port, bundle, say=lambda phase, share: None, keep: bool = False):
         if keep:
             _keeps(rom, bundle)
         else:
+            if careful and _in_use(rom, bundle):
+                raise InUse
             say('erase', 0)
             rom.erase(0, bundle.flash_size)     # also whatever an earlier owner left in its storage
         total, done = sum(len(d) for _, d in bundle.parts), 0

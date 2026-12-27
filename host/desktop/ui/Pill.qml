@@ -14,6 +14,7 @@ AbstractButton {
     opacity: enabled ? 1 : 0.35
     HoverHandler { cursorShape: Qt.PointingHandCursor }
     contentItem: Text {
+        textFormat: Text.PlainText
         text: self.text
         font: self.font
         color: self.plain ? Theme.mid : self.soft ? Theme.ink : Theme.main
