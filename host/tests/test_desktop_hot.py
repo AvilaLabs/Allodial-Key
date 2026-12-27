@@ -21,7 +21,7 @@ from authority import protocol as P
 from authority import secp
 from authority import sites as S
 from authority.device import USER_CANCELLED, DeviceError, OwnerSignature, SignupResult
-from authority.holder import DeviceHolder, HolderError, SoftwareHolder
+from authority.holder import SoftwareHolder
 from authority.secret_store import FileStore, StoreHolder, get_everyday
 from authority.server import Client
 from browser import vault

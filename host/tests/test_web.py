@@ -18,9 +18,7 @@ import urllib.parse
 import urllib.request
 
 from authority import keys as K
-from authority import protocol as P
-from authority.app import (AUTOSUBMIT_HASH, HolderApp, device_app, make_app_server, return_allowed, return_url,
-                           software_app)
+from authority.app import (AUTOSUBMIT_HASH, device_app, make_app_server, return_allowed, return_url, software_app)
 from authority.holder import SoftwareHolder
 from authority.recognizer import Recognizer
 from authority.web import Site, make_site_server

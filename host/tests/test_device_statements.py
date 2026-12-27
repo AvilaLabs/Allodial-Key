@@ -20,7 +20,7 @@ from authority.device import DeviceError
 from authority.holder import DeviceHolder, HolderError
 from authority.message import MessageError, message_hash, verify_owner_message
 from authority.recognizer import Recognizer
-from authority.secp import ae_host_commit, schnorr_verify, xonly_pubkey
+from authority.secp import ae_host_commit, xonly_pubkey
 from tests.test_device import BAD_PARAMETERS, MNEMONIC, SEED, connect
 
 CTX = 'shop.example'

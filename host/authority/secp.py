@@ -103,10 +103,6 @@ def point_neg(p):
     return None if p is None else (p[0], (-p[1]) % P)
 
 
-def is_on_curve(p) -> bool:
-    return p is not None and (p[1] * p[1] - p[0] ** 3 - 7) % P == 0
-
-
 def lift_x(x: int):
     if x >= P:
         return None

@@ -5,7 +5,6 @@ out, so it is kept in telling.json and sent when its time comes, with no device:
 so that places that compare notes do not see the same evening everywhere.  A place has the old key until it is told, and
 sign-ins there go on with that one."""
 
-import os
 import random
 import time
 

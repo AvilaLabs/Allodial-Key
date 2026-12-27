@@ -16,9 +16,8 @@ from authority import keys as K
 from authority import secp
 from authority.device import OwnerSignature, SignupResult
 from authority.holder import SoftwareHolder
-from authority.secret_store import FileStore, get_everyday
+from authority.secret_store import FileStore
 from desktop import inbox, replace, setup
-from inbox import client
 from tests import test_desktop_key as D
 from tests import test_desktop_replace as R
 from tests import test_desktop_window as V

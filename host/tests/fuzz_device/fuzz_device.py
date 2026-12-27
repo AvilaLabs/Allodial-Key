@@ -25,7 +25,6 @@ import argparse
 import hashlib
 import os
 import random
-import socket
 import sys
 import tempfile
 import time
@@ -357,9 +356,6 @@ class Fuzzer:
                 return
         self.findings.add('stuck', 'device never left the exchange', self.last)
         raise Dead('stuck')
-
-    def check_alive(self):
-        self.resync()
 
     # -- single requests -----------------------------------------------------------------------------
 

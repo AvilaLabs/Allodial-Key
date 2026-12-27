@@ -5,7 +5,6 @@
 import os
 import unittest
 
-from authority import keys as K
 from authority.device import DeviceError
 from authority.message import message_hash
 from authority.secp import ae_host_commit, ae_host_verify

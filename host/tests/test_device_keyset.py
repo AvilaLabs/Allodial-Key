@@ -18,7 +18,7 @@ from authority import protocol as P
 from authority import screen
 from authority.device import DeviceError, KeyMismatch
 from authority.holder import DeviceHolder, HolderError
-from authority.message import MessageError, message_hash, verify_owner_message, verify_owner_replace
+from authority.message import MessageError, verify_owner_message, verify_owner_replace
 from authority.recognizer import Recognizer
 from authority.secp import ae_host_commit
 from tests.test_device import BAD_PARAMETERS, connect

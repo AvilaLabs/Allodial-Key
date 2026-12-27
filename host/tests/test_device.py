@@ -27,7 +27,7 @@ from authority import screen
 from authority.device import Device, DeviceError, OwnerSignature
 from authority.holder_store import HolderFile, HolderFileError, NotOurDevice, masked
 from authority.message import (MessageError, context_valid, message_hash, message_valid, verify, verify_owner_message,
-                               verify_owner_replace, verify_replace)
+                               verify_owner_replace)
 from authority.secp import ae_host_commit, ae_host_verify, ae_sign, ae_signer_commit, schnorr_sign, xonly_pubkey
 
 MNEMONIC = 'abandon ' * 11 + 'about'

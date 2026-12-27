@@ -299,7 +299,3 @@ class QrTransport:
 
     def close(self):
         pass  # the control connection is the test's
-
-
-def control_connection(host: str = '127.0.0.1', port: int = 30135) -> Device:
-    return Device.tcp(host, port)

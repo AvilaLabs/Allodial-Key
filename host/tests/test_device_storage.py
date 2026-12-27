@@ -14,7 +14,6 @@ import tempfile
 import unittest
 
 from authority import keys as K
-from authority.device import DeviceError
 from authority.holder_store import HolderFile
 from tests.test_device import connect
 from tests.test_device_keyset import MNEMONICS, fixed_words, pairs_of

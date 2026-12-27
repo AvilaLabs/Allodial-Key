@@ -37,7 +37,6 @@ L2 = 3                          # checksum chains: max sum 43*7 = 301 < 8^3
 L = L1 + L2                     # 46
 SIG_LEN = N + K * (A + 1) * N + D * (L + HP) * N
 PK_LEN = 2 * N
-MAX_SIGNATURES = 2 ** 20
 
 TAG = b'authority/v0/hashsig'
 # address types

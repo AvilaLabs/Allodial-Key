@@ -17,12 +17,11 @@ from unittest import mock
 from authority import secp, transport
 from authority.device import USER_CANCELLED, DeviceError
 from authority.recognizer import Recognizer
-from authority.secret_store import FileStore, get_everyday
+from authority.secret_store import FileStore
 from authority.server import Client, make_server
 from desktop import replace, setup, telling
 from tests import test_desktop_inbox as N
 from tests import test_desktop_key as D
-from tests import test_desktop_passwords as P
 from tests import test_desktop_replace as R
 from tests import test_desktop_window as V
 from tests.test_inbox import REAL_LOOKUP, Socks

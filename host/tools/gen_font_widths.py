@@ -1,7 +1,8 @@
 """Generate main/authority_font.h and host/authority/font.py: per-character
 widths of the device's default font (DejaVuSans18), so page text can be laid
 out exactly as main/display.c draws it, on the device and on the host."""
-import re, sys, os
+import os
+import re
 root = os.path.join(os.path.dirname(__file__), '..', '..')
 src = open(os.path.join(root, 'main', 'fonts', 'DejaVuSans18.c')).read()
 body = src[src.index('tft_Dejavu18[] = {') + len('tft_Dejavu18[] = {'):]

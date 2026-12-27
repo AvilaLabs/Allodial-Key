@@ -14,7 +14,6 @@ server and {missing} for an everyday key that some mail needs."""
 import itertools
 import json
 import os
-import sys
 import threading
 
 from authority import secp
