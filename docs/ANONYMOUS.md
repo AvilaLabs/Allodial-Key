@@ -117,7 +117,8 @@ itself, and the Device page has its own Go through Tor for that.
 Sites are visited in Tor Browser, with passwords copied over from the app.  Signing in
 with the key itself does not work there.  Tor Browser lets no page reach a program on
 the same computer, which also keeps sites from finding out that the app is there.  An
-exception in its settings does not mend it, and would make that browser stand out.  In
+exception in its settings was not enough when tried, and would make that browser stand
+out.  In
 another browser the site sees the computer's own address.
 
 
