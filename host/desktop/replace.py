@@ -80,13 +80,14 @@ def move(dev, home: str, store, generation: int = None, branches=None):
     if not isinstance(dev, hot.Seed):
         hot.refuse_twin(home, store, seeds, old)
     branches = branches or dev.get_everyday_branches(generation, IDENTITY)
+    seeds = seeds[:len(branches)]       # fewer, if that key is from before some were added.  The next one is due then
     with STATE, S.locked(home):
         raw = S.read(home)
         head = S.Sites.head(raw) if raw else None
         have = head and (branches if head['generation'] == generation else earlier(store, head['generation']))
         if head and not have:
             raise SetupError('Open the passwords page first: the list there needs an earlier key.')
-        sites = S.Sites.open(raw, have, IDENTITY, head['generation']) if head else None
+        sites = S.fitted(have, lambda b: S.Sites.open(raw, b, IDENTITY, head['generation']))[1] if head else None
         if record:
             put_everyday(store, f'{IDENTITY}-{now}', record, 'earlier')
             holder, save = _holder(dev, home, store)
@@ -95,8 +96,11 @@ def move(dev, home: str, store, generation: int = None, branches=None):
         else:
             put_everyday(store, IDENTITY, everyday_record(IDENTITY, generation, branches))
         if sites:
-            if compare(book, seeds, old) != SAME:
+            if compare(book, seeds, old) not in (SAME, GROWN):
                 sites.seed_replaced(generation)
+            before = len(record_branches(record)) if record else len(branches)
+            if before < len(branches):
+                sites.seeds_added(generation, before)
             S.write(os.path.join(home, S.NAME), sites.seal(branches, IDENTITY, generation))
         book.generation = generation
         book.seeds = seeds

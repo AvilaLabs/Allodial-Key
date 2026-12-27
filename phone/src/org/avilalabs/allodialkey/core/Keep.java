@@ -14,7 +14,7 @@ import org.avilalabs.allodialkey.core.Trouble.What;
 public final class Keep {
     private static final int STEP = 16;     // no everyday key is further ahead of the one before (protocol.py)
 
-    private enum Seeds { SAME, NEW, OTHER }
+    private enum Seeds { SAME, NEW, MORE, OTHER }     // MORE: the same, and others after them
 
     private byte[] id, secret;
     private int wanted, generation = -1;        // the everyday key to ask for at first, and the one in use
@@ -182,6 +182,8 @@ public final class Keep {
 
     private interface Reader { Sites read() throws Trouble; }
 
+    private interface Opener { Sites open(List<Branch> key) throws Trouble; }
+
     private static void check(byte[] text, Reader sealed) throws Trouble {
         try {
             if (Arrays.equals(sealed.read().text(), text)) return;
@@ -213,20 +215,21 @@ public final class Keep {
 
     private Seeds compare(Device.Marks m) {
         if (seeds.isEmpty()) return Seeds.SAME;
-        if (seeds.size() != m.now.size()) return Seeds.OTHER;
+        if (seeds.size() > m.now.size()) return Seeds.OTHER;
         Seeds out = Seeds.SAME;
         for (int i = 0; i < seeds.size(); i++) {
             if (Arrays.equals(seeds.get(i), m.now.get(i))) continue;
             if (!Arrays.equals(seeds.get(i), m.old.get(i + 1L))) return Seeds.OTHER;
             out = Seeds.NEW;
         }
+        if (seeds.size() < m.now.size()) return out == Seeds.SAME ? Seeds.MORE : Seeds.OTHER;
         return out;
     }
 
     /** An everyday key that the device gave, and that is not used yet. */
     private static final class Given {
         final int generation;
-        final List<Branch> key;
+        List<Branch> key;
         final Device.Marks marks;
         final Seeds seen;
 
@@ -237,17 +240,25 @@ public final class Keep {
             this.seen = seen;
         }
 
-        /** Whether it opens the list that told of its number.  One with something in it that this app does not know
-         * counts too: the key was right. */
-        boolean opens(Reader named) {
-            try {
-                named.read();
+        /** Whether it opens this list.  One with something in it that this app does not know counts too: the key was
+         * right.  The device gives a key made from all the seeds it has now, and a list from before some were added was
+         * sealed with the one from the first of them, which is then what is left here. */
+        boolean opens(Opener list) {
+            for (int n = key.size(); n > 0; n--) {
+                try {
+                    list.open(key.subList(0, n));
+                } catch (Trouble t) {
+                    if (t.what != What.NEWER_LIST) continue;
+                }
+                only(n);
                 return true;
-            } catch (Trouble t) {
-                if (t.what == What.NEWER_LIST) return true;
-                for (Branch b : key) b.wipe();
-                return false;
             }
+            return false;
+        }
+
+        void only(int n) {
+            for (Branch b : key.subList(Math.min(n, key.size()), key.size())) b.wipe();
+            key = new ArrayList<>(key.subList(0, Math.min(n, key.size())));
         }
     }
 
@@ -256,29 +267,38 @@ public final class Keep {
         if (keys.containsKey(g)) throw new Trouble(What.HAVE_KEY);
         Device.Marks marks = d.marks();
         Seeds seen = compare(marks);
-        if (g < generation && seen != Seeds.SAME) throw new Trouble(What.KEY_GONE);
+        if (g < generation && seen != Seeds.SAME && seen != Seeds.MORE) throw new Trouble(What.KEY_GONE);
         if (g > generation && seen == Seeds.OTHER && !otherSeed) throw new Trouble(What.OTHER_SEED);
         return new Given(g, d.everyday(g), marks, seen);
     }
 
     /** Keep it; a newer one is used from now on. */
     private void take(Given k) {
+        int before = hasKey() ? keys.get(generation).size() : k.key.size();
         keys.put(k.generation, k.key);
         unkept = true;
         if (k.generation < generation) return;
-        if (k.seen != Seeds.SAME) for (Sites s : new Sites[] {sites, good}) if (s != null) s.seedReplaced(k.generation);
+        if (before < k.key.size()) for (Sites s : new Sites[] {sites, good}) if (s != null) s.seedsAdded(k.generation, before);
+        if (k.seen != Seeds.SAME && k.seen != Seeds.MORE) for (Sites s : new Sites[] {sites, good}) if (s != null) s.seedReplaced(k.generation);
         generation = k.generation;
-        seeds = k.marks.now;
+        seeds = new ArrayList<>(k.marks.now.subList(0, Math.min(k.key.size(), k.marks.now.size())));
     }
 
     /** Get the everyday key from the device that a password or a saved copy needs.  A newer one has to open the copy
      * that told of it: anybody can write a number on a file, and the numbers do not go back. */
     public void fetchKey(Device d, int g, boolean otherSeed, byte[] copy) throws IOException, Trouble, Device.Refusal {
-        Sites.Head h = g > generation && copy != null ? Sites.Head.read(copy) : null;
+        Sites.Head h = copy != null ? Sites.Head.read(copy) : null;
         if (g > generation && (h == null || h.generation != g || g > generation + STEP))
             throw new Trouble(What.LIST_DAMAGED);
         Given k = ask(d, g, otherSeed);
-        if (h != null && !k.opens(() -> Sites.open(h, k.key))) throw new Trouble(What.SEALED_OTHERWISE);
+        if (h != null && h.generation == g) {
+            if (!k.opens(key -> Sites.open(h, key))) {
+                k.only(0);
+                throw new Trouble(What.SEALED_OTHERWISE);
+            }
+        } else if (sites != null) {
+            k.only(sites.seeds(g, keys.get(generation).size()));
+        }
         take(k);
     }
 
@@ -294,9 +314,10 @@ public final class Keep {
             }
             byte[] there = raw;
             int g = Sites.carriedGeneration(raw);
-            if (g > wanted || g >= 0 && wanted > STEP) {
+            if (g >= wanted || g >= 0 && wanted > STEP) {
                 Given k = ask(d, g, otherSeed);
-                if (k.opens(() -> Sites.carried(there, k.key))) take(k);
+                if (k.opens(key -> Sites.carried(there, key)) || g == wanted && wanted <= STEP) take(k);
+                else k.only(0);
             }
         }
         // from here on the code is believed, but nobody can use up all the numbers with one
@@ -362,7 +383,8 @@ public final class Keep {
                 try {
                     Given k = ask(d, g, otherSeed);
                     // anybody the device was unlocked for can have put it there: its number counts if the key opens it
-                    if (g < generation || k.opens(() -> Sites.carried(there.raw, k.key))) take(k);
+                    if (k.opens(key -> Sites.carried(there.raw, key))) take(k);
+                    else k.only(0);
                 } catch (Trouble t) {
                     if (t.what != What.KEY_GONE) throw t;
                     gone = true;
@@ -402,9 +424,10 @@ public final class Keep {
     public String devicePassword(Device d, Sites.Entry e, boolean before) throws IOException, Trouble, Device.Refusal {
         Sites.How how = before ? e.before : e.now;
         Device.Marks marks = d.marks();
-        if (compare(marks) != Seeds.SAME) throw new Trouble(What.SEED_REPLACED);
+        Seeds seen = compare(marks);
+        if (seen != Seeds.SAME && seen != Seeds.MORE) throw new Trouble(What.SEED_REPLACED);
         if (how.old && marks.old.isEmpty()) throw new Trouble(What.KEY_GONE);
-        byte[] key = d.passwordKey(e.site, how.number, how.old);
+        byte[] key = d.passwordKey(e.site, how.number, how.old, sites.seeds(how.generation, keys.get(generation).size()));
         try {
             return Passwords.write(key, how.style);
         } finally {

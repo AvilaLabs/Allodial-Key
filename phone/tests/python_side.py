@@ -41,7 +41,7 @@ def pack(bs) -> str:
 
 
 def a_list(rng, n: int, clock=1_800_000_000) -> S.Sites:
-    s = S.Sites(since=1)
+    s = S.Sites(since=1, added={1: 1, 3: 2})
     S.time.time = lambda: clock
     for i in range(n):
         s.add(f's{i % 7}.example', i % 3, f'{rng.choice(LOGINS)} {i}', rng.choice([S.EVERYDAY, S.DEVICE]), rng.choice(list(W.STYLES)))
@@ -131,7 +131,7 @@ def make(d: str):
     # one list, then changed apart in two places
     one = a_list(rng, 20)
     write('merge0.sealed', one.seal(branches(2, SEEDS[:1]), 0, 2))
-    two = S.Sites(list(one.entries.values()), one.since)
+    two = S.Sites(list(one.entries.values()), one.since, dict(one.added))
     S.time.time = lambda: 1_800_000_100
     ids = [e['id'] for e in one.shown() if not e['before']]
     two.change(ids[0], 2)
@@ -151,7 +151,9 @@ def make(d: str):
         ids = iter(rng.sample(range(10 ** 15, 10 ** 16), 80))
 
         def some(old):
-            out = S.Sites(list(old.entries.values()), rng.randrange(3))
+            out = S.Sites(list(old.entries.values()), rng.randrange(3), dict(old.added))
+            for _ in range(rng.randrange(3)):
+                out.seeds_added(rng.randrange(1, 3), rng.randrange(1, 5))
             for _ in range(12):
                 S.time.time = lambda: 1_800_000_000 + rng.randrange(40)
                 have = [e['id'] for e in out.shown()]
@@ -180,7 +182,7 @@ def make(d: str):
             write(f'apart{i}{name}.carried', raw)
             both.append(S.Sites.carried(raw, bs))
         left, right = both
-        again = S.Sites(list(left.entries.values()), left.since)
+        again = S.Sites(list(left.entries.values()), left.since, dict(left.added))
         n, m = left.merge(right), again.merge(right, earlier=True)
         write(f'apart{i}.json', '\n'.join([str(n), json.dumps(left.inside(), separators=(',', ':')),
                                            str(m), json.dumps(again.inside(), separators=(',', ':'))]))

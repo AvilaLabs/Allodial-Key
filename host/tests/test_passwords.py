@@ -217,6 +217,46 @@ class Listing(unittest.TestCase):
                 with self.assertRaises(S.SitesError):
                     read()
 
+    def test_seeds_that_were_added(self):
+        a = S.Sites()
+        self.assertNotIn('added', a.inside())           # the file is as it was while there are none
+        self.assertEqual([a.seeds(g, 3) for g in (0, 7)], [3, 3])
+        a.seeds_added(2, 1)
+        a.seeds_added(5, 3)
+        self.assertEqual([a.seeds(g, 5) for g in range(7)], [1, 1, 3, 3, 3, 5, 5])
+        for read in (lambda: S.Sites.open(a.seal(branches(6), 0, 6), branches(6), 0, 6),
+                     lambda: S.Sites.carried(a.carry(branches(6), 6), branches(6))):
+            self.assertEqual((read().added, read().inside()), ({1: 2, 3: 5}, a.inside()))
+
+        # a computer that heard of it later, and one that sealed its list with an earlier key
+        b, c = S.Sites(), S.Sites()
+        b.seeds_added(3, 1)
+        for one, two in ((a, b), (b, a)):
+            one.merge(two)
+        self.assertEqual((a.added, b.added), ({1: 3, 3: 5}, {1: 3, 3: 5}))
+        c.seeds_added(4, 1)
+        c.seeds_added(5, 2)
+        a.merge(c, earlier=True)
+        self.assertEqual(a.added, {1: 3, 3: 5})         # 2 cannot have been before 5 if 3 was too
+
+    def test_what_is_said_of_added_seeds_is_checked(self):
+        real = S.Sites.inside
+        for bad in ([[2, 1], [2, 3]], [[3, 1], [2, 3]], [[2, 3], [3, 1]], [[0, 1]], [[2, 0]], [[2, 15]], [[2]], [2], 7, [[True, 1]],
+                    [['2', 1]], [[9, 1]]):
+            with unittest.mock.patch.object(S.Sites, 'inside', lambda s, bad=bad: dict(real(s), added=bad)):
+                raw = S.Sites().carry(branches(8), 8)
+            with self.assertRaises(S.SitesError, msg=bad):
+                S.Sites.carried(raw, branches(8))
+
+    def test_a_list_from_before_seeds_were_added(self):
+        a = S.Sites()
+        a.add('a.example', 1)
+        raw, all_of_them = a.seal(branches(1), 0, 1), branches(1, seeds=SEEDS)
+        fit, found = S.fitted(all_of_them, lambda b: S.Sites.open(raw, b, 0, 1))
+        self.assertEqual((fit, found.inside()), (branches(1), a.inside()))
+        with self.assertRaises(S.SitesError):
+            S.fitted(branches(1, seeds=SEEDS[1:]), lambda b: S.Sites.open(raw, b, 0, 1))
+
     def test_an_earlier_key_may_only_add(self):
         a = S.Sites()
         x, y, z = a.add('x.example', 1), a.add('y.example', 0, kind=S.DEVICE), a.add('z.example', 0)

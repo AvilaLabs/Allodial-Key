@@ -87,7 +87,7 @@ public final class OnDevice {
                     : phone.password(e, before), w[2], line);
             }
             Main.trouble(What.REFUSED, () -> {
-                throw spoken(() -> d.passwordKey("shop.example", 0, true));      // it has no old seed
+                throw spoken(() -> d.passwordKey("shop.example", 0, true, 1));      // it has no old seed
             });
 
             // two phones, changed apart

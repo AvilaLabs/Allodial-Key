@@ -361,7 +361,7 @@ class Holder:
         if rec is None:
             raise HolderError('no record of an account at this recognizer')
         slots = self._signers(context)
-        if context in to.known:
+        if to.known.get(context, rec) != rec:      # (the same record is this very account, on a computer that has both)
             raise HolderError(f'the new keys have an account at {context} already')
         generation = min(max(to.generation, rec['generation'] + 1), rec['generation'] + P.REPLACE_STEP) if generation is None else generation
         if not rec['generation'] < generation <= min(rec['generation'] + P.REPLACE_STEP, P.GENERATION_MAX):

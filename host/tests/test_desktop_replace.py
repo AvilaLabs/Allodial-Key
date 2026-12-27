@@ -36,7 +36,7 @@ class FakeDevice(D.FakeDevice):
         self.calls.append(('everyday', generation))
         return [K.everyday_branch(SEEDS[self.seed], wallet, generation)]
 
-    def get_password_key(self, site, number, wallet, old):
+    def get_password_key(self, site, number, wallet, old, seeds):
         return W.device_key([SEEDS[self.seed - 1 if old else self.seed]], wallet, site, number)
 
     def another_seed(self, keep=True):

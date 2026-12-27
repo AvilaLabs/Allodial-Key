@@ -5,6 +5,7 @@
                                                                                 itself: an emulator or a board
 PICTURES=dir saves the pages."""
 
+import hashlib
 import json
 import os
 import unittest
@@ -14,7 +15,7 @@ from authority import passwords as W
 from authority import sites as S
 from authority.device import DeviceError
 from authority.secret_store import FileStore, StoreHolder, everyday_record, get_everyday, put_everyday
-from desktop import words
+from desktop import carry, computers, replace, words
 from tests import test_desktop_key as D
 from tests import test_desktop_window as V
 from tests.test_device import MNEMONIC, connect
@@ -31,15 +32,21 @@ def device(site, number=0, style=W.LONG):
 
 
 class FakeDevice(D.FakeDevice):
+    seeds = [SEED]
+
+    def seed_marks(self):
+        marks, old = super().seed_marks()
+        return marks + [hashlib.sha256(s).hexdigest()[:16] for s in self.seeds[1:]], old
+
     def get_everyday_branches(self, generation, wallet=0):
         self.calls.append(('everyday', generation))
-        return [K.everyday_branch(SEED, wallet, generation)]
+        return [K.everyday_branch(s, wallet, generation) for s in self.seeds]
 
-    def get_password_key(self, site, number, wallet, old):
+    def get_password_key(self, site, number, wallet, old, seeds):
         self.calls.append(('password', site, number, old))
         if self.fail:
             raise self.fail
-        return W.device_key([SEED], wallet, site, number)
+        return W.device_key(self.seeds[:seeds], wallet, site, number)
 
 
 @unittest.skipUnless(V.window, 'PySide6-Essentials is not installed')
@@ -246,6 +253,54 @@ class Page(D.Page):
         self.ready()
         self.assertEqual(self.page.due, 1)
         self.assertEqual(self.dev.calls.count(('everyday', 0)), 1)
+
+    def test_after_seeds_were_added(self):
+        """What was made before is still made from the seeds there were then, and what is made from now on from all."""
+        more = [SEED, K.bip39_seed('zoo ' * 11 + 'wrong'), K.bip39_seed('legal winner thank year wave sausage worth useful legal winner thank yellow')]
+        self.start()
+        self.until(lambda: computers.Book(self.home).seeds)
+        a, b, c = self.add('a.example'), self.add('b.example'), self.add('bank.example', device_only=True)
+        raw, was = S.read(self.home), get_everyday(self.store, 0)
+        self.dev.seeds, self.dev.carried = more, b''
+        dev = self.dev
+        replace.move(dev, self.home, self.store)
+        self.page.look()
+        self.ready()
+
+        def copied(entry, which='now'):
+            self.page.copy(entry, which)
+            self.ready()
+            self.assertEqual(self.page.error, '')
+            return self.text_copied()
+        now = lambda site, number: W.write(W.everyday_key([K.everyday_branch(s, 0, 1) for s in more], site, number), W.LONG)
+        self.assertEqual((copied(a), copied(c)), (everyday('a.example'), device('bank.example')))
+        self.page.change(a)
+        self.ready()
+        self.page.change(c)
+        self.ready()
+        self.assertEqual((copied(a), copied(a, 'before')), (now('a.example', 1), everyday('a.example')))
+        self.assertEqual((copied(c), copied(c, 'before')), (W.write(W.device_key(more, 0, 'bank.example', 1), W.LONG), device('bank.example')))
+
+        # another computer, where the list is still the one from before: the device gives the earlier key made from all
+        other = os.path.join(self.home, 'other')
+        store = FileStore(other)
+        put_everyday(store, 0, was)
+        S.write(os.path.join(other, S.NAME), raw)
+        self.assertEqual(carry.sync(dev, self.home, self.store), 0)
+        self.assertEqual((carry.sync(dev, other, store), carry.state(other)[0]), (0, carry.NEWER_KEY))
+        replace.move(dev, other, store, 1)
+        self.assertEqual(carry.sync(dev, other, store), 2)
+        theirs = S.Sites.open(S.read(other), [K.everyday_branch(s, 0, 1) for s in more], 0, 1)
+        self.assertEqual((theirs.added, theirs.entries[a]['now']['number']), ({1: 1}, 1))
+
+        # and this one, with the earlier key gone
+        for n in self.store.names('earlier'):
+            self.store.delete('earlier', n)
+        dev.calls.clear()
+        self.page.look()
+        self.ready()
+        self.assertEqual(copied(b), everyday('b.example'))
+        self.assertIn(('everyday', 0), dev.calls)
 
     def test_a_saved_copy(self):
         self.start()

@@ -71,12 +71,11 @@ def newer(dev, least: int, most: int):
         return None
     branches = dev.get_everyday_branches(generation, IDENTITY)
     try:
-        S.Sites.carried(raw, branches)
-    except S.NewerApp:
-        pass            # the key was right
+        return generation, S.fitted(branches, lambda b: S.Sites.carried(raw, b))[0]
+    except S.NewerApp as e:
+        return generation, e.branches
     except S.SitesError:
         return None
-    return generation, branches
 
 
 def sync(dev, home: str, store, ask=None, damaged: bool = False) -> int:
@@ -116,7 +115,7 @@ def _sync(dev, home: str, store, ask, damaged: bool) -> int:
             ask()
             keys = dev.get_everyday_branches(made_with, IDENTITY)
         try:
-            theirs = S.Sites.carried(raw, keys) if keys else None
+            theirs = S.fitted(keys, lambda b: S.Sites.carried(raw, b))[1] if keys else None
         except S.NewerApp:
             _note(home, state=NEWER_APP)
             return 0

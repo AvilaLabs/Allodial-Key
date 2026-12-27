@@ -745,7 +745,7 @@ public final class Main {
             Fake w = new Fake(m -> new Object[] {map("id", m.get("id"), "result", bad)});
             trouble(What.BAD_ANSWER, () -> new Device(w).everyday(0));
             trouble(What.BAD_ANSWER, () -> new Device(w).marks());
-            trouble(What.BAD_ANSWER, () -> new Device(w).passwordKey("a.example", 0, false));
+            trouble(What.BAD_ANSWER, () -> new Device(w).passwordKey("a.example", 0, false, 1));
         }
     }
 
@@ -903,6 +903,97 @@ public final class Main {
             }
             return new Object[] {map("id", m.get("id"), "result", r)};
         }));
+    }
+
+    /** One with these seeds. */
+    static Device several(int[] seeds, List<Integer> asked, Carrier list) {
+        return new Device(new Fake(m -> {
+            Map<?, ?> p = (Map<?, ?>) m.get("params");
+            Object r;
+            if (((String) m.get("method")).endsWith("_list")) return new Object[] {list.reply(m)};
+            List<Object> all = new ArrayList<>();
+            if (m.get("method").equals("authority_get_keyset")) {
+                for (int s : seeds) all.add(mark(s));
+                r = map("slots", seeds.length, "marks", all, "old", List.of(), "old_marks", List.of());
+            } else if (m.get("method").equals("authority_get_everyday")) {
+                int g = ((Long) p.get("generation")).intValue();
+                asked.add(g);
+                for (int s : seeds) {
+                    Branch b = step(new Branch(new byte[32], mark32(s)), g);
+                    all.add(List.of(b.chain, b.key));
+                }
+                r = map("branches", all);
+            } else {
+                asked.add(-((Long) p.get("seeds")).intValue());
+                r = map("key", mark32(1));
+            }
+            return new Object[] {map("id", m.get("id"), "result", r)};
+        }));
+    }
+
+    /** Seeds were added on the device: what was made before is still made from the ones there were. */
+    static void growing() throws Exception {
+        List<Integer> asked = new ArrayList<>();
+        int[] one = {1}, three = {1, 2, 3};
+        Carrier c = new Carrier();
+        Keep phone = keep(1), late = keep(1);
+        for (Keep k : new Keep[] {phone, late}) {
+            k.fetchPaired(several(one, asked, new Carrier()), false);
+            k.startEmpty();
+        }
+        Sites.Entry e = phone.sites().add("a.example", 1, "", false), d = phone.sites().add("b.example", 1, "", true);
+        String first = phone.password(e, false);
+        byte[] copy = phone.sealedList();
+        phone.sync(several(one, asked, c), false, () -> { });
+        phone.devicePassword(several(three, asked, c), d, false);
+        same(asked.get(asked.size() - 1), -1, "from the one seed there was, before this phone knows of the others");
+
+        move(phone, several(three, asked, c), 2, false);
+        same(phone.password(phone.sites().get(e.id), false), first, "the same password");
+        phone.sites().change(e.id, 2, false, Style.LONG);
+        phone.sites().change(d.id, 2, true, Style.LONG);
+        check(!phone.password(phone.sites().get(e.id), false).equals(first), "a new one");
+        phone.devicePassword(several(three, asked, c), phone.sites().get(d.id), false);
+        same(asked.get(asked.size() - 1), -3, "from all");
+        phone.devicePassword(several(three, asked, c), phone.sites().get(d.id), true);
+        same(asked.get(asked.size() - 1), -1, "from the first");
+        phone.sync(several(three, asked, c), false, () -> { });
+
+        // another phone hears of it from the list on the device
+        late.sync(several(three, asked, c), false, () -> { });
+        same(late.generation(), 2, "the newer key");
+        same(late.password(late.sites().get(e.id), false), phone.password(phone.sites().get(e.id), false), "the same");
+        // the earlier key, which the device now gives made from all the seeds
+        try {
+            late.password(late.sites().get(e.id), true);
+        } catch (Trouble.NeedsKey k) {
+            late.fetchKey(several(three, asked, c), 1, false, null);
+        }
+        same(late.password(late.sites().get(e.id), true), first, "and the one before");
+
+        // a new phone, with a list on the device from before the seeds were added, and with a saved copy from then
+        Carrier before = new Carrier();
+        Keep old = keep(1), fresh = keep(1), third = keep(2);
+        old.fetchPaired(several(one, asked, new Carrier()), false);
+        old.startEmpty();
+        old.merge(copy);
+        old.sync(several(one, asked, before), false, () -> { });
+        fresh.fetchPaired(several(three, asked, before), false);
+        fresh.sync(several(three, asked, before), false, () -> { });
+        same(fresh.password(fresh.sites().get(e.id), false), first, "what the list was sealed with is what counts");
+        third.fetchPaired(several(three, asked, c), false);
+        third.sync(several(three, asked, c), false, () -> { });
+        try {
+            third.merge(copy);
+            check(false, "the earlier key is needed");
+        } catch (Trouble.NeedsKey k) {
+            third.fetchKey(several(three, asked, c), 1, false, copy);
+        }
+        third.merge(copy);
+        same(third.password(third.sites().get(e.id), true), first, "from a copy");
+
+        trouble(What.OTHER_SEED, () -> move(phone, several(new int[] {2, 1, 3, 4}, asked, c), 3, false));
+        trouble(What.OTHER_SEED, () -> move(phone, several(one, asked, c), 3, false));      // fewer than before
     }
 
     static byte[] mark(int n) { return Arrays.copyOf(new byte[] {(byte) n}, 8); }
@@ -1435,7 +1526,7 @@ public final class Main {
             "addresses", (Act) () -> addresses(repo.resolve("phone/assets/public_suffix_list.dat")), "forms", (Act)
                 Main::forms,
             "carrying", (Act) Main::carrying, "links", (Act) Main::links, "cbor", (Act) Main::cbor, "wire", (Act) Main::wire, "opening", (Act) Main::opening, "keeping", (Act)
-                Main::keeping, "syncing", (Act) Main::syncing, "numbers", (Act)
+                Main::keeping, "growing", (Act) Main::growing, "syncing", (Act) Main::syncing, "numbers", (Act)
                 Main::numbers, "hostile", (Act) Main::hostile, "reading", (Act) Main::reading};
         int bad = 0;
         for (int i = 0; i < all.length; i += 2) {

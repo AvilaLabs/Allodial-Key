@@ -364,9 +364,11 @@ public final class Device implements AutoCloseable {
         return out;
     }
 
-    /** What a device-only password is written from.  The person approves it.  `old`: as before a seed was replaced. */
-    byte[] passwordKey(String site, int number, boolean old) throws IOException, Trouble, Refusal {
+    /** What a device-only password is written from.  The person approves it.  `old`: as before a seed was replaced.
+     * `seeds`: how many the device had then, as it may have got more since. */
+    byte[] passwordKey(String site, int number, boolean old, int seeds) throws IOException, Trouble, Refusal {
         Map<String, Object> params = with("site", site, "number", number);
+        params.put("seeds", seeds);
         if (old) params.put("old", true);
         return bytes(map(call("authority_get_password", params, WAIT_MS)).get("key"), 32);
     }

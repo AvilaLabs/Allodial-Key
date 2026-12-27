@@ -86,7 +86,7 @@ class FileDevice:
         self.calls.append(('everyday', generation))
         return [K.everyday_branch(SEED, wallet, generation)]
 
-    def get_password_key(self, site, number, wallet, old):
+    def get_password_key(self, site, number, wallet, old, seeds):
         self._approved()
         self.calls.append(('password', site, number, old))
         return W.device_key([SEED], wallet, site, number)

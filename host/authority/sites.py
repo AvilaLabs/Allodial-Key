@@ -9,6 +9,9 @@ An entry:
   before   the same for the password it is being changed from, until the site has the new one, or null
   changed  when, in seconds: of two versions the later one counts
   gone     removed.  Kept, so that its number is never given out again
+
+Beside the entries it says since which everyday key the seeds are the ones they are now, and which were made before
+seeds were added, from how many.
 """
 
 import base64
@@ -82,6 +85,31 @@ def _entry(d) -> dict:
     return dict(d, changed=changed if changed <= CHANGED_MAX else 1, now=_how(d['now']), before=None if d['before'] is None else _how(d['before']))
 
 
+def _added(d, generation: int) -> dict:
+    """{seeds: generation}, as [[generation, seeds], ...] in a list: both go up, and more than one seed came of each"""
+    out, last = {}, 0
+    for g, n in d:
+        if not last < _int(g, generation) or not max(out, default=0) < _int(n, P.SLOTS_MAX - 1):
+            raise ValueError('added')
+        out[n] = last = g
+    return out
+
+
+def fitted(branches, opened) -> tuple:
+    """(those of these branches that open a list, the list).  The device gives an everyday key made from all the seeds it
+    has now, and a list from before some were added was sealed with the one from the first of them."""
+    error = None
+    for n in range(len(branches), 0, -1):
+        try:
+            return branches[:n], opened(branches[:n])
+        except NewerApp as e:
+            e.branches = branches[:n]       # they were the right ones
+            raise
+        except SitesError as e:
+            error = error or e
+    raise error
+
+
 def _rank(e: dict) -> tuple:
     """Of two versions the later counts.  Of two made in the same second, one that is still there, and else either, as
     long as every computer picks the same."""
@@ -97,9 +125,10 @@ def _weaker(e: dict, mine: dict) -> bool:
 
 
 class Sites:
-    def __init__(self, entries=(), since: int = 0):
+    def __init__(self, entries=(), since: int = 0, added=None):
         self.entries = {e['id']: e for e in entries}
         self.since = since      # the first everyday key made from the seeds held now: the device cannot give earlier ones
+        self.added = dict(added or {})      # {seeds: the first everyday key made from more than these, the first ones}
 
     # -- what is in it
 
@@ -164,6 +193,23 @@ class Sites:
         self.since = generation
         self.entries = {i: self._marked(e) for i, e in self.entries.items()}
 
+    def seeds_added(self, generation: int, before: int):
+        """Seeds were added to the `before` there were, and this is the first everyday key made from all."""
+        self.added[before] = max(generation, self.added.get(before, 0))
+        self._in_order()
+
+    def _in_order(self):
+        added, last = {}, 0
+        for n, g in sorted(self.added.items()):
+            if g > last:        # else two lists disagree, and one of them is wrong
+                added[n] = last = g
+        self.added = added
+
+    def seeds(self, generation: int, now: int) -> int:
+        """How many seeds, from the first, the passwords of this everyday key's time are made from.  `now`: how many the
+        newest key here is made from."""
+        return next((n for n, g in self.added.items() if generation < g), now)
+
     def _marked(self, e: dict) -> dict:
         """With what an old seed made marked so.  That follows from the numbers, wherever the entry comes from, and is
         no change of the person's: one made on another computer meanwhile must not lose to it."""
@@ -182,6 +228,10 @@ class Sites:
         it, so such a list may add sites, and may not remove any or give one a weaker password."""
         n = 0
         self.seed_replaced(max(self.since, other.since))
+        for k, g in other.added.items():
+            if not earlier or all(k != m and g != h and (k < m) == (g < h) for m, h in self.added.items()):
+                self.added[k] = max(g, self.added.get(k, 0))
+        self._in_order()
         same = {(e['site'], e['login'], str(e['now'])): e['id'] for e in self.shown()}
         for i, e in other.entries.items():
             e = self._marked(e)
@@ -204,7 +254,7 @@ class Sites:
 
     def seal(self, branches, identity: int, generation: int) -> bytes:
         head = {'kind': KIND, 'identity': identity, 'generation': generation, 'nonce': os.urandom(12).hex()}
-        inside = json.dumps({'since': self.since, 'sites': list(self.entries.values())}, separators=(',', ':')).encode()
+        inside = json.dumps(self._inside(self.entries.values()), separators=(',', ':')).encode()
         inside += b' ' * (-len(inside) % 4096)      # so that the size says little about how many there are
         ct = aead.encrypt(passwords.list_key(branches), bytes.fromhex(head['nonce']), _aad(head), inside)
         out = (json.dumps(dict(head, sealed=base64.b64encode(ct).decode()), indent=1) + '\n').encode()
@@ -243,19 +293,24 @@ class Sites:
         try:
             d = json.loads(inside)
             entries, since = [_entry(e) for e in d['sites']], _int(d.get('since', 0), P.GENERATION_MAX)
+            added = _added(d.get('added', []), P.GENERATION_MAX)
             if len(entries) > SITES_MAX or len({e['id'] for e in entries}) != len(entries):
                 raise ValueError('entries')
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise NewerApp('That list is from a newer version of the app, or it is damaged.') from None
         # nothing in a list comes from a later key than the one it is sealed with
-        if max([since] + [h['generation'] for e in entries for h in (e['now'], e['before']) if h]) > generation:
+        if max([since, *added.values()] + [h['generation'] for e in entries for h in (e['now'], e['before']) if h]) > generation:
             raise SitesError('That list is damaged.')
-        return cls(entries, since)
+        return cls(entries, since, added)
 
     # -- carried by the device, which has little room and sends it slowly: the same, packed
 
     def inside(self) -> dict:
-        return {'since': self.since, 'sites': sorted(self.entries.values(), key=lambda e: e['id'])}
+        return self._inside(sorted(self.entries.values(), key=lambda e: e['id']))
+
+    def _inside(self, entries) -> dict:
+        added = {'added': [[g, n] for n, g in self.added.items()]} if self.added else {}
+        return {'since': self.since, **added, 'sites': list(entries)}
 
     def carry(self, branches, generation: int) -> bytes:
         plain = zlib.compress(json.dumps(self.inside(), separators=(',', ':')).encode(), 9)

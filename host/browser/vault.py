@@ -46,16 +46,18 @@ class Vault:
 
     def password(self, name: str, entry_id: str, which: str) -> str:
         """The password of an entry, `now` or `before`, if the entry is one of this host's."""
-        sites = self._list()[0]
+        sites, record = self._list()
         entry = next((e for e in address.closest(sites.shown(), name) if e['id'] == entry_id), None)
         how = entry and entry[which]
         if not how:
             raise S.SitesError('The list has changed. Open this again.')
+        seeds = sites.seeds(how['generation'], len(record_branches(record)))
         if how['kind'] == S.DEVICE:
             key = self._ask('password', lambda dev: dev.get_password_key(entry['site'], how['number'], IDENTITY,
-                                                                         how['old']))
+                                                                         how['old'], seeds))
         else:
-            key = W.everyday_key(self._branches(how['generation'], sites.since), entry['site'], how['number'])
+            key = W.everyday_key(self._branches(how['generation'], lambda b: (b[:seeds], None), sites.since)[0],
+                                 entry['site'], how['number'])
         return W.write(key, how['style'])
 
     def sign(self, origin: str, link: str) -> tuple:
@@ -88,26 +90,27 @@ class Vault:
         head = S.Sites.head(raw)
         if head['identity'] != IDENTITY:
             raise S.SitesError('That list belongs to another identity.')
-        return S.Sites.open(raw, self._branches(head['generation']), IDENTITY, head['generation']), record
+        return self._branches(head['generation'], lambda b: S.fitted(b, lambda first: S.Sites.open(
+            raw, first, IDENTITY, head['generation'])))[1], record
 
     def _store(self):
         return make_store(self._store_kind, self._home)
 
-    def _branches(self, generation: int, since: int = 0) -> list:
-        """An everyday key.  An earlier one may have to come from the device, and is then kept.  A later one is for
+    def _branches(self, generation: int, fit, since: int = 0) -> tuple:
+        """An everyday key, and what `fit` makes of it, which says how many of the device's seeds it is from.  An earlier one may have to come from the device, and is then kept.  A later one is for
         the app to bring here: it becomes the one this computer uses."""
         store = self._store()
         found = replace.earlier(store, generation)
         if found:
-            return found
+            return fit(found)
         if generation < since:
             raise S.SitesError('That password was made from a seed that has since been replaced, on a computer this '
                                'one has not heard from. Use the site\'s own way to reset it.')
         if generation > get_everyday(store, IDENTITY)['generation']:
             raise S.SitesError('This needs a newer everyday key than this computer has. Open Passwords in the app.')
-        branches = self._ask('earlier', lambda dev: dev.get_everyday_branches(generation, IDENTITY))
+        branches, made = fit(self._ask('earlier', lambda dev: dev.get_everyday_branches(generation, IDENTITY)))
         put_everyday(store, f'{IDENTITY}-{generation}', everyday_record(IDENTITY, generation, branches), 'earlier')
-        return branches
+        return branches, made
 
     def _ask(self, phase: str, act):
         """Do something with the device, unlocking it first if need be."""

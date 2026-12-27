@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
@@ -143,11 +144,14 @@ public final class Sites {
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
     private int since;      // the first everyday key made from the seeds held now: the device cannot give earlier ones
+    /** Seeds -> the first everyday key made from more than these, the first ones. */
+    private TreeMap<Integer, Integer> added = new TreeMap<>();
 
     Sites copy() {
         Sites out = new Sites();
         out.entries.putAll(entries);
         out.since = since;
+        out.added.putAll(added);
         return out;
     }
 
@@ -235,6 +239,36 @@ public final class Sites {
         entries.replaceAll((id, e) -> marked(e));
     }
 
+    /** Seeds were added to the `before` there were, and this is the first everyday key made from all. */
+    void seedsAdded(int generation, int before) {
+        added.merge(before, generation, Math::max);
+        inOrder();
+    }
+
+    private boolean fits(int seeds, int generation) {
+        for (Map.Entry<Integer, Integer> e : added.entrySet())
+            if (Integer.compare(seeds, e.getKey()) * Integer.compare(generation, e.getValue()) != 1) return false;
+        return true;
+    }
+
+    private void inOrder() {
+        TreeMap<Integer, Integer> out = new TreeMap<>();
+        int last = 0;
+        for (Map.Entry<Integer, Integer> e : added.entrySet()) {
+            if (e.getValue() <= last) continue;     // two lists disagree, and one of them is wrong
+            last = e.getValue();
+            out.put(e.getKey(), last);
+        }
+        added = out;
+    }
+
+    /** How many seeds, from the first, the passwords of this everyday key's time are made from.  `now`: how many the
+     * newest key here is made from. */
+    int seeds(int generation, int now) {
+        for (Map.Entry<Integer, Integer> e : added.entrySet()) if (generation < e.getValue()) return e.getKey();
+        return now;
+    }
+
     /** With what an old seed made marked so.  That follows from the numbers, wherever the entry comes from, and is no
      * change of the person's: one made on a computer meanwhile must not lose to it. */
     private Entry marked(Entry e) {
@@ -248,6 +282,9 @@ public final class Sites {
     int merge(Sites other, boolean earlier) {
         int n = 0;
         seedReplaced(Math.max(since, other.since));
+        for (Map.Entry<Integer, Integer> e : other.added.entrySet())
+            if (!earlier || fits(e.getKey(), e.getValue())) added.merge(e.getKey(), e.getValue(), Math::max);
+        inOrder();
         Map<List<Object>, String> same = new HashMap<>();
         for (Entry e : shown()) same.put(e.what(), e.id);
         for (Entry theirs : other.entries.values()) {
@@ -293,6 +330,11 @@ public final class Sites {
         for (Entry e : in) all.add(e.json());
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("since", since);
+        if (!added.isEmpty()) {
+            List<Object> more = new ArrayList<>();
+            for (Map.Entry<Integer, Integer> e : added.entrySet()) more.add(Arrays.asList(e.getValue(), e.getKey()));
+            d.put("added", more);
+        }
         d.put("sites", all);
         return Bytes.ascii(Json.write(d));
     }
@@ -365,6 +407,18 @@ public final class Sites {
             out.since = d.containsKey("since") ? (int) number(d.get("since"), GENERATION_MAX) : 0;
             if (all.size() > SITES_MAX || out.entries.size() != all.size()) throw new Json.Bad("entries");
             latest = out.since;
+            if (d.containsKey("added")) {
+                if (!(d.get("added") instanceof List)) throw new Json.Bad("added");
+                int last = 0;
+                for (Object o : (List<?>) d.get("added")) {
+                    if (!(o instanceof List) || ((List<?>) o).size() != 2) throw new Json.Bad("added");
+                    int g = (int) number(((List<?>) o).get(0), GENERATION_MAX);
+                    int n = (int) number(((List<?>) o).get(1), Passwords.SEEDS_MAX - 1);
+                    if (g <= last || n <= (out.added.isEmpty() ? 0 : out.added.lastKey())) throw new Json.Bad("added");
+                    out.added.put(n, last = g);
+                }
+                latest = Math.max(latest, last);
+            }
             for (Entry e : out.entries.values()) latest = Math.max(latest, Math.max(e.now.generation, e.before == null
                 ? 0 : e.before.generation));
         } catch (Json.Bad e) {

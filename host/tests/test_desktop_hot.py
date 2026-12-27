@@ -49,31 +49,6 @@ def setUpModule():
     unittest.addModuleCleanup(quick.stop)
 
 
-# The part of DeviceHolder that has a device sign a move, for as long as it is not there itself
-
-def _move_signed(self, context, generation, sequence, slots):
-    r = self.device.move(context, generation, sequence, self.wallet, slots)
-    return r.keys, r.everyday, self._each(slots, r.signatures)
-
-
-def grown(self, context):
-    keys = self.known[context]['keys'] if context in self.known else []
-    return 0 < len(keys) < self.slot_count and all(
-        self._slot_keys(context, i) == (bytes.fromhex(k['curve']), bytes.fromhex(k['hash'])) for i, k in enumerate(keys, 1))
-
-
-def grow(self, info, expect, generation=None):
-    context, rec = self._check_context(info, expect), self.known[expect]
-    if not self.grown(context):
-        raise HolderError('these are not the first of the seeds held')
-    old, new = (list(range(1, n + 1)) for n in (rec['threshold'], self.threshold))
-    sequence = rec['swap_sequence'] + 1
-    r = self.device.move(context, generation, sequence, self.wallet, new, old)
-    return {'account': rec['account'], 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in r.keys],
-            'threshold': self.threshold, 'everyday': r.everyday.hex(), 'generation': generation, 'sequence': sequence,
-            'sigs': self._sigs(self._each(old, r.old_signatures)), 'new_sigs': self._sigs(self._each(new, r.signatures))}
-
-
 class Target(D.FakeDevice):
     """A device with seeds of its own, which signs what the real one does."""
 
@@ -102,8 +77,8 @@ class Target(D.FakeDevice):
         self._asked('everyday', generation)
         return [K.everyday_branch(s, 0, generation) for s in self.seeds]
 
-    def get_password_key(self, site, number, wallet, old):
-        return W.device_key(self.seeds, 0, site, number)
+    def get_password_key(self, site, number, wallet, old, seeds):
+        return W.device_key(self.seeds[:seeds], 0, site, number)
 
     def get_owner_keys(self, context, wallet=0, slot=1, old=False):
         return self._holder()._slot_keys(context, slot)
@@ -126,22 +101,12 @@ class Target(D.FakeDevice):
         new, sigs = self._holder()._owner_replace(context, generation, kw['slots'])
         return new, self._out(sigs)
 
-    def move(self, context, generation, sequence, wallet=0, slots=None, old_slots=(), key_set_info=None):
+    def move(self, context, generation, sequence, wallet=0, slots=None, old_slots=(), key_set_info=None, old_keys=None):
         self._asked('move', context)
         h = self._holder(generation)
         pairs, everyday, sigs = h._move_signed(context, generation, sequence, slots)
         old = h._owner_sign(context, old_slots, P.move_statement(K.key_set(pairs, self.m), everyday, generation, sequence))
         return types.SimpleNamespace(keys=pairs, everyday=everyday, signatures=self._out(sigs), old_signatures=self._out(old))
-
-
-class Moves:
-    def setUp(self):
-        for f in (_move_signed, grown, grow):
-            if f.__name__ not in vars(DeviceHolder):
-                p = mock.patch.object(DeviceHolder, f.__name__, f, create=True)
-                p.start()
-                self.addCleanup(p.stop)
-        super().setUp()
 
 
 class TheWords(unittest.TestCase):
@@ -309,7 +274,7 @@ class Sealed(unittest.TestCase):
         self.assertFalse(os.path.exists(path))
 
 
-class Life(Moves, unittest.TestCase, T.Sites):
+class Life(unittest.TestCase, T.Sites):
     """Accounts at several places over HTTP, all of them made with the seed on this computer."""
 
     def setUp(self):
@@ -650,7 +615,7 @@ class InTheBrowser(unittest.TestCase):
 
 
 @unittest.skipUnless(secp.native(), 'the signing library is not built')
-class WithAnInbox(Moves, N.Program):
+class WithAnInbox(N.Program):
     locals().update({k: None for k in dir(N.Program) if k.startswith('test_')})
 
     def test_an_inbox_moves(self):
@@ -686,7 +651,7 @@ class WithAnInbox(Moves, N.Program):
 
 
 @unittest.skipUnless(V.window and secp.native(), 'PySide6-Essentials or the signing library is not here')
-class Page(Moves, A.Page):
+class Page(A.Page):
     locals().update({k: None for k in dir(A.Page) if k.startswith('test_')})
     NAMES = NAMES
     accounts, heard, signs_in, generation = T.Sites.accounts, T.Sites.heard, T.Sites.signs_in, T.Sites.generation
