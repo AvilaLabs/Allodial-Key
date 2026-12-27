@@ -319,7 +319,7 @@ class RecScenario:
         if name != 'signin':
             self.reload_equal(name)
         # replay of the very same body must now be refused
-        if name in ('signup', 'signin', 'contact', 'chain', 'replace', 'swap'):
+        if name in ('signup', 'signin', 'contact', 'chain', 'replace', 'swap', 'move'):
             self.attempt(name, body, 'replay', expect_refuse=True)
         return True
 
@@ -370,6 +370,15 @@ class RecScenario:
             if self.commit('swap', body):
                 holder.swap_applied(exp, body)
                 self.fuzz_body('contact', holder.set_contact(rec.info(), exp, 'z@example.org', 99))
+        # seeds are added, and the account moves to all of them
+        grown = SoftwareHolder([*holder.seeds, *(rng.randbytes(64) for _ in range(rng.choice([1, 2])))])
+        grown.generation, grown.kept, grown.known = holder.generation, copy.deepcopy(holder.kept), copy.deepcopy(holder.known)
+        body = grown.grow(rec.info(), exp)
+        self.fuzz_body('move', body)
+        if self.commit('move', body):
+            grown.moved(exp, body)
+            self.commit('signin', grown.signin(rec.info(), exp))
+            self.commit('contact', grown.set_contact(rec.info(), exp, 'y@example.org', 100))
         self.reload_equal('end')
 
 
@@ -426,6 +435,8 @@ def parse_statement(s):
         if t[0] == 'swap' and len(t) == 9 and t[1] == 'slot' and t[3] == 'curve' and t[5] == 'hash' \
                 and t[7] == 'sequence':
             return ('swap', int(t[2]), t[4], t[6], int(t[8]))
+        if t[:2] == ['move', 'keys'] and len(t) == 9 and t[3] == 'everyday' and t[5] == 'generation' and t[7] == 'sequence':
+            return ('move', t[2], t[4], int(t[6]), int(t[8]))
         if t[:3] == ['sign', 'in', 'challenge'] and len(t) == 4:
             return ('signin', t[3])
         if t[0] == 'contact' and len(t) == 4 and t[2] == 'sequence':
@@ -462,7 +473,7 @@ def target_protocol(rng, seconds, fnd):
     while not d.over():
         # -- valid tuples: parse back and injectivity
         for _ in range(200):
-            kind = rng.choice(['signup', 'signin', 'contact', 'chain', 'swap'])
+            kind = rng.choice(['signup', 'signin', 'contact', 'chain', 'swap', 'move'])
             b32 = lambda: rng.choice([bytes(32), b'\xff' * 32, rng.randbytes(32)])      # noqa: E731
             if kind == 'signup':
                 a, hk, g, c = b32(), b32(), rand_int(rng, P.SIGNUP_GENERATION_MAX), rng.randbytes(16)
@@ -470,6 +481,9 @@ def target_protocol(rng, seconds, fnd):
             elif kind == 'swap':
                 sl, cv, hk, sq = rng.choice([1, 2, 3]), b32(), b32(), rand_int(rng, 2**63 - 1)
                 tup, text = ('swap', sl, cv.hex(), hk.hex(), sq), P.swap_statement(sl, cv, hk, sq)
+            elif kind == 'move':
+                a, hk, g, sq = b32(), b32(), rand_int(rng, imax), rand_int(rng, 2**63 - 1)
+                tup, text = ('move', a.hex(), hk.hex(), g, sq), P.move_statement(a, hk, g, sq)
             elif kind == 'signin':
                 c = rng.randbytes(16)
                 tup, text = ('signin', c.hex()), P.signin_statement(c)

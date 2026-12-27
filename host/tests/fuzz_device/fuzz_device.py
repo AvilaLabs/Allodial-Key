@@ -123,7 +123,7 @@ def ok_message(v):
     if not (isinstance(v, str) and 1 <= len(v) <= 512):
         return False
     return (all(0x20 <= ord(c) <= 0x7e for c in v) and v[0] != ' ' and v[-1] != ' ' and '  ' not in v
-            and not any(v == w or v.startswith(w + ' ') for w in ('sign up', 'sign in', 'contact', 'chain')))
+            and not any(v == w or v.startswith(w + ' ') for w in ('sign up', 'sign in', 'contact', 'chain', 'swap', 'move')))
 
 
 def ok_bytes(v, n):
@@ -149,6 +149,13 @@ def ok_old(method, p):
     return v is False if method in ('authority_get_pubkey', 'authority_get_password') else v == []
 
 
+def ok_list(v, *fine):
+    """One of these lists of plain values"""
+    if isinstance(v, (Raw, DictList)) or isinstance(v, list) and any(isinstance(x, (Raw, DictList)) for x in v):
+        return None
+    return type(v) is list and all(is_int(x) for x in v) and v in fine
+
+
 def ok_request(method, p):
     """Whether the request obeys the rules (docs/DESIGN.md); None when the wire form is not a plain value.
     Only the fields the method reads count: others are ignored."""
@@ -161,10 +168,19 @@ def ok_request(method, p):
         return all_ok(w, ok_index(p, 'generation', True, GENERATION_MAX))
     old = ok_old(method, p)
     if method == 'authority_get_password':
-        return all_ok(w, ok_context(p.get('site')), ok_index(p, 'number', True, W.NUMBER_MAX), old)
+        return all_ok(w, ok_context(p.get('site')), ok_index(p, 'number', True, W.NUMBER_MAX), old,
+                      p.get('seeds') is None or is_int(p['seeds']) and p['seeds'] == 1 or (None if isinstance(p['seeds'], (Raw, DictList)) else False))
     ctx = ok_context(p.get('context'))
     if method == 'authority_get_pubkey':
         return all_ok(w, ctx, old)
+    if method == 'authority_move':
+        cs = p.get('ae_host_commitments')
+        if isinstance(cs, list) and not isinstance(cs, (Raw, DictList)):
+            c = all_ok(len(cs) == 1, *(ok_bytes(x, 32) for x in cs))
+        else:
+            c = None if isinstance(cs, (Raw, DictList)) else False
+        return all_ok(w, ctx, ok_index(p, 'generation', True, GENERATION_MAX), ok_index(p, 'sequence', True, 2**20), c,
+                      p.get('ae_host_commitment') is None or None, ok_list(p.get('slots'), [1]), ok_list(p.get('old_slots'), [], [1]))
     c = ok_bytes(p.get('ae_host_commitment'), 32)
     if method == 'authority_sign':
         return all_ok(w, ctx, ok_message(p.get('message')), c, old)
@@ -216,7 +232,7 @@ def mutate(rng, params):
             p.pop(rng.choice(keys), None)
         elif what < 0.75:
             p[rng.choice(['wallet', 'generation', 'context', 'message', 'ae_host_commitment', 'ae_host_entropy',
-                          'part', 'id', 'secret', 'extra', 'ids', 'stored', 'old', ''])] = wild(rng)
+                          'part', 'id', 'secret', 'extra', 'ids', 'stored', 'old', 'seeds', ''])] = wild(rng)
         elif what < 0.85:
             k = rng.choice(keys)
             v = p.get(k)
@@ -352,9 +368,9 @@ class Fuzzer:
         p = {}
         if r.random() < 0.4:
             p['wallet'] = r.choice([0, 1, 5, MAXI])
-        if method in ('authority_get_everyday', 'authority_replace'):
+        if method in ('authority_get_everyday', 'authority_replace', 'authority_move'):
             p['generation'] = r.choice([0, 1, 9, GENERATION_MAX])
-        if method in ('authority_get_pubkey', 'authority_sign', 'authority_replace'):
+        if method in ('authority_get_pubkey', 'authority_sign', 'authority_replace', 'authority_move'):
             p['context'] = r.choice(['a', 'bank.example', 'x' * 64, 'ssh://me@host', 'agent:homelab/1'])
         if method == 'authority_sign':
             p['message'] = r.choice(['hi', 'pay 1 BTC to a', 'x' * 512, 'a b c ' * 20 + 'z', '~', 'The quick brown fox'])
@@ -362,8 +378,13 @@ class Fuzzer:
             p['ae_host_commitment'] = ae_host_commit(r.randbytes(32))
             if r.random() < 0.2:
                 p['old'] = []
+        if method == 'authority_move':
+            p.update(sequence=r.choice([0, 1, 2**20]), slots=[1], old_slots=r.choice([[], [1]]),
+                     ae_host_commitments=[ae_host_commit(r.randbytes(32))])
         if method == 'authority_get_password':
             p.update(site=r.choice(['a', 'bank.example', 'x' * 64]), number=r.choice([0, 1, 9, W.NUMBER_MAX]))
+            if r.random() < 0.3:
+                p['seeds'] = 1
         if method in ('authority_get_pubkey', 'authority_get_password') and r.random() < 0.2:
             p['old'] = False
         return p
@@ -378,6 +399,11 @@ class Fuzzer:
                 ok = (result['chain_code'], result['pubkey']) == tuple(K.watchonly_key(SEED, w))
             elif method == 'authority_get_password':
                 ok = result['key'] == W.device_key([SEED], w, p['site'], p['number'])
+            elif method == 'authority_move':
+                pair = [K.owner_pubkey(SEED, w, p['context']), K.owner_hash_key(SEED, w, p['context']).public]
+                everyday = K.everyday_pubkey_from_seeds([SEED], w, p['generation'], p['context'])
+                ok = (result['keys'], result['threshold'], result['key_set'], result['everyday_pubkey'], len(result['signing'])) \
+                    == ([pair], 1, K.key_set([tuple(pair)], 1), everyday, 1)
             else:
                 return
         except (KeyError, TypeError):
@@ -400,7 +426,7 @@ class Fuzzer:
             self.findings.add('wrong-refusal', f'{method} refused a valid request: {v}', self.last)
         if kind == 'error' and not isinstance(v, dict):
             self.findings.add('malformed-reply', repr(v)[:100], self.last)
-        if kind == 'result' and method in ('authority_sign', 'authority_replace'):
+        if kind == 'result' and method in ('authority_sign', 'authority_replace', 'authority_move'):
             # the device is now waiting for authority_signature; the harness took the 'commit' reply only
             self.resync()
         return kind
@@ -787,8 +813,9 @@ class Fuzzer:
         r = self.rng
         full = {'wallet': 0, 'context': 'a.example', 'generation': 1, 'challenge': bytes(16), 'series': 1, 'length': r.choice([1, 2, 50]),
                 'address': 'me@mail.example', 'sequence': 1, 'slot': 1, 'signers': r.choice([[1], [1, 1], [0], [2], [1, 2], list(range(300))]),
+                'slots': r.choice([[1], [1], [1, 1], [2], list(range(300))]), 'old_slots': r.choice([[], [1], [1, 1], [16], list(range(300))]),
                 'ae_host_commitment': r.choice([ae_host_commit(bytes(32)), [ae_host_commit(bytes(32))] * r.choice([1, 2, 20])]), 'part': 0}
-        method = r.choice(['authority_signup', 'authority_chain', 'authority_contact', 'authority_swap', 'authority_get_keyset',
+        method = r.choice(['authority_signup', 'authority_chain', 'authority_contact', 'authority_swap', 'authority_move', 'authority_get_keyset',
                            'authority_get_watchonly', 'authority_sign', 'authority_replace', 'authority_get_list'])
         if r.random() < 0.5:
             full.pop('signers')
@@ -805,7 +832,7 @@ class Fuzzer:
         if r < 0.40:
             self.single(self.rng.choice(['authority_get_pubkey', 'authority_get_watchonly', 'authority_get_everyday', 'authority_get_password']))
         elif r < 0.50:
-            self.single(self.rng.choice(['authority_sign', 'authority_replace']))
+            self.single(self.rng.choice(['authority_sign', 'authority_replace', 'authority_move']))
         elif r < 0.60:
             self.deep()
         elif r < 0.68:

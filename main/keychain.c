@@ -994,6 +994,40 @@ bool keychain_replace_slot(const uint8_t slot, const keychain_seed_t* seed, cons
     return true;
 }
 
+bool keychain_add_slots(const keychain_seed_t* seeds, const uint8_t extra, const uint8_t threshold,
+    const uint16_t device_only, const uint8_t* aeskey, const size_t aeslen)
+{
+    if (!aeskey || aeslen != AES_KEY_LEN_256 || !keychain_data || keychain_temporary || keychain_has_old() || !seeds
+        || extra < 1 || extra > KEYCHAIN_SLOTS_MAX - kset.n || threshold < 1 || threshold > kset.n + extra
+        || (device_only >> extra)) {
+        return false;
+    }
+    for (uint8_t i = 0; i < extra; ++i) {
+        if (!seeds[i].ready || seeds[i].master) {
+            return false;
+        }
+    }
+    slots_t* const snap = slots_snapshot();
+    for (uint8_t i = 0; i < extra; ++i) {
+        kset.cur[kset.n - 1 + i] = seeds[i];
+        kset.cur[kset.n - 1 + i].present = true;
+    }
+    kset.device_only |= (uint16_t)(device_only << kset.n);
+    kset.n += extra;
+    kset.m = threshold;
+    if (!current_distinct(kset.cur, kset.n - 1)) {
+        memcpy(&kset, snap, sizeof(kset)); // nothing was written
+        slots_discard(snap);
+        return false;
+    }
+    if (!keychain_encrypt_and_save_slots(aeskey, aeslen)) {
+        slots_put_back(snap, aeskey, aeslen);
+        return false;
+    }
+    slots_discard(snap);
+    return true;
+}
+
 bool keychain_remove_old(const uint8_t slot, const uint8_t* aeskey, const size_t aeslen)
 {
     if (!aeskey || aeslen != AES_KEY_LEN_256 || !keychain_data || !keychain_slot_has_old(slot)) {

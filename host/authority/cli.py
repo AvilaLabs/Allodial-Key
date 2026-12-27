@@ -35,7 +35,8 @@ No device needed:
   address CONTEXT                       owner key (from the watch-only key) and everyday key for CONTEXT
   sign-everyday CONTEXT MESSAGE         sign with the kept everyday branch
   password SITE [--number N] [--style S] the site's password, made from the everyday branch (docs/PASSWORDS.md); with
-                                        --device-only the one the device makes, which it asks about first
+                                        --device-only the one the device makes, which it asks about first.
+                                        --seeds K for one made when the device had only its first K seeds
   verify PUBKEY CONTEXT MESSAGE SIG     check a signature
   verify-replace OWNER CONTEXT GENERATION NEWKEY SIG
                                         check a replacement
@@ -59,6 +60,13 @@ software (tests only).  Chain position and (software) generation are kept in --h
   swap-all SLOT                         the same at every recognizer in the list, one by one (no --url), and a
                                         summary: each one still lacking the swap, by name, and whether the old seed
                                         can be removed on the device
+  grow CONTEXT                          after seeds were added on the device: move the account to the keys of all of them.
+                                        Until then only signing in works there.  In software give the added seeds
+                                        after the ones there were, with --name
+  grow-all                              the same at every recognizer in the list that needs it, one by one (no --url), and
+                                        which are left
+  move CONTEXT                          move an account from seeds on a computer (--software-seed, as they were given at
+                                        the sign-up) to the device
   recognizers                           the list: where this holder signed up (kept in --home with the state)
   find CONTEXT [--account HEX]          a new computer: ask the server (--url) for the accounts that hold this
                                         holder's keys, and keep the one that is this holder's (same number of seeds
@@ -195,8 +203,9 @@ def everyday_record(wallet: int, generation: int, cc: bytes, k: bytes) -> dict:
     return secret_everyday_record(wallet, generation, [(cc, k)])
 
 
-PROTOCOL_COMMANDS = ('signup', 'signin', 'contact', 'chain', 'signin-chain', 'swap', 'swap-all', 'recognizers', 'find')
-LOCAL_COMMANDS = ('swap-all', 'recognizers')      # no --url: they use the list of recognizers
+PROTOCOL_COMMANDS = ('signup', 'signin', 'contact', 'chain', 'signin-chain', 'swap', 'swap-all', 'grow', 'grow-all', 'move',
+                     'recognizers', 'find')
+LOCAL_COMMANDS = ('swap-all', 'grow-all', 'recognizers')      # no --url: they use the list of recognizers
 
 
 def reach(a, url: str) -> Client:
@@ -224,6 +233,45 @@ def swap_at(holder, client, context: str, slot: int, target: int) -> bool:
     if not reply.get('ok'):
         holder.generation, holder.chains = before
     return bool(reply.get('ok'))
+
+
+def move_at(source, holder, save, client, context: str) -> bool:
+    """Move the account at one recognizer to the keys of `holder`, from `source`, or from the first of its own seeds
+    (None).  True if it was accepted.  What the new keys need is kept before the recognizer hears of them."""
+    info = client.info()
+    body = source.move(info, context, holder) if source else holder.grow(info, context)
+    save()
+    reply = client.post('move', body)
+    print(f'{context} move {json.dumps(reply)}')
+    if not reply.get('ok'):
+        return False
+    holder.moved(context, body)
+    save()
+    return True
+
+
+def grow_all(a, holder, save) -> int:
+    """Move every account in the list that lacks the added seeds, or the one of `grow`"""
+    todo = {a.context: a.url} if a.cmd == 'grow' else \
+        {c: r.get('url') for c, r in sorted(holder.known.items()) if holder.grown(c)}
+    left = {}       # context -> why it still lacks the added seeds
+    for context, url in todo.items():
+        if not url:
+            left[context] = 'not tried: no url'
+            continue
+        try:
+            if not move_at(None, holder, save, reach(a, url), context):
+                left[context] = 'refused'
+        except (DeviceError, HolderError, ValueError, OSError) as e:
+            print(f'{context} not moved: {e}')
+            left[context] = 'not done'
+    if a.cmd == 'grow-all':
+        print(f'{len(todo) - len(left)} of {len(todo)} accounts moved to all the seeds')
+        for context in left:
+            print(f'  still to move: {context}  ({left[context]})')
+        if left:
+            print('Replace no seed before these are moved.')
+    return 1 if left else 0
 
 
 def find_account(holder, client, info, context: str, account: str = None) -> dict:
@@ -350,6 +398,8 @@ def software_state(a, seeds) -> tuple:
 def run_protocol(a, home: Home, store) -> int:
     if not a.url and a.cmd not in LOCAL_COMMANDS:
         raise SystemExit('this command needs --url')
+    if a.cmd == 'move' and not a.software_seed:
+        raise SystemExit('move takes --software-seed: the seeds the account has now')
     w = a.wallet
     name = software_state(a, [K.bip39_seed(m) for m in a.software_seed])[0] if a.software_seed else f'protocol-{w}.json'
     if a.cmd == 'recognizers':
@@ -360,7 +410,7 @@ def run_protocol(a, home: Home, store) -> int:
     holder = None
     try:
         holder, save = open_holder(a, home, store)
-        if not a.software_seed and a.cmd not in ('signin', 'signin-chain'):
+        if a.cmd == 'move' or not a.software_seed and a.cmd not in ('signin', 'signin-chain'):
             print('Approve on the device each page it shows.')
 
         if a.cmd in ('swap', 'swap-all'):
@@ -391,7 +441,21 @@ def run_protocol(a, home: Home, store) -> int:
                         lacking[context] = 'not tried: no url'
                 print_swap_summary(holder, slot, lacking)
             return 1 if lacking else 0
+        if a.cmd in ('grow', 'grow-all'):
+            return grow_all(a, holder, save)
         client = reach(a, a.url)
+        if a.cmd == 'move':
+            to, keep = open_holder(argparse.Namespace(**dict(vars(a), software_seed=None)), home, store)
+            try:
+                if not move_at(holder, to, keep, client, a.context):
+                    return 1
+                to.known[a.context]['url'] = a.url
+                keep()
+            finally:
+                to.close()
+            del holder.known[a.context]     # its keys do nothing there any more
+            save()
+            return 0
         info = client.info()
         if a.cmd == 'find':
             rec = find_account(holder, client, info, a.context, a.account)
@@ -494,6 +558,9 @@ def main(argv=None):
     s.add_argument('context')
     s.add_argument('slot', type=int)
     sub.add_parser('swap-all').add_argument('slot', type=int)
+    sub.add_parser('grow').add_argument('context')
+    sub.add_parser('grow-all')
+    sub.add_parser('move').add_argument('context')
     sub.add_parser('recognizers')
     s = sub.add_parser('find')
     s.add_argument('context')
@@ -504,6 +571,7 @@ def main(argv=None):
     s.add_argument('site')
     s.add_argument('--number', type=int, default=0, help='one more for each time it was changed (default 0)')
     s.add_argument('--device-only', action='store_true', help='the one only the device can make')
+    s.add_argument('--seeds', type=int, help='how many seeds the device had then, if some were added since')
     s.add_argument('--style', choices=tuple(passwords.STYLES), default=passwords.LONG,
                    help='for a site that takes at most 16 characters: plain has letters and digits, symbol a ! too')
     s = sub.add_parser('sign-everyday')
@@ -567,7 +635,9 @@ def main(argv=None):
             return 0
         if a.cmd == 'password' and not a.device_only:
             g, branches = everyday_all(store(), w)
-            key = passwords.everyday_key(branches, passwords.site_name(a.site), a.number)
+            if a.seeds is not None and not 1 <= a.seeds <= len(branches):
+                raise SystemExit(f'--seeds is 1 to {len(branches)}')
+            key = passwords.everyday_key(branches[:a.seeds], passwords.site_name(a.site), a.number)
             print(passwords.write(key, a.style))
             return 0
         if a.cmd == 'sign-everyday':
@@ -638,7 +708,7 @@ def main(argv=None):
             elif a.cmd == 'password':
                 site = passwords.site_name(a.site)
                 print('Approve on the device: the password for ' + site, file=sys.stderr)
-                key = dev.get_password_key(site, a.number, w)
+                key = dev.get_password_key(site, a.number, w, seeds=a.seeds)
                 print(passwords.write(key, a.style))
             elif a.cmd == 'pubkey':
                 n, m = dev.key_set_info()[:2]

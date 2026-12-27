@@ -2,6 +2,7 @@
 // authority_sign refuses a free-text message that begins like one.  One request per line:
 //   signup <key set hex> <everyday hex> <generation> <challenge hex>
 //   swap <slot> <curve hex> <hash hex> <sequence>
+//   move <key set hex> <everyday hex> <generation> <sequence>
 //   chain <generation> <series> <anchor hex> <length>
 //   contact <address hex or -> <sequence>          ("-": remove the contact address)
 //   start <message hex>
@@ -39,6 +40,11 @@ int main(void)
             unhex(f[3], strlen(f[3]), b, sizeof(b));
             n = auth_swap_statement(out, sizeof(out), (uint32_t)strtoul(f[1], NULL, 10), (const uint8_t*)a,
                 (const uint8_t*)b, (uint32_t)strtoul(f[4], NULL, 10));
+        } else if (!strcmp(f[0], "move")) {
+            unhex(f[1], strlen(f[1]), a, sizeof(a));
+            unhex(f[2], strlen(f[2]), b, sizeof(b));
+            n = auth_move_statement(out, sizeof(out), (const uint8_t*)a, (const uint8_t*)b,
+                (uint32_t)strtoul(f[3], NULL, 10), (uint32_t)strtoul(f[4], NULL, 10));
         } else if (!strcmp(f[0], "chain")) {
             unhex(f[3], strlen(f[3]), a, sizeof(a));
             n = auth_chain_statement(out, sizeof(out), (uint32_t)strtoul(f[1], NULL, 10),

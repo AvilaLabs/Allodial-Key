@@ -216,10 +216,15 @@ gui_activity_t* make_unlocked_settings_activity(const bool has_old)
     btn_data_t menubtns[] = { { .txt = "Device", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_DEVICE },
         { .txt = "Duress PIN", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_WALLET_ERASE_PIN },
         { .txt = "Replace seed", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_REPLACE_SEED },
-        { .txt = "Remove old seed", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_REMOVE_OLD_SEED } };
+        { .txt = "Add seeds", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_ADD_SEEDS } };
 
-    // The fourth entry only when some slot holds an old seed
-    return make_menu_activity("Options", hdrbtns, 2, menubtns, has_old ? 4 : 3);
+    // While some slot holds an old seed no seeds can be added, and the fourth entry (there is room for no more) is
+    // for removing it
+    if (has_old) {
+        menubtns[3].txt = "Remove old seed";
+        menubtns[3].ev_id = BTN_SETTINGS_REMOVE_OLD_SEED;
+    }
+    return make_menu_activity("Options", hdrbtns, 2, menubtns, 4);
 }
 
 gui_activity_t* make_device_settings_activity(void)

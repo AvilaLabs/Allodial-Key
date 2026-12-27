@@ -1243,17 +1243,19 @@ bool derive_keychain(const bool temporary_restore, const char* mnemonic)
     return wallet_created;
 }
 
-// Key-set setup (keyset_setup.c): the 12 words of one seed, new (shown and confirmed) or entered.  The emulator has
-// no way to read words off its display or to type them, so there both give fixed words of the seed's 'index'.
+// Key-set setup (keyset_setup.c): the words of one seed, new (12, shown and confirmed) or entered (12 or 24: a seed
+// that others were added to can have either).  The emulator has no way to read words off its display or to type them,
+// so there both give fixed words of the seed's 'index'.
 #ifdef CONFIG_LIBJADE
-static bool keyset_fixed_words(const uint8_t index, char* mnemonic, const size_t len)
+static bool keyset_fixed_words(const uint8_t index, const size_t nwords, char* mnemonic, const size_t len)
 {
-    uint8_t entropy[BIP39_ENTROPY_LEN_128];
+    uint8_t entropy[BIP39_ENTROPY_LEN_256];
     for (size_t i = 0; i < sizeof(entropy); ++i) {
         entropy[i] = (uint8_t)(index * 17 + i + 1);
     }
     char* words = NULL;
-    JADE_WALLY_VERIFY(bip39_mnemonic_from_bytes(NULL, entropy, sizeof(entropy), &words));
+    const size_t entropy_len = nwords == 24 ? BIP39_ENTROPY_LEN_256 : BIP39_ENTROPY_LEN_128;
+    JADE_WALLY_VERIFY(bip39_mnemonic_from_bytes(NULL, entropy, entropy_len, &words));
     JADE_ASSERT(strlen(words) < len);
     strcpy(mnemonic, words);
     JADE_WALLY_VERIFY(wally_free_string(words));
@@ -1264,7 +1266,7 @@ static bool keyset_fixed_words(const uint8_t index, char* mnemonic, const size_t
 bool keyset_new_words(const uint8_t index, char* mnemonic, const size_t len)
 {
 #ifdef CONFIG_LIBJADE
-    return keyset_fixed_words(index, mnemonic, len);
+    return keyset_fixed_words(index, 12, mnemonic, len);
 #else
     return mnemonic_new(12, true, mnemonic, len);
 #endif
@@ -1272,10 +1274,17 @@ bool keyset_new_words(const uint8_t index, char* mnemonic, const size_t len)
 
 bool keyset_enter_words(const uint8_t index, char* mnemonic, const size_t len)
 {
+    gui_activity_t* const act = make_restore_mnemonic_activity(false);
+    gui_set_current_activity(act);
+    const int32_t ev_id = gui_activity_wait_button(act, BTN_RESTORE_MNEMONIC_12);
+    if (ev_id != BTN_RESTORE_MNEMONIC_12 && ev_id != BTN_RESTORE_MNEMONIC_24) {
+        return false;
+    }
+    const size_t nwords = ev_id == BTN_RESTORE_MNEMONIC_24 ? 24 : 12;
 #ifdef CONFIG_LIBJADE
-    return keyset_fixed_words(index, mnemonic, len);
+    return keyset_fixed_words(index, nwords, mnemonic, len);
 #else
-    return mnemonic_recover(12, false, RECOVERY_WORDS, mnemonic, len);
+    return mnemonic_recover(nwords, false, RECOVERY_WORDS, mnemonic, len);
 #endif
 }
 

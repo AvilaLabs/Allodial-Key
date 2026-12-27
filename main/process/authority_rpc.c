@@ -27,7 +27,8 @@ bool show_authority_request_activity(const auth_request_t* req);
 //   authority_get_everyday   {wallet?, generation}         -> {chain_code, privkey} (everyday branch), or with
 //                                                             more than one seed {branches: [[chain_code, privkey], ...]}
 //                                                             one per seed in slot order
-//   authority_get_password   {wallet?, site, number, old?} -> {key}: what the password is written from
+//   authority_get_password   {wallet?, site, number, old?, seeds?} -> {key}: what the password is written from
+//                                                             (seeds: the first ones only, before others were added)
 //                                                             (docs/PASSWORDS.md; old: as before a seed was replaced)
 //   authority_sign           {wallet?, context, message, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id}
@@ -41,7 +42,9 @@ bool show_authority_request_activity(const auth_request_t* req);
 //                                                          -> {signer_commitment, pubkey, id, ...}
 //   authority_swap           {wallet?, context, slot, sequence, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id, slot_keys, ...}
-//   then, after any of the last six:
+//   authority_move           {wallet?, context, generation, sequence, slots, old_slots, ae_host_commitments}
+//                                                          -> {signing, keys, threshold, key_set, id, everyday_pubkey}
+//   then, after any of the last seven:
 //   authority_signature      {ae_host_entropy}             -> 64-byte BIP340 signature over id
 //
 // A key set of n seeds with threshold m (keychain.h): 'signers' lists exactly m distinct slots (1 to n), the
@@ -55,7 +58,12 @@ bool show_authority_request_activity(const auth_request_t* req);
 // 'ae_host_entropies' (a list), the answer is {signatures: [...], hash_signature_parts} and the hash
 // signatures are fetched one signer after the other, {signer, part}, the parts in order.
 //
-// The sign-up, chain, contact and swap requests compose their statements (docs/PROTOCOL.md) from keys and
+// authority_move takes the listed exchange only.  'slots' are exactly m distinct slots, whose signatures are the new
+// keys'; 'old_slots' are up to n distinct slots, whose signatures are the keys' the account has now (none if those are
+// not on this device).  Both sign the same id with the same keys, so a slot in both signs once: the signers are
+// 'slots', then those of 'old_slots' that are not among them, and commitments, signatures and parts go by that order.
+//
+// The sign-up, chain, contact, swap and move requests compose their statements (docs/PROTOCOL.md) from keys and
 // values the device derives itself; authority_sign refuses a message that begins like any of them.
 //
 // Every request is shown in full and needs the user's accept on the last page.  Only the source that
@@ -121,7 +129,7 @@ static bool get_counter(jade_process_t* process, const CborValue* params, const 
 typedef struct {
     uint8_t n; // the key set: seeds
     uint8_t m; // threshold
-    uint8_t count; // signers, == m
+    uint8_t count; // signers, == m (a move: up to n)
     uint8_t slots[AUTH_SLOTS_MAX];
     bool multi; // the list shape of the exchange
     bool old[AUTH_SLOTS_MAX]; // signer i signs with its old seed
@@ -153,6 +161,51 @@ static bool get_slot(jade_process_t* process, const CborValue* params, uint8_t* 
     return true;
 }
 
+// A list of at most 'max' slots, each of 1 to n and named once
+static bool get_slots(const CborValue* params, const char* field, const size_t max, uint8_t* slots, uint8_t* count)
+{
+    CborValue arr, item;
+    size_t len = 0;
+    *count = 0;
+    if (!rpc_get_array(field, params, &arr, &len) || len > max
+        || cbor_value_enter_container(&arr, &item) != CborNoError) {
+        return false;
+    }
+    for (size_t i = 0; i < len; ++i) {
+        uint64_t v = 0;
+        if (!cbor_value_is_unsigned_integer(&item) || cbor_value_get_uint64(&item, &v) != CborNoError || v < 1
+            || v > keychain_slot_count() || cbor_value_advance(&item) != CborNoError || memchr(slots, (int)v, i)) {
+            return false;
+        }
+        slots[i] = (uint8_t)v;
+    }
+    *count = (uint8_t)len;
+    return true;
+}
+
+// 'ae_host_commitments', one per signer
+static bool get_commitments(jade_process_t* process, const CborValue* params, signing_t* sg)
+{
+    CborValue arr, item;
+    size_t len = 0;
+    bool ok = !rpc_has_field_data("ae_host_commitment", params)
+        && rpc_get_array("ae_host_commitments", params, &arr, &len) && len == sg->count
+        && cbor_value_enter_container(&arr, &item) == CborNoError;
+    for (size_t i = 0; ok && i < len; ++i) {
+        size_t n = AUTH_COMMITMENT_LEN;
+        ok = cbor_value_is_byte_string(&item) && cbor_value_get_string_length(&item, &n) == CborNoError
+            && n == AUTH_COMMITMENT_LEN
+            && cbor_value_copy_byte_string(&item, sg->host_commitment[i], &n, &item) == CborNoError
+            && n == AUTH_COMMITMENT_LEN;
+    }
+    if (!ok) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid ae_host_commitments");
+        return false;
+    }
+    sg->multi = true;
+    return true;
+}
+
 // 'signers' (exactly m distinct slots the device holds, the first m if left out) and the commitments
 static bool get_signing(jade_process_t* process, const CborValue* params, signing_t* sg)
 {
@@ -161,26 +214,10 @@ static bool get_signing(jade_process_t* process, const CborValue* params, signin
     sg->m = keychain_threshold();
     sg->count = sg->m;
     if (rpc_has_field_data("signers", params)) {
-        CborValue arr, item;
-        size_t len = 0;
-        if (!rpc_get_array("signers", params, &arr, &len) || len != sg->m || cbor_value_enter_container(&arr, &item) != CborNoError) {
+        uint8_t count;
+        if (!get_slots(params, "signers", sg->m, sg->slots, &count) || count != sg->m) {
             jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid signers");
             return false;
-        }
-        for (size_t i = 0; i < len; ++i) {
-            uint64_t v = 0;
-            if (!cbor_value_is_unsigned_integer(&item) || cbor_value_get_uint64(&item, &v) != CborNoError || v < 1
-                || v > sg->n || cbor_value_advance(&item) != CborNoError) {
-                jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid signers");
-                return false;
-            }
-            for (size_t j = 0; j < i; ++j) {
-                if (sg->slots[j] == v) {
-                    jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid signers");
-                    return false;
-                }
-            }
-            sg->slots[i] = (uint8_t)v;
         }
     } else {
         for (uint8_t i = 0; i < sg->m; ++i) {
@@ -212,23 +249,9 @@ static bool get_signing(jade_process_t* process, const CborValue* params, signin
         }
     }
     if (rpc_has_field_data("ae_host_commitments", params)) {
-        CborValue arr, item;
-        size_t len = 0;
-        bool ok = !rpc_has_field_data("ae_host_commitment", params)
-            && rpc_get_array("ae_host_commitments", params, &arr, &len) && len == sg->count
-            && cbor_value_enter_container(&arr, &item) == CborNoError;
-        for (size_t i = 0; ok && i < len; ++i) {
-            size_t n = AUTH_COMMITMENT_LEN;
-            ok = cbor_value_is_byte_string(&item) && cbor_value_get_string_length(&item, &n) == CborNoError
-                && n == AUTH_COMMITMENT_LEN
-                && cbor_value_copy_byte_string(&item, sg->host_commitment[i], &n, &item) == CborNoError
-                && n == AUTH_COMMITMENT_LEN;
-        }
-        if (!ok) {
-            jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid ae_host_commitments");
+        if (!get_commitments(process, params, sg)) {
             return false;
         }
-        sg->multi = true;
     } else if (sg->count == 1 && rpc_get_n_bytes("ae_host_commitment", params, AUTH_COMMITMENT_LEN, sg->host_commitment[0])) {
         sg->multi = false;
     } else {
@@ -617,8 +640,15 @@ void authority_get_password_process(void* process_ptr)
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid number");
         goto cleanup;
     }
+    // It is made of all the seeds, and one from before some were added of the first ones
+    uint32_t seeds = keychain_slot_count();
+    if (rpc_has_field_data("seeds", &params)
+        && (!rpc_get_uint32("seeds", &params, &seeds) || seeds < 1 || seeds > keychain_slot_count())) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid seeds");
+        goto cleanup;
+    }
     uint16_t olds = 0;
-    for (uint8_t slot = 1; slot <= keychain_slot_count(); ++slot) {
+    for (uint8_t slot = 1; slot <= seeds; ++slot) {
         olds |= keychain_slot_has_old(slot) ? (uint16_t)(1u << (slot - 1)) : 0;
     }
     if (rpc_has_field_data("old", &params) && (!rpc_get_bool("old", &params, &old) || (old && !olds))) {
@@ -631,7 +661,8 @@ void authority_get_password_process(void* process_ptr)
         .context_len = site_len,
         .sequence = number,
         .slots = keychain_slot_count(),
-        .old = old ? olds : 0 };
+        .old = old ? olds : 0,
+        .seeds = (uint8_t)seeds };
     if (!approve(process, &req)) {
         goto cleanup;
     }
@@ -641,7 +672,7 @@ void authority_get_password_process(void* process_ptr)
     uint8_t buf[128];
     SENSITIVE_PUSH(key, sizeof(key));
     SENSITIVE_PUSH(buf, sizeof(buf));
-    if (authority_password_key(old, wallet, site, site_len, number, key)) {
+    if (authority_password_key((uint8_t)seeds, old, wallet, site, site_len, number, key)) {
         jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), key, authority_password_reply);
         JADE_LOGI("Success");
     } else {
@@ -667,7 +698,7 @@ typedef struct {
     uint8_t everyday_pubkey[AUTH_PUBKEY_LEN];
     bool has_anchor;
     uint8_t anchor[AUTH_HASH_LEN];
-    // sign-up with more than one seed: the keys of every slot, in slot order, and the key set they make
+    // sign-up with more than one seed, and a move: the keys of every slot, in slot order, and the key set they make
     bool has_key_set;
     uint8_t n;
     uint8_t threshold;
@@ -730,7 +761,7 @@ void authority_commit_reply(const void* ctx, CborEncoder* container)
         cberr = cbor_encoder_close_container(&map, &arr);
         JADE_ASSERT(cberr == CborNoError);
 
-        // The keys: every slot's for a sign-up (the host needs them all for the key set), else the signers'
+        // The keys: every slot's for a sign-up or a move (the host needs them all for the key set), else the signers'
         const uint8_t keys = r->has_key_set ? r->n : r->count;
         cberr = cbor_encode_text_stringz(&map, "keys");
         JADE_ASSERT(cberr == CborNoError);
@@ -995,7 +1026,7 @@ void authority_sign_process(void* process_ptr)
         goto cleanup;
     }
     if (auth_message_is_statement(message, message_len)) {
-        // The device composes these itself, from its own keys (authority_signup, _chain, _contact, _swap)
+        // The device composes these itself, from its own keys (authority_signup, _chain, _contact, _swap, _move)
         jade_process_reject_message(
             process, CBOR_RPC_BAD_PARAMETERS, "Message is a protocol statement: use its own request");
         goto cleanup;
@@ -1073,6 +1104,26 @@ cleanup:
     return;
 }
 
+// The keys an account made or moved here gets: every seed's owner key pair, the key set they and the threshold make,
+// and the everyday key
+static bool derive_account_keys(const uint32_t wallet, const uint32_t generation, const char* context,
+    const size_t context_len, commit_reply_t* reply)
+{
+    reply->n = keychain_slot_count();
+    reply->threshold = keychain_threshold();
+    if (!authority_everyday_pubkey(wallet, generation, context, context_len, reply->everyday_pubkey)) {
+        return false;
+    }
+    for (uint8_t slot = 1; slot <= reply->n; ++slot) {
+        if (!authority_owner_slot_keys(slot, false, wallet, context, context_len, reply->all_pubkey[slot - 1],
+                reply->all_hash_pubkey[slot - 1])) {
+            return false;
+        }
+    }
+    authority_key_set_hash(reply->threshold, reply->n, reply->all_pubkey, reply->all_hash_pubkey, reply->key_set);
+    return true;
+}
+
 // An account at a recognizer: the statement names the key set (every seed's owner key pair and the
 // threshold), and the everyday key, all the device's own for (wallet, generation, context), so the host cannot
 // name keys of its choosing
@@ -1118,23 +1169,12 @@ void authority_signup_process(void* process_ptr)
     reply = JADE_CALLOC(1, sizeof(*reply));
     reply->has_everyday = true;
     reply->has_key_set = sg.n > 1;
-    reply->n = sg.n;
-    reply->threshold = sg.m;
     display_processing_message_activity();
-    bool ok = authority_everyday_pubkey(wallet, generation, context, context_len, reply->everyday_pubkey);
-    for (uint8_t slot = 1; ok && slot <= sg.n; ++slot) {
-        ok = authority_owner_slot_keys(
-            slot, false, wallet, context, context_len, reply->all_pubkey[slot - 1], reply->all_hash_pubkey[slot - 1]);
-    }
-    uint8_t key_set[AUTH_HASH_LEN];
-    if (ok) {
-        authority_key_set_hash(sg.m, sg.n, reply->all_pubkey, reply->all_hash_pubkey, key_set);
-        memcpy(reply->key_set, key_set, sizeof(key_set));
-    }
     statement = JADE_MALLOC(AUTH_MESSAGE_MAX_LEN + 1);
-    const size_t statement_len = ok ? auth_signup_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, key_set,
-                                          reply->everyday_pubkey, generation, challenge)
-                                    : 0;
+    const size_t statement_len = derive_account_keys(wallet, generation, context, context_len, reply)
+        ? auth_signup_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, reply->key_set, reply->everyday_pubkey, generation,
+              challenge)
+        : 0;
     if (!statement_len) {
         jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
         goto cleanup;
@@ -1337,6 +1377,90 @@ void authority_swap_process(void* process_ptr)
         .sequence = sequence,
         .slot = slot };
     request_signers(&req, &sg);
+    if (!approve(process, &req)) {
+        goto cleanup;
+    }
+    owner_signature(process, wallet, context, context_len, &sg, reply);
+
+cleanup:
+    free(statement);
+    free(reply);
+    return;
+}
+
+// An account moved to this device's keys: the statement names the key set and the everyday key, all derived here as
+// for a sign-up.  The new keys sign it ('slots'), and for an account that has some of these seeds already ('old_slots':
+// seeds were added since) so do the old ones, in the same approval.
+void authority_move_process(void* process_ptr)
+{
+    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
+    jade_process_t* process = process_ptr;
+    char* statement = NULL;
+    commit_reply_t* reply = NULL;
+
+    ASSERT_CURRENT_MESSAGE(process, "authority_move");
+    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    GET_MSG_PARAMS(process);
+
+    uint32_t wallet, generation, sequence;
+    char context[AUTH_CONTEXT_MAX_LEN + 1];
+    size_t context_len;
+    if (!get_indexes(process, &params, &wallet, &generation) || !get_context(process, &params, context, &context_len)
+        || !get_counter(process, &params, "sequence", &sequence)) {
+        goto cleanup;
+    }
+    // An account must not end up with keys that are gone with the next lock, and while a replaced seed is kept some
+    // accounts still wait for their swap: that comes first
+    if (keychain_has_temporary()) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Not with a temporary seed");
+        goto cleanup;
+    }
+    if (keychain_has_old()) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Remove the old seed first");
+        goto cleanup;
+    }
+    signing_t sg = { .n = keychain_slot_count(), .m = keychain_threshold() };
+    if (!get_slots(&params, "slots", sg.m, sg.slots, &sg.count) || sg.count != sg.m) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid slots");
+        goto cleanup;
+    }
+    uint8_t old_slots[AUTH_SLOTS_MAX], old_count;
+    if (!get_slots(&params, "old_slots", sg.n, old_slots, &old_count)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid old_slots");
+        goto cleanup;
+    }
+    auth_request_t req = { .kind = AUTH_REQ_MOVE,
+        .wallet = wallet,
+        .generation = generation,
+        .context = context,
+        .context_len = context_len,
+        .sequence = sequence };
+    request_signers(&req, &sg); // the pages name the new keys' signers here and the old keys' apart
+    for (uint8_t i = 0; i < old_count; ++i) {
+        req.old_keys |= (uint16_t)(1u << (old_slots[i] - 1));
+        if (!memchr(sg.slots, old_slots[i], sg.count)) {
+            sg.slots[sg.count++] = old_slots[i];
+        }
+    }
+    if (!get_commitments(process, &params, &sg)) {
+        goto cleanup;
+    }
+
+    reply = JADE_CALLOC(1, sizeof(*reply));
+    reply->has_everyday = true;
+    reply->has_key_set = true;
+    display_processing_message_activity();
+    statement = JADE_MALLOC(AUTH_MESSAGE_MAX_LEN + 1);
+    const size_t statement_len = derive_account_keys(wallet, generation, context, context_len, reply)
+        ? auth_move_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, reply->key_set, reply->everyday_pubkey, generation,
+              sequence)
+        : 0;
+    if (!statement_len) {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
+        goto cleanup;
+    }
+    authority_message_hash(context, context_len, statement, statement_len, reply->id);
+    req.hash = reply->id;
     if (!approve(process, &req)) {
         goto cleanup;
     }

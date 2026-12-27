@@ -23,8 +23,8 @@ from tests.ui_driver import Screens, nvs_build, nvs_parse
 CTX = 'shop.example'
 
 
-def words(index: int) -> str:
-    return ' '.join(K._entropy_to_words(bytes((index * 17 + i + 1) & 0xff for i in range(16))))
+def words(index: int, count: int = 12) -> str:
+    return ' '.join(K._entropy_to_words(bytes((index * 17 + i + 1) & 0xff for i in range(count * 4 // 3))))
 
 
 def owner_key(index: int, passphrase: str = '') -> bytes:
@@ -177,7 +177,7 @@ class SetupUi(unittest.TestCase):
         self.set_pin()
 
     def to_options(self):
-        """From the dashboard (Session, Air gap, Options) to the Options menu, on its last entry."""
+        """From the dashboard (Session, Air gap, Options) to the Options menu, on "Replace seed"."""
         if not self.back_on_options:
             self.step('right', 2)
         self.step(name='options-menu')
@@ -185,9 +185,9 @@ class SetupUi(unittest.TestCase):
 
     def leave_options(self, after_action=False):
         """The dashboard answers requests again: out of the Options menu.  Its back arrow follows its last entry,
-        or, when the menu was made again (after replacing or removing a seed), is the first thing selected."""
+        or, when the menu was made again (after replacing, adding or removing a seed), is the first thing selected."""
         if not after_action:
-            self.step('right')
+            self.step('right', 2)
         self.step(name='back-on-the-dashboard')
         self.back_on_options = True
 
@@ -257,9 +257,11 @@ class SetupUi(unittest.TestCase):
         self.begin()
         self.choose_two_of_three(restore=True)
         self.ui.shot('restore-pick')
-        self.step(name='restore-slot1-entered')              # slot 1 (the emulator gives its fixed words)
+        self.step(name='restore-slot1-how-many-words')
+        self.step(name='restore-slot1-entered')              # slot 1, 12 words (the emulator gives its fixed words)
         self.step()                                          # its passphrase: none
         self.step('right', 2)                                # Seed 3
+        self.step()
         self.step(name='restore-slot3-entered')
         self.step()                                          # its passphrase: none; two are set, two are needed:
         self.step()                                          # Done is offered, and selected: Done
@@ -317,6 +319,8 @@ class SetupUi(unittest.TestCase):
         self.step(name='replace-how')                        # new / new device only / enter words
         self.step('right', {'device': 1, 'words': 2}[how])
         self.step(name='replace-words')                      # the choice made
+        if how == 'words':
+            self.step()                                      # 12 words
         if how != 'device':
             self.passphrase(passphrase)
         self.ui.shot('replaced')
@@ -479,6 +483,238 @@ class SetupUi(unittest.TestCase):
         self.assertEqual(self.keyset(), (3, 2, [], []))
         self.assertEqual(self.slot_key(1), owner_key(0))
 
+    # -- adding seeds ----------------------------------------------------------------------------------------
+
+    def add_seeds(self, count=0, needed=0, hows=('new', 'new'), passes=None, upto=None):
+        """Options, Add seeds: turns of the wheel from the count and the threshold offered, how each seed is made and its
+        passphrase, to the summary's Continue.  Stops before the screen named by 'upto'."""
+        self.to_options()
+        self.step('right', name='add-entry')
+        self.step(name='add-1-accounts')
+        if upto == 'accounts':
+            return
+        self.step(name='add-2-how-many')
+        if upto == 'count':
+            return
+        self.step('right' if count >= 0 else 'left', abs(count))
+        self.step(name='add-3-needed')
+        if upto == 'needed':
+            return
+        self.step('right' if needed >= 0 else 'left', abs(needed))
+        self.step(name='add-4-how')
+        self.make_added(hows, passes, upto)
+
+    def make_added(self, hows, passes=None, upto=None):
+        for how in hows:
+            if upto == 'how':
+                return
+            self.step('right', {'new': 0, 'device': 1, 'words': 2, 'words24': 2}[how])
+            self.step()
+        if upto == 'refused':
+            return
+        for i, how in enumerate(hows):
+            self.ui.shot(f'add-5-seed-{i}')
+            if upto == 'words':
+                return
+            if how == 'words24':
+                self.step('right')
+            self.step()                                      # its words, or the note that there are none
+            if how != 'device':
+                if upto == 'passphrase':
+                    return
+                self.passphrase((passes or ['none'] * len(hows))[i])
+        self.ui.shot('add-6-summary')
+        if upto != 'summary':
+            self.step()
+            time.sleep(1)
+            self.ui.shot('add-7-done')
+
+    def finish_add(self):
+        self.step(name='add-8-options')                      # the message, and the Options menu made again
+        self.leave_options(after_action=True)
+
+    def storage(self):
+        return {(ns, k): v for ns, k, v in nvs_parse(self.ui.libjade('get_nvs'))}
+
+    def everyday(self, generation=0):
+        r = self.ui.accept(self.ui.send('authority_get_everyday', {'wallet': 0, 'generation': generation}))
+        return [tuple(b) for b in r['branches']] if 'branches' in r else [(r['chain_code'], r['privkey'])]
+
+    def test_add_two_seeds_to_one_and_restore_from_the_papers(self):
+        self.one_seed_wallet()
+        key, before, everyday = self.slot_key(1), self.storage(), self.everyday(3)
+        self.add_seeds()                                     # as offered: 2 more, 2 of 3
+        after = self.storage()
+        self.finish_add()
+        self.assertEqual(self.keyset(), (3, 2, [], []))
+        want = [owner_key(i) for i in range(3)]
+        self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], want)
+        self.assertEqual(key, want[0])
+        # two values were written, the other seeds and then a mark in the first one's that there are others
+        self.assertEqual({k for ns, k in after if before.get((ns, k)) != after[ns, k]}, {'seeds', 'blob'})
+        self.assertLessEqual(set(before), set(after))
+        # the smaller set's part of the everyday key comes first
+        grown = self.everyday(3)
+        seeds = [K.bip39_seed(words(i)) for i in range(3)]
+        self.assertEqual(grown, [K.everyday_branch(s, 0, 3) for s in seeds])
+        self.assertEqual(everyday, grown[:1])
+        self.logout_and_unlock()
+        self.assertEqual(self.keyset(), (3, 2, [], []))
+        self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], want)
+        # power lost between the two: the seeds were added
+        self.ui.call('logout')
+        now = self.storage()
+        self.ui.libjade('set_nvs', bytes=nvs_build([(ns, k, before[ns, k] if k == 'blob' else v) for (ns, k), v in now.items()]))
+        self.unlock()
+        self.assertEqual(self.keyset(), (3, 2, [], []))
+        self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], want)
+        # another device, from the papers
+        self.ui.reset()
+        self.back_on_options = False
+        self.restore_two_of_three()
+        self.assertEqual(self.keyset(), (3, 2, [], []))
+        self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], want)
+        self.assertEqual(self.everyday(3), grown)
+
+    def restore_two_of_three(self, first=12):
+        """All three from their words"""
+        self.begin()
+        self.choose_two_of_three(restore=True)
+        for slot in (1, 2, 3):
+            if slot > 1:                                     # from Seed 1, and once two are set from Done
+                self.step('right' if slot == 2 else 'left')
+            self.step()
+            if slot == 1 and first == 24:
+                self.step('right')
+            self.step()
+            self.step()                                      # no passphrase
+        self.step()                                          # Done
+        self.step(name='restore-all-summary')
+        self.set_pin()
+
+    def test_a_seed_of_24_words_grows_and_restores(self):
+        rid = self.ui.send('debug_set_mnemonic', {'mnemonic': words(0, 24), 'temporary_wallet': False})
+        time.sleep(1.5)
+        self.step()
+        self.ui.wait(rid, timeout=10)
+        self.auth = self.ui.send('auth_user', {'network': 'mainnet', 'epoch': int(time.time())})
+        time.sleep(2)
+        self.set_pin()
+        self.add_seeds()
+        self.finish_add()
+        want = [K.owner_pubkey(K.bip39_seed(words(0, 24)), 0, CTX), owner_key(1), owner_key(2)]
+        self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], want)
+        self.ui.reset()
+        self.back_on_options = False
+        self.restore_two_of_three(first=24)
+        self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], want)
+
+    def test_add_to_a_set_in_every_way(self):
+        """2 of 3 with passphrases, to 4 of 6: one device only, one entered with a passphrase, one of 24 words"""
+        self.set_up_two_of_three(('ask', 'keep', 'none'))
+        self.add_seeds(count=2, hows=('device', 'words', 'words24'), passes=(None, 'ask', 'keep'))
+        self.finish_add()
+
+        def check():
+            self.assertEqual(self.keyset(), (6, 4, [4], []))
+            self.assertEqual([self.slot_key(i) for i in (1, 2, 3, 5, 6)],
+                             [owner_key(0, 'pass1'), owner_key(1, 'pass2'), owner_key(2), owner_key(4, 'pass5'),
+                              K.owner_pubkey(K.bip39_seed(words(5, 24), 'pass6'), 0, CTX)])
+        check()
+        fourth = self.slot_key(4)
+        self.assertNotIn(fourth, [owner_key(i) for i in range(30)])
+        self.logout_and_unlock()
+        check()
+        self.assertEqual(self.slot_key(4), fourth)
+        # and again, by one, with the threshold turned down
+        self.add_seeds(needed=-2, hows=('new',))
+        self.finish_add()
+        self.assertEqual(self.keyset(), (7, 2, [4], []))
+        self.assertEqual(self.slot_key(7), owner_key(6))
+        self.logout_and_unlock()
+        self.assertEqual(self.keyset(), (7, 2, [4], []))
+
+    def test_backing_out_of_adding_changes_nothing(self):
+        self.one_seed_wallet()
+        before = self.storage()
+
+        def same(what):
+            self.leave_options(after_action=True)
+            self.assertEqual(self.keyset(), (1, 1, [], []), what)
+            self.assertEqual(self.slot_key(1), owner_key(0), what)
+            self.assertEqual(self.storage(), before, what)
+        for upto, event, times in (('accounts', 'left', 1), ('count', 'left', 2), ('needed', 'left', 2),
+                                   ('how', 'left', 1), ('words', 'left', 1), ('passphrase', 'left', 1), ('summary', 'left', 1)):
+            self.add_seeds(upto=upto)
+            self.step(event, times)                          # to Back
+            self.step(name=f'add-back-{upto}')
+            same(upto)
+        self.logout_and_unlock()
+        self.assertEqual(self.keyset(), (1, 1, [], []))
+
+    def test_too_few_written_down_is_refused_when_adding(self):
+        """1 seed with words, 2 added on the device only, 2 needed: the papers would not reach the threshold"""
+        self.one_seed_wallet()
+        self.add_seeds(hows=('device', 'device'), upto='refused')
+        self.ui.shot('add-refused')
+        self.step()                                          # Continue: asked again
+        self.make_added(('device', 'new'))
+        self.finish_add()
+        self.assertEqual(self.keyset(), (3, 2, [2], []))
+        self.assertEqual(self.slot_key(3), owner_key(2))
+        # those there are count too: 2 of the 4 are on the device only then, 3 would be needed
+        self.add_seeds(hows=('device',), upto='refused')
+        self.step()
+        self.make_added(('new',))
+        self.finish_add()
+        self.assertEqual(self.keyset(), (4, 3, [2], []))
+
+    def test_adding_a_seed_that_is_there_is_refused(self):
+        # the wallet's one seed is the emulator's second: the first added is another copy of it
+        rid = self.ui.send('debug_set_mnemonic', {'mnemonic': words(1), 'temporary_wallet': False})
+        time.sleep(1.5)
+        self.step()
+        self.ui.wait(rid, timeout=10)
+        self.auth = self.ui.send('auth_user', {'network': 'mainnet', 'epoch': int(time.time())})
+        time.sleep(2)
+        self.set_pin()
+        before = self.storage()
+        self.add_seeds(hows=('words', 'new'))
+        self.ui.shot('add-refused-same')
+        self.finish_add()
+        self.assertEqual(self.keyset(), (1, 1, [], []))
+        self.assertEqual(self.slot_key(1), owner_key(1))
+        self.assertEqual(self.storage(), before)
+
+    def test_no_adding_while_an_old_seed_is_kept(self):
+        """The place of "Add seeds" in the menu is "Remove old seed" then; after that, seeds can be added"""
+        self.set_up_two_of_three()
+        self.replace(1, passphrase='ask')
+        self.finish_replace()
+        self.leave_options(after_action=True)
+        self.to_options()
+        self.step('right', name='options-with-old-seed')
+        self.step()                                          # Old seed 1
+        self.step()
+        self.step('right')                                   # Yes, remove
+        self.step()
+        self.step()
+        self.leave_options(after_action=True)
+        self.assertEqual(self.keyset(), (3, 2, [], []))
+        self.add_seeds(hows=('new',))
+        self.finish_add()
+        self.assertEqual(self.keyset(), (4, 3, [], []))
+        want = [owner_key(15, 'pass1'), owner_key(1), owner_key(2), owner_key(3)]
+        self.assertEqual([self.slot_key(i) for i in (1, 2, 3, 4)], want)
+        self.logout_and_unlock()
+        self.assertEqual([self.slot_key(i) for i in (1, 2, 3, 4)], want)
+        # replacing goes on as before
+        self.replace(4)
+        self.finish_replace()
+        self.leave_options(after_action=True)
+        self.assertEqual(self.keyset(), (4, 3, [], [4]))
+        self.assertEqual(self.slot_key(4), owner_key(18))
+
     # -- a passphrase for each seed ----------------------------------------------------------------------------
 
     def test_passphrases_none_ask_keep_in_setup(self):
@@ -495,9 +731,11 @@ class SetupUi(unittest.TestCase):
     def test_restore_with_passphrases(self):
         self.begin()
         self.choose_two_of_three(restore=True)
-        self.step()                                          # seed 1 (the emulator gives its fixed words)
+        self.step()
+        self.step()                                          # seed 1, 12 words (the emulator gives its fixed words)
         self.passphrase('ask')
         self.step('right', 2)                                # seed 3
+        self.step()
         self.step()
         self.passphrase('keep')
         self.step()                                          # Done (two are set, two are needed)

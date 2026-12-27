@@ -133,7 +133,7 @@ static bool keyset_choose(uint8_t* n, uint8_t* m)
     }
 }
 
-// The 12 words of one seed, for slot 'slot' of 'n' ('m' needed to sign)
+// The words of one seed, for slot 'slot' of 'n' ('m' needed to sign)
 static bool slot_words(const uint8_t slot, const uint8_t n, const uint8_t m, const how_t how, const uint8_t index,
     char* words)
 {
@@ -546,6 +546,137 @@ cleanup:
         char line[32];
         snprintf(line, sizeof(line), "Seed %u replaced.", (unsigned)slot);
         await_message_3(line, "Swap it in at every", "recognizer");
+    }
+}
+
+// Add seeds to an unlocked wallet, one seed or a key set, and choose how many sign from now on.  The seeds there are
+// keep their slots and are not shown again; the new ones are made or entered as in setup, for the slots after them, so
+// that the papers of all restore as a set does.  Nothing changes before the last step.  Recognizers still
+// hold the keys of the seeds there were: each account has to be moved (authority_move).
+void keyset_add_seeds(void)
+{
+    const uint8_t have = keychain_slot_count();
+    const uint8_t* const wallet_key = keychain_get_wallet_key();
+    if (!keychain_get() || keychain_has_temporary() || !wallet_key) {
+        await_error_2("No saved seed", "to change here");
+        return;
+    }
+    if (keychain_has_old()) {
+        // A recognizer without the swap takes it from the old threshold only, and that is about to change
+        await_error_3("A replaced seed is", "still here. Finish,", "then remove it.");
+        return;
+    }
+    if (have >= KEYCHAIN_SLOTS_MAX) {
+        await_error_2("15 seeds are", "the most");
+        return;
+    }
+    {
+        const char* message[] = { "Every account must be", "moved afterwards,", "from the computer." };
+        if (!await_continueback_activity("Add seeds", message, 3, true)) {
+            return;
+        }
+    }
+
+    char labels[KEYCHAIN_SLOTS_MAX][24];
+    const size_t room = KEYCHAIN_SLOTS_MAX - have;
+    for (size_t i = 0; i < room; ++i) {
+        snprintf(labels[i], sizeof(labels[i]), i ? "%u seeds" : "%u seed", (unsigned)(i + 1));
+    }
+    const size_t more = pick_item("Add how many?", labels, room, have == 1 ? 1 : 0); // (one seed: 2 of 3)
+    if (more == room) {
+        return;
+    }
+    const uint8_t extra = (uint8_t)(more + 1);
+    const uint8_t n = have + extra;
+    for (size_t i = 0; i < n; ++i) {
+        snprintf(labels[i], sizeof(labels[i]), "%u of %u", (unsigned)(i + 1), (unsigned)n);
+    }
+    const size_t needed = pick_item("Needed to sign", labels, n, n / 2);
+    if (needed == n) {
+        return;
+    }
+    const uint8_t m = (uint8_t)(needed + 1);
+
+    // How each is made.  The seeds written down, those there are among them, must reach the threshold.
+    unsigned only_before = 0;
+    for (uint8_t slot = 1; slot <= have; ++slot) {
+        only_before += keychain_slot_device_only(slot) ? 1 : 0;
+    }
+    how_t how[KEYCHAIN_SLOTS_MAX];
+    uint16_t device_only;
+    while (true) {
+        device_only = 0;
+        for (uint8_t i = 0; i < extra; ++i) {
+            char title[40];
+            snprintf(title, sizeof(title), "Seed %u/%u, need %u", (unsigned)(have + 1 + i), (unsigned)n, (unsigned)m);
+            gui_activity_t* const act = make_keyset_replace_activity(title);
+            gui_set_current_activity(act);
+            const int32_t ev_id = gui_activity_wait_button(act, BTN_KEYSET_BACK);
+            if (ev_id == BTN_KEYSET_WRITTEN) {
+                how[i] = HOW_WRITTEN;
+            } else if (ev_id == BTN_KEYSET_WORDS) {
+                how[i] = HOW_WORDS;
+            } else if (ev_id == BTN_KEYSET_DEVICE_ONLY) {
+                how[i] = HOW_DEVICE_ONLY;
+                device_only |= (uint16_t)(1u << i);
+            } else {
+                return;
+            }
+        }
+        if (n - only_before - count_bits(device_only) >= m) {
+            break;
+        }
+        char line[32];
+        snprintf(line, sizeof(line), "%u are needed to sign", (unsigned)m);
+        await_error_3("Too few seeds are", "written down:", line);
+    }
+
+    char words[MNEMONIC_BUFLEN];
+    SENSITIVE_PUSH(words, sizeof(words));
+    char passphrase[PASSPHRASE_MAX_LEN + 1];
+    SENSITIVE_PUSH(passphrase, sizeof(passphrase));
+    const size_t seeds_len = extra * sizeof(keychain_seed_t);
+    keychain_seed_t* const seeds = JADE_CALLOC(extra, sizeof(keychain_seed_t));
+    SENSITIVE_PUSH(seeds, seeds_len);
+    bool done = false;
+    for (uint8_t i = 0; i < extra; ++i) {
+        const uint8_t slot = have + 1 + i;
+        pass_t pass = PASS_NONE;
+        passphrase[0] = '\0';
+        if (!slot_words(slot, n, m, how[i], (uint8_t)(slot - 1), words)
+            || (how[i] != HOW_DEVICE_ONLY && !choose_passphrase(slot, &pass, passphrase))) {
+            goto cleanup;
+        }
+        if (!words_to_slot(words, passphrase, pass, &seeds[i])) {
+            await_error_2("No seeds added:", "not made");
+            goto cleanup;
+        }
+    }
+    {
+        const unsigned only = only_before + count_bits(device_only);
+        char l1[32], l2[32], l3[32];
+        snprintf(l1, sizeof(l1), "%u seeds, %u needed", (unsigned)n, (unsigned)m);
+        snprintf(l2, sizeof(l2), "%u written down", (unsigned)(n - only));
+        snprintf(l3, sizeof(l3), "%u device only", only);
+        const char* message[] = { l1, l2, l3 };
+        if (!await_continueback_activity("Key set", message, 3, true)) {
+            goto cleanup;
+        }
+    }
+    display_processing_message_activity();
+    done = keychain_add_slots(seeds, extra, m, device_only, wallet_key, KEYCHAIN_WALLET_KEY_LEN);
+    if (!done) {
+        JADE_LOGE("Failed to add %u seeds", (unsigned)extra);
+        await_error_3("No seeds added:", "two seeds the same,", "or not saved");
+    }
+
+cleanup:
+    SENSITIVE_POP(seeds);
+    free(seeds);
+    SENSITIVE_POP(passphrase);
+    SENSITIVE_POP(words);
+    if (done) {
+        await_message_3("Seeds added. Now move", "every account to them", "from the computer.");
     }
 }
 

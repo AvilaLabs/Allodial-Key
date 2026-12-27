@@ -486,7 +486,7 @@ class Threshold(Base):
 
     def test_adopt_needs_the_same_number_of_seeds_and_threshold(self):
         rec, h = self.make(3, 2)
-        for seeds, m in ((h.seeds[:2], 2), (h.seeds, 3), (h.seeds[:1], 1), (h.seeds + [new_seed()], 2)):
+        for seeds, m in ((h.seeds[:2], 2), (h.seeds, 3), (h.seeds[:1], 1), ([new_seed()] + h.seeds, 2)):
             with self.subTest(n=len(seeds), m=m):
                 other = SoftwareHolder(seeds, threshold=m)
                 with self.assertRaises(HolderError):
@@ -778,6 +778,158 @@ class KeptEveryday(Base):
         self.assertEqual(h._everyday_seckey(CTX), K.everyday_seckey_from_branch(*K.everyday_branch(seed, 0, 3), CTX))
 
 
+class Grow(Base):
+    """Seeds are added to a holder: each account moves to all of them on its own, and until then its everyday key goes
+    on working and nothing else."""
+
+    def grown_holder(self, n=1, m=1, more=2, threshold=None):
+        rec, h = self.make(n, m)
+        self.assertFalse(h.grown(CTX))
+        h.add_seeds([new_seed() for _ in range(more)], threshold)
+        self.assertTrue(h.grown(CTX))
+        return rec, h
+
+    def test_from_one_and_from_a_set(self):
+        for n, m, more, threshold in ((1, 1, 2, None), (3, 2, 2, None), (3, 2, 1, 1), (2, 2, 13, 15), (1, 1, 1, 1)):
+            with self.subTest(n=n, m=m, more=more):
+                rec, h = self.grown_holder(n, m, more, threshold)
+                body = h.grow(rec.info(), CTX)
+                self.assertEqual((len(body['sigs']), len(body['new_sigs'])), (m, h.threshold))
+                self.assertEqual((len(body['keys']), body['threshold']), (n + more, h.threshold))
+                self.assertEqual(rec.move(body), {'ok': True})
+                h.moved(CTX, body)
+                self.assertFalse(h.grown(CTX))
+                self.assertEqual(h._account_id(CTX), self.account)
+                self.assertEqual({g: len(b) for g, b in h.kept.items()}, {1: n + more})
+                self.assertTrue(rec.signin(h.signin(rec.info(), CTX))['ok'])
+                self.assertTrue(rec.contact(h.set_contact(rec.info(), CTX, 'a@example.org', 1))['ok'])
+                with self.assertRaisesRegex(HolderError, 'no seeds were added'):
+                    h.grow(rec.info(), CTX)
+
+    def test_only_signing_in_until_it_is_moved(self):
+        rec, h = self.grown_holder()
+        for act in (lambda: h.set_contact(rec.info(), CTX, 'a@example.org', 1), lambda: h.replace(rec.info(), CTX, 5),
+                    lambda: h.register_chain(rec.info(), CTX, 1, 5), lambda: h.approve(rec.info(), CTX, 'hello'),
+                    lambda: h.swap(rec.info(), CTX, 1), lambda: h.swap(rec.info(), CTX, 3),
+                    lambda: h.move(rec.info(), CTX, SoftwareHolder(new_seed()))):
+            with self.assertRaisesRegex(HolderError, 'has to be moved'):
+                act()
+        self.assertTrue(rec.signin(h.signin(rec.info(), CTX))['ok'])
+        # a chain registered before goes on too
+        rec, h = self.make(1, 1)
+        self.assertTrue(rec.chain(h.register_chain(rec.info(), CTX, 1, 5))['ok'])
+        h.add_seeds([new_seed()] * 1)
+        self.assertTrue(rec.signin_chain(h.signin_chain(rec.info(), CTX))['ok'])
+
+    def test_half_way_over_several_sites(self):
+        """Three accounts at different everyday generations are moved one by one, the holder being made again from what
+        is kept in between; those not moved yet sign in all the way."""
+        first, added = new_seed(), [new_seed(), new_seed()]
+        h = SoftwareHolder(first)
+        recs = {c: Recognizer(c) for c in ('a.example', 'b.example', 'c.example')}
+        for c, rec in recs.items():
+            self.assertTrue(rec.signup(h.signup(rec.info(), c))['ok'])
+        for c, g in (('b.example', 5), ('c.example', 5), ('c.example', 20)):
+            self.assertTrue(recs[c].replace(h.replace(recs[c].info(), c, g))['ok'])
+        self.assertEqual(sorted(h.kept), [0, 5, 20])
+
+        def again(old):
+            new = SoftwareHolder([first, *added], generation=old.generation)
+            new.known, new.kept = copy.deepcopy(old.known), copy.deepcopy(old.kept)
+            return new
+        h = again(h)            # (with no word of the added seeds but the seeds themselves: as after a restart)
+        for i, c in enumerate(recs):
+            self.assertEqual([h.grown(x) for x in recs], [j >= i for j in range(3)])
+            body = h.grow(recs[c].info(), c)
+            self.assertNotIn(body['generation'], (0, 5, 20))
+            h = again(h)        # between making it and its being accepted, too
+            self.assertEqual(recs[c].move(body), {'ok': True}, c)
+            h.moved(c, body)
+            h = again(h)
+            for x, rec in recs.items():
+                self.assertTrue(rec.signin(h.signin(rec.info(), x))['ok'], x)
+        self.assertTrue(all(len(b) == 3 for b in h.kept.values()))
+        # and a new account gets all the seeds
+        rec = Recognizer('d.example')
+        self.assertTrue(rec.signup(h.signup(rec.info(), 'd.example'))['ok'])
+
+    def test_everyday_branches_of_the_smaller_set_are_the_first(self):
+        seeds = [new_seed() for _ in range(5)]
+        old, new = SoftwareHolder(seeds[:3], generation=2), SoftwareHolder(seeds, generation=2)
+        self.assertEqual(new._everyday_branches()[:3], old._everyday_branches())
+        # so a computer that lost the old ones, and has all of them again, still finds the account's key
+        rec = Recognizer(CTX)
+        self.assertTrue(rec.signup(old.signup(rec.info(), CTX))['ok'])
+        new.known = copy.deepcopy(old.known)
+        self.assertTrue(rec.signin(new.signin(rec.info(), CTX))['ok'])
+        self.assertEqual(new.everyday_seckey(CTX), old.everyday_seckey(CTX))
+        self.assertEqual(new.everyday_seckey(CTX, 2), old.everyday_seckey(CTX))
+
+    def test_generations(self):
+        rec, h = self.make(1, 1)
+        h.kept[3] = h._everyday_branches(3)
+        h.add_seeds([new_seed(), new_seed()])
+        for g in (0, 3, 17, -1):           # not above, made of fewer seeds, too far
+            with self.assertRaisesRegex(HolderError, 'too far'):
+                h.grow(rec.info(), CTX, g)
+        body = h.grow(rec.info(), CTX, 16)
+        self.assertEqual(body['generation'], 16)
+        self.assertTrue(rec.move(body)['ok'])
+
+    def test_other_seeds_do_not_count_as_added(self):
+        rec, h = self.make(1, 1)
+        other = SoftwareHolder([new_seed() for _ in range(3)])
+        other.known = copy.deepcopy(h.known)
+        self.assertFalse(other.grown(CTX))
+        with self.assertRaises(HolderError):
+            other.grow(rec.info(), CTX)
+
+    def test_a_slot_that_does_not_match_is_left_out(self):
+        """2 of 3, one seed lost and replaced and never swapped here, then seeds added: the other two still sign"""
+        rec, h = self.make(3, 2)
+        h.set_seed(2, new_seed())
+        h.add_seeds([new_seed()])
+        self.assertTrue(h.grown(CTX))
+        body = h.grow(rec.info(), CTX)
+        self.assertEqual([s['slot'] for s in body['sigs']], [1, 3])
+        self.assertEqual(rec.move(body), {'ok': True})
+
+    def test_the_body_is_good_once_and_here_only(self):
+        rec, h = self.grown_holder()
+        body = h.grow(rec.info(), CTX)
+        for change in ({'sigs': body['new_sigs'][1:2]}, {'new_sigs': body['new_sigs'][:1]}, {'new_sigs': body['sigs'] * 2},
+                       {'threshold': 1}, {'keys': body['keys'][:2]}, {'sequence': 2}, {'generation': 2}):
+            self.refused(rec.move(dict(body, **change)))
+        other = Recognizer('other.example')
+        self.assertTrue(other.signup(SoftwareHolder(h.seeds[0]).signup(other.info(), 'other.example'))['ok'])
+        self.refused(other.move(dict(body, account=next(iter(other.accounts)))))
+        self.assertTrue(rec.move(body)['ok'])
+        self.refused(rec.move(body), 'grow')
+        with self.assertRaises(HolderError):
+            h.grow({'context': 'evil.example', 'challenge': '00' * 16}, CTX)
+
+    def test_a_new_computer_takes_an_account_not_moved_yet(self):
+        rec, h = self.grown_holder(2, 2, 1)
+        new = SoftwareHolder(h.seeds)
+        found = rec.find({'curve': h._slot_keys(CTX, 1)[0].hex()})['accounts']
+        new.adopt(rec.info(), CTX, found)
+        self.assertTrue(new.grown(CTX))
+        self.assertTrue(rec.signin(new.signin(rec.info(), CTX))['ok'])
+        self.assertTrue(rec.move(new.grow(rec.info(), CTX))['ok'])
+        # not one with a slot that is somebody else's, even by its name
+        stranger = [dict(found[0], keys=[found[0]['keys'][0], {'curve': '11' * 32, 'hash': '22' * 32}])]
+        for account in (None, found[0]['account']):
+            with self.assertRaises(HolderError):
+                SoftwareHolder(h.seeds).adopt(rec.info(), CTX, stranger, account)
+
+    def test_a_move_does_not_bury_an_account_the_new_keys_have(self):
+        rec, h = self.make(1, 1)
+        to = SoftwareHolder([new_seed(), new_seed()])
+        self.assertTrue(rec.signup(to.signup(rec.info(), CTX))['ok'])
+        with self.assertRaisesRegex(HolderError, 'already'):
+            h.move(rec.info(), CTX, to)
+
+
 class HolderRules(Base):
     def test_threshold_must_fit(self):
         seeds = [new_seed() for _ in range(3)]
@@ -1053,6 +1205,41 @@ class Cli(unittest.TestCase):
             self.assertIn('every recognizer in the list (3) has the swap of seed 2', out)
             self.assertIn('can be removed on the device', out)
             self.assertNotIn('still lack', out)
+
+    def test_grow_all(self):
+        with tempfile.TemporaryDirectory() as home:
+            recs = {c: self.serve(c) for c in ('a.example', 'b.example', 'c.example')}
+            m = [K.new_mnemonic() for _ in range(3)]
+            base = ['--home', home, '--store', 'files', '--name', 'g']
+            one, three = ['--software-seed', m[0]], [x for mm in m for x in ('--software-seed', mm)]
+            for c, (_, url) in recs.items():
+                self.assertEqual(self.run_cli(*base, *one, '--url', url, 'signup', c)[0], 0)
+            self.assertIn('0 of 0', self.run_cli(*base, *one, 'grow-all')[1])
+            name = os.path.join(home, 'protocol-software-0-g.json')
+            with open(name) as f:
+                state = json.load(f)
+            state['recognizers']['b.example']['url'] = 'http://127.0.0.1:9'      # out of reach at first
+            with open(name, 'w') as f:
+                json.dump(state, f)
+            self.assertEqual(self.run_cli(*base, *three, '--url', recs['a.example'][1], 'grow', 'a.example')[0], 0)
+            code, out = self.run_cli(*base, *three, 'grow-all')
+            self.assertEqual(code, 1, out)
+            self.assertIn('1 of 2 accounts moved', out)
+            self.assertRegex(out, r'still to move: b\.example  \(not done\)')
+            for c, (rec, url) in recs.items():
+                self.assertEqual(self.run_cli(*base, *three, '--url', url, 'signin', c)[0], 0, c)
+                (acct,) = rec.accounts.values()
+                self.assertEqual(len(acct['keys']), 1 if c == 'b.example' else 3)
+            code, out = self.run_cli(*base, *three, '--url', recs['b.example'][1], 'contact', 'b.example', 'x@y.example', '1')
+            self.assertEqual(code, 1, out)
+            self.assertIn('moved', out)
+            self.assertEqual(self.run_cli(*base, *three, '--url', recs['b.example'][1], 'grow', 'b.example')[0], 0)
+            self.assertEqual(self.run_cli(*base, *three, 'grow-all')[0], 0)
+            with open(name) as f:
+                self.assertEqual({c: r['url'].rpartition(':')[0] for c, r in json.load(f)['recognizers'].items()},
+                                 dict.fromkeys(recs, 'http://127.0.0.1'))
+            with self.assertRaises(SystemExit):        # a move from the device: not possible
+                self.run_cli(*base, '--url', recs['a.example'][1], 'move', 'a.example')
 
     def test_swap_and_swap_all_for_one_seed_and_n_of_n(self):
         for count in (1, 2):

@@ -199,6 +199,31 @@ static void emit_signers(walk_t* w, const char* title, const auth_request_t* r)
     }
 }
 
+// The seeds that sign for the keys an account has now, five to a line, with more than one seed on the device
+static void emit_old_keys(walk_t* w, const char* title, const auth_request_t* r)
+{
+    if (!r->old_keys) {
+        return;
+    }
+    if (r->slots < 2) {
+        emit(w, title, "This seed signs for\nthe old keys too");
+        return;
+    }
+    char body[AUTH_PAGE_BODY_MAX + 1];
+    int len = snprintf(body, sizeof(body), "Seeds signing for\nthe old keys:");
+    size_t shown = 0;
+    for (size_t i = 0; i < AUTH_SLOTS_MAX && len > 0 && (size_t)len < sizeof(body); ++i) {
+        if ((r->old_keys >> i) & 1) {
+            len += snprintf(body + len, sizeof(body) - (size_t)len, "%s%u", shown++ % 5 == 0 ? "\n" : " ", (unsigned)(i + 1));
+        }
+    }
+    if (len <= 0 || (size_t)len >= sizeof(body)) {
+        w->overflow = true;
+        len = 0;
+    }
+    put_page(w, title, body, (size_t)len);
+}
+
 static void walk(walk_t* w, const auth_request_t* r)
 {
     char id[9] = "00000000";
@@ -280,6 +305,17 @@ static void walk(walk_t* w, const auth_request_t* r)
         emit_signers(w, "Signing", r);
         emit(w, "Confirm", "Replace the seed?\nID %s", id);
         return;
+    case AUTH_REQ_MOVE:
+        emit_value(w, "Move Account", "Move to this device the account at", r->context, r->context_len);
+        emit_wallet(w, "Move Account", r->wallet);
+        if (r->slots > 1) {
+            emit(w, "Move Account", "New account keys:\n%u seeds,\n%u needed", (unsigned)r->slots, (unsigned)r->threshold);
+        }
+        emit(w, "Move Account", "Everyday key\ngeneration #%u,\nsequence #%u", (unsigned)r->generation, (unsigned)r->sequence);
+        emit_signers(w, "Signing", r);
+        emit_old_keys(w, "Signing", r);
+        emit(w, "Confirm", "Move the account?\nID %s", id);
+        return;
     case AUTH_REQ_WATCHONLY:
         if (r->slots > 1) {
             emit(w, "Watch-only", "Share the watch-only\nkey of seed #%u\nof %u, identity\n#%u?", (unsigned)r->slot,
@@ -302,6 +338,11 @@ static void walk(walk_t* w, const auth_request_t* r)
         emit_wallet(w, "Site Password", r->wallet);
         if (r->sequence) {
             emit(w, "Site Password", "Password number:\n#%u", (unsigned)r->sequence);
+        }
+        if (r->seeds == 1 && r->slots > 1) {
+            emit(w, "Site Password", "The one made with\nthe first seed\nonly");
+        } else if (r->seeds != r->slots) {
+            emit(w, "Site Password", "The one made with\nthe first %u seeds\nonly", (unsigned)r->seeds);
         }
         if (r->old) {
             emit(w, "Site Password", "The one from before\na seed was\nreplaced");
@@ -356,6 +397,12 @@ static bool request_ok(const auth_request_t* r)
             return false;
         }
         break;
+    case AUTH_REQ_MOVE:
+        // current seeds only, and any of the device's slots for the old keys
+        if (r->old || !signers_ok(r) || r->slots < 1 || (r->old_keys >> r->slots)) {
+            return false;
+        }
+        break;
     case AUTH_REQ_SHARE_KEY:
     case AUTH_REQ_WATCHONLY:
         if (r->slots > 1 && (r->slot < 1 || r->slot > r->slots)) {
@@ -367,6 +414,9 @@ static bool request_ok(const auth_request_t* r)
         }
         break;
     case AUTH_REQ_PASSWORD:
+        if (r->seeds < 1 || r->seeds > r->slots || (r->old >> r->seeds)) {
+            return false;
+        }
         break;
     default:
         if (r->old) {
@@ -381,6 +431,7 @@ static bool request_ok(const auth_request_t* r)
     case AUTH_REQ_REPLACE:
     case AUTH_REQ_CHAIN:
     case AUTH_REQ_PASSWORD:
+    case AUTH_REQ_MOVE:
         return r->context != NULL;
     case AUTH_REQ_SIGNUP:
         return r->context && r->challenge;

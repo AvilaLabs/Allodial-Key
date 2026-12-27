@@ -112,6 +112,17 @@ def sum_ok(raw: bytes) -> bool:
 ONE_SEED = (1,)
 
 
+class MoveResult(NamedTuple):
+    """What the device derived and signed for an account that moves to its keys: as SignupResult, `signatures` for the
+    new keys (in the order of the slots asked for) and `old_signatures` for the keys the account has now (likewise)."""
+    keys: list
+    threshold: int
+    key_set: bytes
+    everyday: bytes
+    signatures: list
+    old_signatures: list
+
+
 def old_slots(old, slots) -> tuple:
     """The signers (a subset of `slots`, once each) that sign with their old seed, in ascending order."""
     ok = isinstance(old, (tuple, list)) and all(isinstance(x, int) and not isinstance(x, bool) for x in old)
@@ -648,12 +659,18 @@ class Device:
             raise DeviceError(0, 'bad everyday reply')
         return branches
 
-    def get_password_key(self, site: str, number: int = 0, wallet: int = 0, old: bool = False) -> bytes:
-        """What a device-only password is written from (passwords.write).  `old`: as before a seed was replaced."""
+    def get_password_key(self, site: str, number: int = 0, wallet: int = 0, old: bool = False,
+                         seeds: int = None) -> bytes:
+        """What a device-only password is written from (passwords.write).  `old`: as before a seed was replaced.
+        `seeds`: how many seeds the device had when the password was made, if some were added since; without it the
+        password is made of all there are now."""
         if not context_valid(site) or not (isinstance(number, int) and 0 <= number <= passwords.NUMBER_MAX):
             raise MessageError('invalid site or number')
+        if seeds is not None and not (isinstance(seeds, int) and 1 <= seeds <= P.SLOTS_MAX):
+            raise MessageError('invalid number of seeds')
         r = self.call('authority_get_password', dict(self._base(wallet), site=site, number=number,
-                                                     **({'old': True} if old else {})))
+                                                     **({'old': True} if old else {}),
+                                                     **({'seeds': seeds} if seeds is not None else {})))
         key = r.get('key') if isinstance(r, dict) else None
         if not isinstance(key, bytes) or len(key) != 32:
             raise DeviceError(0, 'bad password reply')
@@ -694,7 +711,7 @@ class Device:
         return branches[0]
 
     def _owner_signature(self, method: str, params: dict, expect_id, expect_pubkey, expect_hash_pubkey,
-                         slots=ONE_SEED, listed: bool = False, old=()):
+                         slots=ONE_SEED, listed: bool = False, old=(), named: bool = False):
         """The anti-exfil exchange with each signer.  Returns (reply, [OwnerSignature per signer, in the order
         of `slots`]) only after checking every signature: the BIP340 one is valid, over the expected
         hash, with the nonce the device committed to before seeing our entropy; the hash-based one is
@@ -707,13 +724,13 @@ class Device:
         which a sign-up needs for the keys of every slot) the list shape described in
         main/process/authority_rpc.c.  `reply` is the device's first reply: for the list shape with the
         signers' own keys in 'pubkeys' and 'hash_pubkeys' (by signer), whatever the shape.  `old` are the signers
-        whose old seed signs (the expected keys are then theirs)."""
+        whose old seed signs (the expected keys are then theirs).  `named`: `params` say who signs already."""
         slots = signing_slots(slots)
         old = old_slots(old, slots)
         k = len(slots)
         listed = listed or k != 1
         rhos = [os.urandom(32) for _ in slots]
-        extra = {} if slots == ONE_SEED else {'signers': list(slots)}
+        extra = {} if named or slots == ONE_SEED else {'signers': list(slots)}
         if old:
             extra['old'] = list(old)
         if listed:
@@ -732,7 +749,7 @@ class Device:
                         raise TypeError
                     commitments = [c for c, _ in signing]
                     rdevs = [d for _, d in signing]
-                    if 'key_set' in reply:        # a sign-up: every slot's keys, the signers' among them
+                    if 'key_set' in reply:        # a sign-up or a move: every slot's keys, the signers' among them
                         pairs = [(a, b) for a, b in keys]
                         if not all(1 <= x <= len(pairs) for x in slots):
                             raise TypeError
@@ -832,7 +849,7 @@ class Device:
         check(context, message)  # don't send what the device must refuse anyway
         if P.statement_start(message):
             raise MessageError('this is a protocol statement: the device signs it only through '
-                               'signup, chain, contact or swap, which build it from its own keys')
+                               'signup, chain, contact, swap or move, which build it from its own keys')
         mh = message_hash(context, message)
         if screen.pages(screen.SIGN, wallet=wallet, context=context, message=message, hash32=mh,
                         **self._shown(slots, old)) is None:
@@ -862,6 +879,24 @@ class Device:
                                             expect_hash_pubkey, slots, old=old)
         return reply['everyday_pubkey'], self._out(sigs)
 
+    @staticmethod
+    def _account_keys(reply, n: int, m: int, listed: bool) -> tuple:
+        """(key set, everyday key) of an account the device makes or moves: the key set is made here, from the key pairs
+        the device reports, which are left in reply['all_keys']."""
+        epk = reply.get('everyday_pubkey') if isinstance(reply, dict) else None
+        if not (isinstance(epk, bytes) and is_xonly_pubkey(epk)):
+            raise DeviceError(0, 'bad keys in reply')
+        keys = [(a, b) for a, b in reply['keys']] if listed else [(reply['pubkey'], reply['hash_pubkey'])]
+        if len(keys) != n or listed and reply.get('threshold') != m or not all(
+                isinstance(a, bytes) and is_xonly_pubkey(a) and isinstance(b, bytes) and len(b) == hashsig.PK_LEN
+                for a, b in keys):
+            raise DeviceError(0, 'bad keys in reply')
+        ks = key_set(keys, m)
+        if listed and reply.get('key_set') != ks:
+            raise DeviceError(0, 'the device\'s key set is not the one of its keys')
+        reply['all_keys'], reply['the_key_set'] = keys, ks
+        return ks, epk
+
     def signup(self, context: str, generation: int, challenge: bytes, wallet: int = 0, expect_pubkey: bytes = None,
                expect_hash_pubkey: bytes = None, slots=ONE_SEED, key_set_info=None) -> SignupResult:
         """Create an account: the device derives its own everyday key for (generation, context) and the owner
@@ -879,25 +914,7 @@ class Device:
         n, m = (key_set_info or self.key_set_info())[:2]
 
         def statement(reply):
-            epk = reply.get('everyday_pubkey') if isinstance(reply, dict) else None
-            if not (isinstance(epk, bytes) and is_xonly_pubkey(epk)):
-                raise DeviceError(0, 'bad keys in reply')
-            if n > 1:
-                keys = [(a, b) for a, b in reply['keys']]
-                if len(keys) != n or reply.get('threshold') != m or not all(
-                        isinstance(a, bytes) and is_xonly_pubkey(a) and isinstance(b, bytes) and len(b) == hashsig.PK_LEN
-                        for a, b in keys):
-                    raise DeviceError(0, 'bad keys in reply')
-            else:
-                keys = [(reply['pubkey'], reply['hash_pubkey'])]
-                if not (isinstance(keys[0][0], bytes) and is_xonly_pubkey(keys[0][0]) and isinstance(keys[0][1], bytes)
-                        and len(keys[0][1]) == hashsig.PK_LEN):
-                    raise DeviceError(0, 'bad keys in reply')
-            ks = key_set(keys, m)
-            if 'key_set' in reply and reply['key_set'] != ks:
-                raise DeviceError(0, 'the device\'s key set is not the one of its keys')
-            reply['all_keys'], reply['the_key_set'] = keys, ks
-            return P.signup_statement(ks, epk, generation, challenge)
+            return P.signup_statement(*self._account_keys(reply, n, m, n > 1), generation, challenge)
 
         if screen.pages(screen.SIGNUP, wallet=wallet, generation=generation, context=context, challenge=challenge,
                         hash32=bytes(32), slots=n, threshold=m, signers=slots) is None:
@@ -907,6 +924,46 @@ class Device:
                                             lambda r: message_hash(context, statement(r)),
                                             expect_pubkey, expect_hash_pubkey, slots, listed=n > 1)
         return SignupResult(reply['all_keys'], m, reply['the_key_set'], reply['everyday_pubkey'], sigs)
+
+    def move(self, context: str, generation: int, sequence: int, wallet: int = 0, slots=None, old_slots=(),
+             key_set_info=None, old_keys=None) -> MoveResult:
+        """Move an account to the keys of all the seeds here: the device derives them and the everyday key as for a
+        sign-up, composes the move statement (docs/PROTOCOL.md section 5) and signs it with `slots` (as many as its
+        threshold, the first ones by default) for the new keys and with `old_slots` for the keys the account has now:
+        none when those are not on this device.  One approval covers both.  The statement is rebuilt here from the
+        keys the device reports.  `old_keys` are the (curve key, hash-based key) the recognizer holds for each of
+        `old_slots`: a KeyMismatch gives the positions in `old_slots` of those that are not the device's, and then
+        nothing was signed.  `key_set_info` as for signup."""
+        if not context_valid(context):
+            raise MessageError('invalid context')
+        if not (isinstance(generation, int) and 0 <= generation <= P.GENERATION_MAX):
+            raise MessageError('invalid generation')
+        if not (isinstance(sequence, int) and 0 <= sequence <= P.DEVICE_SEQUENCE_MAX):
+            raise MessageError('invalid sequence')
+        n, m = (key_set_info or self.key_set_info())[:2]
+        slots = signing_slots(tuple(range(1, m + 1)) if slots is None else slots)
+        olds = signing_slots(old_slots) if old_slots else ()
+        if old_keys is not None and len(old_keys) != len(olds):
+            raise MessageError('expected a key pair for each old slot')
+        if screen.pages(screen.MOVE, wallet=wallet, generation=generation, context=context, sequence=sequence,
+                        hash32=bytes(32), slots=n, threshold=m, signers=slots, old=olds) is None:
+            raise MessageError('the device cannot show this request')
+        # a slot in both signs once (main/process/authority_rpc.c)
+        signers = slots + tuple(s for s in olds if s not in slots)
+        want = dict(zip(olds, old_keys or ()))
+        curves, hashes = ([want.get(s, (None, None))[i] for s in signers] for i in (0, 1))
+        params = dict(self._base(wallet), context=context, generation=generation, sequence=sequence,
+                      slots=list(slots), old_slots=list(olds))
+        try:
+            reply, sigs = self._owner_signature(
+                'authority_move', params,
+                lambda r: message_hash(context, P.move_statement(*self._account_keys(r, n, m, True), generation, sequence)),
+                curves, hashes, signers, listed=True, named=True)
+        except KeyMismatch as e:
+            raise KeyMismatch('key', [olds.index(signers[i]) for i in e.signers]) from None
+        by = dict(zip(signers, sigs))
+        return MoveResult(reply['all_keys'], m, reply['the_key_set'], reply['everyday_pubkey'],
+                          [by[s] for s in slots], [by[s] for s in olds])
 
     def chain(self, context: str, generation: int, series: int, length: int, wallet: int = 0,
               expect_pubkey: bytes = None, expect_hash_pubkey: bytes = None, slots=ONE_SEED, old=()):

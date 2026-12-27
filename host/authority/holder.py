@@ -11,7 +11,9 @@ Each returns the JSON request body for section 8's transport.
 
 With n seeds an owner action carries signatures from m different slots, the account's threshold
 (PROTOCOL.md section 2), the everyday key is made from all n seeds' (keys.everyday_combine, so every seed
-must be present to derive it), and `swap` replaces one seed's key pair at a recognizer.
+must be present to derive it), and `swap` replaces one seed's key pair at a recognizer.  When seeds are added,
+the accounts there are keep the keys of the first ones until `grow` moves each to all of them; until then only
+the everyday key works there.
 State a holder keeps between calls: `generation` (the everyday key in use),
 `chains` (context -> series, generation, position of the next value) and
 `known` (context -> the account and key pairs the recognizer holds, from the
@@ -36,6 +38,13 @@ class HolderError(ValueError):
 
 class AlreadySwapped(HolderError):
     """The recognizer already holds the keys the slot's seed has now."""
+
+
+class NotMoved(HolderError):
+    """Seeds were added since the account got its keys: grow() moves it to all of them, and that comes first."""
+
+    def __init__(self, context):
+        super().__init__(f'seeds were added since: {context} has to be moved to them first')
 
 
 class DeviceUnavailable(HolderError):
@@ -129,8 +138,14 @@ class Holder:
         return self._owner_sign(context, slots, P.swap_statement(slot, curve, hash_pk, sequence))
 
     # shared -------------------------------------------------------------------
+    def _branches_at(self, context: str, generation: int):
+        """The everyday branches of a generation that the key at this recognizer is made of: the first ones, for an
+        account that does not have the seeds added since."""
+        branches, rec = self._everyday_branches(generation), self.known.get(context)
+        return branches[:len(rec['keys'])] if rec and generation == rec.get('generation') else branches
+
     def _everyday_seckey(self, context: str) -> bytes:
-        return K.everyday_seckey_from_branches(self._everyday_branches(self._gen(context)), context)
+        return K.everyday_seckey_from_branches(self._branches_at(context, self._gen(context)), context)
 
     @staticmethod
     def _check_context(info, expect: str) -> str:
@@ -166,6 +181,7 @@ class Holder:
     def _signers(self, context: str, avoid=()) -> list:
         """The slots to sign an owner action at this recognizer: as many as its threshold, from the slots
         (but `avoid`) whose seed gives the keys the recognizer holds for that slot."""
+        self._not_grown(context)
         rec = self.known.get(context)
         need = rec['threshold'] if rec else self.threshold
         stored = rec['keys'] if rec else None
@@ -274,7 +290,7 @@ class Holder:
         """The everyday private key for a context, of the generation this recognizer is at or of another one
         (which a device holder then asks the device for, if it is not kept)."""
         return K.everyday_seckey_from_branches(
-            self._everyday_branches(self._gen(context) if generation is None else generation), context)
+            self._branches_at(context, self._gen(context) if generation is None else generation), context)
 
     def register_chain(self, info, expect: str, series: int, length: int) -> dict:
         context = self._check_context(info, expect)
@@ -308,6 +324,7 @@ class Holder:
         if rec is None:
             raise HolderError('no record of an account at this recognizer: the account is named by the keys it '
                               'was created with')
+        self._not_grown(context)
         stored = rec['swap_sequence']
         sequence = stored + 1 if sequence is None else sequence
         if not isinstance(sequence, int) or isinstance(sequence, bool) or not stored < sequence <= stored + P.SWAP_STEP:
@@ -343,7 +360,10 @@ class Holder:
         rec = self.known.get(context)
         if rec is None:
             raise HolderError('no record of an account at this recognizer')
-        generation = max(to.generation, rec['generation'] + 1) if generation is None else generation
+        slots = self._signers(context)
+        if context in to.known:
+            raise HolderError(f'the new keys have an account at {context} already')
+        generation = min(max(to.generation, rec['generation'] + 1), rec['generation'] + P.REPLACE_STEP) if generation is None else generation
         if not rec['generation'] < generation <= min(rec['generation'] + P.REPLACE_STEP, P.GENERATION_MAX):
             raise HolderError('that everyday key is too far from the one the recognizer has')
         sequence = rec['swap_sequence'] + 1
@@ -351,14 +371,81 @@ class Holder:
         statement = P.move_statement(K.key_set(pairs, to.threshold), everyday, generation, sequence)
         return {'account': rec['account'], 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs],
                 'threshold': to.threshold, 'everyday': everyday.hex(), 'generation': generation, 'sequence': sequence,
-                'sigs': self._sigs(self._owner_sign(context, self._signers(context), statement)),
+                'sigs': self._sigs(self._owner_sign(context, slots, statement)),
                 'new_sigs': self._sigs(new)}
 
     def moved(self, context: str, body: dict):
         """Record, in the holder that has the new keys, that the recognizer accepted a body made by move."""
-        self.known[context] = {'account': body['account'], 'threshold': body['threshold'], 'keys': body['keys'],
-                               'swap_sequence': body['sequence'], 'generation': body['generation']}
+        self.known[context] = dict(self.known.get(context, {}), account=body['account'], threshold=body['threshold'],
+                                   keys=body['keys'], swap_sequence=body['sequence'], generation=body['generation'])
         self.chains.pop(context, None)
+        self._prune()
+
+    # seeds added ---------------------------------------------------------------
+    def grown(self, context: str) -> bool:
+        """True if seeds were added since this account got its keys: it has fewer slots than this holder has seeds, and
+        its threshold is met by those of them whose keys are the ones of the seed in the same slot.  Until grow() moves
+        it, only the everyday key works there."""
+        rec = self.known.get(context)
+        return bool(rec) and self._more_than(len(rec['keys'])) and len(self._old_signers(context, rec)) >= rec['threshold']
+
+    def _more_than(self, seeds: int) -> bool:
+        return seeds < self.slot_count
+
+    def _not_grown(self, context: str):
+        if self.grown(context):
+            raise NotMoved(context)
+
+    def _held(self) -> tuple:
+        """(seeds, threshold) that owner actions are signed with now"""
+        return self.slot_count, self.threshold
+
+    def _old_signers(self, context: str, rec) -> list:
+        """The slots of a record whose seed gives the keys in it"""
+        return [i for i, k in enumerate(rec['keys'], 1)
+                if self._slot_keys(context, i) == (bytes.fromhex(k['curve']), bytes.fromhex(k['hash']))]
+
+    def _grow_generation(self, rec, seeds: int, wanted: int = None) -> int:
+        """The everyday generation for an account that grows: `wanted`, or one that all the seeds make here already, else
+        the next.  Never one that is kept, or in use, with fewer branches: those accounts need theirs until they move."""
+        first, last = rec['generation'] + 1, min(rec['generation'] + P.REPLACE_STEP, P.GENERATION_MAX)
+        short = {g for g, b in self.kept.items() if len(b) < seeds} \
+            | {r['generation'] for r in self.known.values() if 'generation' in r and len(r['keys']) < seeds}
+        for g in (self.generation, max(short) + 1, *range(first, last + 1)) if wanted is None else (wanted,):
+            if first <= g <= last and g not in short:
+                return g
+        raise HolderError('that everyday key is too far from the one the recognizer has, or made of fewer seeds')
+
+    def grow(self, info, expect: str, generation: int = None) -> dict:
+        """Move an account to the keys of all this holder's seeds, after some were added (PROTOCOL.md section 5): a body
+        as move() makes, signed by the seeds the account has and by the new set.  Call moved() once the recognizer has
+        accepted it.  Every account is moved on its own; the others go on working with the everyday key they have."""
+        context = self._check_context(info, expect)
+        rec = self.known.get(context)
+        if rec is None:
+            raise HolderError('no record of an account at this recognizer')
+        if not self.grown(context):
+            raise HolderError('no seeds were added since this account got its keys')
+        n, m = self._held()
+        generation = self._grow_generation(rec, n, generation)
+        sequence = rec['swap_sequence'] + 1
+        if sequence > P.DEVICE_SEQUENCE_MAX:
+            raise HolderError(f'the device signs sequences up to {P.DEVICE_SEQUENCE_MAX}')
+        pairs, everyday, old, new = self._grow_signed(context, generation, sequence, rec)
+        return {'account': rec['account'], 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs],
+                'threshold': m, 'everyday': everyday.hex(), 'generation': generation, 'sequence': sequence,
+                'sigs': self._sigs(old), 'new_sigs': self._sigs(new)}
+
+    def _grow_signed(self, context: str, generation: int, sequence: int, rec):
+        """([(owner key, hash-based owner key)] per slot, everyday key, [(slot, sig, hash_sig)] of the slots the
+        account has, the same of the new set)"""
+        old, new = self._old_signers(context, rec)[:rec['threshold']], list(range(1, self.threshold + 1))
+        if any(self._seed_to_sign(context, s) != self.seeds[s - 1] for s in new):
+            raise HolderError('swap the replaced seed there first')
+        # one signature of a slot serves for both
+        pairs, everyday, sigs = self._move_signed(context, generation, sequence, sorted({*old, *new}))
+        self.generation = max(self.generation, generation)
+        return pairs, everyday, [s for s in sigs if s[0] in old], [s for s in sigs if s[0] in new]
 
     # find ----------------------------------------------------------------------
     def find_keys(self, context: str, old: bool = False):
@@ -390,13 +477,17 @@ class Holder:
     def adopt(self, info, expect: str, accounts, account: str = None) -> dict:
         """Take, from the accounts a recognizer's `find` returned, the one that is this holder's, and keep its
         record in `known` (PROTOCOL.md section 5).  Someone else can name this holder's public key in an account of
-        their own, so an account is taken by itself only if it has this holder's number of seeds and threshold and
+        their own, so an account is taken by itself only if it has this holder's number of seeds and threshold (or fewer
+        seeds: it is from before some were added, and has to be moved) and
         every slot holds a key this holder derives from its current or its old seed of that slot, and it is the only
         one.  Anything else raises HolderError listing the candidates, and the person picks one by `account` (an
         account that has the same number of seeds and threshold)."""
         context = self._check_context(info, expect)
         found = [c for c in map(self._candidate, accounts if isinstance(accounts, list) else []) if c]
-        same = [c for c in found if len(c['keys']) == self.slot_count and c['threshold'] == self.threshold]
+        def ours(c):
+            return all(self._can_sign(context, i, k) for i, k in enumerate(c['keys'], 1))
+        same = [c for c in found if len(c['keys']) == self.slot_count and c['threshold'] == self.threshold
+                or len(c['keys']) < self.slot_count and ours(c)]
         mine = {}
         if account is not None:
             account = account.lower()
@@ -407,7 +498,7 @@ class Holder:
             chosen = picked[0]
         else:
             for c in same:
-                mine[c['account']] = all(self._can_sign(context, i, c['keys'][i - 1]) for i in range(1, self.slot_count + 1))
+                mine[c['account']] = ours(c)
             ok = [c for c in same if mine[c['account']]]
             if len(ok) != 1:
                 lines = [f'  {c["account"]}  ({"every slot is derived from a seed here" if mine[c["account"]] else "some slot is not"})'
@@ -463,6 +554,15 @@ class SoftwareHolder(Holder):
         if keep_old:
             self.retired[slot] = self.seeds[slot - 1]
         self.seeds[slot - 1] = bytes(seed)
+
+    def add_seeds(self, seeds, threshold: int = None):
+        """Seeds for the slots after the ones there are, and a new threshold: each account then has to be moved (grow)"""
+        used = {self.generation} | {r['generation'] for r in self.known.values() if 'generation' in r}
+        more = SoftwareHolder([*self.seeds, *seeds], self.wallet, max(used) + 1, threshold)     # (checks them)
+        for g in used:
+            self._everyday_branches(g)      # as in set_seed: the accounts there are need the ones they have
+        self.seeds, self.slot_count, self.threshold = more.seeds, more.slot_count, more.threshold
+        self.generation = more.generation
 
     def _hash_key_of(self, seed: bytes, context: str):
         if (seed, context) not in self._hash_keys:
@@ -556,6 +656,7 @@ class DeviceHolder(Holder):
         self._keys = {}         # (context, slot) -> owner keys the device gave
         self._bad = {}          # context -> slots the recognizer's keys do not match
         self._use_old = {}      # context -> slots that sign with their old seed there (the keys it holds)
+        self._set = None if threshold is None else (self._n, threshold)     # what the device holds, once it is known
 
     @property
     def slot_count(self):
@@ -564,11 +665,21 @@ class DeviceHolder(Holder):
     @property
     def threshold(self):
         if self._m is None:
-            n, m = self.device.key_set_info()[:2]
+            n, m = self._held()
+            if n > self._n:
+                raise HolderError('seeds were added on the device: this computer needs its new everyday key first')
             if n != self._n:
                 raise HolderError(f'the device holds {n} seeds but this computer has {self._n} everyday branches')
             self._m = m
         return self._m
+
+    def _held(self):
+        if self._set is None:
+            self._set = tuple(self.device.key_set_info()[:2])
+        return self._set
+
+    def _more_than(self, seeds):
+        return seeds < self._n or seeds < self._held()[0]
 
     @property
     def everyday(self):
@@ -639,6 +750,7 @@ class DeviceHolder(Holder):
         return self._keys.get((context, slot), (None, None))
 
     def _signers(self, context, avoid=()):
+        self._not_grown(context)
         rec = self.known.get(context)
         need = rec['threshold'] if rec else self.threshold
         if rec and len(rec['keys']) != self.slot_count:
@@ -706,6 +818,60 @@ class DeviceHolder(Holder):
         for i, pair in enumerate(r.keys):
             self._keys[(context, i + 1)] = pair
         return list(r.keys), r.everyday, self._each(slots, r.signatures)
+
+    def _move_signed(self, context, generation, sequence, slots):
+        everyday = xonly_pubkey(K.everyday_seckey_from_branches(self._everyday_branches(generation), context))
+        r = self.device.move(context, generation, sequence, self.wallet, slots=slots, key_set_info=self._held())
+        if r.everyday != everyday:
+            raise HolderError('the device\'s everyday key is not the one of the branches it gave this computer')
+        for i, pair in enumerate(r.keys, 1):
+            self._keys[(context, i)] = pair
+        return list(r.keys), r.everyday, self._each(slots, r.signatures)
+
+    def _old_signers(self, context, rec):
+        # by the keys seen so far: the device is asked for none here, and grow() finds out about the others
+        want = {i: (bytes.fromhex(k['curve']), bytes.fromhex(k['hash'])) for i, k in enumerate(rec['keys'], 1)}
+        return [i for i in want if i not in self._bad.get(context, ())
+                and self._keys.get((context, i), want[i]) == want[i]]
+
+    def grow(self, info, expect, generation=None):
+        self._set = None        # the seeds were added since this was last asked, maybe
+        return super().grow(info, expect, generation)
+
+    def _grow_signed(self, context, generation, sequence, rec):
+        n, m = self._held()
+        new = list(range(1, m + 1))
+        while True:
+            old = self._old_signers(context, rec)[:rec['threshold']]
+            if len(old) < rec['threshold']:
+                raise HolderError(f'{rec["threshold"]} seeds that match the keys this recognizer holds are needed; '
+                                  f'have {len(old)}')
+            try:
+                r = self.device.move(context, generation, sequence, self.wallet, slots=new, old_slots=old,
+                                     key_set_info=(n, m), old_keys=[self._stored(context, s) for s in old])
+                break
+            except KeyMismatch as e:
+                self._bad.setdefault(context, set()).update(old[i] for i in e.signers)
+        # as after a replacement: take the branches, and check they make the key the device just signed for
+        branches = self.kept.get(generation) or self.device.get_everyday_branches(generation, self.wallet)
+        if len(branches) != n or xonly_pubkey(K.everyday_seckey_from_branches(branches, context)) != r.everyday:
+            raise HolderError('the device\'s everyday key is not the one of the branches it gave this computer')
+        if generation > self.generation or self._n != n:
+            self.move_to(generation, branches)
+        self.kept[generation] = list(branches)
+        for i, pair in enumerate(r.keys, 1):
+            self._keys[(context, i)] = pair
+        return list(r.keys), r.everyday, self._each(old, r.old_signatures), self._each(new, r.signatures)
+
+    def moved(self, context, body):
+        super().moved(context, body)
+        self._bad.pop(context, None)        # these are the keys the device has now
+        self._use_old.pop(context, None)
+
+    def move_to(self, generation, branches):
+        super().move_to(generation, branches)
+        if len(self.kept[generation]) != self._n:       # seeds were added
+            self._n, self._m, self._set = len(self.kept[generation]), None, None
 
     def _chain_signed(self, context, series, length, slots):
         mine = P.chain_anchor(P.chain_seed(self._everyday_seckey(context), series), length)

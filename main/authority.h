@@ -107,9 +107,10 @@ bool authority_sign(uint8_t slot, bool old, uint32_t wallet, const char* context
 // The secret that the password for (wallet, site, number) is written from (docs/PASSWORDS.md): with one seed
 // its key at the path above, with more TH("authority/v0/password/multi", k_1 || ... || k_n).  A site is named
 // like a context, but by another tag, so no password shares a key with a sign-in.  'old': each slot that has an
-// old seed uses that one, for the password a site had before a seed was replaced.
+// old seed uses that one, for the password a site had before a seed was replaced.  'seeds': made of the first ones only,
+// for one from before others were added (else all there are).
 // Caller must SENSITIVE_PUSH the key.
-bool authority_password_key(bool old, uint32_t wallet, const char* site, size_t site_len, uint32_t number,
+bool authority_password_key(uint8_t seeds, bool old, uint32_t wallet, const char* site, size_t site_len, uint32_t number,
     uint8_t key[AUTH_PRIVKEY_LEN]);
 
 // The owner's hash-based key for (wallet, context): the quantum path.

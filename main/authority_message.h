@@ -33,8 +33,8 @@ bool auth_context_valid(const char* context, size_t len);
 bool auth_message_valid(const char* message, size_t len);
 
 // True if the text begins with the first words of a statement the protocol
-// defines (docs/PROTOCOL.md): 'sign up', 'sign in', 'contact', 'chain', 'swap'.  The
-// device signs those only through the requests that build them itself.
+// defines (docs/PROTOCOL.md): 'sign up', 'sign in', 'contact', 'chain', 'swap',
+// 'move'.  The device signs those only through the requests that build them itself.
 bool auth_message_is_statement(const char* message, size_t len);
 
 bool auth_address_valid(const char* address, size_t len);
@@ -49,6 +49,9 @@ size_t auth_signup_statement(char* out, size_t out_len, const uint8_t* key_set, 
 // "swap slot <i> curve <hex> hash <hex> sequence <n>": slot i (1 to 15) now holds this key pair
 size_t auth_swap_statement(char* out, size_t out_len, uint32_t slot, const uint8_t* curve_pubkey,
     const uint8_t* hash_pubkey, uint32_t sequence);
+// "move keys <hex> everyday <hex> generation <g> sequence <n>": the account now belongs to this key set
+size_t auth_move_statement(char* out, size_t out_len, const uint8_t* key_set, const uint8_t* everyday_pubkey,
+    uint32_t generation, uint32_t sequence);
 size_t auth_chain_statement(
     char* out, size_t out_len, uint32_t generation, uint32_t series, const uint8_t* anchor, uint32_t length);
 // 'address' NULL removes the contact ("contact none sequence n")

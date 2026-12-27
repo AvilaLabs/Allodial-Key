@@ -91,6 +91,8 @@ static inline const char* value_heading(const auth_request_t* r)
         snprintf(head, sizeof(head), "Replace seed #%u at", (unsigned)r->slot);
         return head;
     }
+    case AUTH_REQ_MOVE:
+        return "Move to this device the account at";
     default:
         return NULL;
     }

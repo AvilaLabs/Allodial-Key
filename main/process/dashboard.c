@@ -116,6 +116,7 @@ void authority_signup_process(void* process_ptr);
 void authority_chain_process(void* process_ptr);
 void authority_contact_process(void* process_ptr);
 void authority_swap_process(void* process_ptr);
+void authority_move_process(void* process_ptr);
 void authority_get_keyset_process(void* process_ptr);
 void authority_prove_process(void* process_ptr);
 void authority_add_holder_process(void* process_ptr);
@@ -159,8 +160,9 @@ gui_activity_t* make_session_activity(void);
 bool derive_keychain(bool temporary_restore, const char* mnemonic);
 void initialise_with_mnemonic(bool temporary_restore);
 
-// Replace one seed of the key set (keyset_setup.c)
+// Change the seeds of the key set (keyset_setup.c)
 void keyset_replace_seed(void);
+void keyset_add_seeds(void);
 void keyset_remove_old_seed(void);
 
 // Version info reply
@@ -426,6 +428,8 @@ static void dispatch_message(jade_process_t* process)
             task_function = authority_get_keyset_process;
         } else if (IS_METHOD("authority_swap")) {
             task_function = authority_swap_process;
+        } else if (IS_METHOD("authority_move")) {
+            task_function = authority_move_process;
         } else if (IS_METHOD("authority_add_holder")) {
             task_function = authority_add_holder_process;
         } else if (IS_METHOD("authority_remove_holder")) {
@@ -1195,6 +1199,11 @@ static void handle_settings(const bool startup_menu)
         case BTN_SETTINGS_REPLACE_SEED:
             keyset_replace_seed();
             // The menu is made afresh: it shows "Remove old seed" now
+            act = create_settings_menu(false);
+            break;
+
+        case BTN_SETTINGS_ADD_SEEDS:
+            keyset_add_seeds();
             act = create_settings_menu(false);
             break;
 

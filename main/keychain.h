@@ -131,6 +131,13 @@ WARN_UNUSED_RESULT bool keychain_replace_slot(
 // no interruption loses it.  On any failure memory and storage are as they were.
 WARN_UNUSED_RESULT bool keychain_replace_first(const keychain_t* keydata, const char* mnemonic, passphrase_freq_t freq,
     bool device_only, uint8_t userdata, const uint8_t* aeskey, size_t aeslen);
+// Add 'extra' seeds (derived, with their entropy if they are asked for) in the slots after the ones there are, and set
+// the threshold; bit i of 'device_only' is for the i-th of them.  The seeds there are keep their slots.  Not while an
+// old seed is kept: recognizers that still wait for its swap want it signed by the old threshold.  Stored under
+// 'aeskey' as keychain_replace_slot does; an interruption leaves the seeds as they were or all of them added, and on any
+// other failure memory and storage are as they were.
+WARN_UNUSED_RESULT bool keychain_add_slots(const keychain_seed_t* seeds, uint8_t extra, uint8_t threshold,
+    uint16_t device_only, const uint8_t* aeskey, size_t aeslen);
 // Drop the old seed of a slot, from memory and storage
 WARN_UNUSED_RESULT bool keychain_remove_old(uint8_t slot, const uint8_t* aeskey, size_t aeslen);
 

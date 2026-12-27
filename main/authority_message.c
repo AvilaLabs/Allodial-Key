@@ -110,6 +110,20 @@ size_t auth_swap_statement(char* out, const size_t out_len, const uint32_t slot,
     return (n > 0 && (size_t)n < out_len && auth_message_valid(out, (size_t)n)) ? (size_t)n : 0;
 }
 
+size_t auth_move_statement(char* out, const size_t out_len, const uint8_t* key_set, const uint8_t* everyday_pubkey,
+    const uint32_t generation, const uint32_t sequence)
+{
+    if (!out || !key_set || !everyday_pubkey || generation > AUTH_GENERATION_MAX || sequence > AUTH_SEQUENCE_MAX) {
+        return 0;
+    }
+    char keys[65], everyday[65];
+    put_hex(keys, key_set, 32);
+    put_hex(everyday, everyday_pubkey, 32);
+    const int n = snprintf(out, out_len, "move keys %s everyday %s generation %u sequence %u", keys, everyday,
+        (unsigned)generation, (unsigned)sequence);
+    return (n > 0 && (size_t)n < out_len && auth_message_valid(out, (size_t)n)) ? (size_t)n : 0;
+}
+
 size_t auth_chain_statement(char* out, const size_t out_len, const uint32_t generation, const uint32_t series,
     const uint8_t* anchor, const uint32_t length)
 {

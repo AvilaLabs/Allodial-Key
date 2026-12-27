@@ -272,7 +272,7 @@ class Statements(unittest.TestCase):
         r = random.Random(11)
         reqs, want = [], []
         for _ in range(300):
-            kind = r.choice(['signup', 'chain', 'contact', 'swap'])
+            kind = r.choice(['signup', 'chain', 'contact', 'swap', 'move'])
             b32 = lambda: r.choice([bytes(32), b'\xff' * 32, r.randbytes(32)])      # noqa: E731
             if kind == 'signup':
                 k, e, g, c = b32(), b32(), r.choice([0, 1, 1023, r.randrange(1024)]), r.randbytes(16)
@@ -282,6 +282,10 @@ class Statements(unittest.TestCase):
                 slot, cu, h, seq = r.randrange(1, 16), b32(), b32(), r.choice([0, 1, 2**20, r.randrange(2**20)])
                 reqs.append(f'swap {slot} {cu.hex()} {h.hex()} {seq}')
                 want.append(P.swap_statement(slot, cu, h, seq))
+            elif kind == 'move':
+                k, e, g, seq = b32(), b32(), r.choice([0, 1, 1023, r.randrange(1024)]), r.choice([0, 1, 2**20, r.randrange(2**20)])
+                reqs.append(f'move {k.hex()} {e.hex()} {g} {seq}')
+                want.append(P.move_statement(k, e, g, seq))
             elif kind == 'chain':
                 g, s, a, n = r.randrange(1024), r.choice([0, 1, 2**20, r.randrange(2**20)]), b32(), r.choice([1, 10000, r.randrange(1, 10001)])
                 reqs.append(f'chain {g} {s} {a.hex()} {n}')
@@ -297,7 +301,8 @@ class Statements(unittest.TestCase):
     def test_out_of_range_refused(self):
         a, c = ('02' * 32), ('07' * 16)
         reqs = [f'signup {a} {a} 1024 {c}', f'signup {a} {a} 2147483647 {c}', f'signup {a} {a} 0 {"07" * 15}',
-                f'swap 0 {a} {a} 1', f'swap 16 {a} {a} 1', f'swap 1 {a} {a} 1048577', f'chain 1024 1 {a} 3', f'chain 0 1048577 {a} 3', f'chain 0 1 {a} 0', f'chain 0 1 {a} 10001',
+                f'swap 0 {a} {a} 1', f'swap 16 {a} {a} 1', f'swap 1 {a} {a} 1048577',
+                f'move {a} {a} 1024 1', f'move {a} {a} 2147483647 1', f'move {a} {a} 0 1048577', f'chain 1024 1 {a} 3', f'chain 0 1048577 {a} 3', f'chain 0 1 {a} 0', f'chain 0 1 {a} 10001',
                 'contact 6d 1048577', 'contact - 1048577', 'contact 20 1',
                 f'contact {("61" * 257)} 1']
         for req, got in zip(reqs, run_statements(reqs)):
@@ -305,14 +310,14 @@ class Statements(unittest.TestCase):
 
     def test_statement_starts_refused_in_free_text(self):
         msgs = ['sign up everyday', 'sign up', 'sign in challenge x', 'sign in', 'contact none sequence 1',
-                'contact', 'chain generation 0', 'chain', 'swap slot 2', 'swap', 'swaps', 'signup', 'contacts', 'chains of thought',
+                'contact', 'chain generation 0', 'chain', 'swap slot 2', 'swap', 'move keys 00', 'move', 'moved', 'swaps', 'signup', 'contacts', 'chains of thought',
                 'Sign up', ' sign up', 'x sign up', 'sign upon', 'sign inside', 'hello', 'a']
         got = run_statements([f'start {m.encode().hex() if m.strip() == m else "20" + m.strip().encode().hex()}'
                               for m in msgs])
         for m, g in zip(msgs, got):
             self.assertEqual(g['start'], P.statement_start(m), m)
-        self.assertTrue(all(g['start'] for g in got[:10]))
-        self.assertFalse(any(g['start'] for g in got[10:]))
+        self.assertTrue(all(g['start'] for g in got[:12]))
+        self.assertFalse(any(g['start'] for g in got[12:]))
 
 
 class StatementScreens(unittest.TestCase):
@@ -408,11 +413,15 @@ class KeySetScreens(unittest.TestCase):
                             (screen.CONTACT, w, 0, c, None, 7, 0, n, m, 1, sg),
                             (screen.SWAP, w, 0, c, None, 1048576, 0, n, m, n, sg),
                             (screen.SWAP, w, 0, c, None, 0, 0, n, m, 1, sg),
+                            (screen.MOVE, w, 1023, c, None, 1048576, 0, n, m, 1, sg),
+                            (screen.MOVE, w, 0, c, None, 1, 0, n, m, 1, sg, tuple(range(1, n + 1))),
+                            (screen.MOVE, w, 3, c, None, 1, 0, n, m, 1, sg, (n,)),
                             (screen.SHARE_KEY, w, 0, c, None, 0, 0, n, m, n, ()),
                             (screen.WATCHONLY, w, 0, None, None, 0, 0, n, m, 2, ()),
                             (screen.EVERYDAY, w, 5, None, None, 0, 0, n, m, 1, ()),
-                            (screen.PASSWORD, w, 0, c, None, 0, 0, n, m, 1, ()),
-                            (screen.PASSWORD, w, 0, c, None, 1023, 0, n, m, 1, (), (1,))]
+                            (screen.PASSWORD, w, 0, c, None, 0, 0, n, m, n, ()),
+                            (screen.PASSWORD, w, 0, c, None, 1023, 0, n, m, 1, (), (1,)),
+                            (screen.PASSWORD, w, 0, c, None, 3, 0, n, m, (n + 1) // 2, ())]
         return out
 
     @staticmethod
@@ -421,7 +430,8 @@ class KeySetScreens(unittest.TestCase):
         return screen.pages(k, wallet=w, generation=g, context=c, message=m if k == screen.SIGN else None,
                             hash32=bytes.fromhex('deadbeef'), challenge=m if k == screen.SIGNUP else None,
                             series=n1, length=n2, sequence=n1, address=m if k == screen.CONTACT else None,
-                            slots=n, threshold=t, slot=sl, signers=sg, old=o[0] if o else ())
+                            slots=n, threshold=t, slot=sl, signers=sg, old=o[0] if o else (),
+                            seeds=sl if k == screen.PASSWORD else None)
 
     def test_pages_agree_and_fit(self):
         reqs = self.reqs()
@@ -458,6 +468,40 @@ class KeySetScreens(unittest.TestCase):
         self.assertEqual(bodies(0, 0, ()), ['Password for:\nbank.example', end])
         self.assertEqual(bodies(2, 7, (1,)), ['Password for:\nbank.example', 'In identity:\n#2', 'Password number:\n#7',
                                              'The one from before\na seed was\nreplaced', end])
+
+    def test_a_password_of_fewer_seeds_says_so(self):
+        def req(n, seeds, old=()):
+            return screen.PASSWORD, 0, 0, 'bank.example', None, 0, 0, n, 1, seeds, (), old
+
+        def bodies(*a):
+            return [b for _, b in run_req_set([req(*a)])[0]['pages']][1:-1]
+        self.assertEqual(bodies(3, 3), [])
+        self.assertEqual(bodies(3, 1), ['The one made with\nthe first seed\nonly'])
+        self.assertEqual(bodies(15, 14), ['The one made with\nthe first 14 seeds\nonly'])
+        self.assertEqual(bodies(3, 2, (1,)), ['The one made with\nthe first 2 seeds\nonly', 'The one from before\na seed was\nreplaced'])
+        for bad in (req(3, 0), req(3, 4), req(1, 2), req(3, 1, (2,))):
+            self.assertEqual((run_req_set([bad])[0]['pages'], self.py(bad)), (None, None))
+
+    def test_a_move_says_where_to_and_who_signs_for_what(self):
+        def bodies(n, m, sg, old):
+            return [b for _, b in run_req_set([(screen.MOVE, 0, 4, 'bank.example', None, 9, 0, n, m, 1, sg, old)])[0]['pages']]
+        where, numbers = 'Move to this device the account at:\nbank.example', 'Everyday key\ngeneration #4,\nsequence #9'
+        end = 'Move the account?\nID deadbeef'
+        self.assertEqual(bodies(1, 1, (1,), ()), [where, numbers, end])
+        self.assertEqual(bodies(1, 1, (1,), (1,)), [where, numbers, 'This seed signs for\nthe old keys too', end])
+        keys = 'New account keys:\n3 seeds,\n2 needed'
+        self.assertEqual(bodies(3, 2, (1, 3), ()), [where, keys, numbers, '2 of 3 seeds sign:\n1 3', end])
+        self.assertEqual(bodies(3, 2, (1, 2), (3, 1)), [where, keys, numbers, '2 of 3 seeds sign:\n1 2',
+                                                       'Seeds signing for\nthe old keys:\n1 3', end])
+        bad = [(screen.MOVE, 0, 1, 'a', None, 1, 0, 3, 2, 1, (1, 2), (4,)),      # a slot the device does not have
+               (screen.MOVE, 0, 1, 'a', None, 1, 0, 1, 1, 1, (1,), (2,)),
+               (screen.MOVE, 0, 1, 'a', None, 1, 0, 3, 2, 1, (1,), ()),          # not the threshold
+               (screen.MOVE, 0, 1, 'a', None, 1, 0, 3, 2, 1, (1, 1), ()),
+               (screen.MOVE, 0, 1, None, None, 1, 0, 1, 1, 1, (1,), ())]
+        for req, cv in zip(bad, run_req_set(bad)):
+            self.assertIsNone(cv['pages'], req)
+            if req[3]:
+                self.assertIsNone(self.py(req), req)
 
     def test_one_seed_reads_as_before(self):
         for req in [(screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 1, 1, 1, ()), (screen.SIGNUP, 0, 3, 'a', bytes(16), 0, 0, 1, 1, 1, ()),
