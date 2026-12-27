@@ -8,7 +8,9 @@ PICTURES=dir saves the pages."""
 import hashlib
 import json
 import os
+import time
 import unittest
+from unittest import mock
 
 from authority import keys as K
 from authority import passwords as W
@@ -256,6 +258,17 @@ class Page(D.Page):
         self.assertEqual(self.page.due, 1)
         self.assertEqual(self.dev.calls.count(('everyday', 0)), 1)
 
+    def test_the_earlier_key_comes_sooner_than_the_page_is_done(self):
+        """On a slow computer the page may still be ending when the device has answered."""
+        self.start()
+        self.add('a.example')
+        put_everyday(self.store, 0, everyday_record(0, 1, [K.everyday_branch(SEED, 0, 1)]))
+        real = self.page._outcome
+        with mock.patch.object(self.page, '_outcome', lambda work: (real(work), time.sleep(0.5))[0]):
+            self.page.look()
+            self.until(lambda: self.page.due == 1 and not self.page.busy, 8)
+        self.assertEqual(self.page.state, 'list')
+
     def test_after_seeds_were_added(self):
         """What was made before is still made from the seeds there were then, and what is made from now on from all."""
         more = [SEED, K.bip39_seed('zoo ' * 11 + 'wrong'), K.bip39_seed('legal winner thank year wave sausage worth useful legal winner thank yellow')]
@@ -371,7 +384,7 @@ class Page(D.Page):
         self.until(lambda: self.page.carried == 'later')        # by itself: nothing that looks like an error
         self.ready()
         self.assertEqual((self.key.error, self.page.error, dev.carried), ('', '', had))
-        self.assertTrue(self.shown('text', words.CARRIED['later']))
+        self.until(lambda: self.shown('text', words.CARRIED['later']))
         self.picture('passwords-later')
         self.click('Sync')                                      # asked for: it is said
         self.ready()

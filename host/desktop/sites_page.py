@@ -45,7 +45,7 @@ class Passwords(QObject, Worker):
         self._home, self._store_kind, self._key = home, store, key
         self._state, self._list, self._chosen, self._note = 'looking', [], '', ''
         self._added, self._copied, self._revealed = '', ('', ''), ('', '', '')
-        self._again, self._saved, self._came, self._unopened, self._seeds = {}, False, -1, b'', 1
+        self._again, self._saved, self._came, self._unopened, self._seeds, self._wants = {}, False, -1, b'', 1, None
         self._carried = (carry.NEVER, 0)
         key.synced.connect(self._on_synced)
         self._clipboard = Clipboard(self, self._forgotten)
@@ -222,8 +222,7 @@ class Passwords(QObject, Worker):
                     sites = S.Sites() if raw is None else self._opened(raw, store)
                     out = act(sites, generation, len(branches))
                 except NeedsKey as e:
-                    self._unopened, self._seeds = e.raw, e.seeds
-                    self.wanted.emit(e.generation, name)
+                    self._unopened, self._seeds, self._wants = e.raw, e.seeds, (e.generation, name)
                     return
                 if save or (raw is not None and S.Sites.head(raw)['generation'] != generation):
                     S.write(os.path.join(self._home, S.NAME), sites.seal(branches, IDENTITY, generation))
@@ -320,7 +319,10 @@ class Passwords(QObject, Worker):
         self._carried = carry.state(self._home)
         self.changed.emit()
         saved, self._saved = self._saved, False
-        came, self._came = self._came, -1
+        wants, self._wants = self._wants, None
+        came, self._came = (-1, self._came) if wants else (self._came, -1)
+        if wants:       # only now: with the key there it is done again, which a page at work does not take
+            self._on_wanted(*wants)
         if came >= 0:
             self._on_synced(came)
         if saved:
