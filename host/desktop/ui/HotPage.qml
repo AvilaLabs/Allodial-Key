@@ -6,6 +6,7 @@ import QtQuick.Layouts
 Item {
     id: page
     required property var key
+    required property var browsers
     required property var hot
     required property var inbox
     required property bool listening      // whether sites can reach this app
@@ -82,7 +83,7 @@ Item {
                     : 'Sites cannot ask for a sign-in here, because another program has taken the place where they look for this app. It may be a second copy of it.'
                 color: page.listening ? Theme.mid : Theme.red; Layout.topMargin: 8
             }
-            Said { visible: page.key.everyday; text: 'Number ' + page.key.everydayNumber + ' is on this computer.'; color: Theme.ink; Layout.topMargin: 8 }
+            Said { visible: page.key.everyday; text: 'Key number ' + page.key.everydayNumber + ' is on this computer.'; color: Theme.ink; Layout.topMargin: 8 }
             Pill {
                 visible: !page.key.everyday && !page.hot.damaged
                 enabled: !page.working
@@ -121,6 +122,9 @@ Item {
                 Said { text: page.key.due === 1 ? 'One password is still to be changed.' : page.key.due + ' passwords are still to be changed.'; color: Theme.copper }
                 Pill { soft: true; text: 'See which'; enabled: !page.working; onClicked: page.passwords() }
             }
+
+            Line { visible: ways.visible }
+            Browsers { id: ways; browsers: page.browsers; visible: page.key.everyday; Layout.fillWidth: true }
 
             Line {}
             Head { text: 'The password of the seed' }

@@ -21,6 +21,7 @@ from authority.sites import SitesError
 
 from . import carry, computers, hot, qr, release, replace, setup, telling, words
 from .approvals import Approvals
+from .browsers import Browsers
 from .bundle import Bundle, BundleError
 from .hot_page import Hot
 from .inbox_page import Inbox
@@ -197,6 +198,7 @@ class Key(QObject, Worker):
         self._sending = False
         self._post = QTimer(self, interval=20000, timeout=self._send_due)
         self._through_tor = telling.load(home)['tor']
+        self.browsers = Browsers(self, home, store)
         self.hot = Hot(self, home, store)       # a seed on this computer, in the place of a device or moving to one
 
     shown = Property(bool, lambda self: self._shown, notify=changed)
@@ -772,7 +774,7 @@ def make_app(argv=()):
 def open_window(model: Setup, key: Key, passwords: Passwords, approvals: Approvals, inbox: Inbox) -> QQmlApplicationEngine:
     engine = QQmlApplicationEngine()
     engine.setInitialProperties({'model': model, 'key': key, 'passwords': passwords, 'approvals': approvals,
-                                 'inbox': inbox, 'hot': key.hot})
+                                 'inbox': inbox, 'hot': key.hot, 'browsers': key.browsers})
     engine.load(QUrl.fromLocalFile(os.path.join(UI, 'Main.qml')))
     if not engine.rootObjects():
         raise SystemExit('the window could not be made')

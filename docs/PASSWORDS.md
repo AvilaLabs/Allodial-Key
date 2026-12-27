@@ -195,12 +195,12 @@ What gets past it: a certificate warning that somebody clicks away, a site that
 lets strangers run pages below its name and is on neither list, and a program
 running as the same user, which can read the everyday key anyway.
 
-`python3 -m browser install`, in `host/`, connects it to the browsers it finds.
-Chrome, Chromium, Brave, Edge and Vivaldi then take the folder
+The app's Device page connects it to the browsers it finds, as does
+`python3 -m browser install` in `host/`.  Chrome, Chromium, Brave, Edge and Vivaldi then take the folder
 `host/browser/extension` through Load unpacked.  Firefox takes it as a temporary
 add-on that is gone after a restart, until Mozilla has signed it.
 
-Tor Browser is connected too, on Linux.  `--tor-browser` names its folder if it is not
+Tor Browser is connected by that command only, on Linux.  `--tor-browser` names its folder if it is not
 found.  The extension is loaded there as in Firefox, and Run in Private Windows has to
 be set to Allow on its page in `about:addons`.  The Tor Project advises against adding
 any extension, because it can make one Tor Browser look different from the others.  This

@@ -207,6 +207,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 8
                     Words { visible: row.changing; words: page.list.changeText; Layout.fillWidth: true }
+                    Said { visible: !row.changing && page.list.added === row.modelData.id; text: page.list.addedText; color: Theme.mid }
                     Password { visible: row.changing; site: row.modelData; which: 'before'; label: 'Old' }
                     Password { site: row.modelData; label: row.changing ? 'New' : '' }
                     RowLayout {

@@ -8,22 +8,27 @@ PICTURES=dir saves the pages."""
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 try:
     import pty
 except ImportError:
     pty = None          # Windows
 
+from authority import keys as K
 from authority.device import TOO_OFTEN, Device, DeviceBusy, DeviceError
 from authority.holder_store import HolderFileError, NotOurDevice
 from authority.secret_store import FileStore, StoreHolder, everyday_record, get_everyday, put_everyday
+from browser import install
 from desktop import computers, setup, words
 from tests import FILE
 from tests import test_desktop_window as W
+from tests.test_browser import PLACES
 from tests.test_device import MNEMONIC, connect
 
 A, B, C = '0a' * 16, '0b' * 16, '0c' * 16
@@ -297,6 +302,33 @@ class Page(W.Window):
         self.until(lambda: self.key.state == 'choose')
         self.key.choose('/dev/ttyACM1')
         self.settle('blank')
+
+    @unittest.skipUnless(sys.platform in PLACES, 'on Windows it would write to the registry of whoever runs this')
+    def test_connecting_the_browser(self):
+        you = os.path.join(self.home, 'you')
+        env = {k: v for k, v in os.environ.items() if not k.startswith('XDG_')} | {'HOME': you}
+        put_everyday(FileStore(self.home), 0, everyday_record(0, 0, [K.everyday_branch(bytes(64), 0, 0)]))
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.show(FakeDevice([A]))
+            self.click('Connect the browser')
+            W.QTest.qWait(80)
+            self.assertIn('No browser', self.key.browsers.error)
+            for d in PLACES[sys.platform][0]:
+                os.makedirs(os.path.join(you, d))
+            self.click('Connect the browser')
+            W.QTest.qWait(80)
+            self.assertEqual((self.key.browsers.error, self.key.browsers.names), ('', ['Chromium', 'Brave', 'Firefox']))
+            self.bring(self.shown('text', 'Show the folder')[0])
+            self.picture('key-browser')
+            self.reachable()
+            files = [os.path.join(you, d, 'org.avilalabs.allodial_key.json') for d in PLACES[sys.platform][1]]
+            self.assertTrue(all(map(os.path.exists, files)))
+            self.assertEqual(install.installed(self.home, 'files', self.home), self.key.browsers.names)
+            self.assertEqual(install.installed(self.home, 'keyring', self.home), [])     # another program is wanted
+            self.click('Disconnect')
+            W.QTest.qWait(80)
+            self.assertFalse(self.key.browsers.names or any(map(os.path.exists, files)))
+            self.assertTrue(self.shown('text', 'Connect the browser'))
 
     def test_asked_while_the_device_is_being_looked_at(self):
         dev = FakeDevice(['aa' * 16])

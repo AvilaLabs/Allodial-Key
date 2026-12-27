@@ -44,7 +44,7 @@ class Passwords(QObject, Worker):
         self._start()
         self._home, self._store_kind, self._key = home, store, key
         self._state, self._list, self._chosen, self._note = 'looking', [], '', ''
-        self._copied, self._revealed = ('', ''), ('', '', '')
+        self._added, self._copied, self._revealed = '', ('', ''), ('', '', '')
         self._again, self._saved, self._came, self._unopened, self._seeds = {}, False, -1, b'', 1
         self._carried = (carry.NEVER, 0)
         key.synced.connect(self._on_synced)
@@ -59,6 +59,7 @@ class Passwords(QObject, Worker):
     help = Property('QVariantList', lambda self: [{'ask': a, 'answer': b} for a, b in words.HELP['passwords']],
                     constant=True)
     deviceText = Property('QVariantList', lambda self: shown(words.DEVICE_ONLY), constant=True)
+    addedText = Property(str, lambda self: words.ADDED, constant=True)
     changeText = Property('QVariantList', lambda self: shown(words.CHANGE), constant=True)
     state = Property(str, lambda self: self._state, notify=changed)
     note = Property(str, lambda self: self._note, notify=changed)
@@ -66,6 +67,7 @@ class Passwords(QObject, Worker):
     due = Property(int, lambda self: sum(e['due'] == 'old' for e in self._list), notify=changed)
     unfinished = Property(int, lambda self: sum(e['due'] != '' for e in self._list), notify=changed)
     chosen = Property(str, lambda self: self._chosen, notify=changed)
+    added = Property(str, lambda self: self._added, notify=changed)      # the one that was added just now
     copied = Property(str, lambda self: ' '.join(self._copied), notify=changed)
     revealed = Property(str, lambda self: ' '.join(self._revealed[:2]), notify=changed)
     revealedText = Property(str, lambda self: self._revealed[2], notify=changed)
@@ -79,7 +81,7 @@ class Passwords(QObject, Worker):
 
     @Slot(str)
     def choose(self, entry_id: str):
-        self._chosen = '' if entry_id == self._chosen else entry_id
+        self._chosen, self._added = '' if entry_id == self._chosen else entry_id, ''
         self._note = self._error = ''
         self._key.clearError()
         self.hide()
@@ -307,7 +309,7 @@ class Passwords(QObject, Worker):
         self._state, self._list = out['state'], out['sites']
         self._note = out.get('note', '')
         if 'chosen' in out:
-            self._chosen = out['chosen']
+            self._chosen = self._added = out['chosen']
 
     @Slot(str, str)
     def _on_finished(self, kind: str, text: str):

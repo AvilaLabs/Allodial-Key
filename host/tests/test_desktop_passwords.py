@@ -133,6 +133,7 @@ class Page(D.Page):
         self.ready()
         (e,) = self.page.sites
         self.assertEqual((e['site'], e['login'], e['due'], self.page.chosen), ('shop.example', 'me@mail.example', '', e['id']))
+        self.assertTrue(self.shown('text', words.ADDED))
         self.click('Copy')
         self.ready()
         self.assertEqual(self.text_copied(), everyday('shop.example'))
@@ -147,6 +148,7 @@ class Page(D.Page):
         self.ready()
         self.picture('passwords-changing')
         self.assertEqual(self.row(e['id'])['due'], 'changing')
+        self.assertFalse(self.shown('text', words.ADDED))
         self.page.copy(e['id'], 'before')
         self.ready()
         self.assertEqual(self.text_copied(), everyday('shop.example'))

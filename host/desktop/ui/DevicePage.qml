@@ -7,6 +7,7 @@ import QtQuick.Layouts
 Item {
     id: page
     required property var key
+    required property var browsers
     required property var hot           // the seed on this computer, if there is one that moves to the device
     required property bool listening      // whether sites can reach this app
     signal setUp()
@@ -310,7 +311,7 @@ Item {
                             : 'Sites cannot ask for a sign-in here, because another program has taken the place where they look for this app. It may be a second copy of it.'
                         color: page.listening ? Theme.mid : Theme.red; Layout.topMargin: 8
                     }
-                    Said { visible: page.key.everyday; text: 'Number ' + page.key.everydayNumber + ' is on this computer.'; color: Theme.ink; Layout.topMargin: 8 }
+                    Said { visible: page.key.everyday; text: 'Key number ' + page.key.everydayNumber + ' is on this computer.'; color: Theme.ink; Layout.topMargin: 8 }
                     Pill {
                         visible: !page.key.everyday
                         enabled: !page.working
@@ -378,6 +379,8 @@ Item {
                             : 'Nothing on this computer needs the old seed any more. Once that is so on the others too, remove it on the device, under Options.'
                         color: Theme.ink; Layout.topMargin: 12
                     }
+                    Line { visible: ways.visible }
+                    Browsers { id: ways; browsers: page.browsers; visible: page.key.everyday; Layout.fillWidth: true }
                     Line {}
                     Head { text: 'Its software' }
                     Said {

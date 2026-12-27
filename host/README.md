@@ -116,8 +116,9 @@ The app looks at the device when a cable is moved, when its window is returned t
 action, and never on a clock. Any message counts as use and would keep the device from locking
 itself.
 
-`python3 -m browser install` connects the browser extension, which signs in with the key or fills in
-a password. It has to be run again if this folder moves.
+The Device page also connects the browser extension, which signs in with the key or fills in a
+password. `python3 -m browser install` does the same and includes Tor Browser. Either has to be done
+again if this folder moves.
 
 
 ## Systems

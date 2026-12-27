@@ -85,9 +85,9 @@ HELP = {
                                              'ones. Replace the everyday key on the Device page, and this page marks the sites to change.'),
         ('Can a false site get a password?', 'Yes, if it is pasted there, and then only the password of the site it was '
                                              'copied for. The browser extension fills in at the right address only. '
-                                             'docs/PASSWORDS.md says how to add it.'),
-        ('A site refuses the password', 'Some allow no dashes, or no more than 16 characters. Choose Letters and digits '
-                                        'only for that site.'),
+                                             'The Device page has it, under In the browser.'),
+        ('A site refuses the password', 'Some allow no dashes, or no more than 16 characters. Choose The site refuses it, '
+                                        'and then a kind that it takes.'),
         ('Two accounts at one site', 'Add the site twice, with a different name to sign in with. Each gets its own '
                                      'password.'),
         ('How long does a copied one stay?', '30 seconds. A few programs that keep a clipboard history may still '
@@ -194,6 +194,14 @@ PASSWORDS = {   # the passwords page, by its state
     'nokey': ('Passwords', 'They are made from the [[everyday key]], which is not on this computer yet.'),
     'earlier': ('Passwords', 'This list was [[sealed]] with an earlier [[everyday key]]. The device can give it again.'),
     'damaged': ('Passwords', 'The list on this computer cannot be opened.'),
+}
+ADDED = 'For a new account, sign up with this password. If the account is there already, change its password at the site to this one.'
+BROWSER = 'An extension fills the passwords in, or signs in with the key where a site takes it, and only at the right address.'
+BROWSER_FOLDER = 'It is added in the browser itself, once, from this folder:'
+BROWSER_STEPS = {       # by kind of browser
+    'chromium': 'Open chrome://extensions, turn on Developer mode, choose Load unpacked, and pick the folder.',
+    'firefox': 'Open about:debugging, choose This Firefox, then Load Temporary Add-on, and pick manifest.json in the folder. '
+               'Firefox forgets it when it closes.',
 }
 INBOX_OFFER = 'Mail at a domain of your own, which only this key opens. It needs an [[inbox server]] that is already running.'
 INBOX_TOR = 'Go through [[Tor]]'

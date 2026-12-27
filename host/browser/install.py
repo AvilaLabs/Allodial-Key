@@ -117,22 +117,50 @@ def manifest(browser: str, program: str) -> dict:
     return dict(out, allowed_origins=[f'chrome-extension://{CHROMIUM_ID}/'])
 
 
-def install(home: str, store: str, folder: str, system: str = sys.platform, tor: str = '') -> dict:
-    """The files written, by browser.  `folder` is where the program goes; `home` and `store` are the app's.  `tor`: where
-    Tor Browser is, if it is not found."""
-    if system not in BROWSERS:
-        raise InstallError('This system cannot be set up from here yet.')
-    found = {name: where for name, (signs, where) in BROWSERS[system].items()
-             if any(os.path.isdir(_path(s)) for s in signs)}
-    tors = _tors(tor, system)
-    if not found and not tors:
-        raise InstallError('No browser of this user was found. Open one once, then try again.')
-    program = os.path.abspath(os.path.join(folder, PROGRAM))
+def _found(system: str) -> dict:
+    return {name: where for name, (signs, where) in BROWSERS[system].items()
+            if any(os.path.isdir(_path(s)) for s in signs)}
+
+
+def _program(home: str, store: str, folder: str, system: str) -> tuple:
+    """(where the program goes, what is in it)"""
+    path = os.path.abspath(os.path.join(folder, PROGRAM))
     line = [sys.executable, '-I', '-c', START, HOST, os.path.abspath(home), store]
     if system == 'win32':
-        return _install_windows(found, folder, program + '.bat', line)
-    line = shlex.join(line)
-    _write(program, f'#!/bin/sh\nexec {line} "$@"\n', 0o700)
+        # a path has no quotation mark in it.  65001 is UTF-8, for a user whose name is not in English letters
+        line = ' '.join(f'"{word}"' for word in line).replace('%', '%%')
+        return path + '.bat', f'@echo off\n"%SystemRoot%\\System32\\chcp.com" 65001 >nul\n{line} %*\n'
+    return path, f'#!/bin/sh\nexec {shlex.join(line)} "$@"\n'
+
+
+def installed(home: str, store: str, folder: str, system: str = sys.platform) -> list:
+    """The browsers that start this copy of the code.  None if it was moved since, and Tor Browser is not looked for."""
+    if system not in BROWSERS:
+        return []
+    program, text = _program(home, store, folder, system)
+    try:
+        with open(program, encoding='utf-8') as f:
+            if f.read() != text:
+                return []
+    except (OSError, UnicodeError):
+        return []
+    return [name for name, where in _found(system).items() if os.path.exists(
+        os.path.join(folder, f'{NAME}.{_kind(name)}.json') if system == 'win32' else os.path.join(_path(where), NAME + '.json'))]
+
+
+def install(home: str, store: str, folder: str, system: str = sys.platform, tor: str | None = '') -> dict:
+    """The files written, by browser.  `folder` is where the program goes; `home` and `store` are the app's.  `tor`: where
+    Tor Browser is, if it is not found, or None to leave it out."""
+    if system not in BROWSERS:
+        raise InstallError('This system cannot be set up from here yet.')
+    found = _found(system)
+    tors = [] if tor is None else _tors(tor, system)
+    if not found and not tors:
+        raise InstallError('No browser of this user was found. Open one once, then try again.')
+    program, text = _program(home, store, folder, system)
+    _write(program, text, 0o700)
+    if system == 'win32':
+        return _install_windows(found, program)
     out = {}
     for name, where in found.items():
         out[name] = os.path.join(_path(where), NAME + '.json')
@@ -156,11 +184,8 @@ def _kind(browser: str) -> str:
     return 'firefox' if browser == 'Firefox' else 'chromium'
 
 
-def _install_windows(found: dict, folder: str, program: str, line: list) -> dict:
+def _install_windows(found: dict, program: str) -> dict:
     import winreg
-    # a path has no quotation mark in it.  65001 is UTF-8, for a user whose name is not in English letters
-    line = ' '.join(f'"{word}"' for word in line).replace('%', '%%')
-    _write(program, f'@echo off\n"%SystemRoot%\\System32\\chcp.com" 65001 >nul\n{line} %*\n', 0o700)
     out = {}
     for name, where in found.items():
         out[name] = os.path.join(os.path.dirname(program), f'{NAME}.{_kind(name)}.json')
