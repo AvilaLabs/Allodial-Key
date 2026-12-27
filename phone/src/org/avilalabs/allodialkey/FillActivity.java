@@ -26,6 +26,10 @@ public final class FillActivity extends Activity {
     private String app, host;       // app: null for a browser.  host: null for an app without a page
     private LinearLayout box;
     private boolean asking, seen;
+    private final Runnable locked = () -> {
+        page(Look.column(this), "");
+        if (seen) go();
+    };
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -36,12 +40,18 @@ public final class FillActivity extends Activity {
         host = i.getStringExtra(Fill.HOST);
         setResult(RESULT_CANCELED);
         page(Look.column(this), "");
+        Vault.LOCKED.add(locked);
+    }
+
+    @Override protected void onDestroy() {
+        Vault.LOCKED.remove(locked);
+        super.onDestroy();
     }
 
     @Override protected void onStart() {
         super.onStart();
         seen = true;
-        Vault.enter();
+        Vault.enter(this);
         go();
     }
 
@@ -62,6 +72,12 @@ public final class FillActivity extends Activity {
     }
 
     private void say(CharSequence words, int color) { Look.add(box, Look.text(this, words, 16, color), 12); }
+
+    /** An app, by the name it gives itself and, on a line of its own, by the one it cannot choose freely. */
+    private void sayApp(int words) {
+        say(getString(words, Apps.label(this, app)), R.color.mid);
+        Look.add(box, Look.text(this, Apps.id(app), 14, R.color.dim), 2);
+    }
 
     private void pill(Look.Pill kind, CharSequence words, int above, Runnable tap) { Look.add(box,
         Look.pill(this, kind, words, tap), above); }
@@ -87,6 +103,10 @@ public final class FillActivity extends Activity {
         if (!Vault.exists(this)) {
             page(Look.column(this), getText(R.string.fill_cannot));
             say(getText(R.string.fill_not_set_up), R.color.mid);
+            inApp(24);
+        } else if (app != null && host == null && Apps.opensLinks(this, app)) {
+            page(Look.column(this), getText(R.string.fill_cannot));
+            say(getText(R.string.fill_browser), R.color.mid);
             inApp(24);
         } else if (Vault.keep == null) {
             unlock();
@@ -129,14 +149,14 @@ public final class FillActivity extends Activity {
         }
         if (fit.isEmpty()) {
             page(Look.column(this), getText(R.string.fill_none));
-            say(host != null ? getString(R.string.fill_none_page, host)
-                : getString(R.string.fill_none_app, Apps.label(this, app)), R.color.mid);
+            if (host != null) say(getString(R.string.fill_none_page, host), R.color.mid);
+            else sayApp(R.string.fill_none_app);
             inApp(24);
             return;
         }
         page(Look.column(this), fit.get(0).site);
-        say(app == null ? getText(R.string.fill_page) : getString(R.string.fill_into, Apps.label(this, app)),
-            R.color.mid);
+        if (app == null) say(getText(R.string.fill_page), R.color.mid);
+        else sayApp(R.string.fill_into);
         for (Sites.Entry e : fit) {
             String who = e.login.isEmpty() ? e.site : e.login;
             if (e.before != null) {
@@ -174,7 +194,8 @@ public final class FillActivity extends Activity {
     private void pick(List<Sites.Entry> all) {
         LinearLayout top = Look.column(this);
         page(top, getText(R.string.fill_pick));
-        say(getString(R.string.fill_pick_text, Apps.label(this, app)), R.color.mid);
+        sayApp(R.string.fill_none_app);
+        say(getText(R.string.fill_pick_text), R.color.mid);
         List<Sites.Entry> one = new ArrayList<>();
         for (Sites.Entry e : host == null ? all : closest(all)) if (one.isEmpty()
             || !one.get(one.size() - 1).site.equals(e.site)) one.add(e);

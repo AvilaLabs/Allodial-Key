@@ -4,11 +4,14 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -21,6 +24,8 @@ import android.widget.TextView;
 final class Look {
     enum Pill { FULL, SOFT, PLAIN }
 
+    static final String FOOT = "foot";
+
     private Look() { }
 
     static int dp(Context c, float n) { return Math.round(n * c.getResources().getDisplayMetrics().density); }
@@ -28,6 +33,8 @@ final class Look {
     /** No pictures of the window, no touches through another app's, and room for the bars and the keyboard. */
     static void window(Activity a, View root) {
         if (!Extra.pictures()) a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        // nor anything of another app over what is read and pressed here
+        if (Build.VERSION.SDK_INT >= 31) a.getWindow().setHideOverlayWindows(true);
         a.getWindow().setDecorFitsSystemWindows(false);
         root.setFilterTouchesWhenObscured(true);
         root.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -35,6 +42,8 @@ final class Look {
             android.graphics.Insets i = in.getInsets(
                 WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             v.setPadding(i.left, i.top, i.right, i.bottom);
+            View foot = v.findViewWithTag(FOOT);        // it makes room while something is typed
+            if (foot != null) foot.setVisibility(in.isVisible(WindowInsets.Type.ime()) ? View.GONE : View.VISIBLE);
             return WindowInsets.CONSUMED;
         });
         a.setContentView(root);
@@ -113,6 +122,52 @@ final class Look {
             }
         });
         return t;
+    }
+
+    /** Made to look smaller, where many stand together.  It is as easy to hit. */
+    static TextView small(TextView pill) {
+        int side = dp(pill.getContext(), 16), up = dp(pill.getContext(), 5);
+        pill.setBackground(new InsetDrawable(pill.getBackground(), 0, up, 0, up));
+        pill.setPadding(side, up, side, up);
+        pill.setTextSize(15);
+        return pill;
+    }
+
+    /** What stands beside each other as long as there is room, and else below. */
+    static final class Flow extends ViewGroup {
+        private final int gap;
+
+        Flow(Context c) {
+            super(c);
+            gap = dp(c, 8);
+        }
+
+        /** Where everything goes; how high it is together. */
+        private int place(int width, boolean now) {
+            int x = 0, y = 0, high = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (x > 0 && x + v.getMeasuredWidth() > width) {
+                    x = 0;
+                    y += high + gap;
+                    high = 0;
+                }
+                int left = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? width - x - v.getMeasuredWidth() : x;
+                if (now) v.layout(left, y, left + v.getMeasuredWidth(), y + v.getMeasuredHeight());
+                x += v.getMeasuredWidth() + gap;
+                high = Math.max(high, v.getMeasuredHeight());
+            }
+            return y + high;
+        }
+
+        @Override protected void onMeasure(int w, int h) {
+            int width = MeasureSpec.getSize(w);
+            measureChildren(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+            setMeasuredDimension(width, place(width, false));
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) { place(r - l, true); }
     }
 
     static EditText field(Context c, int hint) {

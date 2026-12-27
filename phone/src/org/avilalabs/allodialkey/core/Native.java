@@ -10,8 +10,7 @@ public final class Native {
      * */
     static native boolean tweakAdd(byte[] key, byte[] tweak);
 
-    /** What the first readable QR code in a picture says, or null.  One byte for each pixel, at most 1280 a side.  For
-     * one
-     * thread at a time, which ends with no picture (null, 0, 0): then the last one is wiped. */
-    public static native byte[] readCode(byte[] gray, int width, int height);
+    /** What the first readable QR code in a picture says, or null.  One byte for each pixel, at most 1280 a side.  It
+     * ends with no picture (null, 0, 0): then the last one is wiped. */
+    public static synchronized native byte[] readCode(byte[] gray, int width, int height);
 }

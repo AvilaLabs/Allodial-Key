@@ -38,7 +38,9 @@ public final class Passwords {
         String text = typed;
         while (!text.isEmpty() && space(text.charAt(0))) text = text.substring(1);
         while (!text.isEmpty() && space(text.charAt(text.length() - 1))) text = text.substring(0, text.length() - 1);
-        for (char c : text.toCharArray()) if (space(c)) throw new Trouble(Trouble.What.NOT_A_SITE);
+        // nor the four letters that browsers keep apart, and that the older way to write a name takes for others
+        for (char c : text.toCharArray()) if (space(c) || "\u00df\u1e9e\u03c2\u200c\u200d".indexOf(c) >= 0)
+            throw new Trouble(Trouble.What.NOT_A_SITE);
         try {
             String host = host(text).replaceAll("\\.+$", "");
             if (!ascii(host)) host = IDN.toASCII(host, IDN.ALLOW_UNASSIGNED).toLowerCase(Locale.ROOT);

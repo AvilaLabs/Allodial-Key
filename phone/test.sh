@@ -13,9 +13,11 @@ native "${CC:-gcc}" "$OUT/liballodialkey.so" -I"$JAVA_HOME/include" -I"$JAVA_HOM
 run() { java -Xmx512m "-Djava.library.path=$OUT" -cp "$OUT/classes" "org.avilalabs.allodialkey.core.$1" "${@:2}"; }
 if [ "${1:-}" = device ]; then
     for seeds in 1 3; do
-        rm -f "$OUT"/device/*
+        rm -rf "$OUT"/device/*
         python3 "$HERE/tests/python_side.py" computer "$OUT/device" "$2" $seeds
-        run OnDevice "$OUT/device" "$2"
+        run OnDevice "$OUT/device" "$2" first
+        python3 "$HERE/tests/python_side.py" again "$OUT/device" "$2" $seeds
+        run OnDevice "$OUT/device" "$2" second
     done
     exit
 fi

@@ -6,7 +6,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 # used only after asking which version it runs on, or known to come back on older ones
-KNOWN = set()
+KNOWN = {'android/view/Window.setHideOverlayWindows'}
 
 dexdump, versions, dex, level = sys.argv[1:5]
 classes = {}

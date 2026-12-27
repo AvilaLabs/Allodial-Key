@@ -13,7 +13,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 
 import org.avilalabs.allodialkey.core.Sites;
 import org.avilalabs.allodialkey.core.Trouble;
@@ -22,9 +24,12 @@ import org.avilalabs.allodialkey.core.Trouble.What;
 /** The app's window: a stack of pages, and what they share. */
 public final class MainActivity extends Activity {
     private static final int SAVE = 1, OPEN = 2, CAMERA = 3;
+    static final int FILL = 4;
     private final Deque<Page> pages = new ArrayDeque<>();
     private final Runnable start = this::start;
     private FrameLayout root;
+    private Tab[] tabs;             // once this phone is set up and unlocked
+    private int tab;
     private byte[] copy;            // to be written where the person says: sealed, so it may outlast a lock
     private Runnable afterUnlock;
     private boolean seen;
@@ -34,7 +39,7 @@ public final class MainActivity extends Activity {
         Extra.hear(getIntent());
         root = new FrameLayout(this);
         Look.window(this, root);
-        Vault.locked = start;
+        Vault.LOCKED.add(start);
         start();
     }
 
@@ -46,8 +51,9 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         seen = true;
-        Vault.enter();
+        Vault.enter(this);
         if (pages.peek() instanceof Pages.Unlock) pages.peek().shown();
+        else if (pages.peek() instanceof Tab) redraw(pages.peek());     // Android's settings may say something else now
     }
 
     @Override protected void onStop() {
@@ -57,8 +63,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        Vault.LOCKED.remove(start);
         clear();
-        if (Vault.locked == start) Vault.locked = () -> { };
         super.onDestroy();
     }
 
@@ -67,24 +73,42 @@ public final class MainActivity extends Activity {
     // -- pages
 
     private void clear() {
-        for (Page p : pages) p.gone();
+        List<Page> all = new ArrayList<>(pages);
         pages.clear();
+        for (Page p : all) p.gone();
     }
 
     /** From the beginning: what there is to do depends on what the phone has. */
     void start() {
         clear();
         root.removeAllViews();
-        Page first = !Vault.exists(this) ? new Pages.Start(this) : Vault.keep == null ? new Pages.Unlock(this)
-            : !Vault.keep.hasKey() ? new Pages.FirstKey(this) : Vault.keep.sites() == null ? new Pages.FirstList(this)
-                : new ListPage(this);
-        go(first);
-        if (Vault.keep != null && Vault.keep.sites() != null && afterUnlock != null) {
+        boolean ready = Vault.exists(this) && Vault.keep != null && Vault.keep.hasKey();
+        tabs = null;
+        if (ready) {
+            Vault.keep.startEmpty();        // if the app was stopped before a list came
+            tabs = new Tab[] {new ListPage(this), new PhonePage(this)};
+            tab(0);
+        } else {
+            go(!Vault.exists(this) ? new Pages.Start(this) : Vault.keep == null ? new Pages.Unlock(this)
+                : new Pages.FirstKey(this));
+        }
+        if (ready && afterUnlock != null) {
             Runnable next = afterUnlock;
             afterUnlock = null;
             next.run();
         }
     }
+
+    int tab() { return tab; }
+
+    void tab(int i) {
+        clear();
+        tab = i;
+        go(tabs[i]);
+    }
+
+    /** Whether there is a page below this one to go back to. */
+    boolean isAbove(Page p) { return !pages.isEmpty() && pages.peekLast() != p; }
 
     void go(Page p) {
         pages.push(p);
@@ -124,6 +148,7 @@ public final class MainActivity extends Activity {
         Page p = pages.peek();
         if (p != null && p.back()) return;
         if (pages.size() > 1) leave(p);
+        else if (tabs != null && tab > 0) tab(0);
         else super.onBackPressed();
     }
 
@@ -132,7 +157,7 @@ public final class MainActivity extends Activity {
     CharSequence words(Trouble t) {
         int id = getResources().getIdentifier("trouble_" + t.what.name().toLowerCase(java.util.Locale.ROOT), "string",
             getPackageName());
-        return t.what == What.INSIDE || t.what == What.REFUSED || t.what == What.NOT_KEPT
+        return t.what == What.INSIDE || t.what == What.REFUSED || t.what == What.NOT_KEPT || t.what == What.NOT_SYNCED
             ? getString(id, t.getMessage()) : getText(id);
     }
 
@@ -168,7 +193,12 @@ public final class MainActivity extends Activity {
     // -- copies of the list
 
     void saveCopy() {
-        copy = Vault.keep.sealedList();
+        try {
+            copy = Vault.keep.sealedList();
+        } catch (Trouble t) {
+            pages.peek().trouble(t);
+            return;
+        }
         pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).putExtra(Intent.EXTRA_TITLE, "sites.sealed"), SAVE);
     }
 
@@ -184,6 +214,12 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int what, int how, Intent data) {
+        if (what == FILL && how == RESULT_OK) {
+            Runnable chrome = () -> go(new Pages.Chrome(this));
+            if (Vault.keep != null) chrome.run();
+            else afterUnlock = chrome;
+            return;
+        }
         if (how != RESULT_OK || data == null || data.getData() == null) return;
         Uri at = data.getData();
         try {

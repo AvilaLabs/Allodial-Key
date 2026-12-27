@@ -18,21 +18,12 @@ public final class Pairing {
     public static Pairing read(byte[] raw) throws Trouble {
         try {
             Map<?, ?> d = Sites.map(Json.read(raw));
-            if (Sites.KIND.equals(d.get("kind"))) throw new Trouble(Trouble.What.LIST_NOT_PAIRING);
             byte[] id = Bytes.unhex(Sites.text(d.get("id")), 16), secret = Bytes.unhex(Sites.text(d.get("secret")), 32);
             if (!KIND.equals(d.get("kind")) || id == null || secret == null) throw new Json.Bad("kind");
             Sites.map(d.get("names"));      // of the other computers: not used here
             return new Pairing(id, secret, (int) Sites.number(d.get("generation"), Sites.GENERATION_MAX));
         } catch (Json.Bad e) {
             throw new Trouble(Trouble.What.NOT_A_PAIRING);
-        }
-    }
-
-    static boolean isPairing(byte[] raw) {
-        try {
-            return KIND.equals(Sites.map(Json.read(raw)).get("kind"));
-        } catch (Json.Bad e) {
-            return false;
         }
     }
 }

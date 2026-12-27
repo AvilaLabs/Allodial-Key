@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="site" />
+    <item type="id" name="login" />
+    <item type="id" name="state" />
+    <item type="id" name="copy" />
+</resources>

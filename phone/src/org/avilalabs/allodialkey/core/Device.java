@@ -15,10 +15,12 @@ import org.avilalabs.allodialkey.core.Trouble.What;
  * them.
  * For one thread, but for cancel(). */
 public final class Device implements AutoCloseable {
-    public static final int STOPPED = -32000, LOCKED = -32002;
+    public static final int STOPPED = -32000, LOCKED = -32002, UNKNOWN_METHOD = -32601;
+    static final int LIST_PART = 2048, LIST_MAX = 28608;     // of the list it carries (main/list_store.h)
     // ids: of its reply to bytes it could not read, and of ours
     private static final String UNREAD = "00", AGAIN = "again-";
-    private static final int UNREAD_MS = 5000, QUIET_MS = 500, REPEATS_MAX = 5, WAIT_MS = 600_000, BUFFER_MAX = 1 << 17;
+    private static final int UNREAD_MS = 5000, QUIET_MS = 500, REPEATS_MAX = 5, WAIT_MS = 600_000, LIST_MS = 20_000,
+        BUFFER_MAX = 1 << 17;
     private static final byte[] SUM = {0x63, 's', 'u', 'm', 0x44};
 
     /** What the device answered instead of a result. */
@@ -336,6 +338,58 @@ public final class Device implements AutoCloseable {
         Map<String, Object> params = with("site", site, "number", number);
         if (old) params.put("old", true);
         return bytes(map(call("authority_get_password", params, WAIT_MS)).get("key"), 32);
+    }
+
+    /** The sealed list of sites it carries. */
+    static final class Carried {
+        final byte[] hash, raw;     // hash: zeros if there is none.  raw: empty then, and null if it was not wanted
+
+        Carried(byte[] hash, byte[] raw) {
+            this.hash = hash;
+            this.raw = raw;
+        }
+    }
+
+    /** What it carries, but only the hash if that is `unless`. */
+    Carried getList(byte[] unless) throws IOException, Trouble, Refusal {
+        byte[] hash = null, raw = {};
+        for (long size = 0, part = 0; part == 0 || raw.length < size; part++) {
+            Map<?, ?> r;
+            try {
+                r = map(call("authority_get_list", with("part", part), LIST_MS));
+            } catch (Refusal e) {
+                if (e.code == UNKNOWN_METHOD) throw new Trouble(What.OLD_SOFTWARE);
+                throw e;
+            }
+            byte[] h = bytes(r.get("hash"), 32);
+            if (!(r.get("size") instanceof Long)
+                || part > 0 && (size != (Long) r.get("size") || !Arrays.equals(h, hash))) {
+                throw new Trouble(What.BAD_ANSWER);
+            }
+            size = (Long) r.get("size");
+            hash = h;
+            if (size < 0 || size > LIST_MAX) throw new Trouble(What.BAD_ANSWER);
+            byte[] data = bytes(r.get("data"), (int) Math.min(LIST_PART, size - raw.length));
+            if (Arrays.equals(hash, unless)) return new Carried(hash, null);
+            raw = Bytes.join(raw, data);
+        }
+        if (!Arrays.equals(hash, raw.length == 0 ? new byte[32] : Bytes.sha256(raw))) throw new Trouble(What.DAMAGED);
+        return new Carried(hash, raw);
+    }
+
+    /** Have it carry this one instead of the one with the hash `was`.  Its hash, or null if it has another by now. */
+    byte[] putList(byte[] raw, byte[] was) throws IOException, Trouble, Refusal {
+        byte[] hash = Bytes.sha256(raw);
+        for (int at = 0; at < raw.length; at += LIST_PART) {
+            try {
+                call("authority_put_list", with("was", was, "size", raw.length, "hash", hash, "part", at / LIST_PART,
+                    "data", Arrays.copyOfRange(raw, at, Math.min(raw.length, at + LIST_PART))), LIST_MS);
+            } catch (Refusal e) {
+                if (at == 0 && "The list has changed".equals(e.getMessage())) return null;
+                throw e;
+            }
+        }
+        return hash;
     }
 
     /** What went wrong, for the person. */

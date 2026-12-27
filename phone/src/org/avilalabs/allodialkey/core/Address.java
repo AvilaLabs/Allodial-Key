@@ -19,8 +19,9 @@ public final class Address {
     private static final Set<String> SHARED = new HashSet<>(Arrays.asList(("neocities.org tumblr.com wordpress.com "
         + "blogspot.com substack.com itch.io livejournal.com weebly.com wixsite.com webflow.io carrd.co altervista.org "
         + "fandom.com myshopify.com github.io gitlab.io pages.dev workers.dev netlify.app vercel.app web.app "
-        + "firebaseapp.com herokuapp.com onrender.com glitch.me replit.app fly.dev azurewebsites.net cloudfront.net "
-        + "amazonaws.com appspot.com co.uk org.uk com.au co.jp co.nz com.br co.za co.in").split(" ")));
+        + "firebaseapp.com herokuapp.com onrender.com glitch.me replit.app fly.dev azurewebsites.net "
+        + "cloudapp.azure.com cloudfront.net amazonaws.com appspot.com co.uk org.uk com.au co.jp co.nz com.br "
+        + "co.za co.in").split(" ")));
 
     private final Set<String> rules = new HashSet<>();
 
@@ -46,16 +47,22 @@ public final class Address {
         return host.matches("[a-z0-9_-]+(\\.[a-z0-9_-]+)*") ? host : null;
     }
 
-    boolean shared(String site) {
-        return SHARED.contains(site) || rules.contains("*." + site)     // each name right below it is one of those
-            || (rules.contains(site) || rules.contains("*." + site.substring(site.indexOf('.') + 1)))
-                && !rules.contains("!" + site);
+    boolean shared(String name) {
+        return SHARED.contains(name) || (rules.contains(name) || rules.contains("*." + above(name)))
+            && !rules.contains("!" + name);
+    }
+
+    private static String above(String name) {
+        return name.indexOf('.') < 0 ? "" : name.substring(name.indexOf('.') + 1);
     }
 
     /** Whether a site in the list is the one at this host: the same name, or one above it. */
     boolean covers(String site, String host) {
-        return host.equals(site) || host.equals("www." + site)
-            || host.endsWith("." + site) && site.indexOf('.') >= 0 && !host.matches("(.*\\.)?[0-9]+") && !shared(site);
+        if (host.equals(site) || host.equals("www." + site)) return true;
+        if (!host.endsWith("." + site) || site.indexOf('.') < 0 || host.matches("(.*\\.)?[0-9]+")) return false;
+        // nor may anything between the two be a name that strangers have pages below
+        for (String name = host; !name.equals(site); name = above(name)) if (shared(name)) return false;
+        return !shared(site);
     }
 
     /** The entries for this host.  If sites above one another are in the list, the nearest. */

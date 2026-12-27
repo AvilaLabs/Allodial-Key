@@ -1,12 +1,11 @@
 """The Python half of the tests: `make DIR` writes what the phone's code has to read, `check DIR` reads what it wrote, and
-`computer DIR PORT SEEDS` is a computer that connects a phone to the software device at that port."""
+`computer DIR PORT SEEDS` and later `again DIR PORT SEEDS` are a computer beside the software device at that port."""
 
 import json
 import os
 import random
 import struct
 import sys
-import tempfile
 
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'host')
 sys.path.insert(0, HOST)
@@ -14,7 +13,7 @@ sys.path.insert(0, HOST)
 from authority import cbor, device, keys as K, passwords as W, sites as S     # noqa: E402
 from browser import address     # noqa: E402
 from authority.secret_store import FileStore, StoreHolder     # noqa: E402
-from desktop import computers, qr      # noqa: E402
+from desktop import carry, computers, qr, replace      # noqa: E402
 
 WORDS = ['abandon ' * 11 + 'about', 'legal winner thank year wave sausage worth useful legal winner thank yellow',
          'zoo ' * 11 + 'wrong']
@@ -95,7 +94,9 @@ def make(d: str):
         s = a_list(rng, 60)
         write(f'list{n}.sealed', s.seal(branches(2, SEEDS[:n]), 0, 2))
         write(f'list{n}.keys', '\n'.join(pack(branches(g, SEEDS[:n])) for g in range(4)))
-        write(f'list{n}.json', json.dumps({'since': s.since, 'sites': list(s.entries.values())}, separators=(',', ':')))
+        write(f'list{n}.json', json.dumps(s.inside(), separators=(',', ':')))
+        write(f'list{n}.ranks', '\n'.join(i + ' ' + S._rank(e)[2].hex() for i, e in s.entries.items()))
+        write(f'list{n}.carried', s.carry(branches(2, SEEDS[:n]), 2))
     write('empty.sealed', S.Sites().seal(branches(2, SEEDS[:1]), 0, 2))
     write('identity.sealed', S.Sites().seal(branches(2, SEEDS[:1]), 5, 2))
 
@@ -117,6 +118,45 @@ def make(d: str):
     n = one.merge(two)
     write('merged.json', f'{n}\n' + json.dumps([e for e in sorted(one.entries.values(), key=lambda e: e['id'])], separators=(',', ':')))
 
+    # two lists that were changed apart in every way: merging gives the same as here, and the same from either side
+    for i in range(40):
+        ids = iter(rng.sample(range(10 ** 15, 10 ** 16), 80))
+
+        def some(old):
+            out = S.Sites(list(old.entries.values()), rng.randrange(3))
+            for _ in range(12):
+                S.time.time = lambda: 1_800_000_000 + rng.randrange(40)
+                have = [e['id'] for e in out.shown()]
+                what, one = rng.randrange(6 if have else 1), rng.choice(have) if have else ''
+                try:
+                    if what < 2:
+                        e = out.add(f'm{rng.randrange(6)}.example', 1, kind=rng.choice([S.EVERYDAY, S.DEVICE]))
+                        del out.entries[e['id']]
+                        e = dict(e, id=str(next(ids)))
+                        out.entries[e['id']] = e
+                    else:
+                        [None, None, lambda: out.change(one, rng.randrange(3)), lambda: out.undo(one), lambda: out.done(one),
+                         lambda: out.remove(one)][what]()
+                except S.SitesError:
+                    pass
+            return out
+        base = some(S.Sites())
+        left, right = some(base), some(base)
+        for one, when in ((left, 1 << 53), (right, S.CHANGED_MAX), (right, S.CHANGED_MAX + 1)):     # and times that cannot be
+            if one.entries and i % 3 == 0:
+                e = rng.choice(list(one.entries.values()))
+                one.entries[e['id']] = dict(e, changed=when)
+        bs, both = branches(2, SEEDS[:1]), []
+        for name, one in (('a', left), ('b', right)):
+            raw = one.carry(bs, 2)
+            write(f'apart{i}{name}.carried', raw)
+            both.append(S.Sites.carried(raw, bs))
+        left, right = both
+        again = S.Sites(list(left.entries.values()), left.since)
+        n, m = left.merge(right), again.merge(right, earlier=True)
+        write(f'apart{i}.json', '\n'.join([str(n), json.dumps(left.inside(), separators=(',', ':')),
+                                           str(m), json.dumps(again.inside(), separators=(',', ':'))]))
+
     # whatever the wire carries
     lines = []
 
@@ -135,11 +175,12 @@ def make(d: str):
 
     # which entry of a list an address belongs to
     sites = ['shop.example', 'login.shop.example', 'github.io', 'me.github.io', 'co.uk', 'shop.co.uk', '10.0.0.7', 'localhost',
-             'www.com', 'ck', 'www.ck', 'foo.ck', 'kawasaki.jp', 'city.kawasaki.jp', 'xn--bcher-kva.example', 'blogspot.com', 'example']
+             'www.com', 'ck', 'www.ck', 'foo.ck', 'kawasaki.jp', 'city.kawasaki.jp', 'xn--bcher-kva.example', 'blogspot.com', 'azure.com',
+             'example']
     hosts = ['shop.example', 'www.shop.example', 'a.login.shop.example', 'evilshop.example', 'shop.example.evil.example', 'x.github.io',
              'me.github.io', 'a.me.github.io', 'shop.co.uk', 'www.shop.co.uk', 'a.shop.co.uk', 'x.co.uk', '1.10.0.0.7', '10.0.0.7', 'a.localhost',
              'www.www.com', 'a.www.com', 'b.www.ck', 'a.foo.ck', 'a.b.foo.ck', 'a.city.kawasaki.jp', 'a.b.kawasaki.jp', 'xn--bcher-kva.example',
-             'a.blogspot.com', 'www.github.io', 'shop.example.', 'SHOP.example', 'shop.example:8443', 'a..b', '']
+             'a.blogspot.com', 'www.github.io', 'a.eastus.cloudapp.azure.com', 'portal.azure.com', 'shop.example.', 'SHOP.example', 'shop.example:8443', 'a..b', '']
     lines = []
     for h in hosts:
         try:
@@ -149,6 +190,13 @@ def make(d: str):
         found = {e['site'] for e in address.closest([{'site': s} for s in sites], host)} if host else set()
         lines.append(f'{h}|{host if ":" not in h else ""}|{",".join(sorted(found)) if ":" not in h else ""}')
     write('addresses.txt', ' '.join(sites) + '\n' + '\n'.join(lines))
+    lines = []      # and around every kind of rule there is
+    for rule in rng.sample(sorted(address._rules()), 3000):
+        name = rule.lstrip('!').replace('*', 'any')
+        site = rng.choice([name, name.partition('.')[2] or name, 'shop.' + name])
+        host = rng.choice(['', 'www.', 'a.', 'a.b.']) + rng.choice([name, site])
+        lines.append(f'{site} {host} {int(address.covers(site, host))}')
+    write('covers.txt', '\n'.join(lines))
 
     with open(os.path.join(d, 'list1.sealed')) as f:
         raw = f.read()
@@ -164,8 +212,10 @@ def check(d: str):
             raw = f.read()
         s = S.Sites.open(raw, branches(2, SEEDS[:n]), 0, 2)
         with open(os.path.join(d, f'java{n}.json')) as f:
-            assert json.load(f) == {'since': s.since, 'sites': list(s.entries.values())}, n
+            assert json.load(f) == s.inside(), n
         assert len(s.shown()) > 10
+        with open(os.path.join(d, f'java{n}.carried'), 'rb') as f:
+            assert S.Sites.carried(f.read(), branches(2, SEEDS[:n])).inside() == s.inside()
         # the same nonce gives the same file, byte for byte
         nonce = bytes.fromhex(json.loads(raw)['nonce'])
         real, os.urandom = os.urandom, lambda n: nonce
@@ -176,31 +226,35 @@ def check(d: str):
     print('python reads what the phone wrote')
 
 
+def _home(d: str):
+    home = os.path.join(d, 'home')
+    return home, FileStore(home), computers.Book(home)
+
+
 def computer(d: str, port: str, seeds: str):
-    """Leaves the device locked, and in DIR the codes the app would show: the phone's own secret, and the list."""
+    """Leaves the device locked, with a list, and in DIR the codes the app would show to connect a phone."""
     n = int(seeds)
-    with device.Device.tcp('127.0.0.1', int(port)) as dev, tempfile.TemporaryDirectory() as home:
+    home, store, book = _home(d)
+    with device.Device.tcp('127.0.0.1', int(port)) as dev:
         dev.call('debug_clean_reset')
         dev.debug_set_mnemonic(WORDS[0], mnemonics=WORDS[1:n], threshold=(n + 1) // 2)
-        store, book = FileStore(home), computers.Book(home)
         assert dev.auth_user(holder=StoreHolder(store))      # sets the PIN
         dev.call('logout')
         assert dev.auth_user(holder=StoreHolder(store))
         book.generation = 1
         text = computers.add_phone(dev, 'My phone', store, book)
+        replace.move(dev, home, store, generation=1)
+        s = S.Sites()
+        for site, login, kind in (('shop.example', 'me@mail.example', S.EVERYDAY), ('bank.example', '', S.DEVICE),
+                                  ('forum.example', 'somebody', S.EVERYDAY), ('mail.example', 'me', S.EVERYDAY)):
+            s.add(site, 1, login, kind)
+        s.change(next(e['id'] for e in s.shown() if e['site'] == 'forum.example'), 1)
+        S.write(os.path.join(home, S.NAME), s.seal(branches(1, SEEDS[:n]), 0, 1))
+        assert carry.sync(dev, home, store) == 0 and carry.state(home) == (carry.SAME, 0)
         dev.call('logout')
-    s = S.Sites()
-    for site, login, kind in (('shop.example', 'me@mail.example', S.EVERYDAY), ('bank.example', '', S.DEVICE),
-                              ('forum.example', 'somebody', S.EVERYDAY), ('mail.example', 'me', S.EVERYDAY)):
-        s.add(site, 1, login, kind)
-    s.change(next(e['id'] for e in s.shown() if e['site'] == 'forum.example'), 1)
-    raw = json.dumps(json.loads(s.seal(branches(1, SEEDS[:n]), 0, 1)), separators=(',', ':'))
-    for name, whole in (('pairing', text), ('list', raw)):
-        with open(os.path.join(d, name + '.txt'), 'w') as f:
-            f.write(whole)
-        for i, p in enumerate(qr.pieces(whole)):
-            with open(os.path.join(d, f'{name}-{i:03}.gray'), 'wb') as f:
-                f.write(gray(qr.code(p)))
+    for i, p in enumerate(qr.pieces(text)):
+        with open(os.path.join(d, f'pairing-{i:03}.gray'), 'wb') as f:
+            f.write(gray(qr.code(p)))
     want = {e['site'] + ' ' + which: W.write((W.everyday_key(branches(1, SEEDS[:n]), e['site'], e[which]['number'])
             if e[which]['kind'] == S.EVERYDAY else W.device_key(SEEDS[:n], 0, e['site'], e[which]['number'])), e[which]['style'])
             for e in s.shown() for which in ('now', 'before') if e[which]}
@@ -208,5 +262,31 @@ def computer(d: str, port: str, seeds: str):
         f.write('\n'.join(f'{k} {v}' for k, v in want.items()))
 
 
+def again(d: str, port: str, seeds: str):
+    """The same computer once more, after the phones: it takes in what they did, and replaces the everyday key."""
+    n = int(seeds)
+    home, store, book = _home(d)
+
+    def mine():
+        return S.Sites.open(S.read(home), branches(book.generation, SEEDS[:n]), 0, book.generation)
+    with device.Device.tcp('127.0.0.1', int(port)) as dev:
+        assert dev.auth_user(holder=StoreHolder(store))
+        ours = mine()       # changed here too meanwhile
+        ours.add('computer.example', 1)
+        ours.add('both.example', 1)
+        S.write(os.path.join(home, S.NAME), ours.seal(branches(1, SEEDS[:n]), 0, 1))
+        assert carry.sync(dev, home, store) == 3      # one added, one changed, one removed on the phones
+        ours = mine()
+        assert [e['site'] for e in ours.shown()] == ['bank.example', 'both.example', 'computer.example', 'forum.example',
+                                                     'phone.example', 'shop.example'], ours.shown()
+        assert not next(e for e in ours.shown() if e['site'] == 'forum.example')['before']
+        replace.move(dev, home, store, generation=2)
+        assert carry.sync(dev, home, store) == 0 and carry.state(home) == (carry.SAME, 0)
+        assert S.Sites.carried_generation(dev.get_list()[1]) == 2
+        dev.call('logout')
+    with open(os.path.join(d, 'again.json'), 'w') as f:
+        json.dump(S.Sites.open(S.read(home), branches(2, SEEDS[:n]), 0, 2).inside(), f, separators=(',', ':'))
+
+
 if __name__ == '__main__':
-    {'make': make, 'check': check, 'computer': computer}[sys.argv[1]](*sys.argv[2:])
+    {'make': make, 'check': check, 'computer': computer, 'again': again}[sys.argv[1]](*sys.argv[2:])

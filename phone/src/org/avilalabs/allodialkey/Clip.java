@@ -15,19 +15,26 @@ import android.os.PersistableBundle;
  * when the person goes to paste it. */
 public final class Clip extends Service {
     static final int SECONDS = 30;
+    private static long at;         // when ours was put there, by which it is told from what others copy.  0: not known
     private final Handler later = new Handler(Looper.getMainLooper());
     // only heard while the app is in front, but then it says that something else was copied
     private final ClipboardManager.OnPrimaryClipChangedListener other = () -> {
-        ClipDescription d = getSystemService(ClipboardManager.class).getPrimaryClipDescription();
-        if (d != null && !getPackageName().contentEquals(String.valueOf(d.getLabel()))) stopSelf();
+        if (when(this) != 0 && when(this) != at) stopSelf();
     };
 
+    /** When what is on the clipboard was put there.  0 if Android does not say, as while another app is in front. */
+    private static long when(Context c) {
+        ClipDescription d = c.getSystemService(ClipboardManager.class).getPrimaryClipDescription();
+        return d == null ? 0 : d.getTimestamp();
+    }
+
     static void copy(Context c, String password) {
-        ClipData d = ClipData.newPlainText(c.getPackageName(), password);
+        ClipData d = ClipData.newPlainText("", password);
         PersistableBundle b = new PersistableBundle();
         b.putBoolean("android.content.extra.IS_SENSITIVE", true);       // EXTRA_IS_SENSITIVE, known since Android 13
         d.getDescription().setExtras(b);
         c.getSystemService(ClipboardManager.class).setPrimaryClip(d);
+        at = when(c);
         c.startService(new Intent(c, Clip.class));
     }
 
@@ -41,7 +48,8 @@ public final class Clip extends Service {
 
     private void clear() {
         getSystemService(ClipboardManager.class).removePrimaryClipChangedListener(other);
-        getSystemService(ClipboardManager.class).clearPrimaryClip();
+        long now = when(this);
+        if (now == 0 || at == 0 || now == at) getSystemService(ClipboardManager.class).clearPrimaryClip();
         stopSelf();
     }
 

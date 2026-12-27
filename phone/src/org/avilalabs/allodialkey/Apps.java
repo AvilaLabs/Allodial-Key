@@ -1,11 +1,15 @@
 package org.avilalabs.allodialkey;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
+import android.net.Uri;
+import android.text.BidiFormatter;
 
 import org.avilalabs.allodialkey.core.Bytes;
+import org.avilalabs.allodialkey.core.Sites;
 
 /** Other apps, known by their package and the certificate they are signed with, and never by the name they give. */
 final class Apps {
@@ -36,15 +40,27 @@ final class Apps {
         return !Extra.BROWSER.isEmpty() && own != null && name.equals(Extra.BROWSER + " " + own.split(" ")[1]);
     }
 
-    /** What the person knows it by, with the package, since any app can call itself anything. */
+    /** Whether it opens links to any site at all, and so shows pages of many. */
+    static boolean opensLinks(Context c, String name) {
+        for (String scheme : new String[] {"https", "http"}) {
+            Intent any = new Intent(Intent.ACTION_VIEW, Uri.parse(scheme + "://any.invalid/"))
+                .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(id(name));
+            if (!c.getPackageManager().queryIntentActivities(any, PackageManager.MATCH_ALL).isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /** Its package. */
+    static String id(String name) { return name.split(" ")[0]; }
+
+    /** What it calls itself, which can be anything: its package has to be shown too. */
     static String label(Context c, String name) {
-        String app = name.split(" ")[0];
         try {
             PackageManager m = c.getPackageManager();
-            String label = m.getApplicationLabel(m.getApplicationInfo(app, 0)).toString().replaceAll("\\s+", " ");
-            return (label.length() > 40 ? label.substring(0, 40) : label) + " (" + app + ")";
+            String label = Sites.plain(m.getApplicationLabel(m.getApplicationInfo(id(name), 0)).toString(), 40);
+            return label.isEmpty() ? id(name) : BidiFormatter.getInstance().unicodeWrap(label);
         } catch (PackageManager.NameNotFoundException e) {
-            return app;
+            return id(name);
         }
     }
 }

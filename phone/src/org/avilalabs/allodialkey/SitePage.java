@@ -27,7 +27,10 @@ final class SitePage extends Page {
 
     @Override void draw() {
         Sites.Entry e = Vault.keep.sites().get(id);
-        if (e == null) return;
+        if (e == null) {        // removed on the computer, as the list from the device said
+            say(on.getText(R.string.trouble_gone));
+            return;
+        }
         title(e.site);
         if (!e.login.isEmpty()) say(e.login, R.color.mid, 6).setTextIsSelectable(true);
         if (e.now.device) small(on.getText(R.string.device_only_here), R.color.dim, 6);
@@ -90,7 +93,7 @@ final class SitePage extends Page {
         }
         LinearLayout row = Look.row(on);
         add(row, 12);
-        Look.add(row, Look.pill(on, Look.Pill.SOFT, on.getText(R.string.copy), () -> get(e, before, p -> {
+        Look.add(row, Look.pill(on, Look.Pill.SOFT, on.getText(R.string.copy), () -> get(on, this, e, before, p -> {
             Clip.copy(on, p);
             copied = which;
             cover();
@@ -101,7 +104,7 @@ final class SitePage extends Page {
                 cover();
                 return;
             }
-            get(e, before, p -> {
+            get(on, this, e, before, p -> {
                 password = p;
                 open = which;
                 copied = null;
@@ -128,22 +131,23 @@ final class SitePage extends Page {
         open = password = null;
     }
 
-    private interface Use { void of(String password); }
+    interface Use { void of(String password); }
 
     /** Make the password here, or have the device make it. */
-    private void get(Sites.Entry e, boolean before, Use use) {
+    static void get(MainActivity on, Page page, Sites.Entry e, boolean before, Use use) {
         if ((before ? e.before : e.now).device) {
             String[] made = {null};
-            on.go(new Cable(on, R.string.password_why, (k, d) -> made[0] = k.devicePassword(d, e, before),
-                () -> use.of(made[0])));
+            on.go(new Cable(on, R.string.password_why, R.string.approve_password,
+                (k, d, other) -> made[0] = k.devicePassword(d, e, before), () -> use.of(made[0])));
             return;
         }
         try {
             use.of(Vault.keep.password(e, before));
         } catch (Trouble.NeedsKey k) {
-            on.go(new Cable(on, R.string.key_for_password, k.generation, () -> get(e, before, use)));
+            on.go(Cable.key(on, R.string.key_for_password, k.generation, null,
+                () -> get(on, page, e, before, use)));
         } catch (Trouble t) {
-            trouble(t);
+            page.trouble(t);
         }
     }
 

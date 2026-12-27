@@ -14,37 +14,43 @@ import org.avilalabs.allodialkey.core.Line;
 import org.avilalabs.allodialkey.core.Trouble;
 import org.avilalabs.allodialkey.core.Trouble.What;
 
-/** Something only the device can give.  It waits for the cable, the PIN and the approval, and says which is due. */
+/** Something only the device can give.  It waits for the cable, the PIN and the approval, and says which is due.  The
+ * list and the device's are made the same after it, whatever it was for. */
 final class Cable extends Page {
-    interface Work { void run(Keep k, Device d) throws Exception; }
+    interface Work { void run(Keep k, Device d, boolean otherSeed) throws Exception; }
 
     private final int why, approve;
-    private final Work work;
+    private final Work work;        // null: there is only the list to sync
     private final Runnable then;
-    private final boolean keep;     // whether what comes back belongs with the secrets
-    private boolean otherSeed, got;     // got: the device gave it, and it is only to be kept
+    private boolean otherSeed;
+    private boolean due;            // what came is not kept yet
     private Talk talk;
-    private Trouble failed;
+    private Trouble failed, unsynced;
+    private int came;               // how many sites from the device
 
-    /** Get an everyday key, and keep it. */
-    Cable(MainActivity on, int why, int generation, Runnable then) {
+    Cable(MainActivity on, int why, int approve, Work work, Runnable then) {
         super(on);
         this.why = why;
-        this.then = then;
-        approve = R.string.approve_key;
-        keep = true;
-        work = (k, d) -> k.fetchKey(d, generation, otherSeed);
-    }
-
-    /** Get something else. */
-    Cable(MainActivity on, int why, Work work, Runnable then) {
-        super(on);
-        this.why = why;
+        this.approve = approve;
         this.work = work;
         this.then = then;
-        approve = R.string.approve_password;
-        keep = false;
     }
+
+    /** Get an everyday key.  `copy`: the saved copy of the list that needs it, if one does. */
+    static Cable key(MainActivity on, int why, int generation, byte[] copy, Runnable then) {
+        return new Cable(on, why, R.string.approve_key, (k, d, other) -> {
+            if (k.lacks(generation)) k.fetchKey(d, generation, other, copy);    // else it came before something failed
+        }, then);
+    }
+
+    /** Get the one that the computer told of. */
+    static Cable paired(MainActivity on, int why, Runnable then) {
+        return new Cable(on, why, R.string.approve_key, (k, d, other) -> {
+            if (k.missing() >= 0) k.fetchPaired(d, other);
+        }, then);
+    }
+
+    static void sync(MainActivity on) { on.go(new Cable(on, R.string.sync_why, 0, null, () -> { })); }
 
     @Override void draw() {
         title(on.getText(R.string.cable));
@@ -59,33 +65,41 @@ final class Cable extends Page {
                 });
             }
             pill(Look.Pill.FULL, R.string.again, failed.what == What.OTHER_SEED ? 10 : 24, this::begin);
-            pill(Look.Pill.PLAIN, R.string.back, 6, () -> on.leave(this));
         } else {
             say(on.getText(talk == null ? R.string.plug : talk.step), R.color.ink, 24)
                 .setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
             if (talk == null || talk.step == R.string.plug) say(on.getText(R.string.plug_dark), R.color.mid, 12);
-            pill(Look.Pill.PLAIN, R.string.cancel, 24, () -> on.leave(this));
+            pill(Look.Pill.PLAIN, R.string.cancel, 24, on::onBackPressed);
         }
     }
 
     @Override void shown() { begin(); }
 
+    /** While only the list is still under way, to stop is to stop that. */
+    @Override boolean back() {
+        if (talk == null || !talk.worked) return false;
+        talk.end();
+        return true;
+    }
+
     @Override void gone() {
         if (talk != null) talk.end();
         talk = null;
+        // a key that could not be kept: back to what is, or the list would be sealed with a key that is not
+        if (Vault.keep != null && Vault.keep.unkept()) Vault.lock();
     }
 
     /** It could not be kept: trying again means only that. */
     @Override void trouble(Trouble t) {
+        due = true;
         failed = t;
         redraw();
     }
 
     private void begin() {
-        gone();
         failed = null;
-        if (got) {
-            on.save(this, this::done);
+        if (due) {
+            keep();
             return;
         }
         talk = new Talk(Vault.keep);
@@ -93,22 +107,54 @@ final class Cable extends Page {
         redraw();
     }
 
-    private void ended(Exception e) {
+    private void ended(Exception e, Exception sync, int n) {
         talk = null;
-        if (e != null) {
-            failed = Device.spoken(e);
-            redraw();
-        } else if (keep) {
-            got = true;
-            on.save(this, this::done);
-        } else {
-            done();
-        }
+        failed = e == null ? null : Device.spoken(e);
+        unsynced = sync == null ? null : Device.spoken(sync);
+        came = n;
+        if (Vault.keep.hasKey()) keep();
+        else redraw();
     }
 
-    private void done() {
+    /** Whatever came, also before something failed. */
+    private void keep() {
+        if (Vault.keep.sites() == null) Vault.keep.startEmpty();
+        if (Vault.keep.unkept()) {
+            Trouble before = failed;
+            on.save(this, () -> {
+                failed = before;
+                kept();
+            });
+            return;
+        }
+        try {
+            Vault.saveList(on);
+        } catch (Trouble t) {
+            trouble(t);
+            return;
+        }
+        kept();
+    }
+
+    private void kept() {
+        due = false;
+        try {
+            Vault.saveSynced(on);
+        } catch (Trouble t) {       // then the lists are only compared once more
+        }
+        if (failed != null) {
+            redraw();
+            return;
+        }
         on.leave(this);
         then.run();
+        Page p = on.top();
+        if (unsynced != null && (p instanceof Pages.Ready || unsynced.what != What.OLD_SOFTWARE
+            && unsynced.what != What.NEWER_APP && unsynced.what != What.TOO_LONG))      // the list's page says those
+            p.trouble(new Trouble(What.NOT_SYNCED, on.words(unsynced).toString()));
+        else if (Vault.keep.damaged()) p.note(on.getText(R.string.synced_damaged));
+        else if (work == null)
+            p.note(came == 0 ? on.getText(R.string.synced_nothing) : Take.taken(on, came));
     }
 
     /** One conversation. */
@@ -117,7 +163,7 @@ final class Cable extends Page {
         private final UsbManager usb = on.getSystemService(UsbManager.class);
         private final Keep k;
         int step = R.string.plug;
-        private volatile boolean stopped;
+        private volatile boolean stopped, worked;       // worked: only the list is still under way
         private Device device;      // guarded by this
 
         Talk(Keep k) { this.k = k; }
@@ -153,7 +199,8 @@ final class Cable extends Page {
         }
 
         @Override public void run() {
-            Exception end = null;
+            Exception end = null, unsynced = null;
+            int n = 0;
             try (Device d = new Device(line())) {
                 synchronized (this) {
                     if (stopped) throw new Trouble(What.CANCELLED);
@@ -161,15 +208,26 @@ final class Cable extends Page {
                 }
                 step(R.string.waiting);
                 k.unlock(d, () -> step(R.string.enter_pin));
-                step(approve);
-                work.run(k, d);
+                if (work != null) {
+                    step(approve);
+                    work.run(k, d, otherSeed);
+                    worked = true;
+                }
+                step(R.string.syncing);
+                try {
+                    n = k.sync(d, otherSeed, () -> step(R.string.approve_key));
+                } catch (Exception e) {
+                    if (work == null) throw e;
+                    unsynced = e;
+                }
             } catch (Exception e) {
                 end = e;
             } finally {
                 synchronized (this) { device = null; }
             }
-            Exception e = end;
-            main.post(() -> { if (talk == this) ended(e); });
+            Exception e = end, s = unsynced;
+            int came = n;
+            main.post(() -> { if (talk == this) ended(e, s, came); });
         }
 
         void end() {

@@ -6,11 +6,14 @@ public class Trouble extends Exception {
         // names and the list
         NOT_A_SITE, LOGIN_LONG, IN_LIST, LIST_FULL, TOO_MANY, CHANGING, GONE,
         NOT_A_LIST, SEALED_OTHERWISE, NEWER_LIST, OTHER_IDENTITY, KEY_GONE,
+        LIST_DAMAGED, UNREADABLE,
         // codes from the computer
-        NOT_A_PAIRING, LIST_NOT_PAIRING, PAIRING_NOT_LIST,
+        NOT_A_PAIRING, TOO_FAR,
         // the device
         DAMAGED, BAD_ANSWER, REFUSED, STOPPED, LOCKED_ITSELF, NO_SECRET, NOT_UNLOCKED, NOT_SET_UP, SILENT, UNPLUGGED,
         CANCELLED, SEVERAL, USB_REFUSED, USB_STRANGE, SEED_REPLACED, OTHER_SEED, HAVE_KEY,
+        // the list it carries
+        OLD_SOFTWARE, NEWER_APP, TOO_LONG, NOT_SYNCED,
         // the phone
         NO_SCREEN_LOCK, KEY_LOST, NOT_KEPT, FILE, CAMERA, INSIDE
     }

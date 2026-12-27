@@ -52,7 +52,7 @@ public final class Fill extends AutofillService {
         Intent i = new Intent(this, FillActivity.class).putExtra(PASSWORD, form.password).putExtra(LOGIN, form.login)
             .putExtra(APP, browser ? null : app).putExtra(HOST, form.host());
         PendingIntent open = PendingIntent.getActivity(this, count++, i,
-            PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_CANCEL_CURRENT);
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_CANCEL_CURRENT);
         RemoteViews row = new RemoteViews(getPackageName(), R.layout.fill);
         row.setTextViewText(R.id.site, form.isWeb() ? form.host() : getText(R.string.fill_app));
         Dataset.Builder d = new Dataset.Builder(row).setValue(form.password, null);

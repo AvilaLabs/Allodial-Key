@@ -2,32 +2,28 @@ package org.avilalabs.allodialkey;
 
 import org.avilalabs.allodialkey.core.Trouble;
 
-/** Take in a list, from the computer's codes or a saved copy, and get the everyday key for it if it needs another. */
+/** Take in a saved copy of the list, and get the everyday key for it if it needs another. */
 final class Take {
     private Take() { }
 
     static void list(MainActivity on, Page p, byte[] raw) {
         int n;
-        boolean first = Vault.keep.sites() == null;
         try {
             n = Vault.keep.merge(raw);
+            Vault.saveList(on);
         } catch (Trouble.NeedsKey k) {
             boolean newer = k.generation > Vault.keep.generation();
-            on.go(new Cable(on, newer ? R.string.key_newer : R.string.key_earlier, k.generation,
+            on.go(Cable.key(on, newer ? R.string.key_newer : R.string.key_earlier, k.generation, raw,
                 () -> list(on, p, raw)));
             return;
         } catch (Trouble t) {
             p.trouble(t);
             return;
         }
-        try {
-            Vault.saveList(on);
-        } catch (Trouble t) {
-            p.trouble(t);
-            return;
-        }
-        on.start();
-        on.top().note(first ? on.getText(R.string.list_ready) : n == 0 ? on.getText(R.string.list_known)
-            : on.getResources().getQuantityString(R.plurals.list_taken, n, n));
+        p.note(n == 0 ? on.getText(R.string.list_known) : taken(on, n));
+    }
+
+    static CharSequence taken(MainActivity on, int n) {
+        return on.getResources().getQuantityString(R.plurals.list_taken, n, n);
     }
 }

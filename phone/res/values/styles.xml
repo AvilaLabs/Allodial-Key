@@ -18,7 +18,7 @@
         <item name="android:fontFamily">@font/inter</item>
         <item name="android:textViewStyle">@style/Words</item>
         <item name="android:forceDarkAllowed">false</item>
-        <item name="android:windowSplashScreenBackground">@color/main</item>
+        <item name="android:windowSplashScreenBackground">@color/icon_back</item>
     </style>
     <style name="Words" parent="android:Widget.Material.TextView">
         <item name="android:fontFamily">@font/inter</item>

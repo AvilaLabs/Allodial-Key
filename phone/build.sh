@@ -67,7 +67,7 @@ fi
 
 # a release can neither reach the internet nor be talked to by a test
 if [ $KIND = release ]; then
-    allowed="android.permission.CAMERA android.permission.USE_BIOMETRIC"
+    allowed="android.permission.CAMERA android.permission.HIDE_OVERLAY_WINDOWS android.permission.USE_BIOMETRIC"
     has=$("$TOOLS/aapt2" dump badging "$made" | sed -n "s/^uses-permission[^:]*: name='\([^']*\)'.*/\1/p" | sort | xargs)
     [ "$has" = "$allowed" ] || { echo "permissions: $has"; exit 1; }
     "$TOOLS/aapt2" dump badging "$made" | grep -q application-debuggable && { echo "debuggable"; exit 1; }

@@ -1,7 +1,12 @@
 package org.avilalabs.allodialkey;
 
 import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -17,7 +22,11 @@ import java.nio.file.Files;
 import java.security.GeneralSecurityException;
 import java.security.Key;
 import java.security.KeyStore;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.spec.GCMParameterSpec;
@@ -36,17 +45,27 @@ final class Vault {
     private static final byte[] AAD = Bytes.ascii("allodial-key phone 1");
 
     static Keep keep;       // null while locked
-    static Runnable locked = () -> { };
+    static final Set<Runnable> LOCKED = new LinkedHashSet<>();      // who hears that it was locked
     private static final Handler LATER = new Handler(Looper.getMainLooper());
     private static final Runnable LOCK = Vault::lock;
     private static int open;        // how many of our windows can be seen
     private static long left;
+    private static BroadcastReceiver dark;      // hears that the screen went off
 
     private Vault() { }
 
     // -- locking
 
-    static void enter() {
+    static void enter(Context c) {
+        if (dark == null) {
+            dark = new BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) { lock(); }
+            };
+            IntentFilter off = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+            Context app = c.getApplicationContext();
+            if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(dark, off, Context.RECEIVER_NOT_EXPORTED);
+            else app.registerReceiver(dark, off);       // only Android itself can send this one
+        }
         LATER.removeCallbacks(LOCK);
         if (open++ == 0 && keep != null && SystemClock.elapsedRealtime() - left > SECONDS * 1000) lock();
     }
@@ -61,7 +80,7 @@ final class Vault {
     static void lock() {
         if (keep != null) keep.wipe();
         keep = null;
-        locked.run();
+        for (Runnable r : new ArrayList<>(LOCKED)) r.run();
     }
 
     // -- the files
@@ -87,15 +106,18 @@ final class Vault {
         try {
             byte[] raw = Files.readAllBytes(file(c, "secrets").toPath());
             Cipher g = Cipher.getInstance("AES/GCM/NoPadding");
-            g.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, raw, 0, 12));
+            Key key = key();
+            if (key == null) throw new Trouble(What.KEY_LOST);
+            g.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, raw, 0, 12));
             g.updateAAD(AAD);
             plain = g.doFinal(raw, 12, raw.length - 12);
             Keep k = Keep.read(plain);
             if (file(c, "list").exists()) k.load(list(c, k));
+            if (file(c, "synced").exists()) k.synced(Files.readAllBytes(file(c, "synced").toPath()));
             keep = k;
         } catch (UserNotAuthenticatedException e) {
             throw e;
-        } catch (KeyPermanentlyInvalidatedException e) {
+        } catch (KeyPermanentlyInvalidatedException | AEADBadTagException e) {      // or it is a new key
             throw new Trouble(What.KEY_LOST);
         } catch (GeneralSecurityException | IOException | RuntimeException e) {
             throw new Trouble(What.INSIDE, e.toString());
@@ -115,11 +137,11 @@ final class Vault {
         return now;
     }
 
+    /** Null if there is none. */
     private static Key key() throws GeneralSecurityException, IOException {
         KeyStore s = KeyStore.getInstance(STORE);
         s.load(null);
-        Key k = s.getKey(ALIAS, null);
-        return k != null ? k : make(true);
+        return s.getKey(ALIAS, null);
     }
 
     private static Key make(boolean strong) throws GeneralSecurityException {
@@ -141,16 +163,17 @@ final class Vault {
 
     /** Keep both files.  The person has to have unlocked the app in the last minute, or has to do so again. */
     static void save(Context c) throws Trouble, UserNotAuthenticatedException {
-        byte[] plain = keep.secrets();
+        byte[] list = keep.sites() == null ? null : keep.sealedList(), plain = keep.secrets();
         try {
             Cipher g = Cipher.getInstance("AES/GCM/NoPadding");
-            g.init(Cipher.ENCRYPT_MODE, key());
+            Key key = key();
+            g.init(Cipher.ENCRYPT_MODE, key != null ? key : make(true));
             g.updateAAD(AAD);
             byte[] sealed = Bytes.join(g.getIV(), g.doFinal(plain));
-            byte[] list = keep.sites() == null ? null : keep.sealedList();
             if (list != null) write(file(c, "list.due"), list);
             write(file(c, "secrets"), sealed);
             if (list != null && !file(c, "list.due").renameTo(file(c, "list"))) throw new IOException("rename");
+            keep.kept();
         } catch (UserNotAuthenticatedException e) {
             throw e;
         } catch (KeyPermanentlyInvalidatedException e) {
@@ -171,6 +194,18 @@ final class Vault {
         }
     }
 
+    /** Keep how the list here and the device's stand. */
+    static void saveSynced(Context c) throws Trouble {
+        try {
+            write(file(c, "synced"), keep.synced().write());
+        } catch (IOException e) {
+            throw new Trouble(What.NOT_KEPT, e.toString());
+        }
+    }
+
+    /** What the person has seen or put away: nothing that has to be sealed. */
+    static SharedPreferences seen(Context c) { return c.getSharedPreferences("seen", Context.MODE_PRIVATE); }
+
     /** Forget everything on this phone.  Without the key what was in the files is gone, whatever the storage does. */
     static void forget(Context c) throws Trouble {
         try {
@@ -180,8 +215,9 @@ final class Vault {
         } catch (GeneralSecurityException | IOException e) {
             throw new Trouble(What.INSIDE, e.toString());
         }
-        for (String name : Arrays.asList("secrets", "secrets.next", "list", "list.next", "list.due", "list.due.next"))
-            file(c, name).delete();
+        for (String name : Arrays.asList("secrets", "secrets.next", "list", "list.next", "list.due", "list.due.next",
+            "synced", "synced.next")) file(c, name).delete();
+        seen(c).edit().clear().apply();
         lock();
     }
 }
