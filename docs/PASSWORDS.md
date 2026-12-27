@@ -35,7 +35,9 @@ m / P' / w' ├── 1' / g' / s0' / s1' / s2' / s3' / n'     everyday
   second account.  At most 1023.
 - **k** is the 32-byte private key at the path.  With several seeds it is
   `TH("authority/v0/password/multi", k1 || ... || kn)` over all of them in slot
-  order, so every seed is needed.
+  order, so every seed is needed.  A password from before some of the seeds were
+  added is made from the first ones, as it was then.  The list says how many that
+  is (section 3), and the request to the device carries it as `seeds`.
 - **The text**: read `TH("authority/v0/password/text", k || style || attempt)`
   as a big-endian integer, and take its last digits in base 58, most significant
   first, in Bitcoin's alphabet, which leaves out `0`, `O`, `I` and `l`.
@@ -87,6 +89,12 @@ merge, the later change of a site winning.  Which device-only passwords come fro
 replaced seed follows from their generation, so a list that has not heard of the
 replacement is put right when it is merged.
 
+When seeds are added to the device, the list notes it as
+`"added": [[generation, seeds], ...]`.  Everyday keys before that generation, and
+device-only passwords of that time, are made from the first `seeds` seeds alone.
+The device always gives an everyday key made from all the seeds it has, one part
+for each, so the app drops the parts a list was not sealed with.
+
 **The device carries it.**  A list changed on one computer or phone reaches the
 others through the device.  It keeps one sealed copy (`main/list_store.c`), which
 it does not open.  Whenever an unlocked device is at a computer with the app open, or
@@ -132,6 +140,10 @@ was taken off the list and added again.
 When the everyday key is replaced, on the app's Device page, every everyday
 password is due for a change: whoever had the old key can still make the old
 ones.  The list shows which sites still have one.  Device-only passwords stay as they are.
+
+When seeds are added, the passwords there are stay as they are.  Everyday ones
+are due for a change then, since the everyday key is replaced with it, and
+device-only ones can be changed at leisure.  The new ones need every seed.
 
 When a seed is replaced, both kinds change.  The device goes on giving the
 earlier device-only ones while it holds the old seed (`old` in the request, and

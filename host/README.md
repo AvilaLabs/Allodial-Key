@@ -72,6 +72,16 @@ python3 -m authority.cli --device ... swap-all 2       # tell them all
 the device until that list is empty. It tells them one right after the other. `--proxy tor`
 before the command goes through Tor, and fails if Tor is not running.
 
+After seeds were added on the device, every account has to be moved to all of them, before one of the
+first seeds is replaced:
+
+```
+$C grow shop.example                           # one site
+python3 -m authority.cli --device ... grow-all # all of them
+```
+
+`move` takes an account from a seed in software to the device.
+
 On a new computer, `find` gets the account from the keys the device holds.
 
 
