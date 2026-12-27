@@ -410,6 +410,16 @@ class Device:
         finally:
             self.waiting = None
 
+    def awake(self, tries: int = 6):
+        """Waits for a board that was plugged in just now.  What it is told in its first second is lost."""
+        for i in range(tries):
+            try:
+                self.call('get_version_info', {'nonblocking': True}, timeout=1.5)
+                return self
+            except TimeoutError:
+                if i == tries - 1:
+                    raise
+
     # -- device methods -------------------------------------------------
 
     def expect(self, holder):

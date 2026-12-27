@@ -145,6 +145,22 @@ class Answers:
         return b''
 
 
+class Starting(unittest.TestCase):
+    """A board that was plugged in just now hears nothing in its first second.  No device needed."""
+    def test_it_is_asked_again(self):
+        board, write, start = Answers(), Answers.write, time.monotonic() + 1
+        board.write = lambda data: write(board, data) if time.monotonic() > start else None
+        dev = Device(board)
+        self.assertIs(dev.awake(), dev)
+        self.assertLess(time.monotonic(), start + 3)
+
+    def test_nobody_there(self):
+        board = Answers()
+        board.write = lambda data: None
+        with self.assertRaises(TimeoutError):
+            Device(board).awake(2)
+
+
 class DamagedReplies(unittest.TestCase):
     """No device needed: a damaged reply is asked for again, and nothing is done twice."""
 

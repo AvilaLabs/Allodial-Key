@@ -115,7 +115,12 @@ def connect(spec: str, home: str = 'authority-home') -> Device:
         except OSError as e:
             raise SystemExit(f'the page for the device\'s codes would not start: {e}')
     if kind == 'serial':
-        return Device.serial(rest, on_log=lambda m: print(f'  device: {m}', file=sys.stderr))
+        dev = Device.serial(rest, on_log=lambda m: print(f'  device: {m}', file=sys.stderr))
+        try:
+            return dev.awake()
+        except TimeoutError:
+            dev.close()
+            raise SystemExit('The device does not answer. Unplug it, plug it in again, and wait until its screen is on.') from None
     if kind == 'tcp':
         host, _, port = rest.rpartition(':')
         return Device.tcp(host or 'localhost', int(port))
