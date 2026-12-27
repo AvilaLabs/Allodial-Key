@@ -313,6 +313,7 @@ class Page(D.Page):
         self.server.page(link, 'fetch')
         self.until(lambda: self.inbox.news == 'No new mail, 1 waiting for the device.')
 
+        self.idle()
         self.key.replaceEveryday()
         self.idle()
         self.assertEqual([p['due'] for p in self.key.places], ['here'])
