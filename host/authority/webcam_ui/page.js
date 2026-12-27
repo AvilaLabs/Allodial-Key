@@ -1,4 +1,12 @@
 'use strict';
+// The key came after the # of the link, which no server sees; it is kept for this tab only, out of the address and
+// the history.
+const found = /^#key=([0-9a-f]{64})$/.exec(location.hash);
+if (found) {
+  sessionStorage.setItem('key', found[1]);
+  history.replaceState(null, '', '/');
+}
+const ask = (path, more = {}) => fetch(path, { ...more, headers: { 'X-Key': sessionStorage.getItem('key') || '' } });
 const $ = (s) => document.querySelector(s);
 const video = $('video'), code = $('#code canvas'), select = $('#which select');
 const WORDS = {
@@ -31,7 +39,7 @@ function draw() {
 
 async function show(s) {
   if (s.serial !== serial) {
-    const got = s.phase === 'ask' ? await (await fetch('/codes')).json() : { serial: s.serial, frames: [] };
+    const got = s.phase === 'ask' ? await (await ask('/codes')).json() : { serial: s.serial, frames: [] };
     serial = got.serial; frames = got.frames; at = 0;
     $('#code').hidden = !frames.length;
     draw();
@@ -59,7 +67,7 @@ async function look() {
   let wait = 250;
   try {
     const grey = $('#title').dataset.phase === 'busy' ? picture() : null;
-    const r = grey ? await fetch(`/look?width=${eye.width}&height=${eye.height}`, { method: 'POST', body: grey }) : await fetch('/state');
+    const r = grey ? await ask(`/look?width=${eye.width}&height=${eye.height}`, { method: 'POST', body: grey }) : await ask('/state');
     if (!r.ok) throw new Error(r.status);
     const s = await r.json(), busy = s.phase === 'ask' || s.phase === 'read';
     $('#title').dataset.phase = busy ? 'busy' : '';

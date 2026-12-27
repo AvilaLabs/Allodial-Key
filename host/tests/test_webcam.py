@@ -40,8 +40,8 @@ class Browser:
         self.conn = http.client.HTTPConnection(self.host, timeout=30)
 
     def ask(self, path, body=None, **headers):
-        h = {'Cookie': f'webcam={self.key}', 'Origin': f'http://{self.host}', **headers}
-        self.conn.request('GET' if body is None else 'POST', path, body, {k: v for k, v in h.items() if v is not None})
+        h = {'X_Key': self.key, 'Origin': f'http://{self.host}', **headers}
+        self.conn.request('GET' if body is None else 'POST', path, body, {k.replace('_', '-'): v for k, v in h.items() if v is not None})
         r = self.conn.getresponse()
         data = r.read()
         return r.status, r.headers, data
@@ -173,18 +173,17 @@ class Pages(unittest.TestCase):
         gray = qr.camera_image()
         look = f'/look?width={qr.CAMERA_WIDTH}&height={qr.CAMERA_HEIGHT}'
         for path in ('/', '/state', '/codes', '/page.js'):
+            asks = 200 if path in webcam.FILES else 403
             self.assertEqual(self.b.ask(path)[0], 200)
-            self.assertEqual(self.b.ask(path, Cookie=None)[0], 403)
-            self.assertEqual(self.b.ask(path, Cookie='webcam=' + '0' * 64)[0], 403)
+            self.assertEqual(self.b.ask(path, X_Key=None)[0], asks)
+            self.assertEqual(self.b.ask(path, X_Key='0' * 64)[0], asks)
+            self.assertEqual(self.b.ask(path, X_Key=None, Cookie=self.b.key)[0], asks)
             self.assertEqual(self.b.ask(path, Host='evil.example')[0], 403)
         self.assertEqual(self.b.ask(look, gray)[0], 200)
         self.assertEqual(self.b.ask(look, gray, Origin='http://evil.example')[0], 403)
         self.assertEqual(self.b.ask(look, gray, Origin=None)[0], 403)
-        self.assertEqual(self.b.ask(look, gray, Cookie=None)[0], 403)
-        self.assertEqual(self.b.ask('/?key=' + '0' * 64, Cookie=None)[0], 403)
-        status, headers, _ = self.b.ask('/?key=' + self.b.key, Cookie=None)
-        self.assertEqual(status, 200)
-        self.assertIn('HttpOnly; SameSite=Strict', headers['Set-Cookie'])
+        self.assertEqual(self.b.ask(look, gray, X_Key=None)[0], 403)
+        self.assertIsNone(self.b.ask('/')[1]['Set-Cookie'])
         self.assertNotIn('unsafe', self.b.ask('/')[1]['Content-Security-Policy'])
 
     def test_bad_pictures(self):

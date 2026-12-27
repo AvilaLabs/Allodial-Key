@@ -112,8 +112,23 @@ class Basics(Base):
     def test_unknown_challenge(self):
         self.signup()
         body = self.h.signin(self.info(), CTX)
-        body['challenge'] = os.urandom(16).hex()
-        self.refused(self.rec.signin(body), 'unknown challenge')
+        given = bytes.fromhex(body['challenge'])
+        for made_up in (os.urandom(16), bytes(16), *(bytes(x ^ (i == n) for i, x in enumerate(given)) for n in range(16))):
+            self.refused(self.rec.signin(dict(body, challenge=made_up.hex())), 'unknown challenge')
+        other = Recognizer(CTX, now=self.clock).info()['challenge']         # another program's, or this one's before it began again
+        self.refused(self.rec.signin(dict(body, challenge=other)), 'unknown challenge')
+        self.assertTrue(self.rec.signin(body)['ok'])
+
+    def test_a_flood_of_requests_pushes_nobody_out(self):
+        self.signup()
+        body = self.h.signin(self.info(), CTX)
+        given = {self.rec.info()['challenge'] for _ in range(20000)}
+        self.assertGreater(len(given), 19990)
+        self.assertEqual(len(self.rec.answered), 1)                 # the sign-up's: only what came back is kept
+        self.assertTrue(self.rec.signin(body)['ok'])
+        self.clock.t += P.CHALLENGE_TTL + 2
+        self.rec.signin(self.h.signin(self.info(), CTX))
+        self.assertEqual(len(self.rec.answered), 1)                 # and that only while it could be sent again
 
     def test_signup_challenge_single_use(self):
         body = self.h.signup(self.info(), CTX)
@@ -169,7 +184,7 @@ class Basics(Base):
                 ('no slot', with_sig(mine, slot=None))):
             with self.subTest(name):
                 self.refused(self.rec.signup(dict(body, challenge=mine['challenge'])))
-                self.rec.challenges[mine['challenge']] = self.clock()   # keep the challenge live between tries
+                self.rec.answered.clear()       # so that each is refused for its own fault
         self.assertEqual(self.rec.accounts, {})
         self.assertTrue(self.rec.signup(mine)['ok'])
         self.assertEqual(good['keys'], mine['keys'])
@@ -297,10 +312,10 @@ class Chain(Base):
             self.assertEqual(self.rec.signin_chain(body), {'ok': True, 'position': pos})
         self.refused(self.rec.signin_chain(used[0]), 'wrong value')          # replayed
         self.refused(self.rec.signin_chain(used[1]), 'wrong value')
-        # a value at the wrong position: skip ahead, or the anchor itself
+        # the anchor itself, and a value that belongs nowhere
         x0 = P.chain_seed(self.h._everyday_seckey(CTX), 1)
         owner = used[0]['account']
-        self.refused(self.rec.signin_chain({'account': owner, 'value': P.chain_value(x0, 0).hex()}), 'wrong value')
+        self.refused(self.rec.signin_chain({'account': owner, 'value': bytes(32).hex()}), 'wrong value')
         self.refused(self.rec.signin_chain({'account': owner, 'value': P.chain_value(x0, 5).hex()}), 'wrong value')
         self.assertEqual(self.acct()['chain']['position'], 2)
         self.assertEqual(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX)), {'ok': True, 'position': 1})
@@ -308,6 +323,17 @@ class Chain(Base):
         with self.assertRaises(HolderError):
             self.h.signin_chain(self.info(), CTX)
         self.refused(self.rec.signin_chain({'account': owner, 'value': P.chain_value(x0, 0).hex()}), 'used up')
+
+    def test_sign_ins_lost_on_the_way(self):
+        self.signup()
+        self.rec.chain(self.h.register_chain(self.info(), CTX, 1, 60))
+        lost = [self.h.signin_chain(self.info(), CTX) for _ in range(P.CHAIN_SKIP - 1)]
+        self.assertEqual(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX)), {'ok': True, 'position': 60 - P.CHAIN_SKIP})
+        for body in lost:                                           # whoever kept them has nothing
+            self.refused(self.rec.signin_chain(body), 'wrong value')
+        for _ in range(P.CHAIN_SKIP):
+            self.h.signin_chain(self.info(), CTX)
+        self.refused(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX)), 'wrong value')       # one too many
 
     def test_chain_ended_by_replace_and_new_series(self):
         self.signup()

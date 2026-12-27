@@ -7,12 +7,14 @@ encodings and hashes are this project's own.
 
 Parameters, chosen for total time on a Jade-class device (signing plus
 sending the signature over a 115200-baud link):
-  N = 16      bytes per hash value (128-bit security)
+  N = 16      bytes per hash value (128-bit security, 64 against an ideal
+              quantum search, as SPHINCS+-128)
   H = 21      total height of the tree of trees
   D = 7       layers, each a tree of 2^3 one-time keys
   K = 36, A = 6   few-time layer: 36 trees of 64 secrets
   W = 8       Winternitz parameter, so 46 chains per one-time key
-At most 2^20 signatures per key keeps the few-time layer at >= 128 bits.
+Up to 2^20 signatures per key the few-time layer keeps about 130 bits on
+average.  That number is what the parameters were chosen for; nothing counts.
 
 Every hash is one SHA-256 compression after a first block fixed per key
 (PK.seed and a tag), the same trick that makes chain steps cheap.

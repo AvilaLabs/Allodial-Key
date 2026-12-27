@@ -4,6 +4,7 @@ import contextlib
 import os
 import pathlib
 import socket
+import struct
 import sys
 import webbrowser
 from http.server import ThreadingHTTPServer
@@ -22,6 +23,34 @@ class Server(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+
+def another_user(client, port: int) -> bool:
+    """Whether a connection to this port comes from a program of another user, or of one that cannot be found.
+    macOS has no simple way to ask, and there it is never known."""
+    if sys.platform == 'win32':
+        from . import winuser
+        return winuser.another(client, port)
+    if not os.path.exists('/proc/net/tcp'):
+        return False
+
+    def end(host, p):
+        return '%08X:%04X' % (struct.unpack('=I', socket.inet_aton(host))[0], p)
+    # a program may also come by way of IPv6, which writes the same address in its own way
+    mapped = '%08X' * 3 % (0, 0, struct.unpack('=I', b'\0\0\xff\xff')[0])
+    here = [end(*client[:2]), end('127.0.0.1', port)]
+    owners = set()
+    for path, ends in ('/proc/net/tcp', here), ('/proc/net/tcp6', [mapped + e for e in here]):
+        with contextlib.suppress(OSError), open(path) as f:
+            owners |= {int(x[7]) for x in map(str.split, f) if x[1:3] == ends}
+    return owners != {os.getuid()}
+
+
+class OwnServer(Server):
+    """For this user's own programs, and nobody else's on this computer."""
+
+    def verify_request(self, request, client_address):
+        return not another_user(client_address, self.server_port)
 
 
 def open_browser(link: str, folder: str, name: str):

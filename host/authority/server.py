@@ -68,7 +68,10 @@ class Client:
     def __init__(self, url: str, opener=None):
         """`opener` is a urllib OpenerDirector to reach the site with, through a proxy say."""
         self.url = url.rstrip('/') + P.PATH
-        self.open = opener.open if opener else urllib.request.urlopen
+        if not opener:
+            opener = urllib.request.build_opener()
+            opener.addheaders = []          # which would say what program asks
+        self.open = opener.open
 
     def _call(self, req: urllib.request.Request) -> dict:
         try:

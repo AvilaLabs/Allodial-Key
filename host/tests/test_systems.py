@@ -399,11 +399,27 @@ class Users(unittest.TestCase):
             self.assertEqual(winuser._program(here, s.getsockname()), os.getpid())
             self.assertTrue(winuser.user(os.getpid()).startswith(b'\1'))
             self.assertFalse(another_user(here, port))
-            self.assertFalse(another_user(('127.0.0.1', 1), port))
+            self.assertTrue(another_user(('127.0.0.1', 1), port))       # nobody's, as far as it can tell
             real = winuser.user
             for theirs, refused in ((b'', True), (b'\1other', True), (None, False)):
                 with mock.patch.object(winuser, 'user', lambda p, got=[theirs]: got.pop() if got else real(p)):
                     self.assertEqual(another_user(here, port), refused)
+
+
+@unittest.skipUnless(WINDOWS or os.path.exists('/proc/net/tcp6'), 'macOS cannot tell')
+class ByWayOfIPv6(unittest.TestCase):
+    def test_whose_connection(self):
+        with socket.create_server(('127.0.0.1', 0)) as s, socket.socket(socket.AF_INET6) as c:
+            c.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            c.connect(('::ffff:127.0.0.1', s.getsockname()[1]))
+            conn, here = s.accept()
+            port = s.getsockname()[1]
+            self.assertFalse(another_user(here, port))
+            self.assertTrue(another_user((here[0], here[1] ^ 1), port))
+            if not WINDOWS:
+                with mock.patch.object(os, 'getuid', lambda: 12345):
+                    self.assertTrue(another_user(here, port))
+            conn.close()
 
 
 class BrowsersOnWindows(Folder):

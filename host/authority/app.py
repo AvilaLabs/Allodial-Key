@@ -36,7 +36,8 @@ the exact request shown, so a page on another site that never saw it cannot
 approve, and cannot change what is approved); an Origin header, when present,
 must be this app's own; Sec-Fetch-Site, when present, must be same-origin.
 Resisting another user of this computer: on Linux and Windows, a connection from a
-program of anybody else's is refused (the system knows whose it is).
+program of anybody else's is refused (the system knows whose it is), and so is one
+whose owner cannot be found.  macOS has no simple way to ask.
 
 The desktop app (desktop/approvals.py) asks in its own window instead of on
 this page, and the browser only waits for the answer.
@@ -58,7 +59,6 @@ import hashlib
 import html
 import json
 import os
-import socket
 import sys
 import threading
 import time
@@ -67,7 +67,7 @@ from http.server import BaseHTTPRequestHandler
 
 from . import keys as K
 from . import protocol as P
-from .browser import Server
+from .browser import Server, another_user
 from .holder import DeviceUnavailable, HolderError, SoftwareHolder
 from .message import context_valid
 
@@ -132,26 +132,6 @@ def security_headers(csp_extra: str = "style-src 'unsafe-inline'; form-action 's
             # same-origin, not no-referrer: under no-referrer a browser sends "Origin: null" on the
             # approval page's own POST, which the origin check (rightly) refuses
             'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'no-store'}
-
-
-def another_user(client, port: int) -> bool:
-    """Whether a connection to this port comes from a program of another user, as far as the system tells: macOS
-    has no simple way to ask, and there it is never known."""
-    if sys.platform == 'win32':
-        from . import winuser
-        try:
-            return winuser.another(client, port)
-        except OSError:
-            return False
-    def end(host, p):
-        return '%08X:%04X' % (int.from_bytes(socket.inet_aton(host), sys.byteorder), p)
-    try:
-        ends = [end(*client[:2]), end('127.0.0.1', port)]
-        with open('/proc/net/tcp') as f:
-            owners = [int(line.split()[7]) for line in f if line.split()[1:3] == ends]
-        return bool(owners) and os.getuid() not in owners
-    except (OSError, ValueError, AttributeError):
-        return False
 
 
 def page(title: str, body: str, head: str = '') -> bytes:
@@ -237,6 +217,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _refused(self) -> bool:
         if not self._host_ok():
             self._error(403, 'wrong Host header')
+        elif self.headers.get('Sec-Purpose', self.headers.get('Purpose', '')).lower().startswith('prefetch'):
+            self._error(403, 'this page is not loaded ahead of time')       # nobody has clicked yet
         elif another_user(self.client_address, self.port):
             self._error(403, 'the request came from another user of this computer')
         else:

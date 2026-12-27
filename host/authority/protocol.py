@@ -18,6 +18,7 @@ CHALLENGE_TTL = 300             # seconds
 CHAIN_SEED_TAG = 'authority/v0/chain/seed'
 CHAIN_TAG = 'authority/v0/chain'
 CHAIN_LENGTH_MAX = 10000        # this reference's bound, and the device's (the spec sets none)
+CHAIN_SKIP = 16
 NO_CONTACT = 'none'
 # Counters move in bounded steps, so that none can be driven to its ceiling and freeze the account
 GENERATION_MAX = 1023           # the device's own bound on any generation
@@ -160,3 +161,15 @@ def chain_accepts(current: bytes, position: int, value: bytes) -> bool:
           and isinstance(current, (bytes, bytearray)) and len(current) == 32
           and isinstance(value, (bytes, bytearray)) and len(value) == 32)
     return ok and chain_step(position, value) == current
+
+
+def chain_find(current: bytes, position: int, value: bytes):
+    """The position of a value that comes at most CHAIN_SKIP steps below the current one, or None.  More than one step
+    is for sign-ins that were lost on the way: the holder never sends the same value twice."""
+    for low in range(position - 1, max(position - CHAIN_SKIP, 0) - 1, -1):
+        x = value
+        for i in range(low + 1, position):
+            x = chain_step(i, x)
+        if chain_accepts(current, position, x):
+            return low
+    return None

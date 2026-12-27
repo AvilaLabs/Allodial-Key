@@ -5,6 +5,7 @@ request takes the JSON body (a dict) and returns {'ok': True, ...} or
 {'ok': False, 'error': reason}; malformed input is refused, never raised.
 """
 
+import hmac
 import json
 import os
 import threading
@@ -16,7 +17,7 @@ from .message import context_valid, message_hash, verify, verify_owner
 from .secp import is_xonly_pubkey
 from . import hashsig
 
-CHALLENGES_MAX = 10000
+ANSWERED_MAX = 500000           # challenges that came back within their time
 SEQUENCE_MAX = 2**63 - 1
 BODY_FIELDS = {
     'signup': ('keys', 'threshold', 'everyday', 'generation', 'challenge', 'sigs'),
@@ -46,7 +47,8 @@ class Recognizer:
         self.cutoff = cutoff
         self.now = now
         self.accounts = {}      # account id (the sign-up key set, hex) -> record (public data only)
-        self.challenges = {}    # challenge hex -> time issued (not persisted)
+        self.challenge_key = os.urandom(32)
+        self.answered = {}      # the challenges that came back -> when (not persisted)
         self.lock = threading.RLock()
         if store_path and os.path.exists(store_path):
             self._load()
@@ -77,22 +79,30 @@ class Recognizer:
         return self.cutoff is None or self.now() < self.cutoff
 
     def _issue(self) -> str:
-        t = self.now()
-        for c in [c for c, t0 in self.challenges.items() if t - t0 > P.CHALLENGE_TTL]:
-            del self.challenges[c]
-        while len(self.challenges) >= CHALLENGES_MAX:
-            del self.challenges[next(iter(self.challenges))]
-        c = os.urandom(P.CHALLENGE_LEN).hex()
-        self.challenges[c] = t
-        return c
+        """A challenge that says itself when it was made, and that only this program can have made.  It is not written
+        down until it comes back: anyone may ask for one, and a flood of requests would push out a list's oldest,
+        which somebody's device is about to answer."""
+        head = self._clock().to_bytes(4, 'big') + os.urandom(4)
+        return (head + self._seal(head)).hex()
+
+    def _clock(self) -> int:
+        return int(self.now()) % 2**32
+
+    def _seal(self, head: bytes) -> bytes:
+        return hmac.digest(self.challenge_key, head, 'sha256')[:P.CHALLENGE_LEN - 8]
 
     def _consume(self, body) -> bytes:
         c = P.hex_field(body.get('challenge'), P.CHALLENGE_LEN, 'challenge')
-        t = self.challenges.pop(c.hex(), None)   # single use, whatever happens next
-        if t is None:
+        now, head = self.now(), c[:8]
+        if not hmac.compare_digest(self._seal(head), c[8:]) or head in self.answered:
             raise Refuse('unknown challenge')
-        if self.now() - t > P.CHALLENGE_TTL:
+        if (self._clock() - int.from_bytes(head[:4], 'big')) % 2**32 > P.CHALLENGE_TTL:
             raise Refuse('challenge expired')
+        while self.answered and now - next(iter(self.answered.values())) > P.CHALLENGE_TTL + 1:
+            del self.answered[next(iter(self.answered))]
+        if len(self.answered) >= ANSWERED_MAX:
+            raise Refuse('busy, try later')
+        self.answered[head] = now       # single use, whatever happens next
         return c
 
     def _account(self, body) -> tuple:
@@ -293,9 +303,10 @@ class Recognizer:
             raise Refuse('chain ended by a replacement')
         if ch['position'] < 1:
             raise Refuse('chain used up')
-        if not P.chain_accepts(bytes.fromhex(ch['value']), ch['position'], value):
+        position = P.chain_find(bytes.fromhex(ch['value']), ch['position'], value)
+        if position is None:
             raise Refuse('wrong value')
-        ch['value'], ch['position'] = value.hex(), ch['position'] - 1
+        ch['value'], ch['position'] = value.hex(), position
         self._save()
         return {'ok': True, 'position': ch['position']}
 

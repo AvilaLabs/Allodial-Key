@@ -15,7 +15,6 @@ device's top left button once the page says the answer is in.
 import base64
 import hashlib
 import hmac
-import http.cookies
 import json
 import os
 import sys
@@ -25,7 +24,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
 from . import qr
-from .browser import MOVE_ON, Server, open_browser
+from .browser import OwnServer, open_browser
 
 PORT = 47112                    # always the same, so that the browser remembers it may use the camera
 IMAGE_MAX = 1920 * 1080
@@ -188,26 +187,19 @@ class _Handler(BaseHTTPRequestHandler):
         return f'127.0.0.1:{self.server.server_address[1]}'
 
     def _known(self) -> bool:
-        try:
-            c = http.cookies.SimpleCookie(self.headers.get('Cookie', '')).get('webcam')
-        except http.cookies.CookieError:
-            return False
-        return c is not None and hmac.compare_digest(c.value.encode(), self.key.encode())
+        """The page sends the key it got in its link.  A cookie would go to every port of this computer."""
+        return hmac.compare_digest(self.headers.get('X-Key', '').encode(), self.key.encode())
 
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
         if self.headers.get('Host') != self.address:
             return self._refuse(403, 'wrong host')
-        given = dict(urllib.parse.parse_qsl(url.query)).get('key', '')
-        if url.path == '/' and hmac.compare_digest(given.encode(), self.key.encode()):
-            return self._send(200, MOVE_ON % b'/', 'text/html; charset=utf-8', extra=[
-                ('Set-Cookie', f'webcam={self.key}; HttpOnly; SameSite=Strict; Path=/')])
-        if not self._known():
-            return self._refuse(403, 'open the link that was printed')
         if url.path in FILES:
             name, kind = FILES[url.path]
             with open(os.path.join(UI, name), 'rb') as f:
                 return self._send(200, f.read(), kind, CSP)
+        if not self._known():
+            return self._refuse(403, 'open the link that was printed')
         if url.path == '/state':
             return self._json(200, self.exchange.state())
         if url.path == '/codes':
@@ -245,10 +237,10 @@ class Page:
         qr._load()                      # says so now if it is not built
         self.exchange = Exchange()
         key = hashlib.sha256(os.urandom(32)).hexdigest()
-        self.server = Server(('127.0.0.1', port), type('Handler', (_Handler,), {
+        self.server = OwnServer(('127.0.0.1', port), type('Handler', (_Handler,), {
             'exchange': self.exchange, 'key': key}))
         self.server.daemon_threads = True
-        self.link = f'http://127.0.0.1:{self.server.server_address[1]}/?key={key}'
+        self.link = f'http://127.0.0.1:{self.server.server_address[1]}/#key={key}'
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self):

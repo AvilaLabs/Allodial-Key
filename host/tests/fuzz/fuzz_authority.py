@@ -266,13 +266,13 @@ class RecScenario:
         self.n_mut = self.n_accepted_valid = 0
 
     def snap(self):
-        return copy.deepcopy(self.rec.accounts), dict(self.rec.challenges), self.file()
+        return copy.deepcopy(self.rec.accounts), dict(self.rec.answered), self.file()
 
     def file(self):
         return open(self.path, 'rb').read() if os.path.exists(self.path) else None
 
     def restore(self, s):
-        self.rec.accounts, self.rec.challenges = copy.deepcopy(s[0]), dict(s[1])
+        self.rec.accounts, self.rec.answered = copy.deepcopy(s[0]), dict(s[1])
 
     def reload_equal(self, what):
         r2 = Recognizer(CTX, store_path=self.path)
