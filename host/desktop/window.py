@@ -26,7 +26,7 @@ from .sites_page import Passwords
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UI = os.path.join(HERE, 'ui')
-FONT = os.path.join(HERE, '..', 'inbox', 'ui', 'inter.woff2')
+FONT = os.path.join(HERE, '..', '..', 'phone', 'res', 'font', 'inter.ttf')       # Qt cannot read woff2 on Windows
 ORDER = list(words.STEPS)
 HOLDERS_MAX = 4         # as many computers as a device keeps
 PHASES = {'download': 'Downloading', 'connect': 'Connecting', 'erase': 'Erasing', 'write': 'Installing', 'check': 'Checking',

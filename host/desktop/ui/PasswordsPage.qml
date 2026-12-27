@@ -277,7 +277,7 @@ Item {
     RowLayout {
         id: foot
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: 36
+        height: Math.max(36, implicitHeight)
         spacing: 0
         visible: page.ready
         Pill { plain: true; text: 'Save a copy of the list'; Layout.leftMargin: -18; enabled: !page.working && page.list.sites.length > 0; onClicked: save.open() }

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 
 // A button: filled for the way forward, soft for something a page also offers, plain for the rest
 AbstractButton {
@@ -9,6 +10,7 @@ AbstractButton {
     padding: 9
     leftPadding: 18
     rightPadding: 18
+    Layout.minimumWidth: implicitWidth      // what stands beside it gives way
     font.pixelSize: 14
     font.weight: plain ? 400 : 500
     opacity: enabled ? 1 : 0.35
