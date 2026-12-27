@@ -40,30 +40,29 @@ important yet.
 
 ## How it works
 
-Every key comes from the one seed. The owner keys are the ones that can change an account, and they
-stay on the device. The everyday key is the one that signs in, and it goes to your computer and your
-phone.
+There are two kinds of keys, and both come from the seed. The owner keys can change an account, so
+they stay on the device. The everyday key can only sign you in, and it goes to your computer and
+your phone.
 
 ![One seed gives every key. Owner keys and device-only passwords stay on the device. The everyday key goes to the computer and the phone.](docs/drawings/keys.svg)
 
-When something needs the owner, like signing up, the site's request goes through your computer to
-the device. We have to assume the computer might have malware on it, so the device doesn't take its
-word for anything. It shows the request on its own screen, and if that isn't what you asked for, you
-press no.
+Say you're signing up for a site. The site sends its request to your computer, and the computer
+passes it on to the device. There might be malware on the computer that changes the request on the
+way, so the device shows you on its own screen what it's about to sign. If that isn't what you asked
+for, you press no.
 
 ![A site asks the computer, the computer asks the device, and only the signature goes back.](docs/drawings/approve.svg)
 
-If the computer is lost or stolen, the device makes the next everyday key for the new one and signs
-a message for each site saying to use it from now on.
+If you lose the computer, the device makes a new everyday key for the next one. It also signs a
+message for each site that says to use the new key from now on.
 
 ![The device gives a new computer a new everyday key and tells the site to refuse the old one.](docs/drawings/replace.svg)
 
 Each site gets a different key, so two sites can't tell from the keys that you're the same person.
-All a site has is public keys, and someone who copies its database can't sign in with those.
 
-If you're worried about a single seed being stolen or lost, you can use several, such as 2 of 3. Any
-two of them can then act as the owner, so a thief with one can't sign anything, and you can lose one
-and replace it.
+If you don't want everything to depend on one seed, you can have three of them and need any two to
+act as the owner. Then a thief who finds one can't change anything, and if you lose one you can
+replace it.
 
 
 ## Without a device
@@ -78,29 +77,27 @@ last one has moved you can erase the seed on the computer.
 
 ## Passwords and passkeys
 
-Most sites aren't going to support this any time soon, so there are ways to use the seed with sites
-as they are now.
+It will be a long time before many sites support this, so you can also use the seed with sites as
+they are now.
 
-The app can make a different password for each site from the seed. Since it can make the same one
-again whenever it's needed, there's no vault of passwords to steal or back up. A browser extension
-fills them in. For your bank, or anything else that matters more, you can have the device make the
-password so the computer can't do it by itself.
+The app can make a password for each site from the seed. It can make the same one again whenever you
+need it, so there's no vault of passwords to steal or back up. A browser extension fills them in.
+There's an Android app that does the same, and you bring your list of sites over by plugging the
+device into the phone. For your bank, or anything else that matters more, the device can make the
+password so that the computer can't do it by itself.
 
-The device can also be a passkey. Most sites that take one use a curve called P-256, which Bitcoin
-doesn't use and nothing else here uses either, so passkeys have their own branch of the seed. If
-that curve turns out to be weak, the rest isn't affected. This takes a second extension and only
-works in Chrome and browsers based on it.
-
-There's an Android app that fills in the same passwords. It doesn't have permission to use the
-internet. You plug the device into the phone, and it brings the list of sites from your computer.
+The device can also make passkeys. Most sites that take them only accept a curve called P-256.
+Bitcoin doesn't use it and we don't use it for anything else, so passkeys have a branch of the seed
+to themselves. You need a second extension for this, and it only works in Chrome and browsers based
+on it.
 
 
 ## The inbox
 
-As long as sites send password resets by email, whoever can read your email can take your accounts,
-so there's also an experimental inbox that only your key can open. You run it on a small server with
-your own domain. It encrypts each message to your key as it comes in, and it has no password that
-someone could reset. You don't need it to use the rest.
+Most sites will still send a password reset to your email, and somebody who gets into your mailbox
+can use that. There's an experimental inbox that only your key can open. You run it on a small
+server with your own domain, and it encrypts each message to your key as it comes in. You don't need
+it to use the rest.
 
 
 ## Boards
@@ -141,9 +138,9 @@ app. Don't flash this onto an official Jade.
 
 ## Status
 
-It works on a LilyGO T-Display and on the emulator. The app is used on Linux, and its tests pass on
-macOS and Windows, but nobody has plugged a board into those yet. Passwords and passkeys have been
-tested against sites made for testing and not on real ones.
+It works on a LilyGO T-Display and on the emulator. We use the app on Linux. Its tests pass on macOS
+and Windows, but nobody has plugged a board into those yet. Passwords and passkeys have only been
+tested against sites made for testing.
 
 
 ## More to read
@@ -152,7 +149,7 @@ tested against sites made for testing and not on real ones.
   others
 - [Design](docs/DESIGN.md) has the keys and signatures, and [protocol](docs/PROTOCOL.md) has what a
   site does
-- [Threats](docs/THREATS.md) goes through what an attacker can and can't do
+- [Threats](docs/THREATS.md) goes through what happens if something is stolen
 - [Passwords](docs/PASSWORDS.md), [passkeys](docs/PASSKEYS.md) and [the phone](docs/PHONE.md)
 - [The inbox](docs/INBOX.md), and [running one without your name on it](docs/ANONYMOUS.md)
 
