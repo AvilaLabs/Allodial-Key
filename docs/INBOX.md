@@ -4,7 +4,7 @@
 opens.  It lives in `host/inbox/`, apart from the key: the key never depends on
 it, and leaving it out changes nothing else.
 
-Decided with Connor on 25 and 26 December 2026.  Section 9 says what is built
+Decided on 25 and 26 December 2026.  Section 9 says what is built
 and what is not.
 
 
@@ -114,6 +114,9 @@ sender's servers in the open anyway.
   computer keeps the records it saw at the start and checks them against two
   public resolvers, so a change is noticed, not prevented.  The account at the
   registrar needs a security key, the transfer lock on, and years paid ahead.
+- **Someone on the way can read a message** before it is sealed.  Encryption between
+  mail servers is an offer that a machine between them can strike out, and the
+  records that would forbid that (MTA-STS, DANE) are not set up here.
 - **The server sees each message as it arrives.**  The hosting company, or
   anyone who gets into the server, can read new mail from then on.  They can't
   read what is already stored.
@@ -132,7 +135,12 @@ sender's servers in the open anyway.
   then see sealed messages and can delete them, and can't open one.
 - **A held message is only on the server** until it is released, and is lost with
   it.  Copying it to the computer would undo what holding is for.
-- There is no spam filter.
+- **Anybody can learn which addresses exist** by trying them, since mail for the
+  others is refused, and the inbox's web address says which domain it is for.
+- **The computer's folder tells something** to whoever can read its disk: the domain,
+  and when each message came and how large it is.  The text is sealed.
+- There is no spam filter.  One network can leave 250 MB or 2,000 messages a day,
+  and `postmaster` and `abuse` together 5 MB unless the owner has set them.
 
 
 ### Who a message is from
@@ -156,8 +164,10 @@ github.com` or `from github.com (not proven)` before it is released.
 - The server is believed about the DNS answer, so one that has been broken into
   can make a false sender look proven.
 - A real message can be sent on by somebody else and is still proven.
-- Other headers may be unsigned.  Where the kind of text is, a changed message can
-  show up empty and still be proven.
+- Some senders do not sign the headers that say how the text is laid out.  Whoever
+  passes such a message on could change them and so show other words from it.  They
+  count only when the text itself bears them out.  Otherwise the message is `Not
+  proven`, and it says that this is why.
 
 
 ### What runs out
@@ -200,6 +210,7 @@ The server writes the same text from its own records and checks both owner
 signatures on that.  The sequence only grows, so an old approval can't be used
 again.  A release needs none, since ids are never used twice.
 
+Deleted messages count toward the inbox's size only above a space of their own.
 Mail for an address that isn't set is refused at the door.  `name+anything` goes
 to `name`.  `postmaster` and `abuse` are open unless set otherwise, because a
 mail domain must have the first.
@@ -254,8 +265,10 @@ them.  Tags that can make a browser look up or connect to a name early are also
 defused, but that part has not been seen to matter in a test.  Links work in the
 text and not in the layout, where they could say one thing and go to another.
 
-The program prints a link with a key in it, and answers nobody who hasn't opened
-that link.  Another program running as the same user can read the mail anyway, as
+The program prints a link with a key in it, and answers nobody who hasn't got that
+key.  The key stands after the `#`, which a browser sends to nobody, and there is no
+cookie, which programs on other ports of the same computer would be sent.  A layout
+or an attachment gets a link that works once.  Another program running as the same user can read the mail anyway, as
 it can read the everyday key.
 
 ### In the desktop app
@@ -303,8 +316,9 @@ matters depends on it, a domain and a small server of its own.
   the computer, next to the mail.  If the server is lost, `restore-server` claims
   a new one and gives it the addresses again.  The owner's old approvals are used
   where they still count, and the device is asked for the rest.  The server's
-  folder holds only sealed messages and public keys, so a plain copy of it is safe
-  to keep anywhere too.
+  folder holds sealed messages, public keys, the addresses, and the sender's domain of
+  each held message.  A copy of it gives nobody the mail, but it does say who has the
+  inbox and who writes to the held addresses.
 - A renewed certificate needs a restart under `inbox.service`, which hands it
   over at the start.
 
@@ -324,6 +338,9 @@ carry a name.  What the design does is leave the way open.
 - Signing in needs no browser.
 - The server's resolver learns the domains
   that senders sign with, and the registry sees one question a day.
+- The computer asks Cloudflare and Google about the domain's records every few
+  hours, through the proxy when there is one.  Its requests name no program.
+- It fetches at irregular times, so that the hours alone do not make a pattern.
 
 It was tried with a real Tor and the server behind an onion service: claiming took
 6 seconds, fetching 6, releasing 9, and a message of 8.6 MB 74.  Every connection
@@ -358,8 +375,8 @@ Built and tested on one machine:
 Not built, in the order it matters:
 
 1. Real mail.  A server with a domain has been running since 26 December 2026, and
-   takes mail from outside, but no message from a real provider has been
-   through it yet.
+   takes mail from outside.  The first messages from a real provider came
+   through it that day.  It has not run for long.
 2. The pass-through to a home machine.
 3. Sending, now and then, through a service.
 

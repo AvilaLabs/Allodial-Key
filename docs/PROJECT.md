@@ -72,7 +72,7 @@ device at all.
 
 ## 3. Decided
 
-From conversations with Connor, 15 December 2026.
+From conversations of 15 December 2026.
 
 - **Only primitives Bitcoin uses.**  "If it's good enough for Bitcoin, it's
   good enough for me."  secp256k1 (BIP32, BIP340), SHA-256, HMAC-SHA512, the

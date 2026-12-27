@@ -34,8 +34,12 @@ for byte in section 11.
    the same hash, always, from as many of the account's seeds as its
    threshold (section 2).  Everyday actions need one everyday
    signature, until the recognizer's curve cutoff (section 6).
-5. **Nothing is replayable.**  Sign-up and sign-in answer a fresh challenge;
-   everything else carries a number that must grow.
+5. **Nothing is replayable.**  Sign-up and everyday sign-in answer a fresh
+   challenge, a hash-chain sign-in uses up a value, and everything else carries a
+   number that must grow.  An owner statement that was signed and never delivered
+   stays good until a later one with a higher number is accepted, so a computer
+   that holds one back can still use it.  Statements name the context and the
+   number and not the account.
 6. **No number can be driven to its ceiling.**  Each counter may grow only a
    little at a time (sections 3 and 5), so whoever can sign once cannot push
    it so far that the next owner action is refused for good.
@@ -222,8 +226,9 @@ device composes from the same derivation, so the anchor is the one for the
 everyday key it holds.  The
 recognizer stores the anchor as the current value, at position `n`.  To sign
 in, the computer sends the value one position lower; the recognizer hashes it
-once at that position, compares with the current value, and on a match
-stores the new value and position.  So:
+back up, compares with the current value, and on a match stores the new value and
+position.  It tries up to 16 positions, so that a sign-in lost on the way, which the
+computer counts as used, does not end the series.  So:
 
 - the record only ever holds values already used, which are worthless;
 - a sign-in seen in transit cannot be used again;
@@ -279,6 +284,15 @@ list of `{slot, sig, hash_sig}`, one per signing slot, slots counted from 1.
 Refusals are `{ok: false, error}` with a short reason.  Other carriers (the
 passkey standard with secp256k1, for instance) can carry the same statements
 later.
+
+The challenges need no memory.  The one in `host/authority/recognizer.py` is the
+time, a random part and a seal made with a key of its own, and only those that came
+back are remembered.  So nobody can push out another person's challenge by asking
+for many.
+
+Two things the reference recognizer leaves to whoever builds on it.  Anyone can
+create accounts without end, and it writes its whole file at each change.  A site
+open to the public has to limit sign-ups and keep the accounts in a database.
 
 
 ## 9. In a browser

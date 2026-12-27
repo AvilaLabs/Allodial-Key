@@ -4,7 +4,7 @@ How one seed phrase turns into every key a person uses, who holds which
 part, and what still works when a part is lost.  Everything described is
 built (branches `key-tree` and `review-fixes`).
 
-Decided (Connor, 15 Dec 2026):
+Decided (15 Dec 2026):
 
 - secp256k1 and BIP32, BIP39 seeds;
 - **only primitives Bitcoin itself uses**: secp256k1 (BIP32, BIP340),
@@ -330,7 +330,7 @@ the messages are as in the table.
   request.
 - The device chooses every line break and never breaks next to a space, so
   every space is visible; text it cannot show that way is refused.
-- Anti-exfil (Connor's standard, BIP340 part) on every owner signature, so a
+- Anti-exfil (this project's own standard, BIP340 part) on every owner signature, so a
   dishonest device cannot leak the seed through nonces.  The hash-based
   signature gets the same protection (section 8).
 - An owner signature is an exchange: the request, then
@@ -485,10 +485,10 @@ exactly as before.
 | Hypertree | height 21, 7 layers of 8-leaf trees |
 | Few-time layer | 36 trees of 64 leaves |
 | One-time chains | w = 8, 46 chains |
-| Hash | `SHA256(pk_seed, tag, address, input)`, first 16 bytes (128-bit outputs) |
+| Hash | `SHA256(pk_seed, tag, address, input)`, first 16 bytes (128-bit outputs: about 128 bits against today's computers, 64 against an ideal quantum search, the level of SPHINCS+-128) |
 | Public key | 32 bytes |
 | Signature | 9,536 bytes |
-| Lifetime | parameters chosen for at most 2^20 signatures per key, a million owner actions per address |
+| Lifetime | parameters chosen for at most 2^20 signatures per key, a million owner actions per address.  Up to there the few-time layer keeps about 130 bits on average.  Nothing counts them or stops at that number |
 
 The parameters minimize what the person waits for: signing plus sending
 over a 115,200-baud serial link, the slowest part of the device.  Measured
@@ -519,9 +519,9 @@ signature on.
 Each with why it is open and the next step:
 
 - **Names.**  "Wallet" and "address" are Bitcoin's words and fit this project
-  only loosely (Connor, 15 Dec).  Kept for clarity until better ones come.
+  only loosely.  Kept for clarity until better ones come.
 - **Shared or separate seed from a Bitcoin wallet.**  The purpose number keeps
-  the trees apart either way.  Connor's call; nothing depends on it.
+  the trees apart either way.  The owner's choice; nothing depends on it.
 - **Everyday signing once the curve is cut off.**  Until then everyday keys
   are curve-only by design.  After a recognizer's cutoff, only owner
   signatures count for it.  Next step: decide whether everyday keys get a
@@ -554,9 +554,10 @@ Each with why it is open and the next step:
   The S3's encryption may still be open to measuring its power use, which takes a
   laboratory.  Next step: the owner of this project decides, then a release key, and
   a first try on an S3 board that may be lost.
-- **Bluetooth** is on whenever the device is.  It should be turned on from the
-  menu, or left out of the firmware altogether; the chip's noise source must not
-  depend on it then.
+- **Bluetooth** is off until it is turned on in the device's settings, and then
+  every device gives the same name, *Allodial Key*.  The noise source is checked at
+  every start, before the radio can be off.  Open: whether to leave it out of the
+  firmware altogether.
 - **A hang on the LilyGO.**  First seen on 18 December 2026, when a run of the
   device tests over USB serial stopped waiting for replies that never came.
   Caught twice on 26 December.  The second time the board printed what it had

@@ -119,7 +119,11 @@ Browser.
 
 - The laptop is not left on.  A computer that is taken while it runs is open,
   and the hours when an address goes quiet say something about where it is.
-- Mail is fetched at irregular times.
+- Mail is fetched at irregular times, between 15 and 45 minutes apart through Tor.
+  The server still sees when the computer is on at all.
+- Two public resolvers are asked about the domain every few hours, through Tor.
+- The folder on the computer names the domain, and says when mail came.  Its disk
+  has to be encrypted.
 - The way someone writes is a trace too, and so are the hours they are awake.
 - The domain and the server run out.  The inbox warns ahead of the domain's date, and
   renewing is another payment that must not lead back.

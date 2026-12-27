@@ -46,7 +46,7 @@ m / P' / w' ├── 1' / g' / s0' / s1' / s2' / s3' / n'     everyday
 |---|---|---|
 | 0, long | `YnHgHq-QgeQHi-m7Y1aY`, 18 digits in three groups | 105 bits |
 | 1, plain | `o4EdszPBwfnjiXjF`, 16 digits | 93 bits |
-| 2, symbol | `pFkRkM7pgYtNZU6!`, 15 digits and a `!` | 88 bits |
+| 2, symbol | `pFkRkM7pgYtNZU6!`, 15 digits and a `!` | 87 bits |
 
 Plain is for a site that takes no dashes, and symbol for one that takes at most
 16 characters and wants a symbol among them.  A site with rules none of them
@@ -57,7 +57,8 @@ password made with it.  Another can be added.
 
 A site's name is its address without a leading `www.`, in small letters, by the
 rules for a context.  Letters outside ASCII are written as DNS writes them
-(`xn--...`).
+(`xn--...`).  Five are refused, because programs disagree on which name they make:
+`ß`, its capital, the Greek `ς` at the end of a word, and two that cannot be seen.
 
 [examples.json](examples.json) has examples of both kinds, with one seed and
 with three.
@@ -88,12 +89,22 @@ replacement is put right when it is merged.
 
 **The device carries it.**  A list changed on one computer or phone reaches the
 others through the device.  It keeps one sealed copy (`main/list_store.c`), which
-it cannot open.  Whenever an unlocked device is at a computer with the app open, or
+it does not open.  Whenever an unlocked device is at a computer with the app open, or
 at a phone, its copy and the list there are merged and both keep the result.  The
 app says when the device lacks something.  Nothing needs approving for this.
 
 Only one thing stops it.  If the everyday key was replaced on another computer,
 the copy is sealed with the newer key, and the app offers to get that key first.
+Anyone the device was unlocked for can have written that copy, so the app takes the
+key only if it opens the copy, and never one more than 16 numbers ahead.
+
+A copy sealed with an earlier everyday key may add sites, and may not remove one or
+give it a weaker password.  That key may have been replaced because somebody has it.
+A change dated after the year 2100 counts as the oldest, so that no made-up date
+wins for ever.
+
+One case is not covered.  A site added by itself on two computers becomes one when
+their lists meet, and a copy from before that can bring it back after it was removed.
 
 The device talks slowly and has little room, so the copy is packed:
 
@@ -150,8 +161,10 @@ device if it is a device-only one.
 
 - A site in the list covers the names below it: `shop.example` is filled at
   `login.shop.example`.  Where anybody can have a name below, as under
-  `github.io` or `co.uk`, it covers only itself.  Those names are known from a
-  short list of our own and the public one that most Linux systems carry.
+  `github.io` or `co.uk`, it covers only itself, and a site above such a name does
+  not cover what is below it.  Those names are known from a short list of our own
+  and the [public one](https://publicsuffix.org/list/) that browsers use, which is
+  in this repository.
 - Only https counts, except on this computer itself.
 - Fields are filled in the page itself, never in a frame inside it, never in a
   hidden field, and never in a page that moved elsewhere meanwhile.  Nothing is

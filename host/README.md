@@ -194,8 +194,9 @@ $C find shop.example                           # with --url; --account takes one
 ## Bluetooth LE (Linux)
 
 Pair once with BlueZ, then use `--device ble:ADDR[/random|/public]`.
+It is off until it is turned on in the device's settings.
 Normal builds advertise a private (random) address; the unattended test
-build a fixed public one (the LilyGO: `ble:20:50:0D:81:79:A1/public`).
+build a fixed public one (`ble:AA:BB:CC:DD:EE:FF/public`).
 Without a suffix the address is taken as public.
 
 ```

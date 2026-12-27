@@ -45,8 +45,9 @@ other: plug it in where the change was made, then where it should arrive
 | `list` | the sites, no passwords | the everyday key, as on a computer |
 
 Neither goes into Android's backups.  A phone without a screen lock is refused.
-The app locks after a minute in the background, and its window stays out of
-screenshots.  A copied password is taken back after 30 seconds.
+The app locks after a minute in the background and as soon as the screen goes off,
+and its window stays out of screenshots.  From Android 12 on, no other app can draw
+over it.  A copied password is taken back after 30 seconds.
 
 Device-only passwords take the cable and an approval each time.  They can be
 shown or copied in the app, and are not filled in.
@@ -59,7 +60,7 @@ Nothing about the list is said before the person unlocks it and picks an account
 
 - **In an app**, the person says once which site the app belongs to.  It is then
   known by its package and the certificate it was signed with, never by the name it
-  gives itself.
+  gives itself.  A browser that names no page gets nothing, since it could be on any.
 - **In a browser**, the address decides, by the rules in PASSWORDS.md section 6.
   That means believing the browser, so only those whose certificate was read from
   the maker's own copy are known.  For now that is Chrome.
@@ -78,6 +79,9 @@ the app instead does not help, since it is the field that is false.
 
 ## 4. When it goes wrong
 
+- **What the app keeps cannot be opened**, because the phone's lock was removed, say.
+  It then offers to start over.  Connected again, the phone gets the sites back from
+  the device.
 - **The phone is lost.**  Replace the everyday key on the computer, remove the
   phone there, and change the everyday passwords.  Until then, whoever opens the
   phone's lock has them all.

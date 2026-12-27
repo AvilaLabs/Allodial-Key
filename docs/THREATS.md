@@ -29,6 +29,9 @@ Each line: what the attacker gets, and whether the signer's bar holds.
 - Also learns: which account is the owner's at any site, since the
   watch-only and everyday keys give the public keys for every site.  Not a
   takeover; it is a privacy loss.
+- In plain files too: `protocol-N.json`, which names every place the key was used
+  with, and with an inbox its domain and the time and size of each message.  An
+  encrypted disk is the answer to that.
 - Bar: holds while the laptop is off or locked.  With `--store files` both
   secrets are plain files again (`everyday-N.json`, `holder-secrets.json`),
   readable by anyone who can read the disk.
@@ -40,12 +43,19 @@ Each line: what the attacker gets, and whether the signer's bar holds.
 - With its lock code, or the app open: the everyday key, half of what unlocks the
   signer, and the list of sites.  So every everyday password, until the key is
   replaced and they are changed.
+- With a false device in place of the real one, whether at the phone or at a
+  computer: neither can tell them apart.  A look-alike that claims to be unlocked
+  gets the list of sites and can hand over an everyday key that its maker knows, and
+  one that claims to be locked gets that holder's half of the unlock.  The owner still
+  has to plug it in.  **Not fixed.**  The answer is a device that proves it knows the
+  unlock secret before anything is sent to it.
 - Does not get: the owner key, the seed, the signer's PIN, or a device-only
   password.
 - The device carries the list of sites too, sealed with the everyday key.  Whoever
   has the device alone learns its size, in steps of 512 bytes.  A computer that
   unlocks it can erase that copy or put an old one back, and the next sync brings
-  back what the other computers know.
+  back what the other computers know.  It can also write it over and over, and no
+  limit protects the flash from wearing out.
 - A password filled into a frame from another site goes to that site
   ([PHONE.md](PHONE.md) section 3).
 
@@ -63,6 +73,8 @@ Each line: what the attacker gets, and whether the signer's bar holds.
   PINs off the device, about half an hour for six digits.  Flash encryption and secure
   boot close this; they write the chip's one-time fuses, so they go on the
   real board only, not the test LilyGO.
+- Whoever can write to the flash chip as well can put an earlier copy of it back,
+  and with it the count of wrong PINs and a seed that was replaced since.
 
 ## 3. Malware on the laptop
 
@@ -89,7 +101,9 @@ Each line: what the attacker gets, and whether the signer's bar holds.
   replaced again; the contact sequence likewise.  Now the signer refuses
   generations above 1023 and sequences above 2^20, and the recognizer
   accepts sign-up below 1024, replace up to 16 ahead, sequence and series up
-  to 1024 ahead.
+  to 1024 ahead.  The app and the phone had the same fault with numbers written on
+  a list or a file (26 Dec), and now go by the same 16 and by whether the key opens
+  what named it.
 - **Fixed: another connection could step into an exchange.**  During an
   unlock or a signature over one connection (QR, say), a message from
   another (USB) was accepted.  Now it is refused and the exchange carries on.
@@ -135,7 +149,7 @@ Each line: what the attacker gets, and whether the signer's bar holds.
   signature: the app looks up whose connection it is and refuses.  On macOS it
   cannot look that up, so there anyone logged in to the computer can ask, and the
   person has only the window that asks them to go by.
-- Not fixed, documented: whatever listens on the holder app's fixed local
+- Not fixed: whatever listens on the holder app's fixed local
   port receives the request.  On a shared computer another user's program
   could answer in its place.
 - Bar: holds.
@@ -199,6 +213,13 @@ The keys are about control, not about hiding.  What they give away:
   everywhere at the same time, which sites that compare notes could match.
 - The watch-only key gives the owner's public key at every site.  It is a plain
   file on the computer.
+- Any program that can talk to an unlocked device can ask which seeds it holds
+  (`get_keyset`) and gets an 8-byte mark for each, with no approval.  The mark says
+  nothing about the seed and is always the same, so it recognises the device.
+- Replacing keys everywhere makes the computer contact each site by itself, from its
+  own address and one after the other.  Only the inbox can go through Tor.
+- With Bluetooth on, anyone near can tell that an Allodial Key is there, but not
+  which one by its name.  It is off unless it was turned on.
 - While the holder's app runs, a web page may be able to tell that something
   listens on its port on this computer.
 
