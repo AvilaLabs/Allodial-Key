@@ -116,6 +116,9 @@ button for it. Some sites use one passkey under several of their own names, with
 of related origins. Ours only works at the name it was made for and names below it. Some companies
 and governments only accept certified keys, and they'll refuse this one.
 
+A site can probably tell that you have an extension like this. It answers in the browser's own words
+and only after you've done something, but its window opens at other moments than the browser's own.
+
 Malware on your computer can ask the device to sign in at any site. You'd see the site on the
 screen, and if you approve it the malware has that session.
 

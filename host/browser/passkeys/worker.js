@@ -1,31 +1,39 @@
 // Answers for the browser when a page asks for a passkey.  What a page asks goes to the helper, with the address the
 // browser names, and the device makes or uses the passkey.  A small window says what to do meanwhile (window.js).
+// The page is told no more than the browser would tell it, in the browser's own words, or every site could tell who uses this.
 const HELPER = 'org.avilalabs.allodial_key'
 const ASIDE = 2         // minutes that the browser answers by itself after "Use something else"
 const ES256 = -7
 const proxy = chrome.webAuthenticationProxy
 
-let now = null          // the one request being answered: { id, make, ask, site, says, helper, view, window }
+const NO = {
+  NotAllowedError: 'The operation either timed out or was not allowed. See: ' +
+    'https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.',
+  InvalidStateError: 'The user attempted to register an authenticator that contains one of the credentials already ' +
+    'registered with the relying party.',
+}
+const refused = (name = 'NotAllowedError') => ({ error: { name, message: NO[name] } })
+
+let now = null          // the one request being answered: { id, make, ask, site, says, helper, view, window, asked, failed }
 
 // -- the request
 
 function begin(request, make) {
   const id = request.requestId
-  const refuse = (name, message) => complete({ id, make }, { error: { name, message } })
+  const refuse = () => complete({ id, make }, refused())
+  if (now?.failed) finish(refused())
   if (now?.over) close()      // its window was only still saying what happened
-  if (now) return refuse('NotAllowedError', 'Another request is being answered.')
+  if (now) return refuse()
   let d, from
   try {
     d = JSON.parse(request.requestDetailsJson)
     from = d.extensions.remoteDesktopClientOverride        // the browser's own words, never the page's
     if (typeof from.origin !== 'string') throw new Error()
   } catch {
-    return refuse('NotAllowedError', 'The request was not understood.')
+    return refuse()
   }
   const algorithms = d.pubKeyCredParams ?? []
-  if (make && algorithms.length && !algorithms.some(p => p.alg === ES256)) {
-    return refuse('NotSupportedError', 'Only ES256 is made here.')
-  }
+  const other = make && algorithms.length && !algorithms.some(p => p.alg === ES256)
   const ids = list => (list ?? []).map(c => c.id).filter(i => i.length === 43)      // ours are 32 bytes
   const site = (make ? d.rp?.id : d.rpId) ?? new URL(from.origin).hostname
   const ask = { address: from.origin, site, challenge: d.challenge, crossed: !from.sameOriginWithAncestors }
@@ -38,7 +46,8 @@ function begin(request, make) {
     Object.assign(ask, { ask: 'use', ids: ids(d.allowCredentials).slice(0, 200), sure: false })
   }
   now = { id, make, ask, site, says: { is: 'wait' } }
-  if (!make && d.allowCredentials?.length && !ask.ids.length) say({ is: 'none', maybe: false })
+  if (other) fail('This site takes only a kind of passkey that the device does not make.')
+  else if (!make && d.allowCredentials?.length && !ask.ids.length) say({ is: 'none', maybe: false })
   else send(ask)
   openWindow(now)
 }
@@ -56,7 +65,13 @@ function finish(answer) {
   if (answer) complete(now, answer)
   now.helper?.disconnect()
 }
-const refused = (name = 'NotAllowedError') => ({ error: { name, message: 'The request was not allowed.' } })
+
+/** It cannot be done.  The page hears so when the window is closed: an answer before anybody did a thing would tell it something. */
+function fail(text) {
+  now.failed = true
+  now.helper?.disconnect()
+  say({ is: 'error', text })
+}
 
 // -- the helper
 
@@ -64,10 +79,10 @@ function send(ask) {
   const mine = now
   if (!mine.helper) {
     mine.helper = chrome.runtime.connectNative(HELPER)
-    mine.helper.onMessage.addListener(m => { if (mine === now && !mine.over) heard(m) })
+    mine.helper.onMessage.addListener(m => { if (mine === now && !mine.over && !mine.failed) heard(m) })
     mine.helper.onDisconnect.addListener(() => {
       const why = chrome.runtime.lastError?.message ?? ''
-      if (mine !== now || mine.over) return
+      if (mine !== now || mine.over || mine.failed) return
       heard({ is: 'error', text: /not found|no such|forbidden/i.test(why)
         ? 'This browser is not connected to the app yet. Open the Device page there, and choose Connect the browser.'
         : 'The helper on this computer has stopped. Try again.' })
@@ -81,7 +96,9 @@ function heard(m) {
     finish({ responseJson: JSON.stringify(m.passkey) })
     close()
   } else {
-    if (m.is === 'error') finish(refused())
+    if (m.is === 'device') now.asked = true
+    if (m.is === 'error' && !now.asked) return fail(m.text)
+    if (m.is === 'error') finish(refused())     // on the device, by somebody who is there
     say(m)
   }
 }

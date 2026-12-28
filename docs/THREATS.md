@@ -24,8 +24,9 @@ key, and it stops accepting the old one. They can also make the passwords that c
 everyday key, and somebody who has your password to a site can usually change it, so change those as
 soon as you can. It's the same with a phone.
 
-Even from a locked laptop they can find out which sites you use the key with, since those files
-aren't encrypted. The list for your passwords is. A key could also end up on the disk if the app
+Even from a locked laptop they can find out which sites you use the key with, which Bluesky accounts
+you protect and what you called your other computers, since those files aren't encrypted. The list
+for your passwords is. A key could also end up on the disk if the app
 crashes, or if the system runs short of memory while the key is in use. Encrypting the whole disk
 covers both. If you told the app to keep its keys in plain files (`--store files`), then disk
 encryption is the only thing protecting them.
@@ -40,7 +41,8 @@ of your files, or an old backup.
 
 Say someone steals your device. They need the PIN to use it, and it erases itself after three wrong
 ones. It also won't check a PIN until it gets a secret that's stored on your computer or phone, so
-with only the device they can't even start guessing.
+with only the device they can't even start guessing. They can see how many computers and phones have
+such a secret, because the device names each one by a random number when somebody plugs it in.
 
 It's different if they take your computer too, and it was unlocked. Now they have the secret. The
 device still only gives them three tries, but someone who knows how could copy the contents of its
@@ -134,9 +136,11 @@ There's a problem with sign-in links that we haven't solved. The link sends your
 at an address on your computer that's always the same. If you share the computer, somebody else's
 program could be waiting there and get the request. It can't sign it, but it can see where you're
 signing in, or show you a page of its own. The browser extension doesn't use that address, so it's
-the better choice on a shared computer. It does rely on the browser, and a browser that's been taken
-over could sign you in without asking. On a Mac, the app also can't tell when a request comes from
-another user, so read what it says before you approve it.
+the better choice on a shared computer. When the app opens a site for you, the address is also in
+the list of running programs for a moment, where other users of the computer can read it. The
+extension does rely on the browser, and a browser that's been taken over could sign you in without
+asking. On a Mac, the app also can't tell when a request comes from another user, so read what it
+says before you approve it.
 
 
 ## 7. Privacy
@@ -160,5 +164,7 @@ unusual number, that makes you easier to recognize.
 
 Bluetooth is off unless you turn it on. While it's on, anyone nearby can tell that you have a
 device. A program on your computer can recognize your device while it's unlocked and ask whether a
-passkey was made by it, and a web page may be able to tell that the app is running. If you move your
+passkey was made by it, and a web page may be able to tell that the app is running. The browser
+extension for passkeys answers sites in the browser's own words, but it doesn't behave exactly like
+the browser, so a site that tries can probably tell that you have one. If you move your
 everyday key by QR code, it's shown on the screen, where a camera could pick it up.

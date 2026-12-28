@@ -49,6 +49,8 @@ CHROMIUM = {        # the program, and where install() finds its profile
 }
 FIREFOX = ['/snap/firefox/current/usr/lib/firefox/firefox', '/usr/lib/firefox/firefox',
            '/usr/lib/firefox-esr/firefox-esr']
+NOT_ALLOWED = ('The operation either timed out or was not allowed. See: '      # as the browser itself has it
+               'https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.')
 WANTED = os.environ.get('BROWSERS', '').split(',')
 
 
@@ -907,17 +909,26 @@ class WithPasskeys(Setup):
         self.assertEqual(said, 'evil.example')
 
     def test_a_no(self):
-        for name, close in (('refuse', False), ('slow', True)):
+        for name, close in (('slow', True), ('refuse', False)):
             self.flag(name)
             self.create()
             self.until('That did not work' if not close else 'Make a passkey?')
             if close:
+                self.assertIsNone(self.browser.in_page('window.out'))
                 self.browser.close_popup()
             else:
                 self.picture('passkey-error')
-            self.assertIn('NotAllowedError', self.out())
+            self.assertEqual(self.out(), 'NotAllowedError: ' + NOT_ALLOWED)
             os.unlink(os.path.join(self.home, name))
         self.make()         # and a window that still says so is in nobody's way
+
+    def test_a_kind_that_is_not_made_here(self):
+        """The page is told no more than by a browser without the extension, and not before somebody closed the window."""
+        self.create(more={'pubKeyCredParams': [{'type': 'public-key', 'alg': -257}]})
+        self.until('does not make')
+        self.assertIsNone(self.browser.in_page('window.out'))
+        self.browser.close_popup()
+        self.assertEqual(self.out(), 'NotAllowedError: ' + NOT_ALLOWED)
 
     def test_the_page_gives_up(self):
         self.flag('slow')
@@ -987,7 +998,8 @@ class WithPasskeys(Setup):
         self.helper('#!/bin/sh\nexit 1\n')
         self.create()
         self.until('has stopped')
-        self.assertIn('NotAllowedError', self.out())
+        self.browser.close_popup()
+        self.assertEqual(self.out(), 'NotAllowedError: ' + NOT_ALLOWED)
 
 
 class PasskeysInBrave(WithPasskeys, unittest.TestCase):
