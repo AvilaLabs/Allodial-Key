@@ -94,7 +94,7 @@ def whole():
 def body(r, limit: int, seconds: float = 90) -> bytes:
     """What an open answer has in it, up to one byte more than the limit.  One that comes in slowly for ever is an OSError too:
     the timeout of a connection is only for the time between two pieces."""
-    until, out = time.monotonic() + seconds, b''
+    until, out = time.monotonic() + seconds, bytearray()
     with whole():
         while len(out) <= limit:
             if time.monotonic() > until:
@@ -103,7 +103,7 @@ def body(r, limit: int, seconds: float = 90) -> bytes:
             if not part:
                 break
             out += part
-    return out
+    return bytes(out)
 
 
 def _is_loopback(host: str) -> bool:
