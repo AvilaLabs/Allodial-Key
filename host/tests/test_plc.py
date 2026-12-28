@@ -252,6 +252,14 @@ class Records_(unittest.TestCase):
             with self.assertRaises(PlcError):
                 plc.History(self.did, log)
 
+    def test_the_record_of_another_account(self):
+        """With this account's number written on it."""
+        other = self.r.create(sign(account([other_key(1)], names=['at://thief.example']), 1))
+        log = [dict(e, did=self.did) for e in self.r.logs[other]]
+        self.assertNotEqual(other, self.did)
+        with self.assertRaisesRegex(PlcError, 'does not begin with this account'):
+            plc.History(self.did, log)
+
     def test_undone_by_one_that_may_not(self):
         def forked(n, wait):
             log = [dict(e) for e in self.r.logs[self.did]]
@@ -376,6 +384,17 @@ class AtTheServer(unittest.TestCase):
             with self.assertRaises(PlcError):
                 self.sign_in().put_first(self.mine, self.w.CODE)
             self.assertEqual(len(self.w.records.logs[self.w.did]), 1)
+
+    def test_a_server_that_signs_in_to_another_account(self):
+        real = self.w.answer
+
+        def answer(name, *rest):
+            out = real(name, *rest)
+            return dict(out, did=DID) if name == 'server.createSession' else out
+        self.assertNotEqual(self.w.did, DID)
+        self.w.answer = answer
+        with self.assertRaisesRegex(PlcError, 'another account'):
+            self.sign_in()
 
     def test_answers_that_are_none(self):
         class Says:
