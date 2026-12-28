@@ -1001,6 +1001,9 @@ cleanup:
     free(from);
 }
 
+// One answer for all, or a program could find out with nobody looking whether a public account is this device's
+static const char PLC_REFUSED[] = "This device has no key there, or its key does not come first, or an old one of its would stay";
+
 void authority_sign_plc_process(void* process_ptr)
 {
     JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
@@ -1043,14 +1046,11 @@ void authority_sign_plc_process(void* process_ptr)
         goto cleanup;
     }
     // This device's key: in the old one, or its signature is worth nothing, and before all others in the new one
-    auth_plc_origin_t origin;
+    display_processing_message_activity(); // with many seeds the search takes long
+    const auth_plc_origin_t now = { .seeds = keychain_slot_count(), .old = 0 };
+    auth_plc_origin_t origin = now;
     uint8_t at[AUTH_PLC_KEYS_MAX];
     const uint8_t n_own = authority_plc_find(&from->op, wallet, did, AUTH_PLC_DID_LEN, &origin, at);
-    if (!n_own) {
-        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "This device has no key there");
-        goto cleanup;
-    }
-    const auth_plc_origin_t now = { .seeds = keychain_slot_count(), .old = 0 };
     uint8_t pubkey_now[AUTH_EC_PUBKEY_LEN];
     char key_from[AUTH_PLC_KEY_MAX + 1], key_to[AUTH_PLC_KEY_MAX + 1];
     if (!authority_plc_pubkey(&origin, wallet, did, AUTH_PLC_DID_LEN, reply.pubkey, key_from)
@@ -1069,15 +1069,15 @@ void authority_sign_plc_process(void* process_ptr)
         .plc_to = &to->op,
         .plc_key_from = { .s = key_from, .len = strlen(key_from) },
         .plc_key_to = { .s = key_to, .len = strlen(key_to) } };
-    if (!auth_text_same(&to->op.keys[0], &req.plc_key_to)) {
-        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "This device's key has to come first");
+    if (!n_own || !auth_text_same(&to->op.keys[0], &req.plc_key_to)) {      // only now, as the time it takes tells too
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, PLC_REFUSED);
         goto cleanup;
     }
     // The screen says that it takes the place of the old one, whose seed somebody may have
     for (uint8_t i = 0; i < n_own; ++i) {
         const auth_text_t* const own = &from->op.keys[at[i]];
         if (!auth_text_same(own, &req.plc_key_to) && auth_plc_key_index(&to->op, own) < to->op.n_keys) {
-            jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "This device's old key would stay");
+            jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, PLC_REFUSED);
             goto cleanup;
         }
     }

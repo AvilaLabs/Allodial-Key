@@ -692,7 +692,8 @@ uint8_t authority_plc_find(const auth_plc_op_t* op, const uint32_t wallet, const
         }
         const auth_text_t key = { .s = text, .len = strlen(text) };
         const uint8_t index = auth_plc_key_index(op, &key);
-        if (index < op->n_keys) {
+        // The same key may come twice: a replacement that was interrupted leaves the current seed in the old one's place
+        if (index < op->n_keys && !memchr(at, index, found)) {
             if (!found) {
                 *origin = origins.all[i];
             }

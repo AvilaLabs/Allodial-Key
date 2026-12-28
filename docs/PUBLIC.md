@@ -90,7 +90,8 @@ one's hash, and shows you every difference on its screen. That can be a new serv
 another key in control. If nothing is different, then signing undoes whatever came after the first
 one, and the screen says so.
 
-It refuses in these cases.
+It refuses in these cases. For the first three it always gives the same answer, because a program on
+your computer could otherwise ask about any account and learn whether it's yours.
 
 - Its own key isn't in the first operation, since the signature would be worth nothing.
 - Its own key isn't at the top of the second one. It won't sign itself out.

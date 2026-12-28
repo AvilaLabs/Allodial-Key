@@ -196,6 +196,26 @@ class PublicAccount(unittest.TestCase):
                 self.dev.call('authority_get_plc_key', {'did': DID, 'from': wrong})
             self.assertEqual(cm.exception.code, BAD_PARAMETERS)
 
+    def test_an_interrupted_replacement(self):
+        """The first seed is in the old one's place too.  That must not hide a key that another slot had before."""
+        words, before = [fixed_words(i) for i in range(3)], [fixed_words(20 + i) for i in range(2)]
+        new, old = [K.bip39_seed(w) for w in words], [K.bip39_seed(w) for w in before]
+        self.dev.debug_set_mnemonic(words[0], mnemonics=words[1:], threshold=2,
+                                    old=[(1, words[0]), (2, before[0]), (3, before[1])])
+        mine, was = key(new), key([new[0], old[0], new[2]])
+        now = self.record(mine, was)
+        self.assertEqual(self.dev.get_plc_keys(DID, now), (mine, [was]))
+        self.refused(now, plc.after(now, rotationKeys=[mine, was]), says='stay')
+
+    def test_nobody_learns_whose_an_account_is(self):
+        """Neither from what is said, with nothing on the screen to approve."""
+        said = set()
+        for now in (self.record(self.mine, other_key(1)), self.record(other_key(2), other_key(1))):
+            with self.assertRaises(DeviceError) as cm:
+                self.dev.sign_plc(DID, now, plc.after(now, rotationKeys=[other_key(1)]))
+            said.add((cm.exception.code, cm.exception.message))
+        self.assertEqual(len(said), 1)
+
     def test_seeds_replaced_one_after_the_other(self):
         words, before = [fixed_words(i) for i in range(3)], [fixed_words(20 + i) for i in range(2)]
         new, old = [K.bip39_seed(w) for w in words], [K.bip39_seed(w) for w in before]
