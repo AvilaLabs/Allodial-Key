@@ -295,6 +295,8 @@ APPROVE = {     # what a site asks for: the question, and what it means
 REPLACE = ('This is for when a computer that had the [[everyday key]] was lost or broken into. The device makes a new one '
            'for this computer. Each place that takes the key is then told, and the passwords made with the old one are '
            'marked for changing.')
+REPLACE_FAR = (' This app never learned the number of the key on the computer you had before. So the new one skips to number 17, which is '
+               'past any that one is likely to have had.')
 HOT_REPLACE = ('This is for when somebody may have the [[everyday key]] and not the [[seed]]. If this computer was broken into, the '
                'seed may be gone too: move to a device then, without delay. Each place that takes the key is told of the '
                'new one, and the passwords made with the old one are marked for changing.')
@@ -343,7 +345,7 @@ ADD = ('Connect another computer',
        'The device asks for the PIN, then this computer writes a [[pairing file]]. Take it to the other computer, open '
        'this app there with the device plugged in, and choose Open pairing file.')
 PHONE = ('The device asks for the PIN, then a code appears here for the phone to read. The code holds the phone\'s own '
-         '[[unlock secret]], which opens nothing without the device and its PIN.')
+         '[[unlock secret]], so do not let anybody take a picture of it. Without the device it opens nothing.')
 PHONE_NEXT = ('On the phone, open the Allodial Key app, choose Connect there and hold it to this code. The phone\'s own camera '
               'app cannot use it. Then plug the device into the phone, which gets the [[everyday key]] and the list of sites from it. '
               'If the device stays dark, turn its plug over.')
@@ -357,7 +359,14 @@ CARRIED = {     # the list here and the one the device carries
     'app': 'The list on the device is from a newer version of this app.',
     'long': 'The list is too long for the device to carry.',
     'later': 'The device takes no more changes for now. Sync again in ten minutes.',
+    'closed': 'The device has a list that does not open here.',
 }
+CLOSED_LIST = ('The device has a list of sites that does not open with its key. The list may be from other seed words, or a word or a passphrase '
+               'was entered wrongly on the device this time. Nothing was changed.')
+CLOSED_FIRST = ('If you use a passphrase, enter it again on the device before you go on. With a wrong one the app makes other passwords than before.')
+NOT_ITS_SEED = ('This device has another seed than this computer knows. If you use a passphrase, it may have been entered wrongly. The '
+                'Device page in the app says more. Nothing was made.')
+CONTINUE_FIRST = 'The seeds on the device have changed since this computer last used it. Continue on the Device page in the app first.'
 SYNC_LATER = 'The device takes no more changes to its list for now. Nothing is lost. Sync again in ten minutes.'
 
 MARK = re.compile(r'\[\[([^\]|]+)(?:\|([^\]]+))?\]\]')

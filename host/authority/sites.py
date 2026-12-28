@@ -24,21 +24,22 @@ import hashlib
 import json
 import os
 import sys
-import tempfile
 import time
 import zlib
 
 from . import aead, passkeys, passwords
 from . import protocol as P
 from .message import context_valid
-from .system import patiently, replace
+from .system import patiently, write
 
 KIND = 'allodial-key sites 1'
 NAME = 'sites.sealed'
 EVERYDAY, DEVICE = 'everyday', 'device'
 SIZE_MAX, SITES_MAX, LOGIN_MAX = 4_000_000, 5000, 100
 PASSKEYS_MAX, USER_MAX = 1000, 64
-CHANGED_MAX = 4_102_444_800     # the year 2100: no change is later
+YEAR = 366 * 86400
+CLOCK = 1_798_000_000       # December 2026: a clock that shows less is wrong
+EARLIER_NUMBER_MAX = 100    # what a list made with an earlier key may take of a site's numbers
 CARRIED, CARRIED_MAX = b'AKL1', 28608        # as the device keeps it (main/list_store.h)
 UNKNOWN_METHOD = -32601     # from a device whose software cannot carry a list
 
@@ -82,14 +83,18 @@ def clean_login(text: str) -> str:
     return text
 
 
+def _changed(v) -> int:
+    """A time more than a year from now counts as the earliest: no change could come after it for that long.  A clock may be
+    wrong by less, and what is changed next is later all the same."""
+    return v if _int(v, 1 << 53) <= max(time.time(), CLOCK) + YEAR else 1
+
+
 def _entry(d) -> dict:
     if set(d) != {'id', 'site', 'login', 'now', 'before', 'changed', 'gone'} or not isinstance(d['id'], str) \
             or len(d['id']) != 16 or not context_valid(d['site']) or clean_login(d['login']) != d['login'] \
             or not isinstance(d['gone'], bool):
         raise ValueError('entry')
-    # a time that cannot be counts as the earliest: it would win over every other change
-    changed = _int(d['changed'], 1 << 53)
-    return dict(d, changed=changed if changed <= CHANGED_MAX else 1, now=_how(d['now']), before=None if d['before'] is None else _how(d['before']))
+    return dict(d, changed=_changed(d['changed']), now=_how(d['now']), before=None if d['before'] is None else _how(d['before']))
 
 
 def _hex(v, least: int, most: int) -> str:
@@ -107,8 +112,7 @@ def _passkey(d) -> dict:
     _int(d['generation'], P.GENERATION_MAX)
     if not _int(d['seeds'], P.SLOTS_MAX):
         raise ValueError('seeds')
-    changed = _int(d['changed'], 1 << 53)
-    return dict(d, changed=changed if changed <= CHANGED_MAX else 1)
+    return dict(d, changed=_changed(d['changed']))
 
 
 def _replaced(d) -> dict:
@@ -149,15 +153,14 @@ def _passkey_rank(e: dict) -> tuple:
     return e['changed'], not e['gone'], hashlib.sha256(text.encode()).digest()
 
 
-def _weaker(e: dict, mine: dict) -> bool:
-    new, now = e['now'], mine['now']
-    return not mine['gone'] and (e['gone'] or new['kind'] == EVERYDAY and (
-        now['kind'] == DEVICE or (new['generation'], new['seeds']) < (now['generation'], now['seeds'])))
+def _addable(e: dict) -> bool:
+    """Whether a list made with an earlier key may add this one.  A made-up one could use up all the numbers of its site."""
+    return not e['gone'] and max(h['number'] for h in (e['now'], e['before']) if h) <= EARLIER_NUMBER_MAX
 
 
 def _later(e: dict, **changes) -> dict:
     """A new version of an entry, later than the one it replaces whatever the clock says."""
-    return dict(e, **changes, changed=min(max(int(time.time()), e.get('changed', 0) + 1), CHANGED_MAX))
+    return dict(e, **changes, changed=max(int(time.time()), e.get('changed', 0) + 1))
 
 
 class Sites:
@@ -249,8 +252,13 @@ class Sites:
         return self._put(self.entries[entry_id], before=None)
 
     def undo(self, entry_id: str) -> dict:
+        """Back to the password it had.  Somebody may have seen the new one, so its number stays used up."""
         e = self.entries[entry_id]
-        return self._put(e, now=e['before'], before=None) if e['before'] else e
+        if not e['before']:
+            return e
+        if e['now']['number'] > e['before']['number'] and len(self.entries) < SITES_MAX:
+            self._put(dict(e, id=os.urandom(8).hex()), gone=True, before=None, login='')
+        return self._put(e, now=e['before'], before=None)
 
     def seed_replaced(self, generation: int, slots=(1,)):
         """The seeds in these slots were replaced, and this is the first everyday key since.  The passwords the device made
@@ -277,7 +285,7 @@ class Sites:
     def merge(self, other: 'Sites', earlier: bool = False) -> int:
         """Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
         `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
-        it, so such a list may add sites, and may not remove any, give one a weaker password, or say that a seed was replaced."""
+        it, so such a list may add sites, and changes nothing about one that is here already."""
         n = 0
         for slot, g in other.replaced.items() if not earlier else ():
             self.seed_replaced(g, (slot,))
@@ -285,6 +293,8 @@ class Sites:
         for i, e in other.entries.items():
             e = self._marked(e)
             mine = self.entries.get(i)
+            if earlier and (mine or not _addable(e) or (e['site'], e['login'], str(e['now'])) in same):
+                continue
             twin = None if e['gone'] else same.get((e['site'], e['login'], str(e['now'])))
             if mine is None and twin and twin not in other.entries:
                 # the same site, added on two computers.  Both settle on one name for it, or they would never agree
@@ -292,14 +302,14 @@ class Sites:
                 twin = same[(e['site'], e['login'], str(e['now']))] = min(twin, i)
                 self.entries[twin] = dict(e, id=twin)
                 continue
-            if mine is None and len(self.entries) >= SITES_MAX or mine and earlier and _weaker(e, mine):
+            if mine is None and len(self.entries) >= SITES_MAX:
                 continue
             if mine is None or _rank(e) > _rank(mine):
                 self.entries[i] = e
                 n += not (e['gone'] and (mine is None or mine['gone']))
         for i, e in other.passkeys.items():
             mine = self.passkeys.get(i)
-            if mine is None and len(self.passkeys) >= 2 * PASSKEYS_MAX or mine and earlier:       # the one change there is takes it away
+            if mine is None and len(self.passkeys) >= 2 * PASSKEYS_MAX or earlier and (mine or e['gone']):       # the one change there is takes it away
                 continue
             if mine is None or _passkey_rank(e) > _passkey_rank(mine):
                 self.passkeys[i] = e
@@ -441,18 +451,3 @@ def locked(home: str, name: str = NAME):
         finally:
             f.seek(0)
             msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-
-
-def write(path: str, raw: bytes):
-    os.makedirs(os.path.dirname(path) or '.', mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix='.' + os.path.basename(path) + '.', dir=os.path.dirname(path) or '.')     # a name of its own, readable by this user only
-    try:
-        with os.fdopen(fd, 'wb') as f:
-            f.write(raw)
-            f.flush()
-            os.fsync(f.fileno())
-        replace(tmp, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise

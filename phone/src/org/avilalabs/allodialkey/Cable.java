@@ -17,12 +17,12 @@ import org.avilalabs.allodialkey.core.Trouble.What;
 /** Something only the device can give.  It waits for the cable, the PIN and the approval, and says which is due.  The
  * list and the device's are made the same after it, whatever it was for. */
 final class Cable extends Page {
-    interface Work { void run(Keep k, Device d, boolean otherSeed) throws Exception; }
+    interface Work { void run(Keep k, Device d, boolean otherSeed, boolean over) throws Exception; }
 
     private final int why, approve;
     private final Work work;        // null: there is only the list to sync
     private final Runnable then;
-    private boolean otherSeed;
+    private boolean otherSeed, over;        // what the person said to go on with
     private boolean due;            // what came is not kept yet
     private Talk talk;
     private Trouble failed, unsynced;
@@ -38,15 +38,15 @@ final class Cable extends Page {
 
     /** Get an everyday key.  `copy`: the saved copy of the list that needs it, if one does. */
     static Cable key(MainActivity on, int why, int generation, byte[] copy, Runnable then) {
-        return new Cable(on, why, R.string.approve_key, (k, d, other) -> {
+        return new Cable(on, why, R.string.approve_key, (k, d, other, over) -> {
             if (k.lacks(generation)) k.fetchKey(d, generation, other, copy);    // else it came before something failed
         }, then);
     }
 
     /** Get the one that the computer told of. */
     static Cable paired(MainActivity on, int why, Runnable then) {
-        return new Cable(on, why, R.string.approve_key, (k, d, other) -> {
-            if (k.missing() >= 0) k.fetchPaired(d, other);
+        return new Cable(on, why, R.string.approve_key, (k, d, other, over) -> {
+            if (k.missing() >= 0) k.fetchPaired(d, other, over);
         }, then);
     }
 
@@ -58,13 +58,15 @@ final class Cable extends Page {
         if (failed != null) {
             say(on.words(failed), R.color.red,
                 24).setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            if (failed.what == What.OTHER_SEED) {
-                pill(Look.Pill.SOFT, R.string.seed_on_purpose, 24, () -> {
-                    otherSeed = true;
+            boolean seed = failed.what == What.OTHER_SEED, list = failed.what == What.OTHER_LIST;
+            if (seed || list) {
+                pill(Look.Pill.SOFT, seed ? R.string.seed_on_purpose : R.string.list_over, 24, () -> {
+                    otherSeed |= seed;
+                    over |= list;
                     begin();
                 });
             }
-            pill(Look.Pill.FULL, R.string.again, failed.what == What.OTHER_SEED ? 10 : 24, this::begin);
+            pill(Look.Pill.FULL, R.string.again, seed || list ? 10 : 24, this::begin);
         } else {
             say(on.getText(talk == null ? R.string.plug : talk.step), R.color.ink, 24)
                 .setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -153,7 +155,6 @@ final class Cable extends Page {
             && unsynced.what != What.NEWER_APP && unsynced.what != What.TOO_LONG
             && unsynced.what != What.LATER))      // the list's page says those
             p.trouble(new Trouble(What.NOT_SYNCED, on.words(unsynced).toString()));
-        else if (Vault.keep.damaged()) p.note(on.getText(R.string.synced_damaged));
         else if (work == null)
             p.note(came == 0 ? on.getText(R.string.synced_nothing) : Take.taken(on, came));
     }
@@ -165,7 +166,7 @@ final class Cable extends Page {
         private final Keep k;
         int step = R.string.plug;
         private volatile boolean stopped, worked;       // worked: only the list is still under way
-        private Device device;      // guarded by this
+        private volatile Device device;      // closed under the lock of this
 
         Talk(Keep k) { this.k = k; }
 
@@ -203,20 +204,18 @@ final class Cable extends Page {
             Exception end = null, unsynced = null;
             int n = 0;
             try (Device d = new Device(line())) {
-                synchronized (this) {
-                    if (stopped) throw new Trouble(What.CANCELLED);
-                    device = d;
-                }
+                device = d;
+                if (stopped) throw new Trouble(What.CANCELLED);
                 step(R.string.waiting);
                 k.unlock(d, () -> step(R.string.enter_pin));
                 if (work != null) {
                     step(approve);
-                    work.run(k, d, otherSeed);
+                    work.run(k, d, otherSeed, over);
                     worked = true;
                 }
                 step(R.string.syncing);
                 try {
-                    n = k.sync(d, otherSeed, () -> step(R.string.approve_key));
+                    n = k.sync(d, otherSeed, over, () -> step(R.string.approve_key));
                 } catch (Exception e) {
                     if (work == null) throw e;
                     unsynced = e;
@@ -233,6 +232,8 @@ final class Cable extends Page {
 
         void end() {
             stopped = true;
+            Device now = device;
+            if (now != null) k.stop(now);       // from here on the thread changes nothing that is kept
             new Thread(() -> {      // writing to a line that does not answer can take a while
                 synchronized (this) { if (device != null) device.cancel(); }
             }).start();

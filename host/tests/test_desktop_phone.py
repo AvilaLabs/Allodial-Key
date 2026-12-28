@@ -120,7 +120,7 @@ class Page(P.Page):
         self.picture('phone-connect')
         d = json.loads(self.read(1))
         self.assertEqual((d['kind'], d['id'], d['secret']), (computers.KIND, P.D.C, b's'.hex() * 32))
-        self.assertEqual(d['names'], {P.D.A: computers.FIRST})
+        self.assertEqual(d['names'], {})       # a camera may see the screen
         self.assertEqual(StoreHolder(P.D.FileStore(self.home)).ids(), [bytes.fromhex(P.D.A)])
         self.click('Done')
         W.wait(50)

@@ -247,6 +247,12 @@ class FileStoreTests(FileStoreBase):
         with self.assertRaises(SystemExit):
             cli.everyday(self.fs, 1)
 
+    def test_one_that_cannot_be_written_stays_as_it_was(self):
+        self.fs.put('everyday', '0', b'one')
+        with mock.patch('authority.system.os.fsync', side_effect=OSError(28, 'full')), self.assertRaises(OSError):
+            self.fs.put('everyday', '0', b'two')
+        self.assertEqual((self.fs.get('everyday', '0'), len(os.listdir(self.dir))), (b'one', 1))
+
     def test_everyday_file_as_before(self):
         self.fs.put('everyday', '0', EVERYDAY)
         path = os.path.join(self.dir, 'everyday-0.json')

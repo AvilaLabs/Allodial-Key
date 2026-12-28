@@ -21,7 +21,7 @@ from authority.protocol import DEVICE_SEQUENCE_MAX, GENERATION_MAX, REPLACE_STEP
 from authority.secp import xonly_pubkey
 from authority.secret_store import everyday_record, get_everyday, put_everyday, record_branches
 
-from . import hot
+from . import hot, words
 from .computers import Book
 from .setup import SetupError
 
@@ -45,6 +45,14 @@ def compare(book: Book, now: list, old: dict) -> str:
     if now[:len(book.seeds)] == book.seeds:
         return GROWN
     return OTHER
+
+
+def known(dev, home: str, fine=(SAME, GROWN)):
+    """Refuse to go on with a device that has other seeds than this computer saw last: what it made then would not come back.
+    A mistyped passphrase gives other seeds too."""
+    seen = SAME if isinstance(dev, hot.Seed) else compare(Book(home), *dev.seed_marks())
+    if seen not in fine:
+        raise SetupError(words.NOT_ITS_SEED if seen == OTHER else words.CONTINUE_FIRST)
 
 
 def earlier(store, generation: int, seeds: int = 1):
@@ -79,14 +87,21 @@ def _listed(dev, now: int) -> int:
         return now
 
 
-def move(dev, home: str, store, generation: int = None, branches=None):
+def following(book: Book, now: int) -> int:
+    """The number of the next everyday key, for a computer that has this one.  One that never learned how far the lost
+    computer had got goes past all it is likely to have had, as far as a place lets it."""
+    return max(now, book.generation, REPLACE_STEP - 1 if book.unsure else 0) + 1
+
+
+def move(dev, home: str, store, generation: int = None, branches=None, unsure: bool = False):
     """Get the next everyday key from the device, or the one of `generation`, and use it here from now on.  Everything old
-    is kept as long as something needs it.  `branches`: that key, when the device has given it already."""
+    is kept as long as something needs it.  `branches`: that key, when the device has given it already.  `unsure`: nothing
+    told its number (Book)."""
     book, record = Book(home), get_everyday(store, IDENTITY)
     now = record['generation'] if record else -1
     if generation is None:
         # past the one on the device's list too: another computer may have given that number to a key this one never heard of
-        generation = max(now, book.generation, _listed(dev, now)) + 1 if record else book.generation
+        generation = max(following(book, now), _listed(dev, now) + 1) if record else book.generation
     if not now < generation <= GENERATION_MAX:
         raise SetupError(f'This computer has number {now + 1} already.')
     seeds, old = dev.seed_marks()
@@ -111,8 +126,7 @@ def move(dev, home: str, store, generation: int = None, branches=None):
         if sites:
             sites.seed_replaced(generation, [n for n, mark in enumerate(book.seeds, 1) if seeds[n - 1:n] != [mark]])
             S.write(os.path.join(home, S.NAME), sites.seal(branches, IDENTITY, generation))
-        book.generation = generation
-        book.seeds = seeds
+        book.generation, book.seeds, book.unsure = generation, seeds, unsure
         book.save()
 
 

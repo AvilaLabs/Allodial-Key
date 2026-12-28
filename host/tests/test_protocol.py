@@ -6,16 +6,20 @@ the reference recognizer, over HTTP too, and with a device when DEVICE is set.
 """
 
 import copy
+import http.server
 import json
 import os
 import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 from authority import hashsig
 from authority import keys as K
 from authority import protocol as P
+from authority import transport
 from authority.holder import DeviceHolder, HolderError, SoftwareHolder
 from authority.recognizer import Recognizer
 from authority.message import message_hash
@@ -656,6 +660,40 @@ class Http(unittest.TestCase):
     def tearDown(self):
         self.srv.shutdown()
         self.srv.server_close()
+
+    def test_a_place_that_never_ends_or_sends_elsewhere(self):
+        class Bad(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+
+            def do_GET(self):
+                if self.path.startswith('/moved'):
+                    self.send_response(302)
+                    self.send_header('Location', there + '/authority/v0/info')
+                    return self.end_headers()
+                asked.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+                try:
+                    while True:
+                        self.wfile.write(b' ' * (1 if self.path.startswith('/slow') else 1 << 16))
+                        time.sleep(0.02 if self.path.startswith('/slow') else 0)
+                except OSError:
+                    pass
+        asked = []
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Bad)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        there = f'http://127.0.0.1:{srv.server_address[1]}'
+        with self.assertRaises(ValueError):
+            Client(there + '/much').info()
+        ticks = iter(range(0, 10000, 20))
+        with mock.patch.object(transport.time, 'monotonic', lambda: next(ticks)), self.assertRaises(OSError):
+            Client(there + '/slow').info()
+        n = len(asked)
+        with mock.patch.dict(os.environ, {'http_proxy': there}):
+            self.assertEqual((Client(there + '/moved').info()['ok'], len(asked)), (False, n))      # nor is a proxy asked
 
     def test_round_trip(self):
         c, h = self.client, self.h

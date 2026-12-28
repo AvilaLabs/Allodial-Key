@@ -1,7 +1,9 @@
 """What differs from one system to another, where more than one module needs it."""
 
+import contextlib
 import os
 import sys
+import tempfile
 import time
 
 
@@ -42,3 +44,21 @@ def patiently(do, *a):
 
 def replace(new: str, path: str):
     patiently(os.replace, new, path)
+
+
+def write(path: str, raw: bytes):
+    """All of it, or the file is as it was."""
+    os.makedirs(os.path.dirname(path) or '.', mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix='.' + os.path.basename(path) + '.', dir=os.path.dirname(path) or '.')     # a name of its own, readable by this user only
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    with contextlib.suppress(OSError):      # some sticks and network folders cannot
+        sync_folder(os.path.dirname(path) or '.')

@@ -45,7 +45,7 @@ import time
 import urllib.parse
 
 from .holder_store import HolderFile, HolderFileError
-from .system import sync_folder
+from .system import sync_folder, write
 
 APPLICATION = 'allodial-key'
 KINDS = ('everyday', 'holder', 'earlier', 'seed')     # earlier: everyday keys since replaced, for the passwords made with them
@@ -681,12 +681,7 @@ class FileStore:
             except HolderFileError as e:
                 raise SecretStoreError(str(e))
             return
-        os.makedirs(self.dir, mode=0o700, exist_ok=True)
-        fd = os.open(self._file(f'{kind}-{self._plain(name)}.json'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, 'wb') as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
+        write(self._file(f'{kind}-{self._plain(name)}.json'), data)
 
     def delete(self, kind: str, name: str):
         check_kind_name(kind, name)
@@ -735,7 +730,8 @@ class FileStore:
 
     def erase(self):
         """Overwrite every secret file with zeros, fsync, unlink, fsync the directory."""
-        for path in self.secret_files():
+        begun = [self._file(n) for n in os.listdir(self.dir) if n.startswith(('.everyday-', '.earlier-', '.seed-', '.holder-'))]
+        for path in self.secret_files() + begun:        # those that a crash left half written too (system.write)
             self._zero(path)
             os.unlink(path)
         sync_folder(self.dir)

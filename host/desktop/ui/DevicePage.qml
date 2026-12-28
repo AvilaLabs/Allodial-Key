@@ -322,6 +322,7 @@ Item {
                         Layout.topMargin: 12
                         onClicked: page.key.addEveryday()
                     }
+                    GoOn { key: page.key; visible: !page.key.everyday && page.key.closedList; enabled: !page.working }
                     Pill {
                         visible: page.key.everyday && !page.replacing && !page.key.seedReplaced
                         enabled: !page.working

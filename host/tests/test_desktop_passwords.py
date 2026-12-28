@@ -430,9 +430,21 @@ class Page(D.Page):
         self.assertEqual(self.page.carried, 'software')
         self.picture('passwords-old-software')
         dev.carried = b'AKL1' + bytes(60)                      # damaged, or of seeds nobody has any more
+        had, asked = dev.carried, dev.calls.count('put')
         self.click('Sync')
+        self.until(lambda: self.page.carried == 'closed')
         self.ready()
-        self.assertEqual((self.page.carried, len(self.on_the_device().shown())), ('same', 1))
+        self.key.look()
+        self.add('bank.example')        # nothing done here writes over it
+        self.ready()
+        self.assertEqual((self.page.carried, dev.carried, dev.calls.count('put')), ('closed', had, asked))
+        self.picture('passwords-closed-list')
+        self.click('Replace it with this one')
+        self.until(lambda: self.page.carried == 'same')
+        self.ready()
+        self.assertEqual(len(self.on_the_device().shown()), 2)
+        self.page.remove(next(e['id'] for e in self.page.sites if e['site'] == 'bank.example'))
+        self.ready()
         other = S.Sites()
         other.add('forum.example', 2)
         dev.carried = other.carry([K.everyday_branch(SEED, 0, 2)], 2)      # the key was replaced on another computer
@@ -445,6 +457,8 @@ class Page(D.Page):
         self.ready()
         self.assertEqual((self.key.everydayNumber, self.page.carried, self.page.due), (3, 'same', 1))
         self.assertEqual(S.Sites.carried_generation(dev.carried), 2)
+        other = S.Sites()
+        other.add('forum.example', 1)
         dev.carried = other.carry([K.everyday_branch(SEED, 0, 1)], 1)      # one this computer never had
         dev.calls.clear()
         self.key.look()
@@ -469,8 +483,12 @@ class Page(D.Page):
                 self.assertEqual(self.page.carried, 'newer')
                 self.click('Get that key')
                 self.until(lambda: self.key.error)
-                self.assertIn('damaged', self.key.error)
+                self.assertIn('does not open with its key', self.key.error)
+            self.assertEqual(self.page.carried, 'closed')
             self.assertEqual((('everyday', number) in dev.calls, self.key.everydayNumber), (asked, 1), number)
+            self.click('Replace it with this one')
+            self.until(lambda: self.page.carried == 'same')
+            self.ready()
             self.assertEqual([x['site'] for x in self.on_the_device().shown()], ['shop.example'])
         path = os.path.join(self.home, 'copy.sealed')
         for number, says in ((1023, 'not a list'), (2, '')):
@@ -487,6 +505,70 @@ class Page(D.Page):
         s = S.Sites()
         s.add('planted.example', 0)
         return s
+
+    def test_a_mistyped_passphrase_at_a_new_computer(self):
+        dev, list_ = FakeDevice([D.A]), S.Sites()
+        list_.add('shop.example', 0)
+        dev.carried = had = list_.carry([K.everyday_branch(SEED, 0, 0)], 0)
+        dev.seeds = [K.bip39_seed(MNEMONIC, 'typo')]
+        self.start(dev, generation=None)
+        self.assertEqual(self.shown('text', 'Go on without that list'), [])
+        self.click('Put it on this computer')
+        self.until(lambda: self.key.error)
+        self.ready()
+        self.assertIn('does not open with its key', self.key.error)
+        self.assertEqual((self.key.everyday, get_everyday(self.store, 0), dev.carried), (False, None, had))
+        self.picture('passwords-other-words')
+        dev.seeds = [SEED]                              # entered again, rightly this time
+        self.click('Put it on this computer')
+        self.until(lambda: self.page.sites)
+        self.ready()
+        self.assertEqual(([e['site'] for e in self.page.sites], self.key.error, dev.carried), (['shop.example'], '', had))
+
+    def test_other_words_on_purpose(self):
+        dev, list_ = FakeDevice([D.A]), S.Sites()
+        list_.add('shop.example', 0)
+        dev.carried = had = list_.carry([K.everyday_branch(SEED, 0, 0)], 0)
+        dev.seeds = [K.bip39_seed(MNEMONIC, 'another')]
+        self.start(dev, generation=None)
+        self.click('Put it on this computer')
+        self.until(lambda: self.key.error)
+        self.ready()
+        self.click('Go on without that list')
+        self.until(lambda: self.key.everyday)
+        self.ready()
+        self.assertEqual((self.key.error, self.page.carried, dev.carried), ('', 'closed', had))     # that is asked about by itself
+
+    def test_a_number_the_lost_computer_did_not_have(self):
+        dev = FakeDevice([D.A])
+        dev.carried = b''
+        self.start(dev, generation=None)
+        self.click('Put it on this computer')
+        self.until(lambda: self.key.everyday)
+        self.ready()
+        self.assertEqual(self.key.everydayNumber, 1)
+        self.assertIn("'skips'", str(self.key.replaceText))
+        self.key.replaceEveryday()
+        self.until(lambda: self.key.everydayNumber > 1)
+        self.ready()
+        self.assertEqual(self.key.everydayNumber, 17)
+        self.assertNotIn('skips', str(self.key.replaceText))
+        self.key.replaceEveryday()
+        self.until(lambda: self.key.everydayNumber > 17)
+        self.assertEqual(self.key.everydayNumber, 18)
+
+    def test_a_device_with_other_seeds_makes_nothing(self):
+        dev = FakeDevice([D.A])
+        self.start(dev)
+        e = self.add('bank.example', device_only=True)
+        self.key.lock()
+        self.ready()
+        dev.marks = ['ab' * 8]          # a passphrase was mistyped when it was unlocked
+        self.page.copy(e, 'now')
+        self.until(lambda: self.key.error)
+        self.ready()
+        self.assertEqual((self.key.error, self.text_copied()), (words.NOT_ITS_SEED, None))
+        self.assertFalse([c for c in dev.calls if c[0] == 'password'])
 
     def test_the_first_key_is_the_one_the_others_have(self):
         dev, list_ = FakeDevice([D.A]), S.Sites()

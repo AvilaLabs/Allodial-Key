@@ -438,6 +438,7 @@ class Passwords(QObject, Worker):
                     branches = S.fitted(branches, opened)[0]
                 replace.move(dev, self._home, store, generation, branches)
             else:
+                replace.known(dev, self._home)
                 branches = dev.get_everyday_branches(generation, IDENTITY)
                 branches = S.fitted(branches, opened)[0] if raw else branches[:seeds]
                 put_everyday(store, f'{IDENTITY}-{generation}', everyday_record(IDENTITY, generation, branches), 'earlier')

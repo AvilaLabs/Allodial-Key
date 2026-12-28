@@ -29,7 +29,7 @@ public final class Keep {
     private int fileKey;
     private Sites good;             // a copy of the list as it was then
     private Synced synced = Synced.NEVER;
-    private boolean unkept, damaged;
+    private boolean unkept;
 
     private Keep() { }
 
@@ -158,6 +158,15 @@ public final class Keep {
     public boolean opens(byte[] raw) {
         try {
             return keys.containsKey(Sites.Head.read(raw).generation);
+        } catch (Trouble e) {
+            return false;
+        }
+    }
+
+    /** Whether it was sealed with the key in use. */
+    public boolean isOfNow(byte[] raw) {
+        try {
+            return Sites.Head.read(raw).generation == generation;
         } catch (Trouble e) {
             return false;
         }
@@ -300,8 +309,12 @@ public final class Keep {
         return new Given(g, d.everyday(g), marks, seen);
     }
 
+    /** From another thread: take nothing more from this device, whatever it still says. */
+    public synchronized void stop(Device d) { d.stop(); }
+
     /** Keep it; a newer one is used from now on. */
-    private void take(Given k) {
+    private synchronized void take(Given k, Device d) throws Trouble {
+        if (d.isStopped()) throw new Trouble(What.CANCELLED);
         keys.put(k.generation, k.key);
         unkept = true;
         if (k.generation < generation) return;
@@ -326,13 +339,14 @@ public final class Keep {
                 throw new Trouble(What.SEALED_OTHERWISE);
             }
         }
-        take(k);
+        take(k, d);
     }
 
     /** Get the one that the computer told of when it connected this phone.  The first one is that of the device's list
-     * instead, if that is newer: the computer may have been left behind. */
-    public void fetchPaired(Device d, boolean otherSeed) throws IOException, Trouble, Device.Refusal {
-        if (!hasKey()) {
+     * instead, if that is newer: the computer may have been left behind.  If the device's key does not open its list, a
+     * passphrase may have been mistyped just now, and the person has to say `over` to go on without that list. */
+    public void fetchPaired(Device d, boolean otherSeed, boolean over) throws IOException, Trouble, Device.Refusal {
+        if (!hasKey() && !over) {
             byte[] raw = {};
             try {
                 raw = d.getList(null).raw;
@@ -341,10 +355,14 @@ public final class Keep {
             }
             byte[] there = raw;
             int g = Sites.carriedGeneration(raw);
+            if (g < 0 && raw.length > 0) throw new Trouble(What.OTHER_LIST);
             if (g >= wanted || g >= 0 && wanted > STEP) {
                 Given k = ask(d, g, otherSeed);
-                if (k.opens(key -> Sites.carried(there, key)) || g == wanted && wanted <= STEP) take(k);
-                else k.only(0);
+                if (!k.opens(key -> Sites.carried(there, key))) {
+                    k.only(0);
+                    throw new Trouble(What.OTHER_LIST);
+                }
+                take(k, d);
             }
         }
         // from here on the code is believed, but nobody can use up all the numbers with one
@@ -352,7 +370,7 @@ public final class Keep {
             if (!hasKey()) throw new Trouble(What.TOO_FAR);
             wanted = generation;
         }
-        if (missing() >= 0) take(ask(d, wanted, otherSeed));
+        if (missing() >= 0) take(ask(d, wanted, otherSeed), d);
     }
 
     /** Whether a key came that is not in what was last kept. */
@@ -375,49 +393,45 @@ public final class Keep {
         }
     }
 
-    /** Whether the device's list was damaged the last time, and this one took its place. */
-    public boolean damaged() { return damaged; }
-
     /** Make this list and the one the device carries the same.  How many sites here that adds or changes.  `asking`
-     * hears when the person has to approve an everyday key that the device's list is sealed with. */
-    public int sync(Device d, boolean otherSeed, Runnable asking) throws IOException, Trouble, Device.Refusal {
-        damaged = false;
+     * hears when the person has to approve an everyday key that the device's list is sealed with.  One that does not open
+     * stays where it is, until the person says with `over` that this phone's should take its place. */
+    public int sync(Device d, boolean otherSeed, boolean over, Runnable asking) throws IOException, Trouble, Device.Refusal {
         try {
             int[] n = {0};
-            for (int tries = 0; !trySync(d, otherSeed, asking, n); tries++)
+            for (int tries = 0; !trySync(d, otherSeed, over, asking, n); tries++)
                 if (tries == 1) throw new Trouble(What.BAD_ANSWER);
             return n[0];
         } catch (Trouble t) {
             if (t.what == What.OLD_SOFTWARE) synced = synced.but(Synced.State.OLD_SOFTWARE);
             if (t.what == What.NEWER_APP) synced = synced.but(Synced.State.NEWER_APP);
             if (t.what == What.TOO_LONG) synced = synced.but(Synced.State.TOO_LONG);
+            if (t.what == What.OTHER_LIST) synced = synced.but(Synced.State.CHANGED);
             throw t;
         }
     }
 
     /** False if the device got another list meanwhile. */
-    private boolean trySync(Device d, boolean otherSeed, Runnable asking, int[] n) throws IOException, Trouble,
-        Device.Refusal {
+    private boolean trySync(Device d, boolean otherSeed, boolean over, Runnable asking, int[] n) throws IOException,
+        Trouble, Device.Refusal {
         startEmpty();
         Device.Carried there = d.getList(synced.isOf(sealedList()) ? synced.device : null);
         byte[] hash = there.hash;
         if (there.raw != null) {
-            int g = Sites.carriedGeneration(there.raw);
+            int g = over ? -1 : Sites.carriedGeneration(there.raw);
             if (g > generation + STEP) g = -1;      // no key is so far ahead: somebody wants the numbers used up
-            boolean gone = false;                   // of a key that nobody has any more
+            // nothing is in it that is not here
+            boolean known = over || there.raw.length == 0 || Arrays.equals(there.hash, synced.device);
             if (g > generation || g >= 0 && sites.gone(g, 1).isEmpty() && !keys.containsKey(g)) {
                 asking.run();
                 try {
                     Given k = ask(d, g, otherSeed);
                     // anybody the device was unlocked for can have put it there: its number counts if the key opens it
-                    if (k.opens(key -> Sites.carried(there.raw, key))) take(k);
+                    if (k.opens(key -> Sites.carried(there.raw, key))) take(k, d);
                     else k.only(0);
                 } catch (Trouble t) {
-                    if (t.what != What.KEY_GONE) throw t;
-                    gone = true;
+                    if (t.what != What.KEY_GONE) throw t;       // of a key that nobody has any more
                 }
-            } else if (g >= 0 && !keys.containsKey(g)) {
-                gone = true;
             }
             Sites theirs = null;
             if (keys.containsKey(g)) {
@@ -427,12 +441,8 @@ public final class Keep {
                     if (t.what == What.NEWER_LIST) throw new Trouble(What.NEWER_APP);
                 }
             }
-            damaged |= theirs == null && !gone && there.raw.length > 0;
-            if (theirs != null) {
-                int came = sites.merge(theirs, g < generation);
-                sealedList();       // which has to work before the device's is replaced
-                n[0] += came;
-            }
+            if (theirs == null && !known) throw new Trouble(What.OTHER_LIST);
+            if (theirs != null) n[0] += merge(theirs, g < generation, d);
             if (theirs == null ? !sites.isEmpty() || there.raw.length > 0
                 : g != generation || !Arrays.equals(sites.text(), theirs.text())) {
                 List<Branch> key = keys.get(generation);
@@ -445,6 +455,13 @@ public final class Keep {
         }
         synced = new Synced(Synced.State.SAME, hash, Bytes.sha256(sealedList()), System.currentTimeMillis());
         return true;
+    }
+
+    private synchronized int merge(Sites theirs, boolean earlier, Device d) throws Trouble {
+        if (d.isStopped()) throw new Trouble(What.CANCELLED);
+        int came = sites.merge(theirs, earlier);
+        sealedList();       // which has to work before the device's is replaced
+        return came;
     }
 
     /** A device-only password. */

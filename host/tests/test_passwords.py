@@ -6,6 +6,7 @@
 import os
 import re
 import tempfile
+import time
 import unittest
 import unittest.mock
 from unittest import mock
@@ -103,12 +104,14 @@ class Listing(unittest.TestCase):
         with self.assertRaises(S.SitesError):
             s.change(e['id'], 0)
         self.assertEqual(s.undo(e['id'])['now'], e['now'])
+        self.assertEqual(s.undo(e['id'])['now'], e['now'])          # once is enough
+        self.assertEqual((len(s.entries), len(s.shown())), (3, 2))
         s.change(e['id'], 0, kind=S.DEVICE, style=W.PLAIN)
         d = s.done(e['id'])
-        self.assertEqual((d['now']['kind'], d['now']['style'], d['now']['number'], d['before']), ('device', 'plain', 2, None))
+        self.assertEqual((d['now']['kind'], d['now']['style'], d['now']['number'], d['before']), ('device', 'plain', 3, None))
         s.remove(e['id'])
         self.assertEqual([x['id'] for x in s.shown()], [two['id']])
-        self.assertEqual(s.add('shop.example', 0, 'again')['now']['number'], 3)     # never a number used before
+        self.assertEqual(s.add('shop.example', 0, 'again')['now']['number'], 4)     # never a number used before
 
     def test_a_new_everyday_key_lists_what_to_change(self):
         s = S.Sites()
@@ -228,13 +231,18 @@ class Listing(unittest.TestCase):
         a = S.Sites()
         e = a.add('a.example', 0)
         b = S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0)
-        for far in (S.CHANGED_MAX + 1, 1 << 53):
+        for far in (int(time.time()) + 2 * S.YEAR, 4_102_444_800, 1 << 53):
             b.entries[e['id']] = dict(b.entries[e['id']], login='planted', changed=far)
             came = S.Sites.open(b.seal(branches(), 0, 0), branches(), 0, 0)
             self.assertEqual((came.entries[e['id']]['changed'], a.merge(came)), (1, 0))
-        b.entries[e['id']] = dict(e, changed=S.CHANGED_MAX)     # the latest there is can still be written after a change
-        b.change(e['id'], 0)
-        S.Sites.open(b.seal(branches(), 0, 0), branches(), 0, 0)
+        # one from a clock that is months ahead counts, and what is done next is later all the same
+        b.entries[e['id']] = dict(e, login='ahead', changed=int(time.time()) + S.YEAR // 2)
+        self.assertEqual(a.merge(S.Sites.open(b.seal(branches(), 0, 0), branches(), 0, 0)), 1)
+        a.rename(e['id'], 'mine')
+        self.assertEqual((a.merge(b), b.merge(a), b.entries[e['id']]['login']), (0, 1, 'mine'))
+        with mock.patch.object(S.time, 'time', lambda: 0):      # a clock that starts at nothing takes everybody's for later, not for never
+            a.entries[e['id']]['changed'] = S.CLOCK
+            self.assertEqual(S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0).entries[e['id']]['changed'], S.CLOCK)
 
     def test_a_number_above_its_own_key_is_damage(self):
         for replaced, generation in (({1: 5}, 0), ({}, 5)):
@@ -295,15 +303,21 @@ class Listing(unittest.TestCase):
         a = S.Sites()
         x, y, z = a.add('x.example', 1), a.add('y.example', 0, kind=S.DEVICE), a.add('z.example', 0)
         b = S.Sites([dict(e) for e in a.entries.values()], a.replaced)
+        w = a.add('w.example', 1)
+        b.entries[w['id']] = dict(w)
         for e in b.entries.values():
             e['changed'] += 1000
         b.entries[x['id']]['gone'] = True
         b.entries[y['id']]['now'] = dict(y['now'], kind=S.EVERYDAY)
+        b.entries[w['id']] |= {'now': dict(w['now'], kind=S.DEVICE, number=1023), 'before': dict(w['now'], generation=0)}
         b.add('new.example', 0)
+        for n, more in enumerate(({'number': 1023}, {'number': 5}), 1):       # and nobody can use up the numbers of a site
+            b.entries[str(n) * 16] = dict(w, id=str(n) * 16, login=f'{n}', now=dict(w['now'], **more), gone=n == 2)
         b.replaced = {1: 1}
         before = {k: dict(v) for k, v in a.entries.items()}
         a.merge(b, earlier=True)
-        self.assertEqual([a.entries[i] for i in (x['id'], y['id'])], [before[i] for i in (x['id'], y['id'])])
+        self.assertEqual([a.entries[i] for i in before], list(before.values()))
+        self.assertEqual((len(a.entries), a.add('w.example', 1, 'two')['now']['number']), (len(before) + 1, 1))
         self.assertIn('new.example', [e['site'] for e in a.shown()])
         self.assertEqual((a.replaced, a.entries[y['id']]['now']['old']), ({}, False))
 

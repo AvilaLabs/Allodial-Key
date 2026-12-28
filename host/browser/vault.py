@@ -195,6 +195,8 @@ class Vault:
             if dev.call('get_version_info', timeout=5).get('JADE_STATE') == 'LOCKED':
                 if not dev.auth_user(holder=holder, asking=lambda: self._say('unlock')):
                     raise S.SitesError('The device did not unlock. Three wrong PINs in a row erase it.')
+            if phase != 'use':      # the device looks for a passkey of its own by itself
+                replace.known(dev, self._home, (replace.SAME,) if phase == 'make' else (replace.SAME, replace.GROWN))
             self._say(phase)
             return act(dev)
 

@@ -290,6 +290,16 @@ class Helper(Talking):
             self.found = found
             self.assertIn(said, self.password(a, 'bank.example')['text'])
 
+    def test_a_device_with_other_seeds_makes_nothing(self):
+        a = self.sites.add('bank.example', 0, kind=S.DEVICE)['id']
+        self.save()
+        for seen, says in ((['33' * 8], 'another seed'), (['11' * 8], 'have changed'), (['22' * 8], None)):
+            with open(os.path.join(self.home, 'computers.json'), 'w') as f:
+                json.dump({'names': {}, 'generation': 0, 'seeds': seen}, f)
+            out = self.password(a, 'bank.example')
+            self.assertEqual(out['is'], 'error' if says else 'password')
+            self.assertIn(says or '', out.get('text', ''))
+
     def test_after_the_everyday_key_was_replaced(self):
         a = self.sites.add('shop.example', 0)['id']
         self.save()

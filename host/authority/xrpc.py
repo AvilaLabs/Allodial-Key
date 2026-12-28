@@ -9,6 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from .transport import body as read_body
 from .transport import check_url, whole
 
 TIMEOUT = 60                # Tor may take a while
@@ -44,10 +45,10 @@ def request(opener, url: str, body=None, token: str = None, limit: int = LIMIT, 
     host = urllib.parse.urlsplit(url).hostname
     try:
         with whole(), opener.open(urllib.request.Request(url, data, headers), timeout=TIMEOUT) as r:
-            raw = r.read(limit + 1)
+            raw = read_body(r, limit, 90 + limit / 50_000)
     except urllib.error.HTTPError as e:
         with whole(), e:
-            raw = e.read(limit)
+            raw = read_body(e, LIMIT)
         try:
             said = json.loads(raw)
         except ValueError:

@@ -52,6 +52,7 @@
     <string name="key_earlier">This list was sealed with an earlier everyday key. The device can give it once more.</string>
     <string name="key_for_password">This password was made with an earlier everyday key. The device can give it once more.</string>
     <string name="seed_on_purpose">The seed is new on purpose</string>
+    <string name="list_over">Go on without that list</string>
 
     <!-- unlocking -->
     <string name="locked">Locked</string>
@@ -95,7 +96,6 @@
     <string name="synced_never">Not synced with the device yet.</string>
     <string name="synced_same">Up to date with the device.</string>
     <string name="synced_nothing">Synced. Nothing had changed.</string>
-    <string name="synced_damaged">The list on the device was damaged, so it was replaced with the one from this phone.</string>
     <string name="synced_changed">The device doesn\'t have your latest changes yet.</string>
     <string name="find">Find a site</string>
     <string name="add_short">Add</string>
@@ -213,7 +213,7 @@
     <string name="fill_pick">Which site is this app for?</string>
     <string name="fill_pick_text">The app will get this site\'s password from now on. An app can call itself anything, so only pick a site if you\'re sure the app belongs to it.</string>
     <string name="fill_cannot">Nothing to fill in</string>
-    <string name="fill_browser">This app can open any site and doesn\'t say which one you\'re on. Copy the password from Allodial Key instead.</string>
+    <string name="fill_browser">This app can open any site, and Allodial Key can\'t be sure which one you\'re on. Copy the password from Allodial Key instead.</string>
     <string name="fill_not_set_up">Allodial Key isn\'t connected on this phone yet.</string>
 
     <!-- what can go wrong: trouble_ and the names in core/Trouble.java -->
@@ -257,6 +257,7 @@
     <string name="trouble_newer_app">The list on the device is from a newer version of this app.</string>
     <string name="trouble_too_long">The list is too long for the device to carry.</string>
     <string name="trouble_later">The device takes no more changes to its list for now. Nothing is lost. Sync again in ten minutes.</string>
+    <string name="trouble_other_list">The device has a list of sites that doesn\'t open with its key. It may be from other seed words, or a word or the passphrase was entered wrongly on the device this time. If you use a passphrase, enter it again there. If you go on, the list on this phone takes that one\'s place.</string>
     <string name="trouble_not_synced">The list was not synced. %1$s</string>
     <string name="trouble_have_key">This phone has that key already.</string>
     <string name="trouble_no_screen_lock">This phone has no screen lock. The lock is what keeps the passwords safe if someone else picks the phone up, so turn one on in Android\'s settings first.</string>

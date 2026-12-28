@@ -17,10 +17,9 @@ a device that only passes messages on cannot read it (docs/DESIGN.md section 7).
 
 import json
 import os
-import tempfile
 
 from .secp import tagged_hash
-from .system import replace, sync_folder
+from .system import write
 
 
 class HolderFileError(Exception):
@@ -103,19 +102,4 @@ class HolderFile:
             self._write(data)
 
     def _write(self, data: dict):
-        directory = os.path.dirname(os.path.abspath(self.path))
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix='.holder-')  # created 0600
-        try:
-            with os.fdopen(fd, 'w') as f:
-                json.dump(data, f, indent=1)
-                f.flush()
-                os.fsync(f.fileno())
-            replace(tmp, self.path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-        sync_folder(directory)
+        write(self.path, json.dumps(data, indent=1).encode())

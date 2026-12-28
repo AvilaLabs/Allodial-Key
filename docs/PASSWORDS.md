@@ -102,13 +102,20 @@ ten minutes. A change that has to wait goes over the next time.
 If you replaced the everyday key on another computer, the device's copy is encrypted with the newer
 key, and the app offers to get that key first. Anyone the device was ever unlocked for could have
 put that copy there. So the app only takes the new key if it really opens the copy, and never one
-more than 16 numbers ahead. Two computers must not give the same number to different everyday keys,
-so a new key also goes past the number on the list the device is carrying.
+more than 16 numbers ahead.
+
+If the device's key doesn't open the copy, the app leaves it there and tells you. The likely reason
+is that you mistyped your passphrase, which gives you a different key and different passwords with
+no other warning. The copy is only written over if you say so.
+
+Two computers must not give the same number to different everyday keys, so a new key also goes past
+the number on the list the device is carrying.
 
 You may have replaced the everyday key because somebody stole it, and they could use the old one to
-make up a list. So a copy made with an earlier key can add sites, but it can't remove one, give it a
-weaker password, or say that a seed was replaced. A change dated after the year 2100 counts as the
-oldest one, because otherwise a made-up date could win forever.
+make up a list. So a copy made with an earlier key can add sites, but it can't change anything about
+one you have already, or say that a seed was replaced. A change dated more than a year from now
+counts as the oldest one, because otherwise a made-up date, or a computer with a wrong clock, could
+win forever.
 
 If you add the same site separately on two computers, the two entries become one when the lists
 meet. After that, a copy from before can bring the site back once you've removed it. We haven't
@@ -138,11 +145,11 @@ somewhere. The Passwords page has two ways to make one, under Backup, and it say
 aren't in any copy yet. Your words open all of them, so it doesn't matter much who finds one.
 
 You can pick a folder, for example on a USB stick or one that syncs to a server. The app then saves
-a new copy there after every change, also when the browser extension adds a site. If the folder isn't
-there because you've unplugged the stick, it tries again the next time you open the page. Whoever
-runs the folder sees how large the file is and when it changes, so they learn about when you sign up
-for things, but not where. If you start over with an empty list, the copy of the old one stays and
-the new list gets a file of its own.
+a new copy there after every change, also when the browser extension adds a site. If the folder
+isn't there because you've unplugged the stick, it tries again the next time you open the page.
+Whoever runs the folder sees how large the file is and when it changes, so they learn about when you
+sign up for things, but not where. If you start over with an empty list, the copy of the old one
+stays and the new list gets a file of its own.
 
 You can also print it. The app makes a PDF with the packed form from below in QR codes, and a page
 has room for about a hundred sites. To get the list back, take a photo of each page and open the
@@ -152,18 +159,21 @@ computed photos, tilted, dim and noisy, and not with a real printer and camera y
 has what was in the list on that day.
 
 **If you lose the list** and have no copy, add the same sites again. The first password for each comes back right
-away. If you had changed one, change it again as many times and you'll get back to it.
+away. If you had changed one, change it again as many times and you'll get back to it. Going back to the old
+password halfway through a change uses up a number too.
 
 
 ## 4. Changing one
 
 When you change a password, the app makes the one for the next number and keeps the old one handy
 until you've put the new one in at the site. It never uses a number twice for a site, even if you
-remove the site from the list and add it again.
+go back to the old password, or remove the site from the list and add it again.
 
 Some changes to your keys mean that you have to change passwords too. If you replace the everyday
 key because it was stolen, whoever has it can still make all the old everyday passwords. The list
-shows which sites still have one. Device-only passwords aren't affected.
+shows which sites still have one. If you lost the computer and the device together, a new computer
+can't know how many everyday keys there had been. It then skips to number 17 when you replace the
+key, so that it doesn't hand out one the thief already has. Device-only passwords aren't affected.
 
 If you add seeds, the everyday key is replaced as part of that, so the everyday passwords should be
 changed. The device-only ones keep working and you can change them whenever you like. The new ones

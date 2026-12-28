@@ -72,7 +72,10 @@ public final class MainActivity extends Activity {
             }
         };
         if (tabs != null) {
+            afterUnlock = ask;
             tab(0);         // whatever was open: the question comes to the front, and once only
+            if (tabs == null || afterUnlock == null) return;        // that locked the app, and it asks once it is open
+            afterUnlock = null;
             ask.run();
         } else if (Vault.exists(this)) {
             afterUnlock = ask;
@@ -136,6 +139,7 @@ public final class MainActivity extends Activity {
 
     void tab(int i) {
         clear();
+        if (tabs == null) return;       // a page that went locked the app
         tab = i;
         go(tabs[i]);
     }

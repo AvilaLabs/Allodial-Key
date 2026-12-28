@@ -13,13 +13,17 @@ from authority import sites as S
 from authority.device import TOO_OFTEN, DeviceError
 from authority.secret_store import get_everyday, record_branches
 
-from . import replace
+from . import replace, words
 from .setup import SetupError
 
 IDENTITY = 0
 NAME = 'carried.json'
-NEVER, SAME, CHANGED, OLD_SOFTWARE, NEWER_KEY, EARLIER_KEY, NEWER_APP, TOO_LONG, LATER = \
-    'never', 'same', 'changed', 'software', 'newer', 'earlier', 'app', 'long', 'later'
+NEVER, SAME, CHANGED, OLD_SOFTWARE, NEWER_KEY, EARLIER_KEY, NEWER_APP, TOO_LONG, LATER, CLOSED = \
+    'never', 'same', 'changed', 'software', 'newer', 'earlier', 'app', 'long', 'later', 'closed'
+
+
+class Closed(SetupError):
+    """The device has a list, and the key it says it was made with does not open it."""
 
 
 def _hash(raw) -> str:
@@ -61,12 +65,15 @@ def listed(dev):
 def newer(dev, least: int, most: int):
     """The everyday key that the device's list is sealed with, if its number is in this range: (the number, the key),
     or None.  Anybody the device was unlocked for can have put a list there, so its number is believed only when the
-    key opens it.  Its owner approves on the device."""
+    key opens it.  If it does not, the list may also be from the right words, and a passphrase was mistyped just now:
+    Closed.  Its owner approves on the device."""
     try:
         raw = dev.get_list()[1]
-        generation = _generation(raw)
     except DeviceError:
         return None
+    generation = _generation(raw)
+    if raw and generation is None:
+        raise Closed(words.CLOSED_LIST)
     if generation is None or not least <= generation <= most:
         return None
     branches = dev.get_everyday_branches(generation, IDENTITY)
@@ -75,16 +82,25 @@ def newer(dev, least: int, most: int):
     except S.NewerApp as e:
         return generation, e.branches
     except S.SitesError:
-        return None
+        raise Closed(words.CLOSED_LIST) from None
 
 
-def sync(dev, home: str, store, ask=None, damaged: bool = False) -> int:
+def closed(home: str, store, digest: bytes):
+    """Remember that this list on the device does not open here, until there is another list or another key."""
+    _note(home, state=CLOSED, file=_which(store, digest))
+
+
+def _which(store, digest: bytes) -> str:
+    return f'{get_everyday(store, IDENTITY)["generation"]} {digest.hex()}'
+
+
+def sync(dev, home: str, store, ask=None, over: bool = False) -> int:
     """Merge the two lists.  How many sites here that adds or changes.  `ask` is called before the device is asked for an
-    earlier everyday key, which its owner has to approve; without it the lists are left as they are then.  With `damaged`
-    the device's list is known to be, and this computer's takes its place."""
+    earlier everyday key, which its owner has to approve; without it the lists are left as they are then.  A list that does
+    not open stays where it is, until its owner says with `over` that this computer's should take its place."""
     for last_try in (False, True):
         try:
-            return _sync(dev, home, store, ask, damaged)
+            return _sync(dev, home, store, ask, over)
         except DeviceError as e:
             if e.code == S.UNKNOWN_METHOD:
                 _note(home, state=OLD_SOFTWARE)
@@ -93,22 +109,26 @@ def sync(dev, home: str, store, ask=None, damaged: bool = False) -> int:
                 raise
 
 
-def _sync(dev, home: str, store, ask, damaged: bool) -> int:
+def _sync(dev, home: str, store, ask, over: bool) -> int:
     record, last = get_everyday(store, IDENTITY), _last(home)
     now, branches = record['generation'], record_branches(record)
     same = last['state'] == SAME and last['file'] == _hash(S.read(home))
-    digest, raw = dev.get_list(unless=bytes.fromhex(last['device']) if same and last['device'] else None)
+    had = last['device'] if same else last['file'].rpartition(' ')[2] if last['state'] == CLOSED and not over else ''
+    digest, raw = dev.get_list(unless=bytes.fromhex(had) if had else None)
+    if last['state'] == CLOSED and not over and last['file'] == _which(store, digest):
+        return 0
+    if raw is None and not same:        # it did not open with the key that was here before this one
+        digest, raw = dev.get_list()
     if raw is None:
         return 0
-    theirs, made_with = None, None if damaged else _generation(raw)
-    if made_with is not None and made_with > now + P.REPLACE_STEP:
-        made_with = None        # no key gets so far ahead: whoever wrote that wants all the numbers used up
-    if made_with is not None and made_with > now:
+    theirs, made_with = None, None if over else _generation(raw)
+    if made_with is not None and now < made_with <= now + P.REPLACE_STEP:
         _note(home, state=NEWER_KEY, number=made_with + 1)
         return 0
-    if made_with is not None:
+    opened = over or not raw or digest.hex() == last['device']      # nothing is in it that is not here
+    if made_with is not None and made_with <= now:
         keys = branches if made_with == now else replace.earlier(store, made_with)
-        if not keys and not _opened(S.read(home), store).gone(made_with, 1):
+        if not keys and not opened and not _opened(S.read(home), store).gone(made_with, 1):
             if not ask:
                 _note(home, state=EARLIER_KEY)
                 return 0
@@ -116,11 +136,15 @@ def _sync(dev, home: str, store, ask, damaged: bool) -> int:
             keys = dev.get_everyday_branches(made_with, IDENTITY)
         try:
             theirs = S.fitted(keys, lambda b: S.Sites.carried(raw, b))[1] if keys else None
+            opened = opened or bool(keys)
         except S.NewerApp:
             _note(home, state=NEWER_APP)
             return 0
         except S.SitesError:
-            pass        # of a key nobody has any more, or damaged: ours takes its place
+            pass
+    if not opened:      # damaged, of other words, or of a key nobody has any more.  A number too far ahead is no key's either
+        closed(home, store, digest)
+        return 0
     with S.locked(home):
         file = S.read(home)
         ours, n = _opened(file, store), 0

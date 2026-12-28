@@ -75,8 +75,8 @@ public final class OnDevice {
         }
         try (Device d = new Device(new TcpLine("127.0.0.1", port))) {
             phone.unlock(d, () -> asked[0]++);
-            phone.fetchPaired(d, false);
-            Main.same(phone.sync(d, false, () -> asked[0]++), 4, "sites on the device");
+            phone.fetchPaired(d, false, false);
+            Main.same(phone.sync(d, false, false, () -> asked[0]++), 4, "sites on the device");
             phone.unlock(d, () -> asked[0]++);        // unlocked already
             Main.same(asked[0], 1, "the PIN is asked for once");
             for (String line : Files.readAllLines(dir.resolve("want.txt"))) {
@@ -91,16 +91,16 @@ public final class OnDevice {
             });
 
             // two phones, changed apart
-            tablet.fetchPaired(d, false);
-            Main.same(tablet.sync(d, false, () -> asked[0]++), 4, "the other phone");
+            tablet.fetchPaired(d, false, false);
+            Main.same(tablet.sync(d, false, false, () -> asked[0]++), 4, "the other phone");
             phone.add("phone.example", "", false);
             phone.add("both.example", "", false);
             tablet.add("both.example", "", false);
             tablet.sites().done(of(tablet, "forum.example").id);
             tablet.sites().remove(of(tablet, "mail.example").id);
-            Main.same(phone.sync(d, false, () -> asked[0]++), 0, "the first puts its own there");
-            Main.same(tablet.sync(d, false, () -> asked[0]++), 1, "the second takes that");
-            Main.same(phone.sync(d, false, () -> asked[0]++), 2, "and the first what the second did");
+            Main.same(phone.sync(d, false, false, () -> asked[0]++), 0, "the first puts its own there");
+            Main.same(tablet.sync(d, false, false, () -> asked[0]++), 1, "the second takes that");
+            Main.same(phone.sync(d, false, false, () -> asked[0]++), 2, "and the first what the second did");
             Main.same(Main.json(phone.sites()), Main.json(tablet.sites()), "the same");
             Main.same(asked[0], 1, "nobody was asked for anything");
             keep(phone, dir, "phone");
@@ -155,11 +155,11 @@ public final class OnDevice {
                 Keep k = kept(dir, name);
                 Main.same(k.state(), Synced.State.SAME, "as far as it knows");
                 k.unlock(d, () -> { });
-                int n = k.sync(d, false, () -> asked[0]++);
+                int n = k.sync(d, false, false, () -> asked[0]++);
                 Main.check(n == 1 || n == 2, "the computer's own site, and a later date for the one added on both");
                 Main.check(k.generation() == 2 && k.unkept(), "and the newer key");
                 Main.same(Main.json(k.sites()), want, "as on the computer");
-                Main.same(k.sync(d, false, () -> asked[0]++), 0, "nothing more");
+                Main.same(k.sync(d, false, false, () -> asked[0]++), 0, "nothing more");
                 k.fetchKey(d, 0, false, null);
                 Main.same(k.generation(), 2, "the newer key is used");
             }

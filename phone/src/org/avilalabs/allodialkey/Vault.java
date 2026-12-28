@@ -130,9 +130,10 @@ final class Vault {
     private static byte[] list(Context c, Keep k) throws IOException {
         byte[] now = Files.readAllBytes(file(c, "list").toPath());
         File due = file(c, "list.due");
-        if (due.exists() && !k.opens(now)) {
+        if (due.exists()) {
             byte[] later = Files.readAllBytes(due.toPath());
-            if (k.opens(later)) return later;
+            // the older one may still open too, and lacks which seeds were replaced
+            if (k.opens(later) && (!k.opens(now) || k.isOfNow(later) && !k.isOfNow(now))) return later;
         }
         return now;
     }

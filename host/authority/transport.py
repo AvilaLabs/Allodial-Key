@@ -12,6 +12,7 @@ import ipaddress
 import socket
 import ssl
 import struct
+import time
 import urllib.parse
 import urllib.request
 
@@ -88,6 +89,21 @@ def whole():
         yield
     except http.client.HTTPException:
         raise OSError('the connection broke off before the answer was complete')
+
+
+def body(r, limit: int, seconds: float = 90) -> bytes:
+    """What an open answer has in it, up to one byte more than the limit.  One that comes in slowly for ever is an OSError too:
+    the timeout of a connection is only for the time between two pieces."""
+    until, out = time.monotonic() + seconds, b''
+    with whole():
+        while len(out) <= limit:
+            if time.monotonic() > until:
+                raise TimeoutError('the answer takes too long')
+            part = r.read1(min(1 << 16, limit + 1 - len(out)))
+            if not part:
+                break
+            out += part
+    return out
 
 
 def _is_loopback(host: str) -> bool:

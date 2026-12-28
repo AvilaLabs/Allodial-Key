@@ -25,8 +25,13 @@ You have to set the device up on a computer first.
 4. The list of sites comes over the same cable, if the device has been at the computer since you
    last changed the list.
 
-Somebody who sees the QR code can't get your passwords from it. They'd still need the device and its
-PIN.
+Somebody who sees the QR code can't get your passwords from it, because they'd need the device too.
+But if they took a picture of it and later get hold of the device, the PIN alone won't stop them for
+long ([THREATS.md](THREATS.md) section 2). If you think that happened, remove the phone on the
+computer and add it again.
+
+If the device's key doesn't open the list of sites it carries, the app stops and says so. Usually
+that means a passphrase was mistyped on the device.
 
 If the device stays dark on a USB-C to USB-C cable, turn the plug over at the device's end. A phone
 only gives power to something that identifies itself as a USB-C device, which takes two small
@@ -61,12 +66,12 @@ pick an account, and until then it doesn't say anything about what's in your lis
 In an app, you say once which site the app belongs to. Any app can call itself whatever it likes, so
 after that we recognize it by its package and the certificate it was signed with. If the app shows a
 web page inside itself, with Android's own web view, that only gets the password of the site you
-picked for the app.
+picked for the app. If Android doesn't say which page it is, it gets nothing.
 
 In a browser it goes by the address, with the rules in PASSWORDS.md section 6. That means trusting
 the browser to tell the truth about the address, so we only accept browsers whose certificate we've
-read from the maker's own copy. So far that's only Chrome. A browser that doesn't say which page
-it's on gets nothing.
+read from the maker's own copy. So far that's only Chrome. In any other browser you have to copy the
+password.
 
 You have to tell Chrome to ask, in its settings under Autofill services, with *Autofill using
 another service*. Google says it works from version 135 on. Version 124 never asked when we tested
@@ -97,8 +102,9 @@ works and what can go wrong is in [PROTOCOL.md](PROTOCOL.md) section 9.
 
 If you lose the phone, replace the everyday key on the computer, remove the phone there, and change
 the everyday passwords. Until you do, anyone who can open the phone's lock has all of them. That
-includes somebody who knows your lock code. They can't get the owner keys, the seed or the
-device-only passwords, because those aren't on the phone.
+includes somebody who knows your lock code, and a program that you allowed to use Android's
+accessibility service, because it can read the screen and press buttons. They can't get the owner
+keys, the seed or the device-only passwords, because those aren't on the phone.
 
 It's the same if somebody takes the phone while the app is open, or a program has completely taken
 it over. They can get the everyday key from memory, as they could on a computer.

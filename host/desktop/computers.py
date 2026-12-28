@@ -57,17 +57,20 @@ class Book:
     def __init__(self, home: str):
         self.path = os.path.join(home, NAME)
         self.names, self.generation, self.seeds = {}, 0, []
+        self.unsure = False     # the first everyday key here was taken with nothing that tells how far the others had got
         try:
             with open(self.path) as f:
                 d = json.load(f)
             self.names, self.generation = _names(d['names']), _generation(d['generation'])
             self.seeds = _seeds(d.get('seeds', []))
+            self.unsure = d.get('unsure') is True
         except (OSError, ValueError, KeyError, TypeError, SetupError):
             pass
 
     def save(self):
         os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
-        write(self.path, json.dumps({'names': self.names, 'generation': self.generation, 'seeds': self.seeds}, indent=1).encode())
+        write(self.path, json.dumps({'names': self.names, 'generation': self.generation, 'seeds': self.seeds,
+                                     **({'unsure': True} if self.unsure else {})}, indent=1).encode())
 
 
 class PairingFile:
@@ -127,7 +130,7 @@ def _told(dev, store, book: Book) -> dict:
 def add_phone(dev, name: str, store, book: Book) -> str:
     """Connect a phone: approved on the device, with the PIN.  Returns what to show it."""
     name = clean_name(name)
-    code = PairingCode(_told(dev, store, book), book.generation)
+    code = PairingCode({}, book.generation)       # who else has one is nothing for a code on a screen
     book.names[dev.add_holder(code).hex()] = name
     book.save()
     return code.shown

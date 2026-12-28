@@ -104,7 +104,7 @@ public final class FillActivity extends Activity {
             page(Look.column(this), getText(R.string.fill_cannot));
             say(getText(R.string.fill_not_set_up), R.color.mid);
             inApp(24);
-        } else if (app != null && host == null && Apps.opensLinks(this, app)) {
+        } else if (app != null && Apps.opensLinks(this, app)) {
             page(Look.column(this), getText(R.string.fill_cannot));
             say(getText(R.string.fill_browser), R.color.mid);
             inApp(24);
@@ -234,8 +234,10 @@ public final class FillActivity extends Activity {
             Vault.save(this);
             offer();
         } catch (UserNotAuthenticatedException e) {
+            Vault.keep.apps().remove(app);      // until they are back
             Unlock.ask(this, R.string.unlock_keep, () -> picked(site), this::finish);
         } catch (Trouble t) {
+            Vault.keep.apps().remove(app);
             trouble(t);
         }
     }

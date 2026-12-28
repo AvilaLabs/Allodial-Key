@@ -163,16 +163,16 @@ def make(d: str):
                 out.seed_replaced(rng.randrange(1, 3), rng.sample(range(1, 4), rng.randrange(1, 3)))
             for _ in range(12):
                 S.time.time = lambda: 1_800_000_000 + rng.randrange(40)
-                have = [e['id'] for e in out.shown()]
+                have, newest = [e['id'] for e in out.shown()], max(out.replaced.values(), default=0)     # no key in use is older
                 what, one = rng.randrange(6 if have else 1), rng.choice(have) if have else ''
                 try:
                     if what < 2:
-                        e = out.add(f'm{rng.randrange(6)}.example', 1, kind=rng.choice([S.EVERYDAY, S.DEVICE]), seeds=rng.choice([1, 3]))
+                        e = out.add(f'm{rng.randrange(6)}.example', max(1, newest), kind=rng.choice([S.EVERYDAY, S.DEVICE]), seeds=rng.choice([1, 3]))
                         del out.entries[e['id']]
                         e = dict(e, id=str(next(ids)))
                         out.entries[e['id']] = e
                     else:
-                        [None, None, lambda: out.change(one, rng.randrange(3), seeds=rng.choice([1, 3])), lambda: out.undo(one), lambda: out.done(one),
+                        [None, None, lambda: out.change(one, max(rng.randrange(3), newest), seeds=rng.choice([1, 3])), lambda: out.undo(one), lambda: out.done(one),
                          lambda: out.remove(one)][what]()
                 except S.SitesError:
                     pass
@@ -187,7 +187,7 @@ def make(d: str):
         pool = [rng.randbytes(32) for _ in range(5)]
         base = some(S.Sites())
         left, right = some(base), some(base)
-        for one, when in ((left, 1 << 53), (right, S.CHANGED_MAX), (right, S.CHANGED_MAX + 1)):     # and times that cannot be
+        for one, when in ((left, 1 << 53), (right, 1_800_000_100), (right, 4_102_444_800)):     # and times that cannot be
             if one.entries and i % 3 == 0:
                 e = rng.choice(list(one.entries.values()))
                 one.entries[e['id']] = dict(e, changed=when)

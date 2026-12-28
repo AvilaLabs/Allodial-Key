@@ -78,6 +78,7 @@ public final class Fill extends AutofillService {
             if (v.getAutofillHints() != null) words.append(String.join(" ", v.getAutofillHints())).append(' ');
             ViewStructure.HtmlInfo html = v.getHtmlInfo();
             boolean secret = secret(v.getInputType());
+            if (html != null && domain == null) form.page(null, null);     // a page that does not say which
             if (html != null && html.getAttributes() != null) {
                 for (Pair<String, String> a : html.getAttributes()) {
                     if ("type".equals(a.first)) secret |= "password".equalsIgnoreCase(a.second);

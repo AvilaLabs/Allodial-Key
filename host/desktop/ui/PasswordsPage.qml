@@ -125,6 +125,7 @@ Item {
         Said { visible: page.wait !== ''; text: page.wait; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
         Said { visible: page.list.note !== ''; text: page.list.note; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
         Said { visible: text !== ''; text: page.list.error || page.key.error; color: Theme.red; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
+        GoOn { key: page.key; visible: page.list.state === 'nokey' && page.key.closedList; enabled: !page.working }
 
         RowLayout {
             visible: page.ready && page.list.export !== ''
@@ -419,16 +420,20 @@ Item {
             visible: !page.here
             textFormat: Text.PlainText
             text: page.key.phase === 'sync' || page.key.phase === 'carry' ? 'Syncing.' : page.list.carriedText
-            color: ['changed', 'newer', 'earlier', 'long'].includes(page.list.carried) ? Theme.copper : Theme.dim
+            color: ['changed', 'newer', 'earlier', 'long', 'closed'].includes(page.list.carried) ? Theme.copper : Theme.dim
             font.pixelSize: 13; horizontalAlignment: Text.AlignRight; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.rightMargin: 12
         }
         Pill {
             soft: true
             visible: !page.here
-            text: page.list.carried === 'newer' ? 'Get that key' : 'Sync'
+            text: page.list.carried === 'newer' ? 'Get that key' : page.list.carried === 'closed' ? 'Replace it with this one' : 'Sync'
             Accessible.name: text + ' with the device'
             enabled: !page.working
-            onClicked: if (page.list.carried === 'newer') page.key.getEveryday(page.list.carriedNumber); else page.key.sync()
+            onClicked: {
+                if (page.list.carried === 'newer') page.key.getEveryday(page.list.carriedNumber)
+                else if (page.list.carried === 'closed') page.key.replaceList()
+                else page.key.sync()
+            }
         }
     }
 }

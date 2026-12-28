@@ -231,11 +231,16 @@ public final class Device implements AutoCloseable {
         }
     }
 
-    /** From another thread: stop waiting, and tell the device. */
+    /** From another thread: stop waiting, and tell the device, which may take a while. */
     public void cancel() {
         cancelled = true;
         sayCancel();
     }
+
+    /** From another thread: nothing that it gives is taken any more.  cancel() is still to come. */
+    void stop() { cancelled = true; }
+
+    boolean isStopped() { return cancelled; }
 
     private void sayCancel() {
         try {
@@ -295,6 +300,8 @@ public final class Device implements AutoCloseable {
             try {
                 Object info = call("get_version_info", with("nonblocking", true), 1500);
                 state = info instanceof Map ? ((Map<?, ?>) info).get("JADE_STATE") : null;
+            } catch (Refusal e) {       // nobody knows yet whose device this is
+                throw new Trouble(What.BAD_ANSWER);
             } catch (Trouble e) {
                 if (e.what != What.SILENT && e.what != What.DAMAGED || tries == 11) throw e;
             }
@@ -432,7 +439,7 @@ public final class Device implements AutoCloseable {
         if (e instanceof Refusal) {
             long code = ((Refusal) e).code;
             return code == STOPPED ? new Trouble(What.STOPPED) : code == LOCKED ? new Trouble(What.LOCKED_ITSELF)
-                : new Trouble(What.REFUSED, e.getMessage());
+                : new Trouble(What.REFUSED, Sites.plain("" + e.getMessage(), 100));
         }
         return e instanceof IOException ? new Trouble(What.UNPLUGGED) : new Trouble(What.INSIDE,
             e.getClass().getSimpleName());

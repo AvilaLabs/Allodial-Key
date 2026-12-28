@@ -30,7 +30,8 @@ public final class Sites {
     private static final byte[] CARRIED = Bytes.ascii("AKL1");
     static final int PASSKEYS_MAX = 1000, USER_MAX = 64, PASSKEY_ID = 32;
     static final int SITES_MAX = 5000, LOGIN_MAX = 100, GENERATION_MAX = 1023, IDENTITY = 0;
-    static final long CHANGED_MAX = 4_102_444_800L;     // the year 2100: no change is later
+    static final long YEAR = 366 * 86400L, CLOCK = 1_798_000_000L;      // December 2026: a clock that shows less is wrong
+    private static final int EARLIER_NUMBER_MAX = 100;      // what a list from an earlier key may take of a site's numbers
 
     /** How a password is made. */
     public static final class How {
@@ -104,10 +105,8 @@ public final class Sites {
                 || !login.equals(cleanLogin(login))) {
                 throw new Json.Bad("entry");
             }
-            long changed = number(d.get("changed"), 1L << 53);
-            // a time that cannot be counts as the earliest: it would win over every other change
             return new Entry(id, site, login, How.read(d.get("now")), d.get("before") == null ? null
-                : How.read(d.get("before")), changed > CHANGED_MAX ? 1 : changed, bool(d.get("gone")));
+                : How.read(d.get("before")), when(d.get("changed")), bool(d.get("gone")));
         }
 
         Map<String, Object> json() {
@@ -141,10 +140,9 @@ public final class Sites {
             return Bytes.sha256(t.toString().getBytes(StandardCharsets.UTF_8));
         }
 
-        /** Whether it takes this one away, or gives it a password from an older key or an easier one to get at. */
-        private boolean isWeaker(Entry mine) {
-            return !mine.gone && (gone || !now.device && (mine.now.device || now.generation < mine.now.generation
-                || now.generation == mine.now.generation && now.seeds < mine.now.seeds));
+        /** Whether a list from an earlier key may add this one.  A made-up one could use up all the numbers of its site. */
+        private boolean isAddable() {
+            return !gone && Math.max(now.number, before == null ? 0 : before.number) <= EARLIER_NUMBER_MAX;
         }
 
         /** Whether its password comes from a key that was replaced since. */
@@ -166,8 +164,7 @@ public final class Sites {
             login = text(d.get("login"));
             generation = (int) number(d.get("generation"), GENERATION_MAX);
             seeds = (int) number(d.get("seeds"), Passwords.SEEDS_MAX);
-            long at = number(d.get("changed"), 1L << 53);
-            changed = at > CHANGED_MAX ? 1 : at;
+            changed = when(d.get("changed"));
             gone = bool(d.get("gone"));
             if (!id.matches("[0-9a-f]{" + 2 * PASSKEY_ID + "}") || !user.matches("([0-9a-f]{2}){0," + USER_MAX + "}")
                 || !Passwords.nameValid(site) || !login.equals(cleanLogin(login)) || seeds == 0) {
@@ -237,7 +234,7 @@ public final class Sites {
 
     private Entry put(Entry e, String login, How now, How before, boolean gone) {
         // later than what it replaces, whatever the clock
-        long at = Math.min(Math.max(System.currentTimeMillis() / 1000, e.changed + 1), CHANGED_MAX);
+        long at = Math.max(System.currentTimeMillis() / 1000, e.changed + 1);
         e = new Entry(e.id, e.site, login, now, before, at, gone);
         entries.put(e.id, e);
         return e;
@@ -254,6 +251,12 @@ public final class Sites {
         return n;
     }
 
+    private static String newId() {
+        byte[] id = new byte[8];
+        new SecureRandom().nextBytes(id);
+        return Bytes.hex(id);
+    }
+
     /** `generation`, `seeds`: the newest everyday key here, and from how many seeds it is. */
     Entry add(String site, int generation, int seeds, String login, boolean device) throws Trouble {
         login = cleanLogin(login);
@@ -262,9 +265,7 @@ public final class Sites {
         if (entries.size() >= SITES_MAX) throw new Trouble(What.LIST_FULL);
         if (!Passwords.nameValid(site)) throw new Trouble(What.NOT_A_SITE);
         How how = new How(device, Style.LONG, generation, nextNumber(site), false, seeds);
-        byte[] id = new byte[8];
-        new SecureRandom().nextBytes(id);
-        return put(new Entry(Bytes.hex(id), site, login, how, null, 0, false), login, how, null, false);
+        return put(new Entry(newId(), site, login, how, null, 0, false), login, how, null, false);
     }
 
     /** Give a site a new password, and keep how to make the one it has until done() or undo(). */
@@ -281,7 +282,10 @@ public final class Sites {
 
     public Entry undo(String id) throws Trouble {
         Entry e = need(id);
-        return e.before == null ? e : put(e, e.login, e.before, null, false);
+        if (e.before == null) return e;
+        // somebody may have seen the new one, so its number stays used up
+        if (e.now.number > e.before.number && entries.size() < SITES_MAX) put(e.named(newId()), "", e.now, null, true);
+        return put(e, e.login, e.before, null, false);
     }
 
     /** It stays as a number that is never given out again. */
@@ -312,8 +316,7 @@ public final class Sites {
 
     /** Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
      * `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
-     * it, so such a list may add sites, and may not remove any, give one a weaker password, or say that a seed was
-     * replaced. */
+     * it, so such a list may add sites, and changes nothing about one that is here already. */
     int merge(Sites other, boolean earlier) {
         int n = 0;
         if (!earlier) other.replaced.forEach((slot, generation) -> seedReplaced(generation, slot));
@@ -321,6 +324,7 @@ public final class Sites {
         for (Entry e : shown()) same.put(e.what(), e.id);
         for (Entry theirs : other.entries.values()) {
             Entry e = marked(theirs), mine = entries.get(e.id);
+            if (earlier && (mine != null || !e.isAddable() || same.containsKey(e.what()))) continue;
             String twin = e.gone ? null : same.get(e.what());
             if (mine == null && twin != null && !other.entries.containsKey(twin)) {
                 // the same site, added here and there.  Both settle on one name for it, or they would never agree
@@ -331,14 +335,15 @@ public final class Sites {
                 same.put(e.what(), id);
                 continue;
             }
-            if (mine == null ? entries.size() >= SITES_MAX : earlier && e.isWeaker(mine) || !e.after(mine)) continue;
+            if (mine == null ? entries.size() >= SITES_MAX : !e.after(mine)) continue;
             entries.put(e.id, e);
             if (!e.gone || mine != null && !mine.gone) n++;
         }
         for (Passkey e : other.passkeys.values()) {
             Passkey mine = passkeys.get(e.id);
             // the one change there is takes it away, which an earlier key may not
-            if (mine == null ? passkeys.size() >= 2 * PASSKEYS_MAX : earlier || !e.after(mine)) continue;
+            if (earlier && (mine != null || e.gone)) continue;
+            if (mine == null ? passkeys.size() >= 2 * PASSKEYS_MAX : !e.after(mine)) continue;
             passkeys.put(e.id, e);
             if (!e.gone || mine != null && !mine.gone) n++;
         }
@@ -577,6 +582,13 @@ public final class Sites {
             throw new Json.Bad("keys");
         }
         return (Map<?, ?>) o;
+    }
+
+    /** A time more than a year from now counts as the earliest: no change could come after it for that long.  A clock may
+     * be wrong by less, and what is changed next is later all the same. */
+    private static long when(Object o) throws Json.Bad {
+        long at = number(o, 1L << 53);
+        return at > Math.max(System.currentTimeMillis() / 1000, CLOCK) + YEAR ? 1 : at;
     }
 
     static long number(Object o, long top) throws Json.Bad {

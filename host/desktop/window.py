@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon
@@ -196,7 +197,8 @@ class Key(QObject, Worker):
         self.offered.connect(self._on_offered, Qt.QueuedConnection)
         self._timer = QTimer(self, interval=700, timeout=self._cable)     # the list of ports, not the device
         self.told.connect(self._on_told, Qt.QueuedConnection)
-        self._sending = False
+        self._sending, self._since = False, 0.0
+        self._closed = False        # the device's list was found not to open with the device's key
         self._post = QTimer(self, interval=20000, timeout=self._send_due)
         self._through_tor = bool(telling.load(home)['tor'])
         self.browsers = Browsers(self, home, store)
@@ -233,7 +235,8 @@ class Key(QObject, Worker):
     torText = Property('QVariantList', lambda self: shown(words.TELL_TOR), constant=True)
     spreadText = Property('QVariantList', lambda self: shown(words.SPREAD), constant=True)
     due = Property(int, lambda self: self._info.get('due', 0), notify=changed)
-    replaceText = Property('QVariantList', lambda self: shown(words.REPLACE), constant=True)
+    replaceText = Property('QVariantList', lambda self: shown(words.REPLACE + (words.REPLACE_FAR if computers.Book(self._home).unsure else '')),
+                           notify=changed)
     seedText = Property('QVariantList', lambda self: shown(
         words.HOT_TWIN if self.hot.twin else words.HOT_MOVE if self.hot.leaving else words.SEEDS_ADDED if self._info.get('grown')
         else words.OTHER_SEED if self._info.get('other') else words.SEED_REPLACED), notify=changed)
@@ -294,11 +297,20 @@ class Key(QObject, Worker):
 
     @Slot()
     def sync(self):
+        self._sync()
+
+    def _sync(self, over: bool = False):
         def act(dev):
-            self._came = carry.sync(dev, self._home, self._store(), ask=lambda: self.heard.emit('earlier', 0))
+            replace.known(dev, self._home, (replace.SAME, replace.GROWN, replace.NEW))
+            self._came = carry.sync(dev, self._home, self._store(), ask=lambda: self.heard.emit('earlier', 0), over=over)
             if carry.state(self._home)[0] == carry.LATER:
                 raise setup.SetupError(words.SYNC_LATER)
         self.ask('sync', act)
+
+    @Slot()
+    def replaceList(self):
+        """The device's list does not open here, and its owner has been told what that can mean."""
+        self._sync(over=True)
 
     @Slot()
     def unlock(self):
@@ -318,6 +330,8 @@ class Key(QObject, Worker):
                 if not dev.auth_user(holder=StoreHolder(self._store()), asking=lambda: self.heard.emit('unlock', 0)):
                     raise setup.SetupError('The device did not unlock. Three wrong PINs in a row erase it.')
                 self.heard.emit(phase, 0)
+            if phase in ('password', 'site'):
+                replace.known(dev, self._home)
             return act(dev)
         cannot = words.HOT_WAITS if self.hot.leaving and phase != 'everyday' else \
             words.HOT_NEEDS if self.hot.here and phase in ('password', 'public') else ''
@@ -418,12 +432,30 @@ class Key(QObject, Worker):
             return 'Removed. It can no longer unlock the device. Its everyday key works until that key is replaced.'
         self._do('remove', work)
 
+    closedList = Property(bool, lambda self: self._closed, notify=changed)
+    closedText = Property(str, lambda self: words.CLOSED_FIRST, constant=True)
+
     @Slot()
     def addEveryday(self):
+        self._add_everyday()
+
+    @Slot()
+    def addEverydayAnyway(self):
+        """The device's list does not open with its key, and its owner has been told what that can mean."""
+        self._add_everyday(anyway=True)
+
+    def _add_everyday(self, anyway: bool = False):
         def act(dev):       # the device's list tells which one the others have
-            least = computers.Book(self._home).generation
-            generation, branches = carry.newer(dev, least, GENERATION_MAX) or (least, None)
-            replace.move(dev, self._home, self._store(), generation=generation, branches=branches)
+            book, found = computers.Book(self._home), None
+            self._closed = False
+            try:
+                found = None if anyway else carry.newer(dev, book.generation, GENERATION_MAX)
+            except carry.Closed:
+                self._closed = True
+                raise
+            generation, branches = found or (book.generation, None)
+            # a pairing file has the other computer's name in it, and tells its number too
+            replace.move(dev, self._home, self._store(), generation, branches, unsure=not found and not book.names)
         self.ask('everyday', act, hot.shows_everyday(computers.Book(self._home).generation))
 
     @Slot(int)
@@ -436,13 +468,12 @@ class Key(QObject, Worker):
                                        'computer.')
             branches = None
             if carry.listed(dev) == generation:     # anybody can write a number on a list: the key has to open it
-                _, branches = carry.newer(dev, generation, generation) or (None, None)
-                if not branches:
-                    carry.sync(dev, self._home, store, damaged=True)
-                    if carry.state(self._home)[0] == carry.LATER:
-                        raise setup.SetupError('The list on the device is damaged. ' + words.SYNC_LATER)
-                    raise setup.SetupError('The list on the device was damaged. The one here has taken its place, and '
-                                           'nothing else was changed.')
+                try:
+                    _, branches = carry.newer(dev, generation, generation) or (None, None)
+                except carry.Closed:
+                    if get_everyday(store, 0):
+                        carry.closed(self._home, store, dev.get_list()[0])
+                    raise
             replace.move(dev, self._home, store, generation, branches)
         self.ask('everyday', act)
 
@@ -515,9 +546,10 @@ class Key(QObject, Worker):
         self._post.start()
 
     def _send_due(self):
-        if self._sending or self._busy or not telling.due(self._home):
+        stuck = self._sending and time.monotonic() - self._since > 600     # that place may never let go
+        if self._sending and not stuck or self._busy or not telling.due(self._home):
             return
-        self._sending = True
+        self._sending, self._since = True, time.monotonic()
 
         def run():
             try:
