@@ -101,6 +101,8 @@ def body(r, limit: int, seconds: float = 90) -> bytes:
                 raise TimeoutError('the answer takes too long')
             part = r.read1(min(1 << 16, limit + 1 - len(out)))
             if not part:
+                if getattr(r, 'length', None):      # what it said would still come
+                    raise http.client.IncompleteRead(bytes(out), r.length)
                 break
             out += part
     return bytes(out)
@@ -130,11 +132,18 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def opener(proxy=None, purpose: str = '') -> urllib.request.OpenerDirector:
+class _Redirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith('https://'):
+            raise ValueError('a redirect to an address that is not https')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def opener(proxy=None, purpose: str = '', follow: bool = False) -> urllib.request.OpenerDirector:
     """What to open requests with; proxy as parse_proxy gives it.  Each server is a purpose of its own there, so no two
     of them see the same visitor, and with `purpose` one server does not see that two openers are the same visitor's.  No
-    request says what program it is."""
-    handlers = [urllib.request.ProxyHandler({}), _NoRedirect()]
+    request says what program it is.  `follow`: go where an answer points, if that is https too."""
+    handlers = [urllib.request.ProxyHandler({}), _Redirect() if follow else _NoRedirect()]
     if proxy:
         class Http(http.client.HTTPConnection):
             def connect(self):

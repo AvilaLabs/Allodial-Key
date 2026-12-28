@@ -368,6 +368,8 @@ NOT_ITS_SEED = ('This device has another seed than this computer knows. If you u
                 'Device page in the app says more. Nothing was made.')
 CONTINUE_FIRST = 'The seeds on the device have changed since this computer last used it. Continue on the Device page in the app first.'
 SYNC_LATER = 'The device takes no more changes to its list for now. Nothing is lost. Sync again in ten minutes.'
+NOT_CARRIED = ('This computer has its new key, but the device could not take the list with that number on it. Sync before you '
+               'replace the key on another computer, or both could get the same number.')
 
 MARK = re.compile(r'\[\[([^\]|]+)(?:\|([^\]]+))?\]\]')
 

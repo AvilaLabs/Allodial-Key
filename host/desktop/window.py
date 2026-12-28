@@ -1,6 +1,7 @@
 """The desktop app's window (Qt Quick, from PySide6-Essentials).  The pages are in ui/, what they say in words.py, and
 what they do in setup.py, on a thread of its own so that the window never waits."""
 
+import functools
 import gc
 import json
 import os
@@ -178,10 +179,10 @@ class Key(QObject, Worker):
     error = Property(str, lambda self: self._error, notify=changed)
 
     def __init__(self, home: str, store: str, open_device=None, ports=setup.ports, bundle: str = '',
-                 install=setup.install, fetch=release.get, release_key=None):
+                 install=setup.install, fetch=None, release_key=None):
         super().__init__()
         self._start()
-        self._bundle, self._install, self._fetch = bundle, install, fetch
+        self._bundle, self._install, self._fetch = bundle, install, fetch or functools.partial(release.get, home)
         self._release_key = release_key or release.KEY
         self._news = None           # a newer version for this device: {'path' or 'file', 'version'}
         self._home, self._store_kind = home, store
@@ -480,7 +481,19 @@ class Key(QObject, Worker):
     @Slot()
     def replaceEveryday(self):
         take = replace.leave_computer if self.hot.leaving else replace.move
-        self.ask('everyday', lambda dev: take(dev, self._home, self._store()), hot.shows_everyday(self.everydayNumber))
+
+        def act(dev):
+            take(dev, self._home, self._store())
+            if isinstance(dev, hot.Seed):
+                return
+            # the device has to have the list with the new number, or another computer could give that to another key
+            try:
+                carry.sync(dev, self._home, self._store())
+            except (DeviceError, setup.SetupError):
+                pass
+            if carry.state(self._home)[0] not in (carry.SAME, carry.OLD_SOFTWARE):
+                raise setup.SetupError(words.NOT_CARRIED)
+        self.ask('everyday', act, hot.shows_everyday(self.everydayNumber))
 
     @Slot(str)
     def tell(self, context: str):

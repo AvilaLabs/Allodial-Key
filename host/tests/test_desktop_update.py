@@ -7,13 +7,14 @@ import os
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 from authority import hashsig
 from authority import keys as K
 from authority.holder import SoftwareHolder
 from authority.message import message_hash
 from authority.secp import schnorr_sign
-from desktop import flash, release, setup
+from desktop import flash, release, setup, telling
 from desktop.bundle import Bundle
 from tests import test_desktop as T
 from tests import test_desktop_key as D
@@ -135,6 +136,22 @@ class Release(unittest.TestCase):
         bundle().write(os.path.join(self.dir, 'tdisplay.zip'))      # another file under the same name
         with self.assertRaisesRegex(release.ReleaseError, 'not the one'):
             release.download(f, os.path.join(self.dir, 'got'), self.fetch)
+
+    def test_through_tor_or_not_at_all(self):
+        with mock.patch.object(release.transport, 'opener', side_effect=OSError) as opener, \
+                mock.patch.object(release.transport, 'running_tor', return_value=None) as running:
+            with self.assertRaisesRegex(release.ReleaseError, 'could not be reached'):
+                release.get(self.dir, release.NAME, 1000)
+            self.assertEqual(opener.call_args.args, (None,))
+            telling.set_tor(self.dir, True)
+            opener.reset_mock()
+            with self.assertRaisesRegex(release.ReleaseError, 'Tor'):
+                release.get(self.dir, release.NAME, 1000)
+            opener.assert_not_called()
+            running.return_value = ('127.0.0.1', 9050)
+            with self.assertRaisesRegex(release.ReleaseError, 'could not be reached'):
+                release.get(self.dir, release.NAME, 1000)
+            self.assertEqual(opener.call_args.args, (('127.0.0.1', 9050),))
 
     def test_false_ones(self):
         d = sign(release.make(self.dir))
