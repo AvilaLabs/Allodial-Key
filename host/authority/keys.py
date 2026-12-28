@@ -218,13 +218,18 @@ def owner_pubkey_from_watchonly(chain_code: bytes, pubkey33: bytes, context: str
 
 # -- what an everyday holder can do --------------------------------------------
 
-def everyday_seckey_from_branch(chain_code: bytes, privkey: bytes, context: str) -> bytes:
+def everyday_leaf(chain_code: bytes, privkey: bytes, context: str):
+    """(private key, chain code) for one context."""
     k, c = int.from_bytes(privkey, 'big'), chain_code
     if not 0 < k < N or len(c) != 32 or len(privkey) != 32:
         raise ValueError('bad everyday branch')
     for i in everyday_subpath(context):
         k, c = ckd_priv(k, c, i)
-    return k.to_bytes(32, 'big')
+    return k.to_bytes(32, 'big'), c
+
+
+def everyday_seckey_from_branch(chain_code: bytes, privkey: bytes, context: str) -> bytes:
+    return everyday_leaf(chain_code, privkey, context)[0]
 
 
 def everyday_pubkey(seed: bytes, wallet: int, generation: int, context: str) -> bytes:
@@ -272,6 +277,11 @@ def everyday_combine(seckeys) -> bytes:
 def everyday_seckey_from_branches(branches, context: str) -> bytes:
     """The everyday key for a context from one to 15 everyday branches [(chain code, private key)]."""
     return everyday_combine([everyday_seckey_from_branch(c, k, context) for c, k in branches])
+
+
+def everyday_codes(branches, context: str) -> list:
+    """The chain codes beside those keys, which a hash chain starts from.  No public key tells anything about them."""
+    return [everyday_leaf(c, k, context)[1] for c, k in branches]
 
 
 def everyday_pubkey_from_seeds(seeds, wallet: int, generation: int, context: str) -> bytes:

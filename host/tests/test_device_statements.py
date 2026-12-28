@@ -171,22 +171,22 @@ class DeviceStatements(unittest.TestCase):
     # -- chains -------------------------------------------------------------------------------------
 
     def test_chain_anchor_matches_reference(self):
-        everyday = K.everyday_seckey_from_branch(*K.everyday_branch(SEED, 0, 2), CTX)
+        codes = K.everyday_codes([K.everyday_branch(SEED, 0, 2)], CTX)
         for series, length in [(0, 1), (7, 2), (2**20, 40), (1, 1000)]:
             with self.subTest(series=series, length=length):
                 anchor, sig = self.dev.chain(CTX, 2, series, length, expect_pubkey=OWNER, expect_hash_pubkey=OWNER_HASH)
-                self.assertEqual(anchor, P.chain_anchor(P.chain_seed(everyday, series), length))
+                self.assertEqual(anchor, P.chain_anchor(P.chain_seed(codes, series), length))
                 self.assertTrue(verify_owner_message(OWNER, OWNER_HASH, CTX, P.chain_statement(2, series, anchor, length),
                                                      *sig))
 
     def test_longest_chain_time(self):
         """Ten thousand steps: the emulator's time, for the record (the device is slower; see docs/DESIGN.md)."""
-        everyday = K.everyday_seckey_from_branch(*K.everyday_branch(SEED, 0, 0), CTX)
+        codes = K.everyday_codes([K.everyday_branch(SEED, 0, 0)], CTX)
         t = time.monotonic()
         anchor, _ = self.dev.chain(CTX, 0, 9, P.CHAIN_LENGTH_MAX)
         took = time.monotonic() - t
         print(f'\nchain of {P.CHAIN_LENGTH_MAX} on the device, whole request incl. both signatures: {took:.2f} s')
-        self.assertEqual(anchor, P.chain_anchor(P.chain_seed(everyday, 9), P.CHAIN_LENGTH_MAX))
+        self.assertEqual(anchor, P.chain_anchor(P.chain_seed(codes, 9), P.CHAIN_LENGTH_MAX))
         self.assertLess(took, 20)
 
     def test_chain_reply_checked_by_the_host(self):

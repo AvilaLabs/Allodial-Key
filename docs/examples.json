@@ -164,12 +164,12 @@
    "account": "9d266548051ec8e922e3ccf52f117998b9f56c953cd1a6af2c9fc230ec9d64f4",
    "everyday_key": "f8f9d2b977a513ac2a034b934bd96dab2ea806bc3552376ba38503d002a00fcd",
    "chain_values": [
-    "dedf88ec99ceda410b633970d3319fac1771ca9d614be9b8ddbb6aee854ad018",
-    "7daa216ec65ce97a4694c0aa48459a5d2b33159a0fbb5a6a106081124cc5b0d5",
-    "28c979b1de9da28e5566b04b6ecde1bb5b93e932202c2764807437a293716de5",
-    "8cdfe8a9654618bc3518ae0ba2569aee05b7cba8e5a5a893401fdcf6df7a4b3f",
-    "d99cc0935097c7764fef5c7822ce918e07e1ea2c36eddcba2684c1841b11d30c",
-    "006f0a1b8574c6d0d06c21a6df42e740a2fe6a445a81d2537e2c8e484e1185e3"
+    "eecde8fd9a24963347747e47c310ecbda20f72b0acb9b098a87f50c5aeffa91b",
+    "04a80caf40cf8d661efe8789b1e3fff63c841c23f3fefa87b9946cd5c3afe965",
+    "efc5b18d08109d5594085a4eb2d381e9b7fa232f6ed0d6fd3167c4d3f956265d",
+    "94d313abe64b9ff249872915829e07adbfaaabd7f0c64d629429107a18703874",
+    "926e666b9e1e56e77abc57ebcf498078ee8e56dcf5010b2b23c45fd8eefadbd5",
+    "c2c32b5fbe04a1afebbf5065fca4064addfa3e61c2485725ffeec91adcd1435d"
    ],
    "statements": {
     "sign_up": {
@@ -185,8 +185,8 @@
      "hash": "7764e14f9ec0b2237b40f505bbf0a7cd884a70eeef4914d94a429cb126754dd5"
     },
     "chain": {
-     "text": "chain generation 0 series 1 anchor 006f0a1b8574c6d0d06c21a6df42e740a2fe6a445a81d2537e2c8e484e1185e3 length 5",
-     "hash": "4e530b652595d9f9815bd6c0a982eab7aac240c65633283d8855946df98b585b"
+     "text": "chain generation 0 series 1 anchor c2c32b5fbe04a1afebbf5065fca4064addfa3e61c2485725ffeec91adcd1435d length 5",
+     "hash": "caaef516b161a31d2226672e324a7e62660f87d4d011466d328d1fbf81f407e9"
     },
     "swap": {
      "text": "swap slot 1 curve 9010efa4bd4b895a833584a85f022daccf3ebb98db627ab4100aa78a5fabeff9 hash 8d07e8b15fa1e9eb51a2b5c6afaa8fbdeab7d79d5989b667405f15cf9ebc8abd sequence 1",
@@ -207,12 +207,12 @@
    "account": "1dcd55b3fd576c1cc899c4a85c81080ce7d6bd67aa18d8195c2332c99603c1d2",
    "everyday_key": "52f4537430cef409775c3aa36e090f89f6ff60d2e407c794d53dcc01d612a881",
    "chain_values": [
-    "af62351969644d2fdc6de513558da035b24f1c8795fbb774fe5e7a6c6ecec967",
-    "55ac630a2d8bce0635cb34d63c03149e51eed06ddb44b7c3a570a42f360164d7",
-    "57acd00cd614b9886e6e18e56f7b49c17413e37d2bbc09e23ac859e4d8800053",
-    "e0eab469c641519191dbdd94c5e82187f10de33bf42cd11bdedd5a7cca101a2d",
-    "ee6829fd7c0d55bb9a56ddcd2f9abc4135b83b1a3f5518202b420af8f3db7ae0",
-    "ea0ccfbf93313867028a573e95d9c1aab24f7cfa899bcb821341681e4db4f76e"
+    "4ab85ea031b0413c29311c66194df79efc4e4e9e4dc86959e89fdb6fc1056281",
+    "e8c22128fed53d4b10e9c7f275731f874201ca593bd792f4dd5006b3f985e2ec",
+    "e90617dd97a3a342abaf0c71610bb3f78f138c898324b15c3eed8e88542c94e7",
+    "36659b8d7f21c61055c94e38966ba03ab77352084e29064c250dc6316b7a1f02",
+    "379b0e6fc57043e76e57c4c9b373eb307dd09069618a59ce0565a4fdcbb0c81a",
+    "de922eefd4bf1734dc87bf1a86e67fa7cae57526194ef7e98f39cff5cdcbee09"
    ],
    "statements": {
     "sign_up": {
@@ -228,8 +228,8 @@
      "hash": "7764e14f9ec0b2237b40f505bbf0a7cd884a70eeef4914d94a429cb126754dd5"
     },
     "chain": {
-     "text": "chain generation 0 series 1 anchor ea0ccfbf93313867028a573e95d9c1aab24f7cfa899bcb821341681e4db4f76e length 5",
-     "hash": "b1757c1f728fc14af0a3f69af9f435f8b9f0f1ed804976cc331a9c5601e47559"
+     "text": "chain generation 0 series 1 anchor de922eefd4bf1734dc87bf1a86e67fa7cae57526194ef7e98f39cff5cdcbee09 length 5",
+     "hash": "e8a4600c6662253ce8bc02f22826fe0a0eb5683e4d771cf43a961c969baa6ca3"
     },
     "swap": {
      "text": "swap slot 1 curve b9b09f67455f2093dd9a2b0cb93283cbeac4dc9ab6a469f2a459919e782d69dc hash bd30701e7cc4c53a4833270c7c4aff8efbe3fcfcff82f86c6f31ca4d4d752143 sequence 1",

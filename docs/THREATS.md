@@ -151,6 +151,10 @@ spread it over about a week and use a separate Tor route for each site. If the k
 don't have a week, so tell them all at once. Passwords have the same problem, since you change them
 by hand at each site.
 
+The everyday key has a number, which goes up by one when you replace it, and it's the same number at
+every site. Most people will be at a low one, so it doesn't say much, but if you've replaced yours
+eleven times, two sites could tell that by comparing.
+
 A site can also see how many seeds your account has and how many of them have to sign. If you use an
 unusual number, that makes you easier to recognize.
 

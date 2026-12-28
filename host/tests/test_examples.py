@@ -52,9 +52,10 @@ def one_seed(words: str, passphrase: str, identity: int, generation: int, contex
 def account(words: list, threshold: int) -> dict:
     seeds = [K.bip39_seed(w) for w in words]
     pairs = [(K.owner_pubkey(s, 0, CONTEXT), K.owner_hash_key(s, 0, CONTEXT).public) for s in seeds]
-    secret = K.everyday_seckey_from_branches([K.everyday_branch(s, 0, 0) for s in seeds], CONTEXT)
+    branches = [K.everyday_branch(s, 0, 0) for s in seeds]
+    secret = K.everyday_seckey_from_branches(branches, CONTEXT)
     everyday, name = xonly_pubkey(secret), K.key_set(pairs, threshold)
-    x0 = P.chain_seed(secret, 1)
+    x0 = P.chain_seed(K.everyday_codes(branches, CONTEXT), 1)
     statements = {
         'sign_up': P.signup_statement(name, everyday, 0, CHALLENGE),
         'sign_in': P.signin_statement(CHALLENGE),

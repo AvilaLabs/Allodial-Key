@@ -483,6 +483,7 @@ def run_protocol(a, home: Home, store) -> int:
             req, body = 'chain', holder.register_chain(info, a.context, a.series, a.length)
         else:
             req, body = 'signin-chain', holder.signin_chain(info, a.context)
+            save()      # before it is sent: no value may ever be sent twice
         reply = client.post(req, body)
         print(json.dumps(reply))
         if not reply.get('ok'):

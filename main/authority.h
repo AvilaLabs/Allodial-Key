@@ -85,9 +85,9 @@ void authority_message_hash(
 void authority_replace_hash(const char* context, size_t context_len, uint32_t generation,
     const uint8_t everyday_pubkey[AUTH_PUBKEY_LEN], uint8_t hash[AUTH_HASH_LEN]);
 
-// The anchor of a sign-in chain (docs/PROTOCOL.md, section 6), from the
-// everyday key for (wallet, generation, context), which stays on the device:
-//   x_0 = TH("authority/v0/chain/seed", k || be32(series))
+// The anchor of a sign-in chain (docs/PROTOCOL.md, section 6), from the BIP32 chain codes c_i that come with each
+// seed's everyday key for (wallet, generation, context):
+//   x_0 = TH("authority/v0/chain/seed", c_1 || ... || c_n || be32(series))
 //   x_i = TH("authority/v0/chain", be32(i) || x_(i-1)),  anchor = x_length
 // length is 1 to AUTH_CHAIN_LENGTH_MAX.
 bool authority_chain_anchor(uint32_t wallet, uint32_t generation, const char* context, size_t context_len,

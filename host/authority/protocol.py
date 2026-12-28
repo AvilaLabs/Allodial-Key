@@ -141,9 +141,12 @@ def move_statement(old_key_set: bytes, key_set: bytes, everyday_pk: bytes, gener
 
 # -- hash chain (section 6) ----------------------------------------------------
 
-def chain_seed(everyday_seckey: bytes, series: int) -> bytes:
-    """x_0, from the everyday private key for the context."""
-    return tagged_hash(CHAIN_SEED_TAG, bytes_field(everyday_seckey, 32, 'everyday key')
+def chain_seed(codes, series: int) -> bytes:
+    """x_0, from the chain codes that come with the everyday keys for the context, one per seed (keys.everyday_codes).  Not
+    from the private key: who can break the curve gets that from the public one, and the chain is there for that day."""
+    if not isinstance(codes, (list, tuple)) or not 1 <= len(codes) <= SLOTS_MAX:
+        raise ProtocolError(f'1 to {SLOTS_MAX} chain codes')
+    return tagged_hash(CHAIN_SEED_TAG, b''.join(bytes_field(c, 32, 'chain code') for c in codes)
                        + int_field(series, 0, 2**32 - 1, 'series').to_bytes(4, 'big'))
 
 

@@ -91,6 +91,7 @@ class App:
     def state(self, body=None) -> dict:
         with self.lock:
             there = {m['id']: m['state'] for m in self.server['messages']}
+            here = set(self.account.local.ids())
             return {
                 'domain': self.account.domain, 'software': self.software, 'error': self.error, 'fetched': self.fetched,
                 'private': self.private,
@@ -102,7 +103,10 @@ class App:
                 'messages': [dict(s, id=mid, when=when(mid), unread=mid not in self.read, trash=mid in self.trash,
                                   server=there.get(mid) == 'open')
                              for mid, s in reversed(self.account.local.index().items())],
-                'held': [dict(m, when=when(m['id'])) for m in reversed(self.server['messages']) if m['state'] == 'held']}
+                'held': [dict(m, when=when(m['id'])) for m in reversed(self.server['messages']) if m['state'] == 'held'],
+                # deleted with this key, and not by this page: perhaps by somebody who did not want them seen
+                'gone': [dict(m, when=when(m['id'])) for m in reversed(self.server['messages'])
+                         if m['state'] == 'deleted' and m['id'] not in here]}
 
     def fetch(self, body=None) -> dict:
         with self.lock:
@@ -124,7 +128,7 @@ class App:
             raw = self.account.local.read(body['id'])
             self.read.add(body['id'])
             self._mark()
-        return {'headers': mail.headers(raw), 'text': mail.body(raw), 'page': bool(mail.page(raw)),
+        return {'headers': mail.headers(raw), 'text': mail.body(raw), 'page': not self.private and bool(mail.page(raw)),
                 'attachments': [{'name': n, 'size': len(d)} for n, _, d in mail.attachments(raw)]}
 
     def ticket(self, body) -> dict:
@@ -132,6 +136,8 @@ class App:
         kind, mid, n = body['kind'], body['id'], body.get('n', 0)
         if kind not in ('page', 'attachment') or not isinstance(n, int) or n < 0:
             raise ValueError('no such part')
+        if kind == 'page' and self.private:     # no browser promises that a page makes no connection of its own
+            raise InboxError('the layout is not shown with an inbox that is reached through a proxy')
         with self.lock:
             self.account.local.read(mid)
             while len(self.tickets) >= TICKETS_MAX:
@@ -158,14 +164,14 @@ class App:
     def restore(self, body) -> dict:
         mid = body['id']
         with self.lock:
-            self.account.local.read(mid)
             self._look()
-            if any(m['id'] == mid and m['state'] == 'deleted' for m in self.server['messages']):
+            deleted = any(m['id'] == mid and m['state'] == 'deleted' for m in self.server['messages'])
+            if not deleted:
+                self.account.local.read(mid)        # there is one
+            else:
                 self.account.conn.call('restore', id=mid)
-                self._look()
             self.trash.discard(mid)
-            self._mark()
-        return self.state()
+        return self.fetch()
 
     def _as_owner(self, action):
         if not self.owner_lock.acquire(blocking=False):
@@ -185,6 +191,10 @@ class App:
     def release(self, body) -> dict:
         return self._as_owner(lambda conn: conn.release(body['ids']))
 
+    def discard(self, body=None) -> dict:
+        """All that is held."""
+        return self._as_owner(lambda conn: conn.discard())
+
     def address(self, body) -> dict:
         name = body['name']
         if body['policy'] == rules.OFF and name not in self.server['addresses']:
@@ -203,7 +213,7 @@ class App:
                              'changes': changes or failures, 'records': kept, 'checked': time.time()}
         return self.state()
 
-    REQUESTS = ('state', 'fetch', 'open', 'delete', 'restore', 'release', 'address', 'watch', 'ticket')
+    REQUESTS = ('state', 'fetch', 'open', 'delete', 'restore', 'release', 'discard', 'address', 'watch', 'ticket')
 
     def request(self, name: str, body) -> tuple:
         """(http status, reply)"""

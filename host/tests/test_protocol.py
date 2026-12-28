@@ -363,6 +363,20 @@ class Move(Base):
         self.assertTrue(self.rec.signup(to.signup(self.info(), CTX))['ok'])
         self.refused(self.rec.move(body), 'has that everyday key')
 
+    def test_a_replaced_everyday_key_is_never_free_again(self):
+        self.signup()
+        thief = SoftwareHolder(bytes(range(64)))
+        thief._everyday_seckey = SoftwareHolder(SEED)._everyday_seckey      # stolen while it was in use
+        self.assertTrue(self.rec.replace(self.h.replace(self.info(), CTX, 1))['ok'])
+        self.assertTrue(self.rec.replace(self.h.replace(self.info(), CTX, 2))['ok'])
+        self.refused(self.rec.signup(thief.signup(self.info(), CTX)), 'has that everyday key')
+        # also after the site was started again
+        acct = self.acct()
+        self.assertEqual(len(acct['past']), 2)
+        del acct['past']            # an account from before this was written down
+        self.assertTrue(self.rec.replace(self.h.replace(self.info(), CTX, 3))['ok'])
+        self.assertEqual(len(self.acct()['past']), 1)
+
 
 class Replace(Base):
     def test_everyday_leak(self):
@@ -449,7 +463,7 @@ class Chain(Base):
         self.refused(self.rec.signin_chain(used[0]), 'wrong value')          # replayed
         self.refused(self.rec.signin_chain(used[1]), 'wrong value')
         # the anchor itself, and a value that belongs nowhere
-        x0 = P.chain_seed(self.h._everyday_seckey(CTX), 1)
+        x0 = self.h._chain_seed(CTX, 1)
         owner = used[0]['account']
         self.refused(self.rec.signin_chain({'account': owner, 'value': bytes(32).hex()}), 'wrong value')
         self.refused(self.rec.signin_chain({'account': owner, 'value': P.chain_value(x0, 5).hex()}), 'wrong value')
@@ -501,9 +515,17 @@ class Chain(Base):
             self.refused(self.rec.chain(bad))
         self.assertIsNone(self.acct()['chain'])
 
+    def test_a_chain_tells_nothing_to_who_can_break_the_curve(self):
+        # with the everyday private key alone there is no telling where it starts
+        branches, leaf = self.h._everyday_branches(), self.h._everyday_seckey(CTX)
+        x0 = self.h._chain_seed(CTX, 1)
+        self.assertEqual(x0, P.chain_seed([K.everyday_leaf(*branches[0], CTX)[1]], 1))
+        self.assertNotIn(x0, [P.tagged_hash('authority/v0/chain/seed', b + (1).to_bytes(4, 'big'))
+                              for b in (leaf, bytes.fromhex(self.h.signup(self.info(), CTX)['everyday']))])
+
     def test_chain_functions(self):
-        x0 = P.chain_seed(b'\x01' * 32, 7)
-        self.assertEqual(x0, P.tagged_hash('authority/v0/chain/seed', b'\x01' * 32 + (7).to_bytes(4, 'big')))
+        x0 = P.chain_seed([b'\x01' * 32, b'\x02' * 32], 7)
+        self.assertEqual(x0, P.tagged_hash('authority/v0/chain/seed', b'\x01' * 32 + b'\x02' * 32 + (7).to_bytes(4, 'big')))
         x1 = P.chain_step(1, x0)
         self.assertEqual(x1, P.tagged_hash('authority/v0/chain', (1).to_bytes(4, 'big') + x0))
         self.assertEqual(P.chain_anchor(x0, 3), P.chain_step(3, P.chain_step(2, x1)))
@@ -628,7 +650,7 @@ class Persistence(Base):
             self.assertEqual(os.listdir(d), ['store.json'])
             with open(path) as f:
                 text = f.read()
-            x0 = P.chain_seed(self.h._everyday_seckey(CTX), 1)
+            x0 = self.h._chain_seed(CTX, 1)
             secrets = [SEED, K.master_key(SEED)[0].to_bytes(32, 'big'), self.h._everyday_seckey(CTX),
                        K.owner_seckey(SEED, 0, CTX), self.h._everyday_branches()[0][1], self.h._everyday_branches()[0][0],
                        x0, P.chain_value(x0, 1), P.chain_value(x0, 2),   # x_3 is the current value, already used

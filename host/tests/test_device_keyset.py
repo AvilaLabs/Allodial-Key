@@ -188,8 +188,8 @@ class KeySetDevice(unittest.TestCase):
                     pk, hpk = self.pairs()[slot - 1]
                     self.assertTrue(P.verify_replace(pk, hpk, CTX, 4, new, *s) if hasattr(P, 'verify_replace') else True)
                 anchor, sigs = self.dev.chain(CTX, 2, 5, 40, slots=slots)
-                everyday = K.everyday_seckey_from_branches([K.everyday_branch(s, 0, 2) for s in self.seeds], CTX)
-                self.assertEqual(anchor, P.chain_anchor(P.chain_seed(everyday, 5), 40))
+                codes = K.everyday_codes([K.everyday_branch(s, 0, 2) for s in self.seeds], CTX)
+                self.assertEqual(anchor, P.chain_anchor(P.chain_seed(codes, 5), 40))
                 self.check_sigs(CTX, P.chain_statement(2, 5, anchor, 40), slots, sigs)
                 sigs = self.dev.contact(CTX, 'me@example.org', 3, slots=slots)
                 self.check_sigs(CTX, P.contact_statement('me@example.org', 3), slots, sigs)
@@ -565,8 +565,8 @@ class OldSeeds(unittest.TestCase):
                     pk, hpk = self.keys(slot, slot in old)
                     self.assertTrue(verify_owner_replace(pk, hpk, CTX, 4, new, *sig))
                 anchor, sigs = self.dev.chain(CTX, 2, 5, 40, slots=slots, old=old)
-                everyday = K.everyday_seckey_from_branches([K.everyday_branch(x, 0, 2) for x in self.seeds], CTX)
-                self.assertEqual(anchor, P.chain_anchor(P.chain_seed(everyday, 5), 40))
+                codes = K.everyday_codes([K.everyday_branch(x, 0, 2) for x in self.seeds], CTX)
+                self.assertEqual(anchor, P.chain_anchor(P.chain_seed(codes, 5), 40))
                 self.check(P.chain_statement(2, 5, anchor, 40), slots, old, sigs)
                 self.check(P.contact_statement('me@example.org', 3), slots, old,
                            self.dev.contact(CTX, 'me@example.org', 3, slots=slots, old=old))

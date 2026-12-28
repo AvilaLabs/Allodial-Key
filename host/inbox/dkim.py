@@ -255,8 +255,11 @@ def _body(body: bytes, relaxed: bool) -> bytes:
             body = body.replace(b'  ', b' ')
         body = body.replace(b' \r\n', b'\r\n')
         body = body[:-1] if body.endswith(b' ') else body
-    text = len(body.rstrip(b'\r\n'))
-    end = len(body) - re.match(rb'(?:\n\r)*', body[text:][::-1]).end()      # whole empty lines at the end only
+    end, step = len(body), 1 << 20
+    while step:         # whole empty lines at the end only, many at a time first
+        while body.endswith(b'\r\n' * step, 0, end):
+            end -= 2 * step
+        step >>= 1
     return body[:end] + b'\r\n' if end or not relaxed else b''
 
 
@@ -364,9 +367,15 @@ def _laid_out(fields, body: bytes, signed: list) -> bool:
         if head.get_content_type() != 'text/plain' or not re.fullmatch(
                 r'us-ascii|utf-8|iso-8859-[0-9]{1,2}|windows-125[0-9]', head.get_content_charset('utf-8')):
             return False
-    if 'content-transfer-encoding' in names and 'content-transfer-encoding' not in signed \
-            and str(head['content-transfer-encoding']).strip().lower() == 'base64':
-        return re.search(rb'[^A-Za-z0-9+/=\r\n]', body) is None
+    if 'content-disposition' in names and 'content-disposition' not in signed and head.get_content_disposition() != 'inline':
+        return False            # an attachment's words are not shown
+    if 'content-transfer-encoding' in names and 'content-transfer-encoding' not in signed:
+        how = _value(next(f for n, f in fields if n == 'content-transfer-encoding')).strip(_WS).lower()
+        if how == 'base64':
+            return re.search(rb'[^A-Za-z0-9+/=\r\n]', body) is None
+        if how == 'quoted-printable':
+            return re.search(rb'[^\x00-\x7f]|=(?![0-9A-Fa-f]{2}|[ \t]*\r\n|[ \t]*\Z)', body) is None
+        return how in ('7bit', '8bit', 'binary')        # the standard library knows others, and decodes them
     return True
 
 

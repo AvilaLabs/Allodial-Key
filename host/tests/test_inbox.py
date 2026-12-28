@@ -23,6 +23,7 @@ import time
 import unittest
 import urllib.request
 from email.message import EmailMessage
+from unittest import mock
 
 from authority import aead, browser
 from authority import keys as K
@@ -175,6 +176,16 @@ class Store(unittest.TestCase):
             s.add(bytes(5))
         s.add(bytes(4))
 
+    def test_held_mail_leaves_room_for_the_rest(self):
+        s = self.again(10)
+        held = s.add(bytes(5), 'a.example')
+        with self.assertRaises(Full):
+            s.add(b'1', 'a.example')
+        s.add(bytes(5))
+        s.erase(held)
+        self.assertEqual((s.state(held), s.used(), len(self.again(10).list())), (None, 5, 1))
+        s.add(bytes(5), 'a.example')
+
     def test_half_written_is_not_mail(self):
         with open(os.path.join(self.tmp.name, 'tmp', '0' * 16), 'wb') as f:
             f.write(b'half')
@@ -189,7 +200,8 @@ class Store(unittest.TestCase):
 
 class Rules(unittest.TestCase):
     def test_statements_are_never_the_protocols(self):
-        for s in (rules.address_statement('keys', 'held', 1), rules.release_statement([('0' * 16, 'a.example')])):
+        for s in (rules.address_statement('keys', 'held', 1), rules.release_statement([('0' * 16, 'a.example')]),
+                  rules.discard_statement([('0' * 16, 'a.example')]), rules.discard_all_statement(3, '0' * 16)):
             self.assertFalse(P.statement_start(s))
 
     def test_the_longest_release_fits(self):
@@ -322,6 +334,55 @@ class Holding(Running):
         self.assertEqual((len(new), held), (1, []))
         self.assertIn('reset here', mail.text(self.local.read(new[0])))
 
+    def test_held_mail_is_discarded_unread(self):
+        self.claimed(keys='held', me='open')
+        for i in range(4):
+            self.send('keys', sender=f'a@s{i}.example')
+        self.send('me')
+        held = [m['id'] for m in self.conn.look()['messages'] if m['state'] == 'held']
+        self.conn.discard(held[1:2])
+        with self.assertRaisesRegex(client.InboxError, 'no such message'):
+            self.conn.call('restore', id=held[1])       # nor may the everyday key bring it back, to read it
+        with self.assertRaisesRegex(client.InboxError, 'not held'):
+            self.conn.discard([held[1]])
+        approve = self.conn.holder.approve
+        with mock.patch.object(self.conn.holder, 'approve', side_effect=lambda *a: self.send('keys') or approve(*a)):
+            self.conn.discard()                         # one more comes while the device asks: it is not among them
+        left = self.conn.look()['messages']
+        self.assertEqual([m['state'] for m in left], ['open', 'held'])
+        self.assertNotIn(left[1]['id'], held)
+
+    def test_a_new_server_turns_nothing_away(self):
+        self.conn.claim(self.code)
+        with self.assertRaises(smtplib.SMTPRecipientsRefused) as e:
+            self.send('me')
+        self.assertEqual(e.exception.recipients[f'me@{DOMAIN}'][0], 450)
+        self.conn.set_address('keys', 'held')
+        with self.assertRaises(smtplib.SMTPRecipientsRefused) as e:
+            self.send('me')
+        self.assertEqual(e.exception.recipients[f'me@{DOMAIN}'][0], 550)
+
+    def test_a_damaged_message_does_not_stop_the_others(self):
+        self.claimed(me='open')
+        for i in range(3):
+            self.send(text=f'number {i}')
+        first = self.conn.look()['messages'][0]['id']
+        with open(os.path.join(self.dir, 'mail', 'open', first + '.sealed'), 'r+b') as f:
+            f.seek(60)
+            f.write(b'xxxx')
+        with self.assertRaises(seal.SealError):
+            client.fetch(self.conn, self.local)
+        self.assertEqual(len(self.local.ids()), 2)
+
+    def test_a_message_that_ends_the_program_does_so_once(self):
+        self.claimed(me='open')
+        self.send(text='words\r\n' * 2000)
+        self.send(text='small')
+        client.fetch(self.conn, self.local)
+        with mock.patch.object(client, 'BIG', 9000), mock.patch.object(mail, 'summary', side_effect=MemoryError), self.assertRaises(MemoryError):
+            self.local.index()
+        self.assertEqual([s['from'] for s in self.local.index().values()], ['(damaged)', 'bob@friend.example'])
+
     def test_mail_to_a_held_and_an_open_address_is_held(self):
         self.claimed(me='open', keys='held')
         with smtplib.SMTP('127.0.0.1', self.smtp.address[1], 'friend.example') as s:
@@ -367,6 +428,11 @@ class Attacks(Running):
             self.conn.call(name, signed_in=False, **body)
 
     def test_owner_actions_need_the_owner(self):
+        self.refused('discard', 'bad owner signature', ids=[self.mid],
+                     **self.everyday_only(rules.discard_statement([(self.mid, 'github.com (not proven)')])))
+        self.refused('discard', 'bad owner signature', last=self.mid, **self.everyday_only(rules.discard_all_statement(1, self.mid)))
+        for bad in ({}, {'ids': []}, {'ids': [1]}, {'ids': [self.mid] * 2}, {'last': 7}, {'last': '0' * 16}):
+            self.refused('discard', '', **bad, **self.everyday_only('x'))
         self.refused('release', 'bad owner signature', ids=[self.mid],
                      **self.everyday_only(rules.release_statement([(self.mid, 'github.com (not proven)')])))
         self.refused('address', 'bad owner signature', name='keys', policy='open', sequence=3,
@@ -457,8 +523,8 @@ class Door(Running):
         super().setUp()
         self.claimed(me='open')
 
-    def dial(self):
-        s = socket.create_connection(('127.0.0.1', self.smtp.address[1]), 10)
+    def dial(self, source='127.0.0.1'):
+        s = socket.create_connection(('127.0.0.1', self.smtp.address[1]), 10, (source, 0))
         self.addCleanup(s.close)
         f = s.makefile('rb')
         self.addCleanup(f.close)
@@ -473,12 +539,17 @@ class Door(Running):
             if reply[3:4] != b'-':
                 return int(reply[:3] or 0)
 
-    def started(self):
-        c = self.dial()
+    def started(self, source='127.0.0.1'):
+        c = self.dial(source)
         for line in ('EHLO x', 'MAIL FROM:<a@b.example>', f'RCPT TO:<me@{DOMAIN}>'):
             self.assertEqual(self.say(c, line), 250)
         self.assertEqual(self.say(c, 'DATA'), 354)
         return c
+
+    def in_two(self, c):
+        c[0].sendall(b'words\r\n' * 100)
+        time.sleep(0.3)
+        return self.say(c, b'.\r\n')
 
     def bodies(self):
         client.fetch(self.conn, self.local)
@@ -552,18 +623,69 @@ class Door(Running):
         self.assertEqual((self.bodies(), self.smtp.budget.left), ([], 4 << 20))
 
     def test_memory_is_shared_and_given_back(self):
-        busy = [self.started() for _ in range(4)]
+        busy = [self.started(f'127.0.0.{2 + i // 2}') for i in range(4)]
         for c in busy:
             c[0].sendall(b'x' * 100)
         time.sleep(0.3)
-        self.assertEqual(self.say(self.started(), b'late\r\n.\r\n'), 452)
+        self.assertEqual(self.say(self.started(), b'at once\r\n.\r\n'), 250)
+        for source in ('127.0.0.1', '127.0.0.2'):
+            self.assertEqual(self.in_two(self.started(source)), 452)
         for c in busy[:2]:
             c[0].close()
             c[1].close()
         for c in busy[2:]:
             self.assertEqual(self.say(c, b'\r\n.\r\n'), 250)
         time.sleep(0.3)
+        self.assertEqual((self.smtp.budget.left, self.smtp.budget.used), (4 << 20, {}))
+
+    def test_one_network_cannot_have_all_the_memory(self):
+        busy = [self.started('127.0.0.2') for _ in range(3)]
+        for c in busy:
+            c[0].sendall(b'x' * 100)
+        time.sleep(0.3)
+        self.assertEqual(self.smtp.budget.left, 2 << 20)
+        self.assertEqual(self.in_two(self.started()), 250)
+
+    def test_the_slowest_makes_room(self):
+        with mock.patch('inbox.smtp.QUIET', 0.5):
+            busy = [self.started(f'127.0.0.{2 + i // 2}') for i in range(4)]
+            for c in busy:
+                c[0].sendall(b'x' * 100)
+            time.sleep(1)
+            self.assertEqual(self.in_two(self.started()), 250)
+            self.assertEqual(sum(not s.ended for s in self.smtp.sessions if s.taken), 3)
+
+    def test_what_is_refused_costs_memory_no_more_and_counts(self):
+        c = self.started()
+        c[0].sendall(b'x' * (1 << 20) + b'y' * 70000)
+        time.sleep(0.3)
         self.assertEqual(self.smtp.budget.left, 4 << 20)
+        c[0].sendall(b'\r\n.\r\n')
+        self.assertEqual(int(c[1].readline()[:3]), 552)
+        size, count = next(iter(self.smtp.allowance.used.values()))
+        self.assertTrue(size > 1 << 20 and count == 1)
+        self.smtp.allowance.waste('127.0.0.1', 1 << 30)
+        for line, code in (('MAIL FROM:<a@b.example>', 250), (f'RCPT TO:<me@{DOMAIN}>', 250), ('DATA', 452), ('NOOP', 250)):
+            self.assertEqual(self.say(c, line), code)
+
+    def test_the_senders_key_is_asked_for_before_its_turn(self):
+        # big messages are finished one at a time; one whose sender's name server is slow keeps nobody waiting
+        go, seen = threading.Event(), []
+
+        def prepare(head):
+            seen.append(head[:20])
+            if b'slow' in head[:20]:
+                go.wait(10)
+            return {}
+        self.smtp.prepare = prepare
+        big = b'\r\n' + b'x' * 300000 + b'\r\n.\r\n'
+        slow = self.started('127.0.0.2')
+        slow[0].sendall(b'Subject: slow\r\n' + big)
+        time.sleep(0.3)
+        self.assertEqual(self.say(self.started(), b'Subject: fast\r\n' + big), 250)
+        go.set()
+        self.assertEqual(int(slow[1].readline()[:3]), 250)
+        self.assertEqual(seen, [b'Subject: slow\r\n\r\nxxx', b'Subject: fast\r\n\r\nxxx'])
 
     def test_kept_or_not_acknowledged(self):
         def broken(*a):
@@ -645,6 +767,18 @@ class Showing(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertIsInstance(mail.text(raw), str)
                 self.assertIsInstance(json.dumps(mail.summary(raw)), str)
+
+    def test_more_parts_and_headers_than_can_be_taken_apart(self):
+        for raw in (b'Content-Type: multipart/mixed; boundary=b\r\n\r\n' + b'--b\n\n' * 100000, b'a:\n' * 300000):
+            t = time.monotonic()
+            self.assertEqual(len(list(mail.parse(raw).walk())), 1)
+            self.assertLess(time.monotonic() - t, 5)
+        long = EmailMessage()
+        long.set_content('x')
+        long.add_attachment(b'x', maintype='text', subtype='plain', filename='\u00e9' * 120 + '.txt')
+        with tempfile.TemporaryDirectory() as d:
+            files = client.save_files(long.as_bytes(), 'id', d)
+            self.assertTrue(files[1].endswith('\u00e9.txt') and len(os.path.basename(files[1]).encode()) <= client.NAME_MAX)
 
     def test_attachments_stay_in_their_folder(self):
         m = EmailMessage()
@@ -960,6 +1094,27 @@ class InTheBrowser(Running):
         self.inbox.store.purge()
         self.assertEqual(self.post('fetch')['messages'], [])
 
+    def test_mail_deleted_behind_the_owners_back_is_shown(self):
+        self.send('me', 'the reset link', subject='password reset')
+        mid = self.post('fetch')['messages'][0]['id']
+        self.assertEqual(self.post('state')['gone'], [])
+        self.assertEqual(quiet(client.main, self.args + ['delete', mid])[0], 0)
+        s = self.post('fetch')
+        self.assertEqual((s['messages'], [m['id'] for m in s['gone']]), ([], [mid]))
+        self.assertIn(f'deleted, {s["gone"][0]["size"]} bytes: restore {mid}', quiet(client.main, self.args + ['list'])[1])
+        s = self.post('restore', id=mid)
+        self.assertEqual(([m['subject'] for m in s['messages']], s['gone']), (['password reset'], []))
+        self.post('restore', ok=False, id='0' * 16)
+
+    def test_all_held_mail_is_discarded(self):
+        self.send('keys')
+        self.send('keys')
+        self.assertEqual(len(self.post('fetch')['held']), 2)
+        self.assertEqual(self.post('discard')['held'], [])
+        self.post('discard', ok=False)
+        self.send('keys')
+        self.assertEqual(quiet(client.main, self.args + ['discard', 'all']), (0, 'discarded\n'))
+
     def test_the_server_away(self):
         self.send('me', subject='lunch')
         self.post('fetch')
@@ -999,6 +1154,7 @@ class InTheBrowser(Running):
         m = EmailMessage()
         m['From'], m['To'], m['Subject'] = 'bob@friend.example', f'me@{DOMAIN}', 'news'
         m.set_content('<LINK rel=preconnect href="//t.example"><meta http-equiv=refresh content="0;url=//t.example">'
+                      '<iframe src="//t.example"></iframe><FencedFrame><object data="//t.example"><embed src="//t.example"><portal>'
                       '<b>bold</b><script>1</script>', subtype='html')
         m.add_attachment(b'<script>1</script>', maintype='text', subtype='html', filename='a"\u00e9/../b.html')
         with smtplib.SMTP('127.0.0.1', self.smtp.address[1], 'friend.example', timeout=10) as s:
@@ -1013,7 +1169,7 @@ class InTheBrowser(Running):
         self.assertEqual(self.get(page)[0], 404)                    # once
         self.assertEqual(status, 200)
         self.assertIn(b'<b>bold</b>', data)
-        self.assertNotRegex(data.lower(), rb'<(link|meta)')
+        self.assertNotRegex(data.lower(), rb'<(link|meta|i?frame|object|embed|portal|fencedframe)')
         policy = [p.strip() for p in h['Content-Security-Policy'].split(';')]
         for p in ('sandbox', "default-src 'none'", 'img-src data:', "form-action 'none'", "base-uri 'none'"):
             self.assertIn(p, policy)
@@ -1026,6 +1182,9 @@ class InTheBrowser(Running):
         for bad in ({'kind': 'x'}, {'kind': 'page', 'id': '../x'}, {'kind': 'attachment', 'n': -1}, {'kind': 'attachment', 'n': 'a'}):
             self.post('ticket', ok=False, **{'id': mid, **bad})
         self.assertNotIn('unsafe', self.get('/')[1]['Content-Security-Policy'])
+        self.app.private = True             # reached through a proxy: no page of a stranger's in the ordinary browser
+        self.assertFalse(self.post('open', id=mid)['page'])
+        self.post('ticket', ok=False, kind='page', id=mid)
         for path, (name, kind) in app.FILES.items():
             self.assertEqual((self.get(path)[0], self.get(path)[1]['Content-Type']), (200, kind), name)
 

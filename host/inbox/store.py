@@ -82,6 +82,10 @@ class MailStore:
             self.purge()
             if self.used() + len(sealed) > self.quota or len(self.files) >= COUNT_MAX:
                 raise Full('no room')
+            if held_from is not None:       # half at most: only the device can clear it away, and the rest goes on
+                held = [n for state, _, n in self.files.values() if state == 'held']
+                if sum(held) + len(sealed) > self.quota // 2 or len(held) >= COUNT_MAX // 2:
+                    raise Full('no room for more held mail')
             while True:         # ids sort by arrival
                 mid = f'{int(self.now() * 1000) & (2**48 - 1):012x}{os.urandom(2).hex()}'
                 if mid not in self.files:
@@ -136,6 +140,12 @@ class MailStore:
             if state == 'deleted':
                 os.utime(self._file(mid), (self.now(), self.now()))     # when it was deleted
             sync_folder(self._dir(was[0]))
+            sync_folder(self._dir(state))
+
+    def erase(self, mid: str):
+        with self.lock:
+            os.unlink(self._file(mid))
+            state = self.files.pop(mid)[0]
             sync_folder(self._dir(state))
 
     def purge(self):

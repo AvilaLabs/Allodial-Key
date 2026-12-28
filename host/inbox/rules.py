@@ -34,12 +34,26 @@ def address_statement(name: str, policy: str, sequence: int) -> str:
     return f'inbox address {name} {policy} sequence {sequence}'
 
 
-def release_statement(messages) -> str:
-    """The everyday key may read these held messages: [(id, the sender's domain as the server recorded it,
-    with whether it is proven: store.origin)].  It needs no challenge: an id is never used twice, and a message is released once."""
+def _named(verb: str, messages) -> str:
     if not 1 <= len(messages) <= RELEASE_MAX or len({m for m, _ in messages}) != len(messages):
         raise P.ProtocolError(f'1 to {RELEASE_MAX} different messages')
-    s = 'inbox release ' + ', '.join(f'{m} from {d}' for m, d in messages)
+    s = f'inbox {verb} ' + ', '.join(f'{m} from {d}' for m, d in messages)
     if not message_valid(s):
         raise P.ProtocolError('the messages do not fit in one statement')
     return s
+
+
+def discard_statement(messages) -> str:
+    """These held messages are erased without having been read."""
+    return _named('discard', messages)
+
+
+def discard_all_statement(count: int, last: str) -> str:
+    """Every held message up to this one, by the order they came in, is erased.  Said again later it means nothing new."""
+    return f'inbox discard all {P.int_field(count, 1, 10**9, "count")} held up to {last}'
+
+
+def release_statement(messages) -> str:
+    """The everyday key may read these held messages: [(id, the sender's domain as the server recorded it,
+    with whether it is proven: store.origin)].  It needs no challenge: an id is never used twice, and a message is released once."""
+    return _named('release', messages)

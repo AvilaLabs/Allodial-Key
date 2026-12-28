@@ -140,6 +140,22 @@ class Checking(unittest.TestCase):
         self.refused(relaxed.replace(b'the  link', b'thelink'), 'changed on the way')
         self.refused(relaxed.replace(b'Hello,\r\n\r\n', b'Hello,\r\n'), 'changed on the way')
 
+    def test_layout_headers_added_or_changed_unsigned(self):
+        head = HEAD + b'Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n'
+        m = signed(head, BODY)
+        self.proven(m)
+        for how in (b'8bit', b'BINARY'):
+            self.proven(m.replace(b'7bit', how))
+        for how in (b'x-uuencode', b'uue', b'base64', b'base64 (x)', b'"base64"', b'(x) base64', b'7bit; base64', b''):
+            self.refused(m.replace(b'7bit', how), 'laid out')
+        self.proven(m.replace(b'7bit', b'quoted-printable'))        # nothing in it that would be read otherwise
+        for body in (b'a = b\r\n', b'caf\xc3\xa9\r\n', b'=C3=A9 =x\r\n'):
+            self.refused(signed(head.replace(b'7bit', b'quoted-printable'), body), 'laid out')
+        self.proven(signed(head.replace(b'7bit', b'quoted-printable'), b'caf=C3=A9 =3D =\r\nx =  \r\ny=\r\n'))
+        self.refused(m.replace(b'Content-Type', b'Content-Disposition: attachment\r\nContent-Type'), 'laid out')
+        self.proven(m.replace(b'Content-Type', b'Content-Disposition: inline\r\nContent-Type'))
+        self.proven(signed(head.replace(b'7bit', b'base64'), b'aGVsbG8=\r\n'))
+
     def test_changing_any_signed_part(self):
         for c in ('relaxed/relaxed', 'simple/simple'):
             m = signed(HEAD, BODY, c, extra='t=1799999000; x=1800001000; i=@github.com;')

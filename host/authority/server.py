@@ -52,7 +52,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(400, {'ok': False, 'error': 'bad length'})
         try:
             body = json.loads(self.rfile.read(n))
-        except ValueError:
+        except (ValueError, RecursionError):
             body = None
         r = self.recognizer.handle(name, body)
         self._reply(200 if r.get('ok') else 400, r)

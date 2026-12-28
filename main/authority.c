@@ -255,20 +255,34 @@ bool authority_chain_anchor(const uint32_t wallet, const uint32_t generation, co
     if (generation > AUTH_GENERATION_MAX || series > AUTH_SEQUENCE_MAX || length == 0 || length > AUTH_CHAIN_LENGTH_MAX) {
         return false;
     }
-    // k || be32(series), then the chain proper: the tag hash is computed once, as a tagged hash is
-    // SHA256(SHA256(tag) || SHA256(tag) || data) and the chain is long
-    uint8_t seed_in[AUTH_PRIVKEY_LEN + 4];
+    // From the chain codes, not the private keys: who can break the curve gets an everyday private key from the
+    // public one, and the chain is there for that day
+    const uint8_t n = keychain_slot_count();
+    uint32_t path[AUTH_EVERYDAY_PATH_LEN];
+    everyday_path(wallet, generation, context, context_len, path);
+    struct ext_key derived;
+    SENSITIVE_PUSH(&derived, sizeof(derived));
+    uint8_t seed_in[KEYCHAIN_SLOTS_MAX * sizeof(derived.chain_code) + 4];
     SENSITIVE_PUSH(seed_in, sizeof(seed_in));
     uint8_t x[AUTH_HASH_LEN];
     SENSITIVE_PUSH(x, sizeof(x));
-    bool ok = everyday_seckey(wallet, generation, context, context_len, seed_in);
-    if (ok) {
-        seed_in[AUTH_PRIVKEY_LEN] = (uint8_t)(series >> 24);
-        seed_in[AUTH_PRIVKEY_LEN + 1] = (uint8_t)(series >> 16);
-        seed_in[AUTH_PRIVKEY_LEN + 2] = (uint8_t)(series >> 8);
-        seed_in[AUTH_PRIVKEY_LEN + 3] = (uint8_t)series;
-        ok = wally_bip340_tagged_hash(seed_in, sizeof(seed_in), AUTH_TAG_CHAIN_SEED, x, sizeof(x)) == WALLY_OK;
+    bool ok = true;
+    size_t len = 0;
+    for (uint8_t slot = 1; ok && slot <= n; ++slot) {
+        ok = derive_from_master(slot, false, path, AUTH_EVERYDAY_PATH_LEN, &derived);
+        if (ok) {
+            memcpy(seed_in + len, derived.chain_code, sizeof(derived.chain_code));
+            len += sizeof(derived.chain_code);
+        }
     }
+    if (ok) {
+        seed_in[len++] = (uint8_t)(series >> 24);
+        seed_in[len++] = (uint8_t)(series >> 16);
+        seed_in[len++] = (uint8_t)(series >> 8);
+        seed_in[len++] = (uint8_t)series;
+        ok = wally_bip340_tagged_hash(seed_in, len, AUTH_TAG_CHAIN_SEED, x, sizeof(x)) == WALLY_OK;
+    }
+    // The tag hash is computed once, as a tagged hash is SHA256(SHA256(tag) || SHA256(tag) || data) and the chain is long
     if (ok) {
         uint8_t tag_hash[SHA256_LEN];
         uint8_t buf[2 * SHA256_LEN + 4 + AUTH_HASH_LEN];
@@ -290,6 +304,7 @@ bool authority_chain_anchor(const uint32_t wallet, const uint32_t generation, co
     }
     SENSITIVE_POP(x);
     SENSITIVE_POP(seed_in);
+    SENSITIVE_POP(&derived);
     return ok;
 }
 

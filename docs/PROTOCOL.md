@@ -231,14 +231,19 @@ one decides that for itself by setting a **cutoff date**. From then on it refuse
 signatures. Owner actions work as before, because they have the hash-based signature as well. To
 sign in, the holder uses a hash chain if they've registered one, or else the device.
 
-**Hash-chain sign-in** (Lamport, 1981) uses SHA-256 alone. The holder's computer derives, from the
-everyday private key `k` for the context,
+**Hash-chain sign-in** (Lamport, 1981) uses SHA-256 alone. BIP32 gives every key a second secret
+beside it, the chain code. The holder's computer takes the chain codes `c_1` to `c_n` that come with
+each seed's everyday key for the context, and derives
 
-    x_0 = TH("authority/v0/chain/seed", k || be32(s))
+    x_0 = TH("authority/v0/chain/seed", c_1 || ... || c_n || be32(s))
     x_i = TH("authority/v0/chain", be32(i) || x_(i-1))      for i = 1 .. n
 
-and registers the anchor `x_n` with an owner statement (section 5), which the device composes from
-the same derivation, so the anchor is the one for the everyday key it holds. The recognizer stores
+It can't start from the private key, because somebody who breaks the curve can work that out from the
+everyday key the site has. Nothing public tells them the chain code. (In `x_n` the `n` is the length
+of the chain, not the number of seeds.)
+
+The computer registers the anchor `x_n` with an owner statement (section 5), which the device composes from
+the same derivation, so the anchor belongs to the everyday key it holds. The recognizer stores
 the anchor as the current value, at position `n`. To sign in, the computer sends the value one
 position lower; the recognizer hashes it back up, compares with the current value, and on a match
 stores the new value and position. It tries up to 16 positions, so that a sign-in lost on the way,
@@ -264,7 +269,7 @@ Per account:
 | account (the first key set) | yes |
 | per slot: owner key, hash-based owner key | yes: public keys |
 | swap sequence | yes |
-| everyday key, generation | yes |
+| everyday key, generation, everyday keys before it | yes |
 | contact address, sequence | the address is the holder's choice to share |
 | chain: generation, series, current value, position | yes: used values only |
 | the sign-up statement and its signatures | yes: proves the record |
@@ -293,8 +298,10 @@ Version 0 runs over HTTP with JSON bodies, hex for bytes, under `/authority/v0/`
 hash_sig}`, one per signing slot, slots counted from 1. Sign-in names the account by its everyday
 key, or by its id if the holder's program knows that. You need every owner key to work out the id,
 so a computer or a phone that wasn't there when the account was made would need the device for it.
-For this to work, no two accounts at a recognizer may hold the same everyday key. A `signup` or
-`replace` that brings a key another account has is refused, and so the same seeds make one account
+For this to work, no two accounts at a recognizer may hold the same everyday key. A `signup`,
+`replace` or `move` that brings a key some account has, or had before, is refused. If replaced keys
+were free to take, somebody who stole one could open an account with it, and a phone that hadn't
+heard of the change would sign in there. It also means that the same seeds make one account
 at a site, not one for each threshold. Refusals are `{ok: false, error}` with a short reason. Other
 carriers (the passkey standard with secp256k1, for instance) can carry the same statements later.
 

@@ -123,7 +123,7 @@ class Holder:
 
     def _chain_signed(self, context: str, series: int, length: int, slots):
         """(anchor, [(slot, sig, hash_sig)])"""
-        anchor = P.chain_anchor(P.chain_seed(self._everyday_seckey(context), series), length)
+        anchor = P.chain_anchor(self._chain_seed(context, series), length)
         return anchor, self._owner_sign(context, slots, P.chain_statement(self._gen(context), series, anchor, length))
 
     def _contact_signed(self, context: str, address: str, sequence: int, slots):
@@ -147,6 +147,9 @@ class Holder:
 
     def _everyday_seckey(self, context: str) -> bytes:
         return K.everyday_seckey_from_branches(self._branches_at(context, self._gen(context)), context)
+
+    def _chain_seed(self, context: str, series: int) -> bytes:
+        return P.chain_seed(K.everyday_codes(self._branches_at(context, self._gen(context)), context), series)
 
     @staticmethod
     def _check_context(info, expect: str) -> str:
@@ -309,7 +312,7 @@ class Holder:
             raise HolderError('no chain registered for this generation')
         if st['position'] < 1:
             raise HolderError('chain used up: register a new series')
-        x0 = P.chain_seed(self._everyday_seckey(context), st['series'])
+        x0 = self._chain_seed(context, st['series'])
         value = P.chain_value(x0, st['position'] - 1)
         st['position'] -= 1
         return {'account': self._account_id(context), 'value': value.hex()}
@@ -877,7 +880,7 @@ class DeviceHolder(Holder):
             self._n, self._m, self._set = len(self.kept[generation]), None, None
 
     def _chain_signed(self, context, series, length, slots):
-        mine = P.chain_anchor(P.chain_seed(self._everyday_seckey(context), series), length)
+        mine = P.chain_anchor(self._chain_seed(context, series), length)
 
         def call(sl, ec, eh, old):
             anchor, s = self.device.chain(context, self._gen(context), series, length, self.wallet, expect_pubkey=ec,

@@ -124,9 +124,14 @@ class Recognizer:
         return next(((i, a) for i, a in self.accounts.items() if a['everyday'] == everyday), None)
 
     def _free(self, everyday: bytes):
-        """An everyday key names its account at sign-in, so no two may hold the same."""
-        if self._by_everyday(everyday.hex()):
+        """An everyday key names its account at sign-in, so no two may hold the same.  Nor one that was replaced: a
+        phone that has not heard of it would sign in to the account of whoever took it."""
+        if any(everyday.hex() in (a['everyday'], *a.get('past', ())) for a in self.accounts.values()):
             raise Refuse('an account has that everyday key already')
+
+    @staticmethod
+    def _past(acct) -> list:
+        return [*acct.get('past', ()), acct['everyday']]
 
     @staticmethod
     def _key_pair(curve, hash_pk) -> tuple:
@@ -257,6 +262,7 @@ class Recognizer:
             raise Refuse('bad key')
         self._owner_sigs(acct, body, replace_hash(self.context, generation, everyday))
         self._free(everyday)
+        acct['past'] = self._past(acct)
         acct['everyday'], acct['generation'] = everyday.hex(), generation   # the chain, bound to the old one, ends
         self._save()
         return {'ok': True}
@@ -345,7 +351,7 @@ class Recognizer:
         self._owner_sigs(acct, body, h)
         self._owner_sigs(new, body, h, 'new_sigs')
         self._free(everyday)
-        acct.update(new, everyday=everyday.hex(), generation=generation, swap_sequence=sequence)
+        acct.update(new, past=self._past(acct), everyday=everyday.hex(), generation=generation, swap_sequence=sequence)
         self._save()        # the chain, bound to the old everyday key, ends
         return {'ok': True}
 

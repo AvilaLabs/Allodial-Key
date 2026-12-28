@@ -11,6 +11,7 @@ from . import dkim
 
 HTML_MAX = 2 << 20              # of a page that is turned into words
 PARTS_MAX = 1000
+LINES_MAX = 20000               # that could each be a header or a part's edge, which take much more memory than they are long
 
 _SKIP = {'script', 'style', 'head', 'title', 'template'}
 _BREAK = {'p', 'div', 'br', 'tr', 'li', 'h1', 'h2', 'h3', 'h4', 'table', 'blockquote'}
@@ -72,6 +73,9 @@ def parse(raw: bytes):
     """The message, its headers cut to a length that can be handled.  One that the standard library cannot take apart is
     a message with no headers, whose text is all that came: whatever a stranger sends, it can be shown."""
     try:
+        for edge in (rb'^--', rb'^[!-9;-~]+:'):
+            if sum(1 for _ in re.finditer(edge, raw, re.MULTILINE)) > LINES_MAX:
+                raise ValueError('too many parts')
         msg = message_from_bytes(raw, policy=dkim.Policy())
         for i, part in enumerate(msg.walk()):
             if i > PARTS_MAX:
@@ -157,9 +161,9 @@ def body(raw: bytes) -> str:
 
 def page(raw: bytes) -> str:
     """The message's own HTML, or '' if it has none.  Unsafe: show it only where nothing runs and nothing is
-    fetched.  <link> and <meta> are renamed, because a browser may look up or connect to what they name
-    whatever the page's policy says."""
-    return re.sub('<(?=link|meta)', '<x-', '\n<hr>\n'.join(_bodies(raw)[1]), flags=re.IGNORECASE)
+    fetched.  What a browser may look up or connect to whatever the page's policy says is renamed, and so is what
+    holds another page."""
+    return re.sub('<(?=link|meta|i?frame|object|embed|portal|fencedframe)', '<x-', '\n<hr>\n'.join(_bodies(raw)[1]), flags=re.IGNORECASE)
 
 
 def text(raw: bytes) -> str:
