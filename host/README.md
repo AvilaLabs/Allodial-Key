@@ -113,7 +113,9 @@ Updates don't touch the device's storage and are only accepted from a signed lis
 for one when you tell it to, and never installs an older version.
 
 The Passwords page makes a password when you ask for it and keeps the encrypted list of sites
-([PASSWORDS.md](../docs/PASSWORDS.md)). The Inbox page is only there if you've added an inbox
+([PASSWORDS.md](../docs/PASSWORDS.md)). It also saves copies of the list and takes the names of your
+sites from another password manager. Reading a photo of a printed copy needs `qr/build.sh` to have
+been run. The Inbox page is only there if you've added an inbox
 ([INBOX.md](../docs/INBOX.md)).
 
 The Accounts page puts a key of the device at the top of a Bluesky account. While the app is open it
@@ -208,6 +210,7 @@ DEVICE=ble:AA:BB:CC:DD:EE:FF/public python3 -m unittest tests.test_device
 | `test_write_limit` | how often the list may be rewritten. Restart a board before this one, and before `test_device_list` and `test_device_hostile` |
 | `test_qr_airgap`, `test_webcam` | the QR codes, on an emulator built with `--camera` |
 | `test_passwords`, `test_browser`, `test_browser_real` | passwords, passkeys, the list of sites, both extensions |
+| `test_desktop_backup` | copies of the list in a folder and on paper, and coming from another password manager |
 | `test_plc`, `test_device_plc`, `test_desktop_public` | Bluesky accounts, with made-up ones |
 | `test_inbox`, `test_inbox_*` | the inbox |
 | `test_desktop`, `test_desktop_*` | the app and its window |

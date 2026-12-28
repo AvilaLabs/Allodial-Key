@@ -85,9 +85,9 @@ There are no passwords in the list, but it shows where you have accounts, so the
 The key for that comes from the everyday branch at `m/P'/w'/1'/g'/l0'/l1'/l2'/l3'`, with the words
 of `TH("authority/v0/password/list", "")`, and the cipher is ChaCha20-Poly1305. The generation is
 written outside in the clear, because the app has to know which everyday key opens the file. The
-size is rounded up so that it doesn't say much. For a backup, you copy the file. Another computer
-can open it once it has the everyday key, and if the file was made with an earlier key, the app asks
-the device for that one.
+size is rounded up so that it doesn't say much. Another computer can open
+the file once it has the everyday key, and if it was made with an earlier key, the app asks the
+device for that one.
 
 **The device carries it.** You'll want the same list on all your computers and your phone. There's
 no server to sync it, so the device takes it from one to the next. It keeps one encrypted copy
@@ -133,7 +133,25 @@ about 2 KB and there's room for 28 KB. The device writes a new copy next to the 
 over once it has all of it, so nothing is lost if you pull the cable halfway. Three wrong PINs or a
 factory reset erase it along with everything else.
 
-**If you lose the list,** add the same sites again. The first password for each comes back right
+**Copies.** Your words bring back every key, but not this list, so you should have a copy of it
+somewhere. The Passwords page has two ways to make one, under Backup, and it says how many sites
+aren't in any copy yet. Your words open all of them, so it doesn't matter much who finds one.
+
+You can pick a folder, for example on a USB stick or one that syncs to a server. The app then saves
+a new copy there after every change, also when the browser extension adds a site. If the folder isn't
+there because you've unplugged the stick, it tries again the next time you open the page. Whoever
+runs the folder sees how large the file is and when it changes, so they learn about when you sign up
+for things, but not where. If you start over with an empty list, the copy of the old one stays and
+the new list gets a file of its own.
+
+You can also print it. The app makes a PDF with the packed form from below in QR codes, and a page
+has room for about a hundred sites. To get the list back, take a photo of each page and open the
+photos in the app, or open the PDF itself if you still have it. A photo that's blurred or taken from
+far away won't work, and the app tells you how many codes it's missing. We've tested this with
+computed photos, tilted, dim and noisy, and not with a real printer and camera yet. The paper only
+has what was in the list on that day.
+
+**If you lose the list** and have no copy, add the same sites again. The first password for each comes back right
 away. If you had changed one, change it again as many times and you'll get back to it.
 
 
@@ -230,3 +248,26 @@ into an open password manager.
 
 If you have several seeds and lose one, you lose the passwords of both kinds, unless the seed is
 still on the device. Change them or save them before you let it go.
+
+
+## 8. Coming from another password manager
+
+Your old passwords can't be brought over, because ours are made from the seed. You have to change
+the password at each site once, and the app keeps track of that for you.
+
+Export your passwords from the old app or browser as a CSV file and choose Move from another app on
+the Passwords page. The app takes the address of each site and the name you sign in with, and
+ignores the rest of the file. It reads what Chrome, Firefox, Safari, Bitwarden, 1Password, LastPass,
+KeePassXC and Proton Pass write. We wrote the tests from how those files are described, and haven't
+tried an export from each of them. The export has all your old passwords in plain text, so the app
+offers to delete it for you.
+
+Then you go through the sites. For each one the app makes the new password and opens the page where
+you change it. Many sites have that at a fixed address, `/.well-known/change-password`, and the app
+opens it in your browser without asking the site anything itself. You sign in with the old password
+from your old app and put in the new one. When you say that the site has it, it's a site like all
+the others. You can stop at any time and go on another day, but keep the old app until you're
+through.
+
+The sites that are still waiting are kept in `moving.sealed`, encrypted like the list. That file
+stays on this computer. The device doesn't carry it and it isn't in the copies.

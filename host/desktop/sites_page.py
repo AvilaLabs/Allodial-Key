@@ -7,13 +7,14 @@ import json
 import os
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QDesktopServices
 
 from authority import passwords as W
 from authority import sites as S
 from authority.protocol import REPLACE_STEP
 from authority.secret_store import everyday_record, get_everyday, make_store, put_everyday, record_branches
 
-from . import carry, hot, replace, words
+from . import carry, copies, hot, moving, paper, replace, words
 from .clipboard import SECONDS, Clipboard
 from .page import Worker, local_path, shown
 
@@ -47,6 +48,7 @@ class Passwords(QObject, Worker):
         self._added, self._copied, self._revealed = '', ('', ''), ('', '', '')
         self._again, self._saved, self._came, self._unopened, self._seeds, self._wants = {}, False, -1, b'', 1, None
         self._carried = (carry.NEVER, 0)
+        self._backup, self._export, self._waiting = {}, '', []     # the last is for the thread at work only
         key.synced.connect(self._on_synced)
         self._clipboard = Clipboard(self, self._forgotten)
         self._hide = QTimer(self, singleShot=True, interval=SECONDS * 1000, timeout=self.hide)
@@ -67,7 +69,8 @@ class Passwords(QObject, Worker):
     note = Property(str, lambda self: self._note, notify=changed)
     sites = Property('QVariantList', lambda self: self._list, notify=changed)
     due = Property(int, lambda self: sum(e['due'] == 'old' for e in self._list), notify=changed)
-    unfinished = Property(int, lambda self: sum(e['due'] != '' for e in self._list), notify=changed)
+    unfinished = Property(int, lambda self: sum(e['due'] in ('old', 'changing') for e in self._list), notify=changed)
+    moving = Property(int, lambda self: sum(e['due'] in ('move', 'moving') for e in self._list), notify=changed)
     chosen = Property(str, lambda self: self._chosen, notify=changed)
     added = Property(str, lambda self: self._added, notify=changed)      # the one that was added just now
     copied = Property(str, lambda self: ' '.join(self._copied), notify=changed)
@@ -125,7 +128,11 @@ class Passwords(QObject, Worker):
 
     @Slot(str, str)
     def setStyle(self, entry_id: str, style: str):
-        self._do(lambda sites, generation, seeds: sites.change(entry_id, generation, style=style, seeds=seeds))
+        def work(sites, generation, seeds):
+            sites.change(entry_id, generation, style=style, seeds=seeds)
+            if any(e['id'] == entry_id for e in self._waiting):
+                sites.done(entry_id)        # the site never had the one before
+        self._do(work)
 
     @Slot(str)
     def done(self, entry_id: str):
@@ -147,16 +154,153 @@ class Passwords(QObject, Worker):
             raw = S.read(self._home)
             if raw is None:
                 raise S.SitesError('There is no list to copy yet.')
-            S.write(path, raw)
+            _to_file(S.write, path, raw)
+            copies.note(self._home, 'file', sites, raw)
             return f'A copy is saved: {path}'
         if path:
             self._do(work, save=False, say=True)
 
     @Slot(QUrl)
-    def openCopy(self, file: QUrl):
+    def printCopy(self, file: QUrl):
         path = local_path(file)
+
+        def work(sites, generation, seeds):
+            branches = record_branches(get_everyday(make_store(self._store_kind, self._home), IDENTITY))
+            _to_file(paper.draw, path, sites.carry(branches, generation))
+            copies.note(self._home, 'paper', sites)
+            return f'Print this file: {path}'
         if path:
-            self._open_copy(path)
+            self._do(work, save=False, say=True)
+
+    @Slot(QUrl)
+    def keepCopies(self, folder: QUrl):
+        """Save a copy in this folder after each change from now on, or with no folder, stop."""
+        path = local_path(folder)
+
+        def work(sites, generation, seeds):
+            if path and os.path.realpath(path) == os.path.realpath(self._home):
+                raise S.SitesError('That is where the list itself is. Pick another folder.')
+            copies.choose(self._home, path)
+        self._do(work, save=False)
+
+    @Slot('QVariantList')
+    def openCopy(self, files: list):
+        paths = [p for p in (local_path(QUrl(f)) for f in files) if p]
+        if paths:
+            self._open_copy(paths)
+
+    backupText = Property('QVariantList', lambda self: shown(words.BACKUP), constant=True)
+    folderText = Property('QVariantList', lambda self: shown(words.BACKUP_FOLDER), constant=True)
+    paperText = Property('QVariantList', lambda self: shown(words.BACKUP_PAPER), constant=True)
+    backup = Property('QVariantMap', lambda self: self._backup, notify=changed)
+
+    # -- coming from another password manager
+
+    moveText = Property('QVariantList', lambda self: shown(words.MOVE), constant=True)
+    toMoveText = Property(str, lambda self: words.TO_MOVE, constant=True)
+    movingText = Property(str, lambda self: words.MOVING, constant=True)
+    export = Property(str, lambda self: self._export, notify=changed)       # the file that was read just now
+
+    @Slot(QUrl)
+    def readExport(self, file: QUrl):
+        path = local_path(file)
+
+        def work(sites, generation, seeds):
+            found, skipped = moving.read_export(_to_file(_bytes, path, moving.FILE_MAX))
+            before = len(self._waiting)
+            self._waiting = moving.settled(moving.join(self._waiting, found), sites)
+            self._export = path
+            n = len(self._waiting) - before
+            said = _sites(n, 'to move') if n else 'No site in it was new.'
+            return said + (f' {skipped} {"entries have" if skipped > 1 else "entry has"} no address of a site and stayed out.' if skipped else '')
+        if path:
+            self._do(work, save=False, say=True)
+
+    @Slot()
+    def deleteExport(self):
+        path = self._export
+
+        def work(sites, generation, seeds):
+            _to_file(os.unlink, path)
+            self._export = ''
+            return 'The export is deleted. If it was copied anywhere, such as to a trash folder or a backup, delete it there too.'
+        if path:
+            self._do(work, save=False, say=True)
+
+    @Slot()
+    def keepExport(self):
+        self._export = ''
+        self.changed.emit()
+
+    @Slot()
+    def nextMove(self):
+        """The one being moved, or the next that waits."""
+        rows = sorted((e for e in self._list if e['due'] in ('move', 'moving')), key=lambda e: e['due'] == 'move')
+        if rows and rows[0]['id'] != self._chosen:
+            self.choose(rows[0]['id'])
+
+    @Slot(str)
+    def move(self, row: str):
+        """Make a new password for a site that waits."""
+        def work(sites, generation, seeds):
+            e = self._waits(row)
+            e['id'] = sites.add(e['site'], generation, e['login'], seeds=seeds)['id']
+            return e['id']
+        self._do(work, choose=True)
+
+    @Slot(str)
+    def moved(self, row: str):
+        def work(sites, generation, seeds):
+            self._waiting.remove(self._waits(row))
+        self._do(work, save=False)
+
+    @Slot(str)
+    def notNow(self, row: str):
+        def work(sites, generation, seeds):
+            e = self._waits(row)
+            sites.remove(e['id'])
+            e['id'] = ''
+            return moving.row_id(e)
+        self._do(work, choose=True)
+
+    @Slot(str, bool)
+    def openSite(self, row: str, change: bool):
+        """In the browser: the site, or its page for a new password.  The app itself asks nothing of either."""
+        host = next((e['host'] for e in self._list if e['id'] == row), '')
+        if host:
+            QDesktopServices.openUrl(QUrl(moving.change_page(host) if change else f'https://{host}/'))
+
+    def _keep_waiting(self, branches, generation: int):
+        raw = moving.read(self._home)
+        if not self._waiting and raw is None:
+            return
+        try:        # nothing new: the file stays as it is
+            if raw and moving.head(raw) == generation and moving.opened(raw, branches) == self._waiting:
+                return
+        except S.SitesError:
+            if not self._waiting:
+                return      # one that cannot be read is left for whoever can
+        moving.keep(self._home, self._waiting, branches, generation)
+
+    def _waits(self, row: str) -> dict:
+        e = next((e for e in self._waiting if moving.row_id(e) == row), None)
+        if not e:
+            raise S.SitesError('The list has changed. Look again.')
+        return e
+
+    def _read_waiting(self, store, sites, branches, generation: int) -> list:
+        """What waits by the file, less what the list has by now."""
+        raw = moving.read(self._home)
+        if raw is None:
+            return []
+        try:
+            n = moving.head(raw)
+            keys = branches if n == generation else replace.earlier(store, n)
+            if keys:
+                return moving.settled(S.fitted(keys, lambda b: moving.opened(raw, b))[1], sites)
+        except S.SitesError:
+            pass
+        return []       # its export can be read again
 
     carried = Property(str, lambda self: self._carried[0], notify=changed)
     carriedText = Property(str, lambda self: words.CARRIED[self._carried[0]].format(self._carried[1]), notify=changed)
@@ -175,14 +319,13 @@ class Passwords(QObject, Worker):
 
     # -- underneath
 
-    def _open_copy(self, path: str):
+    def _open_copy(self, paths: list):
         def work(sites, generation, seeds):
-            with open(path, 'rb') as f:
-                raw = f.read(S.SIZE_MAX + 1)
+            raw = _to_file(paper.read, paths)
             store = make_store(self._store_kind, self._home)
-            n = sites.merge(self._opened(raw, store), earlier=S.Sites.head(raw)['generation'] < generation)
+            n = sites.merge(self._opened(raw, store), earlier=_number(raw) < generation)
             return 'Nothing in it was new.' if not n else _sites(n, 'added or brought up to date')
-        self._do(work, say=True, again=lambda: self._open_copy(path))
+        self._do(work, say=True, again=lambda: self._open_copy(paths))
 
     @staticmethod
     def _branches(store, generation: int, seeds: int = 1, gone=()):
@@ -195,10 +338,7 @@ class Passwords(QObject, Worker):
         raise NeedsKey(generation, seeds)
 
     def _opened(self, raw: bytes, store) -> S.Sites:
-        head = S.Sites.head(raw)
-        if head['identity'] != IDENTITY:
-            raise S.SitesError('That list belongs to another identity.')
-        generation = head['generation']
+        generation = _number(raw)
         if generation > get_everyday(store, IDENTITY)['generation'] + REPLACE_STEP:     # no key gets so far ahead
             raise S.SitesError('That is not a list of sites, or it is damaged.')
         try:
@@ -206,7 +346,7 @@ class Passwords(QObject, Worker):
         except NeedsKey as e:
             e.raw = raw
             raise
-        return S.fitted(branches, lambda b: S.Sites.open(raw, b, IDENTITY, generation))[1]
+        return S.fitted(branches, lambda b: _open(raw, b, generation))[1]
 
     def _do(self, act, save: bool = True, choose: bool = False, say: bool = False, again=None):
         """Open the list, do something with it, and keep it.  `act` gets the list, the everyday key's
@@ -222,16 +362,26 @@ class Passwords(QObject, Worker):
                 raw = S.read(self._home)
                 try:
                     sites = S.Sites() if raw is None else self._opened(raw, store)
+                    self._waiting = self._read_waiting(store, sites, branches, generation)
+                    begun = {e['id'] for e in self._waiting}
                     out = act(sites, generation, len(branches))
+                    self._waiting = moving.settled(self._waiting, sites)
                 except NeedsKey as e:
                     self._unopened, self._seeds, self._wants = e.raw, e.seeds, (e.generation, name)
                     return
+                first = {e['id'] for e in self._waiting} <= begun
+                if not first:       # what the list gets for a site that waits is known here first (moving.settled)
+                    moving.keep(self._home, self._waiting, branches, generation)
                 if save or (raw is not None and S.Sites.head(raw)['generation'] != generation):
-                    S.write(os.path.join(self._home, S.NAME), sites.seal(branches, IDENTITY, generation))
+                    raw = sites.seal(branches, IDENTITY, generation)
+                    S.write(os.path.join(self._home, S.NAME), raw)
+                if first:
+                    self._keep_waiting(branches, generation)
             if save:
                 replace.prune(store, sites)
                 self._saved = True
-            self.seen.emit(json.dumps({'state': 'list', 'sites': _rows(sites, generation),
+            self.seen.emit(json.dumps({'state': 'list', 'sites': _rows(sites, generation, self._waiting),
+                                       'backup': copies.keep(self._home, sites, raw),
                                        **({'chosen': out} if choose else {}), **({'note': out} if say else {})}))
         if self._busy:
             return
@@ -278,7 +428,7 @@ class Passwords(QObject, Worker):
         again, raw, seeds = self._again.get(name), self._unopened, self._seeds
 
         def opened(branches):
-            return S.Sites.open(raw, branches, IDENTITY, generation)
+            return _open(raw, branches, generation)
 
         def ask(dev):
             store = make_store(self._store_kind, self._home)
@@ -308,7 +458,7 @@ class Passwords(QObject, Worker):
     def _on_seen(self, text: str):
         out = json.loads(text)
         self._state, self._list = out['state'], out['sites']
-        self._note = out.get('note', '')
+        self._note, self._backup = out.get('note', ''), out.get('backup', {})
         if 'chosen' in out:
             self._chosen = self._added = out['chosen']
 
@@ -335,10 +485,42 @@ def _sites(n: int, what: str) -> str:
     return f'{n} site{"s" if n > 1 else ""} {what}.'
 
 
-def _rows(sites, generation: int) -> list:
+def _to_file(do, *a):
+    """do(*a), with what goes wrong said of the file and not of the device."""
+    try:
+        return do(*a)
+    except OSError as e:
+        raise S.SitesError(f'That file or folder cannot be used: {e.strerror or e}.') from None
+
+
+def _bytes(path: str, most: int) -> bytes:
+    with open(path, 'rb') as f:
+        return f.read(most + 1)
+
+
+def _number(raw: bytes) -> int:
+    """The number of the everyday key that a list, as in the file or packed, is sealed with."""
+    if raw[:4] == S.CARRIED:
+        return S.Sites.carried_generation(raw)
+    head = S.Sites.head(raw)
+    if head['identity'] != IDENTITY:
+        raise S.SitesError('That list belongs to another identity.')
+    return head['generation']
+
+
+def _open(raw: bytes, branches, generation: int) -> S.Sites:
+    return S.Sites.carried(raw, branches) if raw[:4] == S.CARRIED else S.Sites.open(raw, branches, IDENTITY, generation)
+
+
+def _rows(sites, generation: int, waiting=()) -> list:
+    begun = {e['id']: e for e in waiting if e['id']}
     keys = [{'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': 'passkey', 'style': '',
              'due': 'old' if sites.old_passkey(e) else ''} for e in sites.shown_passkeys()]
-    return sorted([_row(e, generation) for e in sites.shown()] + keys, key=lambda r: (r['site'], r['login'], r['kind']))
+    keys += [{'id': moving.row_id(e), 'site': e['site'], 'login': e['login'], 'kind': 'move', 'style': '', 'due': 'move',
+              'host': e['host']} for e in waiting if not e['id']]
+    mine = [dict(_row(e, generation), **({'due': 'moving', 'host': begun[e['id']]['host']} if e['id'] in begun else {}))
+            for e in sites.shown()]
+    return sorted(mine + keys, key=lambda r: (r['site'], r['login'], r['kind']))
 
 
 def _row(e: dict, generation: int) -> dict:

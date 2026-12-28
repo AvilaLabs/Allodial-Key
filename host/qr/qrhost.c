@@ -131,6 +131,36 @@ int qrh_decode(const uint8_t* gray, int width, int height, uint8_t* out, size_t 
     return ret;
 }
 
+// Every QR code in the image that can be read, each ended with a nul.  Returns the bytes written, or -1.
+int qrh_decode_all(const uint8_t* gray, int width, int height, uint8_t* out, size_t cap)
+{
+    k_quirc_t* q = k_quirc_new();
+    k_quirc_result_t* result = malloc(sizeof(*result));
+    size_t at = 0;
+    if (!q || !result || k_quirc_resize(q, width, height) != 0) {
+        free(result);
+        k_quirc_destroy(q);
+        return -1;
+    }
+    int w = 0, h = 0;
+    memcpy(k_quirc_begin(q, &w, &h), gray, (size_t)width * height);
+    k_quirc_end(q, false);
+    const int count = k_quirc_count(q);
+    for (int i = 0; i < count; ++i) {
+        if (k_quirc_decode(q, i, result) == K_QUIRC_SUCCESS && result->valid && result->data.payload_len > 0) {
+            const size_t len = (size_t)result->data.payload_len;
+            if (len < cap - at && !memchr(result->data.payload, 0, len)) {
+                memcpy(out + at, result->data.payload, len);
+                out[at + len] = 0;
+                at += len + 1;
+            }
+        }
+    }
+    free(result);
+    k_quirc_destroy(q);
+    return (int)at;
+}
+
 // -- UR decoding ---------------------------------------------------------
 
 void* qrh_ur_new(void) { return ur_decoder_new(); }

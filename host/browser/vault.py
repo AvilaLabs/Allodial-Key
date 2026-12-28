@@ -1,6 +1,7 @@
 """The list of sites and their passwords, without a window.  The everyday key is read anew for each thing done, and what
 this computer cannot make is asked of the device, as the app's own page does it (desktop/sites_page.py)."""
 
+import contextlib
 import hashlib
 import os
 import urllib.parse
@@ -15,7 +16,7 @@ from authority.holder_store import HolderFileError, NotOurDevice
 from authority.protocol import ProtocolError
 from authority.secret_store import (SecretStoreError, StoreHolder, everyday_record, get_everyday, make_store,
                                     put_everyday, record_branches)
-from desktop import carry, hot, replace, setup, signing
+from desktop import carry, copies, hot, replace, setup, signing
 
 from . import address
 
@@ -44,8 +45,15 @@ class Vault:
             sites, record = self._list()
             branches = record_branches(record)
             entry = sites.add(site, record['generation'], login, S.DEVICE if device_only else S.EVERYDAY, seeds=len(branches))
-            S.write(os.path.join(self._home, S.NAME), sites.seal(branches, IDENTITY, record['generation']))
+            raw = sites.seal(branches, IDENTITY, record['generation'])
+            S.write(os.path.join(self._home, S.NAME), raw)
+        self._copy(sites, raw)
         return entry
+
+    def _copy(self, sites, raw: bytes):
+        """The copy that the person has the app keep in a folder.  If it cannot be made now, the app does it later."""
+        with contextlib.suppress(OSError):
+            copies.keep(self._home, sites, raw)
 
     def password(self, name: str, entry_id: str, which: str) -> str:
         """The password of an entry, `now` or `before`, if the entry is one of this host's."""
@@ -99,7 +107,9 @@ class Vault:
                 sites, record = self._list()
                 branches = record_branches(record)
                 sites.add_passkey(passkey_id, site, user, login, record['generation'], len(branches))
-                S.write(os.path.join(self._home, S.NAME), sites.seal(branches, IDENTITY, record['generation']))
+                raw = sites.seal(branches, IDENTITY, record['generation'])
+                S.write(os.path.join(self._home, S.NAME), raw)
+            self._copy(sites, raw)
             try:        # the device carries the account's number, which its seed cannot give again
                 carry.sync(dev, self._home, self._store())
             except (DeviceError, OSError, S.SitesError, SecretStoreError, setup.SetupError):

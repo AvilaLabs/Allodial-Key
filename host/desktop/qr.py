@@ -15,10 +15,10 @@ _CHECK = (7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30,
 _BLOCKS = (1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12)
 
 
-def pieces(text: str) -> list:
+def pieces(text: str, size: int = PIECE) -> list:
     """The texts of the codes that together carry this one."""
     name = hashlib.sha256(text.encode('ascii')).hexdigest()[:8]
-    parts = [text[i:i + PIECE] for i in range(0, len(text), PIECE)]
+    parts = [text[i:i + size] for i in range(0, len(text), size)]
     if not 1 <= len(parts) <= PIECES_MAX:
         raise ValueError('nothing to show, or too much')
     return [f'AK1:{i}/{len(parts)}:{name}:{p}' for i, p in enumerate(parts, 1)]

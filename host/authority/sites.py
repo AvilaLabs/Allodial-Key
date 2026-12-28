@@ -419,10 +419,10 @@ def read(home: str):
 
 
 @contextlib.contextmanager
-def locked(home: str):
+def locked(home: str, name: str = NAME):
     """Hold the list from reading it to writing it: the app and the browser's helper may both be changing it."""
     os.makedirs(home, mode=0o700, exist_ok=True)
-    with open(os.path.join(home, NAME + '.lock'), 'ab') as f:
+    with open(os.path.join(home, name + '.lock'), 'ab') as f:
         if sys.platform != 'win32':
             import fcntl
             fcntl.flock(f, fcntl.LOCK_EX)       # let go when the file is closed
