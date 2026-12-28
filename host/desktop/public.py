@@ -104,6 +104,17 @@ def device_key(dev, did: str, op: dict) -> tuple:
     return key, earlier, dev.seed_marks()[0]
 
 
+def _once(dev, did: str, h: plc.History) -> list:
+    """The device's keys from seeds it had before, wherever the record ever had one.  The newest first."""
+    found, asked = [], set()
+    for x in reversed(h.live):
+        if not asked.issuperset(plc.keys_of(x.op)):
+            with contextlib.suppress(PlcError):     # a version that the device cannot read
+                found += [k for k in dev.get_plc_keys(did, plc.modern(x.op))[1] if k not in found]
+                asked.update(plc.keys_of(x.op))
+    return found
+
+
 def _put(dev, home: str, way: Way, did: str, now: dict, new: dict, key: str, seeds: list, cid: str = None) -> plc.History:
     """Have the device sign `new`, and the directory take it.  What the directory says afterwards counts."""
     with online('The directory'):
@@ -178,15 +189,17 @@ def take_over(dev, home: str, way: Way, did: str):
     not seen: it is kept for the page to show.  Returns None, or if no key of the device is there and the account's server has
     to sign, (its key, the seeds, whether one was there before)."""
     a, h = load(home).get(did), _history(way, did)
-    key, earlier, seeds = device_key(dev, did, h.now)
+    (key, earlier, seeds), before = device_key(dev, did, h.now), []
     if a:
         if _seen(h, a).news:
             raise Unseen()
     else:           # new here, or this computer lost what it knew.  A change that the device could undo now may be a theft
-        back = h.undoable(key)
-        if back:
-            kept(home, h, key, seeds, back[0].cid)
-            return None
+        before = _once(dev, did, h)
+        for k in (key, *before):
+            back = h.undoable(k)
+            if back:
+                kept(home, h, k, seeds if k == key else [], back[0].cid)
+                return None
     if h.closed:
         raise SetupError('This account is closed.')
     keys = plc.keys_of(h.now)
@@ -198,7 +211,7 @@ def take_over(dev, home: str, way: Way, did: str):
             new = plc.after(h.now, rotationKeys=plc.with_first(h.now, key, *was))
         _put(dev, home, way, did, h.now, new, key, seeds)
     else:
-        return key, seeds, any({key, a and a['key']} & {*plc.keys_of(x.op)} for x in h.live)
+        return key, seeds, any({key, a and a['key'], *before} & {*plc.keys_of(x.op)} for x in h.live)
     return None
 
 

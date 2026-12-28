@@ -301,13 +301,34 @@ class Rules(Somewhere, unittest.TestCase):
     def test_and_the_key_taken_out(self):
         self.test_robbed_before_this_computer_knew_of_the_account(False)
 
-    def test_taken_out_long_ago(self):
-        key = self.protect()
+    def test_and_the_seed_replaced_since(self):
+        for keeps_it in (True, False):
+            with self.subTest(keeps_it):
+                self.setUp()
+                key = self.protect()
+                self.new_seed()
+                self.world.by_server(services=pds(THIEF), rotationKeys=[other_key(9), other_key(1)] + ([key] if keeps_it else []))
+                public.forget(self.home, self.did)
+                self.assertIsNone(public.take_over(self.dev, self.home, self.way(), self.did))
+                s = self.look()
+                self.assertEqual((s['state'], s['server'], bool(s['until'])), ('changed', 'thief.example', True))
+                public.undo(self.dev, self.home, self.way(), self.did)
+                self.assertEqual((self.look()['state'], plc.server(self.world.last()), self.keys[0]),
+                                 ('same', self.world.url, self.dev.get_plc_key(self.did)))
+                self.assertFalse(public.behind(self.home, public.load(self.home)[self.did]))
+
+    def test_taken_out_long_ago(self, new_seed=False):
+        self.protect()
+        if new_seed:
+            self.new_seed()
         self.world.by_server(services=pds(THIEF), rotationKeys=[other_key(1)])
         self.later(hours=73)
         public.forget(self.home, self.did)
         left = public.take_over(self.dev, self.home, self.way(), self.did)
-        self.assertEqual((left[0], left[2]), (key, True))
+        self.assertEqual((left[0], left[2]), (self.dev.get_plc_key(self.did), True))
+
+    def test_taken_out_long_ago_and_the_seed_replaced_since(self):
+        self.test_taken_out_long_ago(True)
 
     def test_undone_with_a_new_seed(self):
         self.protect()
