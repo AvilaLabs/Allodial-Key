@@ -16,6 +16,7 @@ from authority.secret_store import everyday_record, get_everyday, make_store, pu
 
 from . import carry, copies, hot, moving, paper, replace, words
 from .clipboard import SECONDS, Clipboard
+from .computers import Book
 from .page import Worker, local_path, shown
 
 IDENTITY = 0
@@ -155,7 +156,7 @@ class Passwords(QObject, Worker):
             if raw is None:
                 raise S.SitesError('There is no list to copy yet.')
             _to_file(S.write, path, raw)
-            copies.note(self._home, 'file', sites, raw)
+            copies.note(self._home, 'file', sites, self._box, raw)
             return f'A copy is saved: {path}'
         if path:
             self._do(work, save=False, say=True)
@@ -167,7 +168,7 @@ class Passwords(QObject, Worker):
         def work(sites, generation, seeds):
             branches = record_branches(get_everyday(make_store(self._store_kind, self._home), IDENTITY))
             _to_file(paper.draw, path, sites.carry(branches, generation))
-            copies.note(self._home, 'paper', sites)
+            copies.note(self._home, 'paper', sites, self._box)
             return f'Print this file: {path}'
         if path:
             self._do(work, save=False, say=True)
@@ -180,7 +181,7 @@ class Passwords(QObject, Worker):
         def work(sites, generation, seeds):
             if path and os.path.realpath(path) == os.path.realpath(self._home):
                 raise S.SitesError('That is where the list itself is. Pick another folder.')
-            copies.choose(self._home, path)
+            copies.choose(self._home, path, self._box)
         self._do(work, save=False)
 
     @Slot('QVariantList')
@@ -221,7 +222,9 @@ class Passwords(QObject, Worker):
         path = self._export
 
         def work(sites, generation, seeds):
-            _to_file(os.unlink, path)
+            _to_file(os.unlink, os.path.realpath(path))     # and not a link to it
+            if os.path.islink(path):
+                _to_file(os.unlink, path)
             self._export = ''
             return 'The export is deleted. If it was copied anywhere, such as to a trash folder or a backup, delete it there too.'
         if path:
@@ -320,12 +323,16 @@ class Passwords(QObject, Worker):
     # -- underneath
 
     def _open_copy(self, paths: list):
+        copy = []
+
+        def first():        # without the list's lock: pictures take a while
+            copy[:] = [_to_file(paper.read, paths)]
+
         def work(sites, generation, seeds):
-            raw = _to_file(paper.read, paths)
             store = make_store(self._store_kind, self._home)
-            n = sites.merge(self._opened(raw, store), earlier=_number(raw) < generation)
+            n = sites.merge(self._opened(copy[0], store), earlier=_number(copy[0]) < generation)
             return 'Nothing in it was new.' if not n else _sites(n, 'added or brought up to date')
-        self._do(work, say=True, again=lambda: self._open_copy(paths))
+        self._do(work, say=True, again=lambda: self._open_copy(paths), first=first)
 
     @staticmethod
     def _branches(store, generation: int, seeds: int = 1, gone=()):
@@ -339,7 +346,8 @@ class Passwords(QObject, Worker):
 
     def _opened(self, raw: bytes, store) -> S.Sites:
         generation = _number(raw)
-        if generation > get_everyday(store, IDENTITY)['generation'] + REPLACE_STEP:     # no key gets so far ahead
+        # no key gets so far ahead, unless this computer began with the first for want of knowing better.  It has to open it anyway
+        if generation > get_everyday(store, IDENTITY)['generation'] + REPLACE_STEP and not Book(self._home).unsure:
             raise S.SitesError('That is not a list of sites, or it is damaged.')
         try:
             branches = self._branches(store, generation)
@@ -348,16 +356,19 @@ class Passwords(QObject, Worker):
             raise
         return S.fitted(branches, lambda b: _open(raw, b, generation))[1]
 
-    def _do(self, act, save: bool = True, choose: bool = False, say: bool = False, again=None):
+    def _do(self, act, save: bool = True, choose: bool = False, say: bool = False, again=None, first=None):
         """Open the list, do something with it, and keep it.  `act` gets the list, the everyday key's
-        generation, and the number of seeds it is from."""
+        generation, and the number of seeds it is from.  `first`: what to do before anything is opened."""
         def work():
+            if first:
+                first()
             store = make_store(self._store_kind, self._home)
             record = get_everyday(store, IDENTITY)
             if not record:
                 self.seen.emit(json.dumps({'state': 'nokey', 'sites': []}))
                 return
             generation, branches = record['generation'], record_branches(record)
+            self._box = copies.Box(branches, generation, lambda g: replace.earlier(store, g))
             with S.locked(self._home):
                 raw = S.read(self._home)
                 try:
@@ -369,19 +380,20 @@ class Passwords(QObject, Worker):
                 except NeedsKey as e:
                     self._unopened, self._seeds, self._wants = e.raw, e.seeds, (e.generation, name)
                     return
-                first = {e['id'] for e in self._waiting} <= begun
-                if not first:       # what the list gets for a site that waits is known here first (moving.settled)
+                none = {e['id'] for e in self._waiting} <= begun
+                if not none:       # what the list gets for a site that waits is known here first (moving.settled)
                     moving.keep(self._home, self._waiting, branches, generation)
                 if save or (raw is not None and S.Sites.head(raw)['generation'] != generation):
                     raw = sites.seal(branches, IDENTITY, generation)
                     S.write(os.path.join(self._home, S.NAME), raw)
-                if first:
+                if none:
                     self._keep_waiting(branches, generation)
+            backup = copies.keep(self._home, sites, raw, self._box)
             if save:
                 replace.prune(store, sites)
                 self._saved = True
             self.seen.emit(json.dumps({'state': 'list', 'sites': _rows(sites, generation, self._waiting),
-                                       'backup': copies.keep(self._home, sites, raw),
+                                       'backup': backup,
                                        **({'chosen': out} if choose else {}), **({'note': out} if say else {})}))
         if self._busy:
             return

@@ -229,6 +229,10 @@ public final class FillActivity extends Activity {
     }
 
     private void picked(String site) {
+        if (Vault.keep == null) {       // locked while the phone asked who it is
+            finish();
+            return;
+        }
         Vault.keep.apps().put(app, site);
         try {
             Vault.save(this);

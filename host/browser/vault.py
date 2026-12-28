@@ -47,13 +47,15 @@ class Vault:
             entry = sites.add(site, record['generation'], login, S.DEVICE if device_only else S.EVERYDAY, seeds=len(branches))
             raw = sites.seal(branches, IDENTITY, record['generation'])
             S.write(os.path.join(self._home, S.NAME), raw)
-        self._copy(sites, raw)
+        self._copy(sites, raw, record)
         return entry
 
-    def _copy(self, sites, raw: bytes):
+    def _copy(self, sites, raw: bytes, record: dict):
         """The copy that the person has the app keep in a folder.  If it cannot be made now, the app does it later."""
         with contextlib.suppress(OSError):
-            copies.keep(self._home, sites, raw)
+            store = self._store()
+            copies.keep(self._home, sites, raw, copies.Box(record_branches(record), record['generation'],
+                                                           lambda g: replace.earlier(store, g)))
 
     def password(self, name: str, entry_id: str, which: str) -> str:
         """The password of an entry, `now` or `before`, if the entry is one of this host's."""
@@ -109,7 +111,7 @@ class Vault:
                 sites.add_passkey(passkey_id, site, user, login, record['generation'], len(branches))
                 raw = sites.seal(branches, IDENTITY, record['generation'])
                 S.write(os.path.join(self._home, S.NAME), raw)
-            self._copy(sites, raw)
+            self._copy(sites, raw, record)
             try:        # the device carries the account's number, which its seed cannot give again
                 carry.sync(dev, self._home, self._store())
             except (DeviceError, OSError, S.SitesError, SecretStoreError, setup.SetupError):

@@ -98,13 +98,15 @@ def move(dev, home: str, store, generation: int = None, branches=None, unsure: b
     is kept as long as something needs it.  `branches`: that key, when the device has given it already.  `unsure`: nothing
     told its number (Book)."""
     book, record = Book(home), get_everyday(store, IDENTITY)
+    seeds, old = dev.seed_marks()
     now = record['generation'] if record else -1
     if generation is None:
         # past the one on the device's list too: another computer may have given that number to a key this one never heard of
         generation = max(following(book, now), _listed(dev, now) + 1) if record else book.generation
+        # another computer may have got the next one from the old seeds, and been stopped before the device could note that
+        generation += bool(record) and compare(book, seeds, old) == NEW
     if not now < generation <= GENERATION_MAX:
         raise SetupError(f'This computer has number {now + 1} already.')
-    seeds, old = dev.seed_marks()
     if not isinstance(dev, hot.Seed):
         hot.refuse_twin(home, store, seeds, old)
     branches = branches or dev.get_everyday_branches(generation, IDENTITY)
@@ -116,7 +118,12 @@ def move(dev, home: str, store, generation: int = None, branches=None, unsure: b
         if head and not have:
             raise SetupError('Open the passwords page first: the list there needs an earlier key.')
         sites = S.fitted(have, lambda b: S.Sites.open(raw, b, IDENTITY, head['generation']))[1] if head else None
+        last = now
         if record:
+            if book.moving and book.moving[1] == seeds:     # it was stopped half way, and the key here is from these already
+                last = book.moving[0]
+            book.moving = last, seeds
+            book.save()
             put_everyday(store, f'{IDENTITY}-{now}', record, 'earlier')
             holder, save = _holder(dev, home, store)
             holder.move_to(generation, branches)
@@ -124,9 +131,9 @@ def move(dev, home: str, store, generation: int = None, branches=None, unsure: b
         else:
             put_everyday(store, IDENTITY, everyday_record(IDENTITY, generation, branches))
         if sites:
-            sites.seed_replaced(generation, [n for n, mark in enumerate(book.seeds, 1) if seeds[n - 1:n] != [mark]])
+            sites.seed_replaced(last + 1, [n for n, mark in enumerate(book.seeds, 1) if seeds[n - 1:n] != [mark]])
             S.write(os.path.join(home, S.NAME), sites.seal(branches, IDENTITY, generation))
-        book.generation, book.seeds, book.unsure = generation, seeds, unsure
+        book.generation, book.seeds, book.unsure, book.moving = generation, seeds, unsure, None
         book.save()
 
 

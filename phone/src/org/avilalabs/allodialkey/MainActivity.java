@@ -200,6 +200,7 @@ public final class MainActivity extends Activity {
 
     /** Keep everything on the phone, asking who is there if that was longer ago than a minute. */
     void save(Page p, Runnable then) {
+        if (Vault.keep == null) return;     // locked while the phone asked who it is.  The page to unlock it is there already
         try {
             Vault.save(this);
         } catch (UserNotAuthenticatedException e) {

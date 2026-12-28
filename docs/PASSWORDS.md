@@ -108,8 +108,11 @@ If the device's key doesn't open the copy, the app leaves it there and tells you
 is that you mistyped your passphrase, which gives you a different key and different passwords with
 no other warning. The copy is only written over if you say so.
 
-Two computers must not give the same number to different everyday keys, so a new key also goes past
-the number on the list the device is carrying.
+Two computers must not give the same number to different everyday keys. So a new key goes past the
+number on the list the device is carrying, and the app puts the list back on the device with the new
+number right after. If you pull the cable in between, the app tells you to sync again before you
+replace the key anywhere else. After you've replaced a seed it leaves out one number as well, in
+case another computer was stopped at that point with a key from the old seed.
 
 You may have replaced the everyday key because somebody stole it, and they could use the old one to
 make up a list. So a copy made with an earlier key can add sites, but it can't change anything about
@@ -119,12 +122,14 @@ win forever.
 
 If you add the same site separately on two computers, the two entries become one when the lists
 meet. After that, a copy from before can bring the site back once you've removed it. We haven't
-fixed that.
+fixed that. If you add two different accounts at one site that way, both start with number 0 and so
+they get the same password. The list shows both, and changing one of them fixes it.
 
 **Seeds that were added or replaced.** Your passwords don't change by themselves when you add a seed
 or replace one. For each password, the list says how many seeds it was made from, counting from the
-first, as `seeds`. It also says which seeds were replaced and what the first everyday key after that
-was, as `"replaced": [[slot, generation], ...]`. From that the app can work out which device-only
+first, as `seeds`. It also says which seeds were replaced, as `"replaced": [[slot, generation],
+...]`, and every everyday key before that generation is from the old seed. Each computer writes down
+the last one it knew, and the highest is right. From that the app can work out which device-only
 passwords came from a replaced seed, and it corrects a list that hasn't heard about it. The device
 always gives an everyday key with one part for each seed it has, and the app uses as many of the
 first parts as it needs.
@@ -149,7 +154,8 @@ a new copy there after every change, also when the browser extension adds a site
 isn't there because you've unplugged the stick, it tries again the next time you open the page.
 Whoever runs the folder sees how large the file is and when it changes, so they learn about when you
 sign up for things, but not where. If you start over with an empty list, the copy of the old one
-stays and the new list gets a file of its own.
+stays and the new list gets a file of its own. The same goes if the file in the folder isn't the one
+the app wrote there last.
 
 You can also print it. The app makes a PDF with the packed form from below in QR codes, and a page
 has room for about a hundred sites. To get the list back, take a photo of each page and open the
@@ -157,6 +163,9 @@ photos in the app, or open the PDF itself if you still have it. A photo that's b
 far away won't work, and the app tells you how many codes it's missing. We've tested this with
 computed photos, tilted, dim and noisy, and not with a real printer and camera yet. The paper only
 has what was in the list on that day.
+
+A copy opens with the words you had when it was made. If you've replaced a seed since, the new words
+don't open it, so the app stops counting it and you should make another.
 
 **If you lose the list** and have no copy, add the same sites again. The first password for each comes back right
 away. If you had changed one, change it again as many times and you'll get back to it. Going back to the old
@@ -167,7 +176,8 @@ password halfway through a change uses up a number too.
 
 When you change a password, the app makes the one for the next number and keeps the old one handy
 until you've put the new one in at the site. It never uses a number twice for a site, even if you
-go back to the old password, or remove the site from the list and add it again.
+go back to the old password, or remove the site from the list and add it again. When two lists are
+merged, the highest number that either of them ever used counts.
 
 Some changes to your keys mean that you have to change passwords too. If you replace the everyday
 key because it was stolen, whoever has it can still make all the old everyday passwords. The list

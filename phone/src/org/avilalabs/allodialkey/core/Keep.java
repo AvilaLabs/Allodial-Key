@@ -320,7 +320,7 @@ public final class Keep {
         if (k.generation < generation) return;
         for (int i = 0; i < seeds.size(); i++) {
             if (i < k.marks.now.size() && Arrays.equals(seeds.get(i), k.marks.now.get(i))) continue;
-            for (Sites s : new Sites[] {sites, good}) if (s != null) s.seedReplaced(k.generation, i + 1);
+            for (Sites s : new Sites[] {sites, good}) if (s != null) s.seedReplaced(generation + 1, i + 1);
         }
         generation = k.generation;
         seeds = new ArrayList<>(k.marks.now.subList(0, Math.min(k.key.size(), k.marks.now.size())));

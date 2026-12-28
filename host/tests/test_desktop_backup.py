@@ -6,6 +6,7 @@ PICTURES=dir saves the pages."""
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -25,7 +26,8 @@ except (ImportError, OSError):
 if V.window:
     from desktop import paper
 
-BRANCHES = [K.everyday_branch(T.SEED, 0, 0)]
+BRANCHES, NEXT = [K.everyday_branch(T.SEED, 0, 0)], [K.everyday_branch(T.SEED, 0, 1)]
+BOX = copies.Box(BRANCHES, 0)
 
 
 def filled(n=3):
@@ -45,13 +47,13 @@ class Copies(unittest.TestCase):
     def keep(self, sites):
         raw = sites.seal(BRANCHES, 0, 0)
         S.write(os.path.join(self.home, S.NAME), raw)
-        return raw, copies.keep(self.home, sites, raw)
+        return raw, copies.keep(self.home, sites, raw, BOX)
 
     def test_after_each_change(self):
         sites = filled()
         self.assertEqual(self.keep(sites)[1]['missing'], 3)
         self.assertEqual(os.listdir(self.stick), [])
-        copies.choose(self.home, self.stick)
+        copies.choose(self.home, self.stick, BOX)
         raw, view = self.keep(sites)
         self.assertEqual((view['missing'], view['away']), (0, False))
         (name,) = os.listdir(self.stick)
@@ -63,33 +65,33 @@ class Copies(unittest.TestCase):
         with open(view['file'], 'rb') as f:
             self.assertEqual(f.read(), raw)
         os.unlink(view['file'])     # somebody tidied up there
-        copies.keep(self.home, sites, raw)
+        copies.keep(self.home, sites, raw, BOX)
         self.assertTrue(os.path.exists(view['file']))
 
     def test_a_stick_that_is_not_plugged_in(self):
         sites = filled()
-        copies.choose(self.home, self.stick)
+        copies.choose(self.home, self.stick, BOX)
         self.keep(sites)
         os.rename(self.stick, self.stick + '-away')
         sites.add('new.example', 0)
         raw, view = self.keep(sites)
         self.assertEqual((view['away'], view['missing'], os.path.exists(self.stick)), (True, 1, False))
         os.rename(self.stick + '-away', self.stick)
-        view = copies.keep(self.home, sites, raw)
+        view = copies.keep(self.home, sites, raw, BOX)
         self.assertEqual((view['away'], view['missing']), (False, 0))
 
     def test_an_older_list_does_not_take_the_place_of_a_newer(self):
         sites = filled()
-        copies.choose(self.home, self.stick)
+        copies.choose(self.home, self.stick, BOX)
         old, _ = self.keep(sites)
         sites.add('new.example', 0)
         new, view = self.keep(sites)
-        copies.keep(self.home, filled(), old)       # one who read the list before the change, and comes late
+        copies.keep(self.home, filled(), old, BOX)       # one who read the list before the change, and comes late
         with open(view['file'], 'rb') as f:
             self.assertEqual(f.read(), new)
 
     def test_a_list_begun_anew_leaves_the_copy_of_the_old_one(self):
-        copies.choose(self.home, self.stick)
+        copies.choose(self.home, self.stick, BOX)
         old, view = self.keep(filled())
         os.unlink(os.path.join(self.home, S.NAME))
         _, later = self.keep(filled(1))
@@ -100,7 +102,7 @@ class Copies(unittest.TestCase):
 
     def test_what_is_on_paper_counts_until_it_changes(self):
         sites = filled()
-        copies.note(self.home, 'paper', sites)
+        copies.note(self.home, 'paper', sites, BOX)
         _, view = self.keep(sites)
         self.assertEqual(view['missing'], 0)
         self.assertGreater(view['paper'], 0)
@@ -109,13 +111,65 @@ class Copies(unittest.TestCase):
             sites.done(next(iter(sites.entries)))
         self.assertEqual(self.keep(sites)[1]['missing'], 1)
 
+    def test_another_file_in_its_place_is_left_alone(self):
+        sites = filled()
+        copies.choose(self.home, self.stick, BOX)
+        _, view = self.keep(sites)
+        with open(view['file'], 'wb') as f:         # put back from a backup of the folder, say
+            f.write(b'something else')
+        sites.add('new.example', 0)
+        raw, now = self.keep(sites)
+        self.assertNotEqual(now['file'], view['file'])
+        with open(view['file'], 'rb') as f, open(now['file'], 'rb') as g:
+            self.assertEqual((f.read(), g.read(), now['missing']), (b'something else', raw, 0))
+        self.assertEqual(self.keep(sites)[1]['file'], now['file'])
+
+    def test_one_from_before_a_seed_was_replaced(self):
+        """The words of now do not open it, so it does not count."""
+        sites = filled()
+        copies.note(self.home, 'paper', sites, BOX)
+        self.assertEqual(self.keep(sites)[1]['missing'], 0)
+        sites.seed_replaced(1, [1])
+        raw = sites.seal(NEXT, 0, 1)
+        S.write(os.path.join(self.home, S.NAME), raw)
+        box = copies.Box(NEXT, 1, lambda g: BRANCHES if g == 0 else None)
+        view = copies.keep(self.home, sites, raw, box)
+        self.assertEqual((view['missing'], view['paper']), (3, 0))
+        copies.note(self.home, 'paper', sites, box)
+        self.assertEqual(copies.keep(self.home, sites, raw, box)['missing'], 0)
+
+    def test_the_note_tells_nothing_by_itself(self):
+        sites = filled()
+        key = sites.add_passkey(bytes(range(32)), 'pass.example', b'me', 'me', 0, 1)
+        copies.choose(self.home, self.stick, BOX)
+        _, view = self.keep(sites)
+        path = os.path.join(self.home, copies.NAME)
+        with open(path) as f:
+            text = f.read()
+        for e in [*sites.entries.values(), *sites.passkeys.values()]:
+            self.assertNotIn(e['id'], text)
+            self.assertNotIn(str(e['changed']), text)
+        sites.add('one.example', 0)
+        self.keep(sites)
+        self.assertEqual(os.path.getsize(path), len(text))
+        # under a new everyday key it goes on, and needs the one before no more
+        after = copies.Box(NEXT, 1, lambda g: BRANCHES if g == 0 else None)
+        raw = sites.seal(NEXT, 0, 1)
+        S.write(os.path.join(self.home, S.NAME), raw)
+        self.assertEqual(copies.keep(self.home, sites, raw, after)['file'], view['file'])
+        self.assertEqual(copies.keep(self.home, sites, raw, copies.Box(NEXT, 1))['file'], view['file'])
+        # one that cannot be opened: the folder is known still, and the file there is left alone
+        later = copies.keep(self.home, sites, raw, copies.Box(BRANCHES, 5))
+        self.assertEqual((later['folder'], later['missing']), (self.stick, 0))
+        self.assertNotEqual(later['file'], view['file'])
+
     def test_a_damaged_note(self):
         os.makedirs(self.home)
         for text in ('', '[]', '{"folder": 1}', '{"folder": "", "name": "../x", "made": {}}', '{"folder": "", "name": "x", "made": []}',
                      '{"folder": "", "name": "x", "made": {"paper": {"at": 1, "hash": "", "has": 3}}}'):
             with open(os.path.join(self.home, copies.NAME), 'w') as f:
                 f.write(text)
-            d = copies.load(self.home)
+            d = copies.load(self.home, BOX)
             self.assertEqual((d['folder'], d['made']), ('', {}), text)
             self.assertRegex(d['name'], '^allodial-key-[0-9a-f]{8}[.]sealed$')
 
@@ -239,6 +293,14 @@ class Paper(unittest.TestCase):
                 f.write(raw)
             with self.assertRaisesRegex(paper.PaperError, says):
                 paper.read([self.path(name)])
+
+    def test_a_pdf_made_to_take_long(self):
+        with open(self.path('a.pdf'), 'wb') as f:
+            f.write(b'%PDF-1.4\n' + b'stream\n' * (paper.FILE_MAX // 7 - 10))
+        start = time.monotonic()
+        with self.assertRaisesRegex(paper.PaperError, 'not one from this app'):
+            paper.read([self.path('a.pdf')])
+        self.assertLess(time.monotonic() - start, 30)
 
     def test_pieces_of_several_copies(self):
         p = paper.Pieces()

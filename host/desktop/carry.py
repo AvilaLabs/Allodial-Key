@@ -18,6 +18,7 @@ from .setup import SetupError
 
 IDENTITY = 0
 NAME = 'carried.json'
+NOTHING = bytes(32).hex()        # the hash of no list on the device
 NEVER, SAME, CHANGED, OLD_SOFTWARE, NEWER_KEY, EARLIER_KEY, NEWER_APP, TOO_LONG, LATER, CLOSED = \
     'never', 'same', 'changed', 'software', 'newer', 'earlier', 'app', 'long', 'later', 'closed'
 
@@ -112,7 +113,10 @@ def sync(dev, home: str, store, ask=None, over: bool = False) -> int:
 def _sync(dev, home: str, store, ask, over: bool) -> int:
     record, last = get_everyday(store, IDENTITY), _last(home)
     now, branches = record['generation'], record_branches(record)
-    same = last['state'] == SAME and last['file'] == _hash(S.read(home))
+    file = S.read(home)
+    same = last['state'] == SAME and last['file'] == _hash(file)
+    if now and file is None and last['device'] == NOTHING:
+        same = False        # the key was replaced with no site in any list
     had = last['device'] if same else last['file'].rpartition(' ')[2] if last['state'] == CLOSED and not over else ''
     digest, raw = dev.get_list(unless=bytes.fromhex(had) if had else None)
     if last['state'] == CLOSED and not over and last['file'] == _which(store, digest):
@@ -135,7 +139,15 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
             ask()
             keys = dev.get_everyday_branches(made_with, IDENTITY)
         try:
-            theirs = S.fitted(keys, lambda b: S.Sites.carried(raw, b))[1] if keys else None
+            try:
+                theirs = S.fitted(keys, lambda b: S.Sites.carried(raw, b))[1] if keys else None
+            except S.NewerApp:
+                raise
+            except S.SitesError:        # this computer may have that key from before seeds were added to the device
+                if opened or not ask or len(dev.seed_marks()[0]) <= len(keys):
+                    raise
+                ask()
+                theirs = S.fitted(dev.get_everyday_branches(made_with, IDENTITY), lambda b: S.Sites.carried(raw, b))[1]
             opened = opened or bool(keys)
         except S.NewerApp:
             _note(home, state=NEWER_APP)
@@ -154,7 +166,8 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
             if ours.inside() != before or (file is None and not theirs.empty()):
                 file = ours.seal(branches, IDENTITY, now)
                 S.write(os.path.join(home, S.NAME), file)
-    if (theirs is None and (not ours.empty() or raw)) or \
+    # an empty one too, for the number on it: another computer goes past that when it replaces the key
+    if (theirs is None and (not ours.empty() or raw or now)) or \
             (theirs is not None and (made_with != now or ours.inside() != theirs.inside())):
         carried = ours.carry(branches, now)
         if len(carried) > S.CARRIED_MAX:

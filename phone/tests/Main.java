@@ -1539,9 +1539,9 @@ public final class Main {
             false, 1, 0, at, false), entry(mail.id, "mail.example", "", false, 1, 0, at, true));
         same(sync(owner, with(1, bad), asked) + owner.merge(copy(keyOf(1), 1, bad)), 0, "nothing");
         same(show(owner), now, "as it was");
-        same(owner.sites().change(shop.id, 2, 1, false, Style.LONG).now.number, 2, "its numbers are not used up");
+        same(owner.sites().change(shop.id, 2, 1, false, Style.LONG).now.number, 91, "its numbers are used up as far as 100");
         owner.sites().undo(shop.id);
-        same(owner.sites().change(shop.id, 2, 1, false, Style.LONG).now.number, 3, "never twice, also after going back");
+        same(owner.sites().change(shop.id, 2, 1, false, Style.LONG).now.number, 92, "never twice, also after going back");
         same(owner.merge(copy(keyOf(1), 1, list(0, entry(ID, "new.example", "", false, 1, 0, 5, false)))), 1,
             "a new one");
         same(owner.merge(copy(keyOf(2), 2, list(0, entry(mail.id, "mail.example", "", false, 1, 0, at, true)))), 1,

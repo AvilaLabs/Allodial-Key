@@ -58,19 +58,23 @@ class Book:
         self.path = os.path.join(home, NAME)
         self.names, self.generation, self.seeds = {}, 0, []
         self.unsure = False     # the first everyday key here was taken with nothing that tells how far the others had got
+        self.moving = None      # while the key is replaced: (the number of the last one from `seeds`, the seeds of the next)
         try:
             with open(self.path) as f:
                 d = json.load(f)
             self.names, self.generation = _names(d['names']), _generation(d['generation'])
             self.seeds = _seeds(d.get('seeds', []))
             self.unsure = d.get('unsure') is True
+            if 'moving' in d:
+                self.moving = _generation(d['moving'][0]), _seeds(d['moving'][1])
         except (OSError, ValueError, KeyError, TypeError, SetupError):
             pass
 
     def save(self):
         os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
         write(self.path, json.dumps({'names': self.names, 'generation': self.generation, 'seeds': self.seeds,
-                                     **({'unsure': True} if self.unsure else {})}, indent=1).encode())
+                                     **({'unsure': True} if self.unsure else {}),
+                                     **({'moving': self.moving} if self.moving else {})}, indent=1).encode())
 
 
 class PairingFile:

@@ -25,6 +25,7 @@ import json
 import os
 import sys
 import time
+import unicodedata
 import zlib
 
 from . import aead, passkeys, passwords
@@ -76,9 +77,14 @@ def _how(d) -> dict:
     return {k: d.get(k, 1) for k in ('kind', 'style', 'generation', 'number', 'old', 'seeds')}
 
 
+def _prints(text: str) -> bool:
+    """A character that Python doesn't know yet may be new on the phone, and counts as one that prints."""
+    return not any(unicodedata.category(c) in ('Cc', 'Cf', 'Cs', 'Co') for c in text)
+
+
 def clean_login(text: str) -> str:
     text = ' '.join(str(text).split())
-    if len(text) > LOGIN_MAX or not text.isprintable():
+    if len(text) > LOGIN_MAX or not _prints(text):
         raise SitesError(f'A name to sign in with has at most {LOGIN_MAX} characters.')
     return text
 
@@ -158,6 +164,23 @@ def _addable(e: dict) -> bool:
     return not e['gone'] and max(h['number'] for h in (e['now'], e['before']) if h) <= EARLIER_NUMBER_MAX
 
 
+def _numbers(entries, most: int = passwords.NUMBER_MAX) -> dict:
+    """{site: the highest number used there}, of those up to `most`"""
+    out = {}
+    for e in entries:
+        for h in (e['now'], e['before']):
+            if h and out.get(e['site'], -1) < h['number'] <= most:
+                out[e['site']] = h['number']
+    return out
+
+
+def _used(site: str, number: int) -> dict:
+    """An entry that only keeps this number from being given out again, the same on every computer"""
+    how = {'kind': EVERYDAY, 'style': passwords.LONG, 'generation': 0, 'number': number, 'old': False, 'seeds': 1}
+    return {'id': hashlib.sha256(f'used {site} {number}'.encode()).hexdigest()[:16], 'site': site, 'login': '', 'now': how,
+            'before': None, 'gone': True, 'changed': 1}
+
+
 def _later(e: dict, **changes) -> dict:
     """A new version of an entry, later than the one it replaces whatever the clock says."""
     return dict(e, **changes, changed=max(int(time.time()), e.get('changed', 0) + 1))
@@ -167,7 +190,7 @@ class Sites:
     def __init__(self, entries=(), replaced=None, passkeys=()):
         self.entries = {e['id']: e for e in entries}
         self.passkeys = {e['id']: e for e in passkeys}
-        self.replaced = dict(replaced or {})        # {slot: the first everyday key made from the seed it has now}
+        self.replaced = dict(replaced or {})        # {slot: the everyday keys before this one are from a seed it had}
 
     # -- what is in it
 
@@ -216,7 +239,7 @@ class Sites:
         for e in self.shown_passkeys():
             if e['site'] == site and e['user'] == user.hex():
                 self.remove_passkey(e['id'])
-        login = ' '.join(''.join(c if c.isprintable() else ' ' for c in login).split())[:LOGIN_MAX].strip()   # the site's own words
+        login = ' '.join(''.join(c if _prints(c) else ' ' for c in login).split())[:LOGIN_MAX].strip()   # the site's own words
         e = _later(_passkey({'id': passkey_id.hex(), 'site': site, 'user': user.hex(), 'login': login, 'generation': generation,
                              'seeds': seeds, 'changed': 0, 'gone': False}))
         self.passkeys[e['id']] = e
@@ -261,8 +284,9 @@ class Sites:
         return self._put(e, now=e['before'], before=None)
 
     def seed_replaced(self, generation: int, slots=(1,)):
-        """The seeds in these slots were replaced, and this is the first everyday key since.  The passwords the device made
-        with them come from the old ones until they are changed, and it cannot give the everyday keys before this one again."""
+        """The seeds in these slots were replaced, and no everyday key before this one is from the new ones.  The passwords the
+        device made with the old ones come from those until they are changed, and it cannot give those everyday keys again.
+        Every computer says it of the last key it had from the old seeds, and the latest of them is right."""
         self.replaced = dict(sorted((self.replaced | {n: max(generation, self.replaced.get(n, 0)) for n in slots}).items()))
         self.entries = {i: self._marked(e) for i, e in self.entries.items()}
 
@@ -286,7 +310,9 @@ class Sites:
         """Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
         `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
         it, so such a list may add sites, and changes nothing about one that is here already."""
-        n = 0
+        n, used = 0, _numbers(other.entries.values(), EARLIER_NUMBER_MAX if earlier else passwords.NUMBER_MAX)
+        for site, most in _numbers(self.entries.values()).items():
+            used[site] = max(most, used.get(site, 0))
         for slot, g in other.replaced.items() if not earlier else ():
             self.seed_replaced(g, (slot,))
         same = {(e['site'], e['login'], str(e['now'])): e['id'] for e in self.shown()}
@@ -314,6 +340,11 @@ class Sites:
             if mine is None or _passkey_rank(e) > _passkey_rank(mine):
                 self.passkeys[i] = e
                 n += not (e['gone'] and (mine is None or mine['gone']))
+        left = _numbers(self.entries.values())
+        for site, most in used.items():
+            if most > left.get(site, -1) and len(self.entries) < SITES_MAX:
+                e = _used(site, most)       # it was in a version that has lost to another
+                self.entries[e['id']] = e
         return n
 
     # -- keeping it

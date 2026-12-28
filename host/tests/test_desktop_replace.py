@@ -98,10 +98,10 @@ class Keeping(unittest.TestCase):
         self.assertEqual(replace.unfinished(self.home, self.store), 2)
         sites = self.list()
         self.assertEqual((sites.replaced, sites.entries[b]['now']['old'], sites.entries[a]['now']['old']), ({1: 1}, True, False))
-        sites.change(b, 1)
+        sites.change(b, 2)
         self.assertEqual([sites.entries[b][k]['old'] for k in ('now', 'before')], [False, True])
-        self.assertEqual(S.Sites.open(sites.seal(replace.earlier(self.store, 1), 0, 1),
-                                      replace.earlier(self.store, 1), 0, 1).replaced, {1: 1})
+        self.assertEqual(S.Sites.open(sites.seal(replace.earlier(self.store, 2), 0, 2),
+                                      replace.earlier(self.store, 2), 0, 2).replaced, {1: 1})
 
     def test_which_seeds(self):
         book = computers.Book(self.home)

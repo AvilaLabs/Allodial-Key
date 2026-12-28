@@ -26,6 +26,10 @@ class MovingError(S.SitesError):
     pass
 
 
+AS_CSV = 'Export as CSV, and delete this file if your passwords are in it.'
+NOT_ONE = 'That file is not an export this app can read. ' + AS_CSV
+
+
 def read_export(raw: bytes) -> tuple:
     """([{'site', 'login', 'host'}, ...], how many rows have no site that can be used)"""
     if len(raw) > FILE_MAX:
@@ -33,7 +37,7 @@ def read_export(raw: bytes) -> tuple:
     try:
         text = raw.decode('utf-16' if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig')
     except UnicodeError:
-        raise MovingError('That file is not an export this app can read. Export as CSV.') from None
+        raise MovingError(NOT_ONE) from None
     first = text.lstrip().partition('\n')[0]
     csv.field_size_limit(FILE_MAX)
     try:
@@ -42,7 +46,7 @@ def read_export(raw: bytes) -> tuple:
         address = next((names.index(n) for n in _ADDRESS if n in names), None)
         logins = [names.index(n) for n in _LOGIN if n in names]
         if address is None or not logins:
-            raise MovingError('That file has no columns for the site and the username. Export as CSV.')
+            raise MovingError('That file has no columns for the site and the username. ' + AS_CSV)
         out, seen, skipped = [], set(), 0
         for row in rows:
             if not any(c.strip() for c in row):
@@ -58,7 +62,7 @@ def read_export(raw: bytes) -> tuple:
                 out.append(one)
         return out, skipped
     except csv.Error:
-        raise MovingError('That file is not an export this app can read. Export as CSV.') from None
+        raise MovingError(NOT_ONE) from None
 
 
 def _host(text: str) -> str:

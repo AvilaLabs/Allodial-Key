@@ -199,7 +199,7 @@ public final class Sites {
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
     private final TreeMap<String, Passkey> passkeys = new TreeMap<>();
-    /** Slot -> the first everyday key made from the seed it has now. */
+    /** Slot -> the everyday keys before this one are from a seed it had. */
     private final TreeMap<Integer, Integer> replaced = new TreeMap<>();
 
     Sites copy() {
@@ -294,7 +294,8 @@ public final class Sites {
         put(e, "", e.now, null, true);
     }
 
-    /** The seed in this slot was replaced on the device, and this is the first everyday key since. */
+    /** The seed in this slot was replaced on the device, and no everyday key before this one is from the new seed.  Whoever
+     * has the list says it of the last key they had from the old one, and the latest of them is right. */
     void seedReplaced(int generation, int slot) {
         replaced.merge(slot, generation, Math::max);
         entries.replaceAll((id, e) -> marked(e));
@@ -319,6 +320,8 @@ public final class Sites {
      * it, so such a list may add sites, and changes nothing about one that is here already. */
     int merge(Sites other, boolean earlier) {
         int n = 0;
+        Map<String, Integer> used = numbers(Passwords.NUMBER_MAX);
+        other.numbers(earlier ? EARLIER_NUMBER_MAX : Passwords.NUMBER_MAX).forEach((site, most) -> used.merge(site, most, Math::max));
         if (!earlier) other.replaced.forEach((slot, generation) -> seedReplaced(generation, slot));
         Map<List<Object>, String> same = new HashMap<>();
         for (Entry e : shown()) same.put(e.what(), e.id);
@@ -347,7 +350,27 @@ public final class Sites {
             passkeys.put(e.id, e);
             if (!e.gone || mine != null && !mine.gone) n++;
         }
+        Map<String, Integer> left = numbers(Passwords.NUMBER_MAX);
+        used.forEach((site, most) -> {
+            if (most <= left.getOrDefault(site, -1) || entries.size() >= SITES_MAX) return;
+            Entry e = used(site, most);     // it was in a version that has lost to another
+            entries.put(e.id, e);
+        });
         return n;
+    }
+
+    /** Site -> the highest number used there, of those up to `most`. */
+    private Map<String, Integer> numbers(int most) {
+        Map<String, Integer> out = new HashMap<>();
+        for (Entry e : entries.values()) for (How h : new How[] {e.now, e.before})
+            if (h != null && h.number <= most) out.merge(e.site, h.number, Math::max);
+        return out;
+    }
+
+    /** An entry that only keeps this number from being given out again, the same on every computer (_used in sites.py). */
+    private static Entry used(String site, int number) {
+        byte[] hash = Bytes.sha256(("used " + site + ' ' + number).getBytes(StandardCharsets.UTF_8));
+        return new Entry(Bytes.hex(hash).substring(0, 16), site, "", new How(false, Style.LONG, 0, number, false, 1), null, 1, true);
     }
 
     /** The everyday keys that a password in the list needs. */

@@ -140,10 +140,13 @@ def _looks(image: QImage):
 
 def _attached(raw: bytes):
     """The list attached to one of our PDFs, or None."""
-    for m in re.finditer(rb'stream\r?\n', raw):
+    end = 0
+    while m := re.compile(rb'stream\r?\n').search(raw, end):        # one after the other, so that no file takes long
         end = raw.find(b'endstream', m.end())
-        part = raw[m.end():end]
-        if end < 0 or len(part) > 2 * S.CARRIED_MAX:
+        if end < 0:
+            break
+        part, end = raw[m.end():min(end, m.end() + 2 * S.CARRIED_MAX + 1)], end + 9
+        if len(part) > 2 * S.CARRIED_MAX:
             continue
         try:
             part = zlib.decompressobj().decompress(part, 2 * S.CARRIED_MAX)
