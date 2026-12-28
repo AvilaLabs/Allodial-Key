@@ -13,12 +13,12 @@ from authority import sites as S
 from authority.device import TOO_OFTEN, DeviceError
 from authority.secret_store import get_everyday, record_branches
 
-from . import replace, words
+from . import hot, replace, words
+from .computers import Book
 from .setup import SetupError
 
 IDENTITY = 0
 NAME = 'carried.json'
-NOTHING = bytes(32).hex()        # the hash of no list on the device
 NEVER, SAME, CHANGED, OLD_SOFTWARE, NEWER_KEY, EARLIER_KEY, NEWER_APP, TOO_LONG, LATER, CLOSED = \
     'never', 'same', 'changed', 'software', 'newer', 'earlier', 'app', 'long', 'later', 'closed'
 
@@ -35,9 +35,10 @@ def _last(home: str) -> dict:
     try:
         with open(os.path.join(home, NAME), encoding='utf-8') as f:
             d = json.load(f)
-        return {'state': str(d['state']), 'device': str(d['device']), 'file': str(d['file']), 'number': int(d['number'])}
+        return {'state': str(d['state']), 'device': str(d['device']), 'file': str(d['file']), 'number': int(d['number']),
+                'key': int(d['key'])}
     except (OSError, ValueError, KeyError, TypeError):
-        return {'state': NEVER, 'device': '', 'file': '', 'number': 0}
+        return {'state': NEVER, 'device': '', 'file': '', 'number': 0, 'key': -1}
 
 
 def _note(home: str, **now):
@@ -114,9 +115,7 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
     record, last = get_everyday(store, IDENTITY), _last(home)
     now, branches = record['generation'], record_branches(record)
     file = S.read(home)
-    same = last['state'] == SAME and last['file'] == _hash(file)
-    if now and file is None and last['device'] == NOTHING:
-        same = False        # the key was replaced with no site in any list
+    same = last['state'] == SAME and last['file'] == _hash(file) and last['key'] == now     # with no site here the file tells nothing
     had = last['device'] if same else last['file'].rpartition(' ')[2] if last['state'] == CLOSED and not over else ''
     digest, raw = dev.get_list(unless=bytes.fromhex(had) if had else None)
     if last['state'] == CLOSED and not over and last['file'] == _which(store, digest):
@@ -131,23 +130,23 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
         return 0
     opened = over or not raw or digest.hex() == last['device']      # nothing is in it that is not here
     if made_with is not None and made_with <= now:
-        keys = branches if made_with == now else replace.earlier(store, made_with)
-        if not keys and not opened and not _opened(S.read(home), store).gone(made_with, 1):
+        keys = replace.keys(store, made_with)
+        if not keys and not opened:
             if not ask:
                 _note(home, state=EARLIER_KEY)
                 return 0
             ask()
-            keys = dev.get_everyday_branches(made_with, IDENTITY)
+            keys = [dev.get_everyday_branches(made_with, IDENTITY)]
         try:
             try:
-                theirs = S.fitted(keys, lambda b: S.Sites.carried(raw, b))[1] if keys else None
+                theirs = _open(keys, raw)[1] if keys else None
             except S.NewerApp:
                 raise
             except S.SitesError:        # this computer may have that key from before seeds were added to the device
-                if opened or not ask or len(dev.seed_marks()[0]) <= len(keys):
+                if opened or not ask or len(dev.seed_marks()[0]) <= max(map(len, keys)):
                     raise
                 ask()
-                theirs = S.fitted(dev.get_everyday_branches(made_with, IDENTITY), lambda b: S.Sites.carried(raw, b))[1]
+                theirs = _open([dev.get_everyday_branches(made_with, IDENTITY)], raw)[1]
             opened = opened or bool(keys)
         except S.NewerApp:
             _note(home, state=NEWER_APP)
@@ -162,7 +161,7 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
         ours, n = _opened(file, store), 0
         if theirs:
             before = ours.inside()
-            n = ours.merge(theirs, earlier=made_with < now)
+            n = ours.take(theirs, earlier=made_with < now)
             if ours.inside() != before or (file is None and not theirs.empty()):
                 file = ours.seal(branches, IDENTITY, now)
                 S.write(os.path.join(home, S.NAME), file)
@@ -180,18 +179,73 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
                 raise
             _note(home, state=LATER)        # it still has the list it had, and the next sync tries again
             return n
-    _note(home, state=SAME, device=digest.hex(), file=_hash(file))
+    _note(home, state=SAME, device=digest.hex(), file=_hash(file), key=now)
     return n
 
 
+def renew(dev, home: str, store):
+    """Give this computer the next everyday key.  Another one may have used the device since, so first comes what its list has.
+    Afterwards the device has the list with the new number, or else another computer could give that number to another key."""
+    if isinstance(dev, hot.Seed):
+        return replace.move(dev, home, store)
+    changed = replace.compare(Book(home), *dev.seed_marks()) != replace.SAME
+    generation, branches, theirs = _there(dev, store)
+    if generation is not None and generation > get_everyday(store, IDENTITY)['generation'] and changed:
+        # the key that another computer has from the new seeds does for this one too
+        replace.move(dev, home, store, generation, branches, theirs=(generation, theirs))
+    else:
+        replace.move(dev, home, store, theirs=(generation, theirs))
+    carry_new(dev, home, store)
+
+
+def carry_new(dev, home: str, store):
+    try:
+        sync(dev, home, store)
+    except (DeviceError, SetupError):
+        pass
+    if state(home)[0] not in (SAME, OLD_SOFTWARE):
+        raise SetupError(words.NOT_CARRIED)
+
+
+def _there(dev, store) -> tuple:
+    """(its number, that key, the list) of the list on the device, or three times None.  The key is kept, so that the number of
+    the next one is past it."""
+    none = None, None, None
+    try:
+        raw = dev.get_list()[1]
+    except DeviceError as e:
+        if e.code != S.UNKNOWN_METHOD:
+            raise
+        return none
+    generation = _generation(raw)
+    if generation is None or generation > get_everyday(store, IDENTITY)['generation'] + P.REPLACE_STEP:
+        return none
+    theirs = None
+    try:
+        branches, theirs = _open(replace.keys(store, generation), raw)
+    except S.NewerApp as e:
+        branches = e.branches
+    except S.SitesError:
+        branches = dev.get_everyday_branches(generation, IDENTITY)
+        try:
+            branches, theirs = _open([branches], raw)
+        except S.NewerApp as e:
+            branches = e.branches
+        except S.SitesError:        # anybody can write a number on a list
+            return none
+        replace.keep(store, generation, branches)
+    return generation, branches, theirs
+
+
+def _open(keys: list, raw: bytes) -> tuple:
+    return S.opened_by(keys, lambda b: S.Sites.carried(raw, b))
+
+
 def _opened(raw, store) -> S.Sites:
-    if raw is None:
-        return S.Sites()
-    generation = S.Sites.head(raw)['generation']
-    keys = replace.earlier(store, generation)
-    if not keys:
+    sites = replace.open_list(store, raw) if raw is not None else S.Sites()
+    if sites is None:
         raise SetupError('Open the passwords page first: the list there needs an earlier key.')
-    return S.fitted(keys, lambda b: S.Sites.open(raw, b, IDENTITY, generation))[1]
+    return sites
 
 
 def _generation(raw: bytes):

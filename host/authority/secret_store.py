@@ -503,7 +503,7 @@ class SecretService:
 # -- the stores --------------------------------------------------------------------------------------
 
 _NAME = {'everyday': re.compile(r'[0-9]{1,10}(-[0-9]{1,10})?'), 'holder': re.compile(r'[0-9a-f]{32}'),
-         'earlier': re.compile(r'[0-9]{1,10}-[0-9]{1,10}'), 'seed': re.compile(r'[0-9]{1,10}')}
+         'earlier': re.compile(r'[0-9]{1,10}-[0-9]{1,10}-[0-9a-f]{12}'), 'seed': re.compile(r'[0-9]{1,10}')}
 
 
 def label(kind: str, name: str) -> str:
@@ -513,10 +513,15 @@ def label(kind: str, name: str) -> str:
                 kind, f'Allodial Key holder secret {name[:8]}')
 
 
+def named(kind: str, name: str) -> bool:
+    """Whether it is a name that is used now.  Others may still be there from before 0.1.0."""
+    return bool(_NAME[kind].fullmatch(name))
+
+
 def check_kind_name(kind: str, name: str):
     if kind not in KINDS:
         raise SecretStoreError(f'unknown kind {kind!r}')
-    if not _NAME[kind].fullmatch(name):
+    if not named(kind, name):
         raise SecretStoreError(f'bad {kind} name {name!r}')
 
 
@@ -632,7 +637,7 @@ class KeyringStore:
             out = []
             for item in svc.search(self._attrs(kind)):
                 a = svc.attributes(item)
-                if a.get('application') == self.application and a.get('kind') == kind and 'name' in a:
+                if a.get('application') == self.application and a.get('kind') == kind and named(kind, a.get('name', '')):
                     out.append(a['name'])
             return sorted(out)
         return self._op(f)
@@ -642,11 +647,11 @@ class FileStore:
     """Files in a directory, byte for byte as before: everyday-N.json, and holder-secrets.json."""
 
     HOLDERS = 'holder-secrets.json'
-    _KEYS = re.compile(r'(everyday|earlier|seed)-([0-9]{1,10}(?:-[0-9]{1,10})?)\.json')
+    _KEYS = re.compile(r'(everyday|earlier|seed)-([0-9]{1,10}(?:-[0-9]{1,10}(?:-[0-9a-f]{12})?)?)\.json')
 
     @staticmethod
     def _plain(name: str) -> str:
-        return '-'.join(str(int(x)) for x in name.split('-'))
+        return '-'.join(x if len(x) == 12 else str(int(x)) for x in name.split('-'))
 
     def __init__(self, directory: str):
         self.dir = directory
@@ -711,8 +716,8 @@ class FileStore:
             found = [self._KEYS.fullmatch(n) for n in os.listdir(self.dir)]
         except FileNotFoundError:
             return []
-        return sorted((self._plain(m[2]) for m in found if m and m[1] == kind),
-                      key=lambda n: [int(x) for x in n.split('-')])
+        return sorted((self._plain(m[2]) for m in found if m and m[1] == kind and named(kind, m[2])),
+                      key=lambda n: ([int(x) for x in n.split('-')[:2]], n))
 
     def secret_files(self) -> list:
         """The files in this directory that hold secrets."""

@@ -869,11 +869,11 @@ class Grow(Base):
         rec, h = self.make(1, 1)
         h.kept[3] = h._everyday_branches(3)
         h.add_seeds([new_seed(), new_seed()])
-        for g in (0, 3, 17, -1):           # not above, made of fewer seeds, too far
+        for g in (0, 3, 65, -1):           # not above, made of fewer seeds, too far
             with self.assertRaisesRegex(HolderError, 'too far'):
                 h.grow(rec.info(), CTX, g)
-        body = h.grow(rec.info(), CTX, 16)
-        self.assertEqual(body['generation'], 16)
+        body = h.grow(rec.info(), CTX, 64)
+        self.assertEqual(body['generation'], 64)
         self.assertTrue(rec.move(body)['ok'])
 
     def test_other_seeds_do_not_count_as_added(self):

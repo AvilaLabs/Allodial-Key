@@ -37,6 +37,7 @@ from authority.cli import Home
 from authority.holder import SoftwareHolder
 from authority.secret_store import FileStore, everyday_record, put_everyday
 from browser import helper, install
+from tests.listed import now, seen
 from tests.test_browser import BRANCH, SEED, Site, device, everyday
 
 HOST = install.HOST
@@ -460,8 +461,9 @@ class Setup:
         self.helper(self.real_program)
         self.store = FileStore(self.home)
         put_everyday(self.store, 0, everyday_record(0, 0, [BRANCH]))
+        seen(self.home)
         self.sites = S.Sites()
-        self.shop = self.sites.add('shop.example', 0, 'me@mail.example')['id']
+        self.shop = self.sites.add('shop.example', now(), 'me@mail.example')['id']
         self.save()
 
     def shop_with_keys(self, **kw):
@@ -644,7 +646,7 @@ class Common(Setup):
         self.browser.open('about:blank')
         self.click('only at an https address')
         self.picture('no-address')
-        self.sites.add('localhost', 0)
+        self.sites.add('localhost', now())
         self.save()
         self.open(f'http://localhost:{self.plain_port}/login')
         self.click('Filled in')
@@ -683,7 +685,7 @@ class Common(Setup):
 
     def test_the_page_moves_on_while_the_device_is_asked(self):
         self.fake_device()
-        self.sites.add('bank.example', 0, 'me', S.DEVICE)
+        self.sites.add('bank.example', now(), 'me', S.DEVICE)
         self.save()
         for path in ('https://evil.example%s/login' % self.browser.suffix, self.url('/login', 'bank.example')):
             self.flag('slow')
@@ -719,7 +721,7 @@ class Common(Setup):
         self.click('Only the password the site has now')
         self.assertEqual(self.values(), {'nick': 'Bo', 'old_password': everyday('shop.example'), 'new_password': '',
                                          'confirm': ''})
-        self.sites.change(self.shop, 0)
+        self.sites.change(self.shop, now())
         self.save()
         self.open(self.url('/change'))
         self.click('being changed')
@@ -736,7 +738,7 @@ class Common(Setup):
             self.assertEqual(self.values()['pass'], everyday('shop.example', number))
 
     def test_two_accounts(self):
-        self.sites.add('shop.example', 0, 'work@mail.example')
+        self.sites.add('shop.example', now(), 'work@mail.example')
         self.save()
         self.open(self.url('/login'))
         self.click('Which account?')
@@ -760,7 +762,7 @@ class Common(Setup):
 
     def test_device_only(self):
         self.fake_device()
-        self.sites.add('bank.example', 0, 'me', S.DEVICE)
+        self.sites.add('bank.example', now(), 'me', S.DEVICE)
         self.save()
         self.open(self.url('/login', 'bank.example'))
         self.flag('LOCKED')
@@ -1087,7 +1089,7 @@ class InTorBrowser(Common, unittest.TestCase):
         self.browser.connect()
         self.page_says('Sign in with your key', 240, f'https://{name}/')        # it takes a while to be found
         self.signs_in(site)
-        self.sites.add(name, 0, 'me@mail.example')
+        self.sites.add(name, now(), 'me@mail.example')
         self.save()
         self.browser.in_page('void (document.body.innerHTML = %s)' % json.dumps(SIGN_IN))
         self.click('Filled in')

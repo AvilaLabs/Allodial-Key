@@ -128,7 +128,7 @@ class Program(I.Running):
         p, link = self.mine()
         (yours,) = [m for m in sent if m['do'] == 'yours']
         self.assertEqual(yours['keys'], {0: K.everyday_seckey_from_branches([K.everyday_branch(R.SEEDS[0], 0, 0)], I.DOMAIN).hex()})
-        for cc, k in replace.earlier(self.store, 0):
+        for cc, k in replace.keys(self.store, 0)[0]:
             self.assertNotIn(k.hex(), json.dumps(sent))
         if not os.path.exists('/proc'):         # only Linux shows a program's surroundings
             return

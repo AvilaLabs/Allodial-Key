@@ -368,6 +368,10 @@ NOT_ITS_SEED = ('This device has another seed than this computer knows. If you u
                 'Device page in the app says more. Nothing was made.')
 CONTINUE_FIRST = 'The seeds on the device have changed since this computer last used it. Continue on the Device page in the app first.'
 SYNC_LATER = 'The device takes no more changes to its list for now. Nothing is lost. Sync again in ten minutes.'
+KEY_GONE = ('That password was made from a seed that has since been replaced, with a key that neither this computer nor the device '
+            'has. Use the site\'s own way to reset it.')
+SEEDS_GONE = ('This password was made from seeds that the device does not have, or no longer has together. If you use a passphrase, it '
+              'may have been entered wrongly. Otherwise use the site\'s own way to reset the password.')
 NOT_CARRIED = ('This computer has its new key, but the device could not take the list with that number on it. Sync before you '
                'replace the key on another computer, or both could get the same number.')
 

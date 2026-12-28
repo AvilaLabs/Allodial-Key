@@ -562,18 +562,18 @@ class Counters(Base):
         self.assertTrue(self.rec.signup(body)['ok'])         # 1023 is the most
         self.assertEqual(self.acct()['generation'], 1023)
 
-    def test_replace_steps_are_at_most_16(self):
+    def test_replace_steps_are_at_most_64(self):
         self.signup()
-        for g in (0, 17, 100, K.INDEX_MAX):                  # not greater than stored, or too far
+        for g in (0, 65, 100, K.INDEX_MAX):                  # not greater than stored, or too far
             owner = SoftwareHolder(SEED)
             body = (owner.replace(self.info(), CTX, g) if g <= P.GENERATION_MAX
                     else dict(owner.replace(self.info(), CTX, 1), generation=g))
             self.refused(self.rec.replace(body), 'generation must grow')
         self.assertEqual(self.acct()['generation'], 0)
-        self.assertTrue(self.rec.replace(SoftwareHolder(SEED).replace(self.info(), CTX, 16))['ok'])
-        self.assertTrue(self.rec.replace(SoftwareHolder(SEED, 0, 16).replace(self.info(), CTX, 32))['ok'])
-        self.refused(self.rec.replace(SoftwareHolder(SEED, 0, 32).replace(self.info(), CTX, 49)), 'at most 16')
-        self.assertTrue(self.rec.replace(SoftwareHolder(SEED, 0, 32).replace(self.info(), CTX, 48))['ok'])
+        self.assertTrue(self.rec.replace(SoftwareHolder(SEED).replace(self.info(), CTX, 64))['ok'])
+        self.assertTrue(self.rec.replace(SoftwareHolder(SEED, 0, 64).replace(self.info(), CTX, 128))['ok'])
+        self.refused(self.rec.replace(SoftwareHolder(SEED, 0, 128).replace(self.info(), CTX, 193)), 'at most 64')
+        self.assertTrue(self.rec.replace(SoftwareHolder(SEED, 0, 128).replace(self.info(), CTX, 192))['ok'])
         # the holder will not ask for more than the device signs
         with self.assertRaises(HolderError):
             SoftwareHolder(SEED).replace(self.info(), CTX, 1024)

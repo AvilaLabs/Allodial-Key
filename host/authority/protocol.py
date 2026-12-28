@@ -23,7 +23,7 @@ NO_CONTACT = 'none'
 # Counters move in bounded steps, so that none can be driven to its ceiling and freeze the account
 GENERATION_MAX = 1023           # the device's own bound on any generation
 SIGNUP_GENERATION_MAX = 1023    # sign-up: a generation below 1024
-REPLACE_STEP = 16               # replace: greater than the stored generation, at most this much more
+REPLACE_STEP = 64               # replace: greater than the stored generation, at most this much more
 COUNTER_STEP = 1024             # contact sequence and chain series: greater than stored, at most this much more
 DEVICE_SEQUENCE_MAX = 2**20     # the most the device signs for a sequence or a series
 STATEMENT_STARTS = ('sign up', 'sign in', 'contact', 'chain', 'swap', 'move')

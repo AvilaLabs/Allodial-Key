@@ -29,13 +29,16 @@ public class Trouble extends Exception {
         this.what = what;
     }
 
-    /** An everyday key that is not here, which the device can give. */
+    /** An everyday key that is not here, which the device may be able to give. */
     public static final class NeedsKey extends Trouble {
         public final int generation;
+        /** The password it is for.  Null if it is for a list. */
+        public final Sites.How how;
 
-        public NeedsKey(int generation) {
+        public NeedsKey(int generation, Sites.How how) {
             super(What.KEY_GONE, "generation " + generation);
             this.generation = generation;
+            this.how = how;
         }
     }
 }

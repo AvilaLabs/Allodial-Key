@@ -13,7 +13,7 @@ final class Take {
             Vault.saveList(on);
         } catch (Trouble.NeedsKey k) {
             boolean newer = k.generation > Vault.keep.generation();
-            on.go(Cable.key(on, newer ? R.string.key_newer : R.string.key_earlier, k.generation, raw,
+            on.go(Cable.key(on, newer ? R.string.key_newer : R.string.key_earlier, k, raw,
                 () -> list(on, p, raw)));
             return;
         } catch (Trouble t) {

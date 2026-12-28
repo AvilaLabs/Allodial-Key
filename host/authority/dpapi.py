@@ -6,7 +6,7 @@ import os
 import re
 from ctypes import c_uint32, c_void_p
 
-from .secret_store import HINT, KINDS, SecretStoreError, check_kind_name
+from .secret_store import HINT, KINDS, SecretStoreError, check_kind_name, named
 from .sites import write
 from .system import patiently
 
@@ -74,4 +74,4 @@ class DpapiStore:
             found = [self._FILE.fullmatch(n) for n in os.listdir(self.dir)]
         except FileNotFoundError:
             return []
-        return sorted(m[2] for m in found if m and m[1] == kind)
+        return sorted(m[2] for m in found if m and m[1] == kind and named(kind, m[2]))

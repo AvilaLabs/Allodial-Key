@@ -35,32 +35,31 @@ public final class Sites {
 
     /** How a password is made. */
     public static final class How {
-        public final boolean device, old;
+        public final boolean device;
         public final Style style;
         public final int generation, number;
         /** From how many seeds, the first ones.  The device may have got more since. */
         public final int seeds;
+        /** A mark of the very key, or of those seeds: a number may have been given to two keys (sites.py). */
+        final String of;
 
-        How(boolean device, Style style, int generation, int number, boolean old, int seeds) {
+        How(boolean device, Style style, int generation, int number, int seeds, String of) {
             this.device = device;
             this.style = style;
             this.generation = generation;
             this.number = number;
-            this.old = old;
             this.seeds = seeds;
+            this.of = of;
         }
 
         static How read(Object o) throws Json.Bad {
-            // `seeds` was not written before it was a part: there was one
-            Map<?, ?> d = o instanceof Map && !((Map<?, ?>) o).containsKey("seeds")
-                ? map(o, "kind", "style", "generation", "number", "old")
-                : map(o, "kind", "style", "generation", "number", "old", "seeds");
-            int seeds = d.containsKey("seeds") ? (int) number(d.get("seeds"), Passwords.SEEDS_MAX) : 1;
+            Map<?, ?> d = map(o, "kind", "style", "generation", "number", "seeds", "of");
+            int seeds = (int) number(d.get("seeds"), Passwords.SEEDS_MAX);
             boolean device = "device".equals(d.get("kind"));
             Style style = Style.of(d.get("style"));
             if (!device && !"everyday".equals(d.get("kind")) || style == null || seeds == 0) throw new Json.Bad("how");
             return new How(device, style, (int) number(d.get("generation"), GENERATION_MAX),
-                (int) number(d.get("number"), Passwords.NUMBER_MAX), bool(d.get("old")), seeds);
+                (int) number(d.get("number"), Passwords.NUMBER_MAX), seeds, mark(d.get("of")));
         }
 
         Map<String, Object> json() {
@@ -69,16 +68,47 @@ public final class Sites {
             d.put("style", style.key());
             d.put("generation", generation);
             d.put("number", number);
-            d.put("old", old);
             d.put("seeds", seeds);
+            d.put("of", of);
             return d;
         }
-
-        How marked(boolean gone) { return new How(device, style, generation, number, old || device && gone, seeds); }
 
         @Override public boolean equals(Object o) { return o instanceof How && json().equals(((How) o).json()); }
 
         @Override public int hashCode() { return json().hashCode(); }
+    }
+
+    /** What a password would be made with at this moment. */
+    public static final class Now {
+        final int generation;
+        private final List<Branch> branches;
+        private final List<byte[]> marks;
+        private final Map<Integer, String> keys = new HashMap<>(), seeds = new HashMap<>();
+
+        /** The everyday key in use, and the marks of the seeds it is made from. */
+        Now(int generation, List<Branch> branches, List<byte[]> marks) {
+            this.generation = generation;
+            this.branches = branches;
+            this.marks = marks;
+        }
+
+        /** Empty if it is not known. */
+        private String of(boolean device, int n) {
+            if (n > (device ? marks.size() : branches.size())) return "";
+            return device ? seeds.computeIfAbsent(n, x -> Passwords.seedsId(marks.subList(0, x)))
+                : keys.computeIfAbsent(n, x -> Passwords.keyId(branches.subList(0, x)));
+        }
+
+        How how(boolean device, Style style, int number) {
+            int n = device ? marks.size() : branches.size();
+            return new How(device, style, generation, number, n, of(device, n));
+        }
+
+        /** Whether it was made with a key or a seed that has been replaced since. */
+        boolean isOld(How h) {
+            String of = of(h.device, h.seeds);
+            return !h.device && h.generation < generation || !of.isEmpty() && !of.equals(h.of);
+        }
     }
 
     /** A site.  `before` is how to make the password it still has, while it is being given a new one. */
@@ -136,7 +166,7 @@ public final class Sites {
         byte[] rank() {
             StringBuilder t = new StringBuilder(site + '\n' + login);
             for (How h : new How[] {now, before}) t.append('\n').append(h == null ? "-" : (h.device ? "device|"
-                : "everyday|") + h.style.key() + '|' + h.generation + '|' + h.number + '|' + (h.old ? 1 : 0) + '|' + h.seeds);
+                : "everyday|") + h.style.key() + '|' + h.generation + '|' + h.number + '|' + h.seeds + '|' + h.of);
             return Bytes.sha256(t.toString().getBytes(StandardCharsets.UTF_8));
         }
 
@@ -145,25 +175,26 @@ public final class Sites {
             return !gone && Math.max(now.number, before == null ? 0 : before.number) <= EARLIER_NUMBER_MAX;
         }
 
-        /** Whether its password comes from a key that was replaced since. */
-        public boolean isOld(int generation) { return now.old || !now.device && now.generation < generation; }
+        /** Whether its password comes from a key or a seed that was replaced since. */
+        public boolean isOld(Now n) { return n.isOld(now); }
     }
 
     /** A passkey (docs/PASSKEYS.md).  The phone uses none yet: it keeps them for the computer. */
     static final class Passkey {
-        final String id, site, user, login;
+        final String id, site, user, login, of;
         final int generation, seeds;
         final long changed;
         final boolean gone;
 
         Passkey(Object o) throws Json.Bad {
-            Map<?, ?> d = map(o, "id", "site", "user", "login", "generation", "seeds", "changed", "gone");
+            Map<?, ?> d = map(o, "id", "site", "user", "login", "generation", "seeds", "of", "changed", "gone");
             id = text(d.get("id"));
             site = text(d.get("site"));
             user = text(d.get("user"));
             login = text(d.get("login"));
             generation = (int) number(d.get("generation"), GENERATION_MAX);
             seeds = (int) number(d.get("seeds"), Passwords.SEEDS_MAX);
+            of = mark(d.get("of"));
             changed = when(d.get("changed"));
             gone = bool(d.get("gone"));
             if (!id.matches("[0-9a-f]{" + 2 * PASSKEY_ID + "}") || !user.matches("([0-9a-f]{2}){0," + USER_MAX + "}")
@@ -180,6 +211,7 @@ public final class Sites {
             d.put("login", login);
             d.put("generation", generation);
             d.put("seeds", seeds);
+            d.put("of", of);
             d.put("changed", changed);
             d.put("gone", gone);
             return d;
@@ -192,20 +224,17 @@ public final class Sites {
         }
 
         private byte[] rank() {
-            return Bytes.sha256((site + '\n' + user + '\n' + login + '\n' + generation + '|' + seeds)
+            return Bytes.sha256((site + '\n' + user + '\n' + login + '\n' + generation + '|' + seeds + '|' + of)
                 .getBytes(StandardCharsets.UTF_8));
         }
     }
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
     private final TreeMap<String, Passkey> passkeys = new TreeMap<>();
-    /** Slot -> the everyday keys before this one are from a seed it had. */
-    private final TreeMap<Integer, Integer> replaced = new TreeMap<>();
 
     Sites copy() {
         Sites out = new Sites();
         out.entries.putAll(entries);
-        out.replaced.putAll(replaced);
         out.passkeys.putAll(passkeys);
         return out;
     }
@@ -257,22 +286,21 @@ public final class Sites {
         return Bytes.hex(id);
     }
 
-    /** `generation`, `seeds`: the newest everyday key here, and from how many seeds it is. */
-    Entry add(String site, int generation, int seeds, String login, boolean device) throws Trouble {
+    Entry add(String site, Now now, String login, boolean device) throws Trouble {
         login = cleanLogin(login);
         if (login == null) throw new Trouble(What.LOGIN_LONG);
         for (Entry e : shown()) if (e.site.equals(site) && e.login.equals(login)) throw new Trouble(What.IN_LIST);
         if (entries.size() >= SITES_MAX) throw new Trouble(What.LIST_FULL);
         if (!Passwords.nameValid(site)) throw new Trouble(What.NOT_A_SITE);
-        How how = new How(device, Style.LONG, generation, nextNumber(site), false, seeds);
+        How how = now.how(device, Style.LONG, nextNumber(site));
         return put(new Entry(newId(), site, login, how, null, 0, false), login, how, null, false);
     }
 
     /** Give a site a new password, and keep how to make the one it has until done() or undo(). */
-    Entry change(String id, int generation, int seeds, boolean device, Style style) throws Trouble {
+    Entry change(String id, Now now, boolean device, Style style) throws Trouble {
         Entry e = need(id);
         if (e.before != null) throw new Trouble(What.CHANGING);
-        return put(e, e.login, new How(device, style, generation, nextNumber(e.site), false, seeds), e.now, false);
+        return put(e, e.login, now.how(device, style, nextNumber(e.site)), e.now, false);
     }
 
     public Entry done(String id) throws Trouble {
@@ -294,39 +322,23 @@ public final class Sites {
         put(e, "", e.now, null, true);
     }
 
-    /** The seed in this slot was replaced on the device, and no everyday key before this one is from the new seed.  Whoever
-     * has the list says it of the last key they had from the old one, and the latest of them is right. */
-    void seedReplaced(int generation, int slot) {
-        replaced.merge(slot, generation, Math::max);
-        entries.replaceAll((id, e) -> marked(e));
-    }
-
-    /** The slots, of the first so many, whose seed was replaced since this everyday key. */
-    Set<Long> gone(int generation, int seeds) {
-        Set<Long> out = new HashSet<>();
-        replaced.headMap(seeds, true).forEach((slot, g) -> { if (generation < g) out.add((long) slot); });
-        return out;
-    }
-
-    /** With what an old seed made marked so.  That follows from the numbers, wherever the entry comes from, and is no
-     * change of the person's: one made on a computer meanwhile must not lose to it. */
-    private Entry marked(Entry e) {
-        return new Entry(e.id, e.site, e.login, e.now.marked(!gone(e.now.generation, e.now.seeds).isEmpty()), e.before == null ? null
-            : e.before.marked(!gone(e.before.generation, e.before.seeds).isEmpty()), e.changed, e.gone);
-    }
-
     /** Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
      * `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
      * it, so such a list may add sites, and changes nothing about one that is here already. */
     int merge(Sites other, boolean earlier) {
         int n = 0;
+        // of a site that is neither here nor added, an earlier key tells nothing: it could fill the list unseen
+        Set<String> sites = new HashSet<>();
+        for (Entry e : entries.values()) sites.add(e.site);
+        for (Entry e : other.entries.values()) if (e.isAddable()) sites.add(e.site);
         Map<String, Integer> used = numbers(Passwords.NUMBER_MAX);
-        other.numbers(earlier ? EARLIER_NUMBER_MAX : Passwords.NUMBER_MAX).forEach((site, most) -> used.merge(site, most, Math::max));
-        if (!earlier) other.replaced.forEach((slot, generation) -> seedReplaced(generation, slot));
+        other.numbers(earlier ? EARLIER_NUMBER_MAX : Passwords.NUMBER_MAX).forEach((site, most) -> {
+            if (!earlier || sites.contains(site)) used.merge(site, most, Math::max);
+        });
         Map<List<Object>, String> same = new HashMap<>();
         for (Entry e : shown()) same.put(e.what(), e.id);
-        for (Entry theirs : other.entries.values()) {
-            Entry e = marked(theirs), mine = entries.get(e.id);
+        for (Entry e : other.entries.values()) {
+            Entry mine = entries.get(e.id);
             if (earlier && (mine != null || !e.isAddable() || same.containsKey(e.what()))) continue;
             String twin = e.gone ? null : same.get(e.what());
             if (mine == null && twin != null && !other.entries.containsKey(twin)) {
@@ -359,6 +371,19 @@ public final class Sites {
         return n;
     }
 
+    /** merge() with the list on the device.  Whoever has an earlier key could fill this one until the device can carry it
+     * no more, so past half of that nothing sealed with one is taken (take() in sites.py). */
+    int take(Sites carried, boolean earlier) {
+        Sites had = copy();
+        int n = merge(carried, earlier);
+        if (!earlier || packed(text()).length <= Device.LIST_MAX / 2) return n;
+        entries.clear();
+        entries.putAll(had.entries);
+        passkeys.clear();
+        passkeys.putAll(had.passkeys);
+        return 0;
+    }
+
     /** Site -> the highest number used there, of those up to `most`. */
     private Map<String, Integer> numbers(int most) {
         Map<String, Integer> out = new HashMap<>();
@@ -370,14 +395,13 @@ public final class Sites {
     /** An entry that only keeps this number from being given out again, the same on every computer (_used in sites.py). */
     private static Entry used(String site, int number) {
         byte[] hash = Bytes.sha256(("used " + site + ' ' + number).getBytes(StandardCharsets.UTF_8));
-        return new Entry(Bytes.hex(hash).substring(0, 16), site, "", new How(false, Style.LONG, 0, number, false, 1), null, 1, true);
+        return new Entry(Bytes.hex(hash).substring(0, 16), site, "", new How(false, Style.LONG, 0, number, 1, "00".repeat(Passwords.ID)), null, 1, true);
     }
 
-    /** The everyday keys that a password in the list needs. */
-    Set<Integer> generations() {
-        Set<Integer> out = new HashSet<>();
-        for (Entry e : shown()) for (How h : new How[] {e.now, e.before}) if (h != null && !h.device)
-            out.add(h.generation);
+    /** What the everyday passwords in the list are made with. */
+    Set<How> everyday() {
+        Set<How> out = new HashSet<>();
+        for (Entry e : shown()) for (How h : new How[] {e.now, e.before}) if (h != null && !h.device) out.add(h);
         return out;
     }
 
@@ -396,11 +420,6 @@ public final class Sites {
         List<Object> all = new ArrayList<>();
         for (Entry e : in) all.add(e.json());
         Map<String, Object> d = new LinkedHashMap<>();
-        if (!replaced.isEmpty()) {
-            List<Object> slots = new ArrayList<>();
-            replaced.forEach((slot, generation) -> slots.add(Arrays.asList(slot, generation)));
-            d.put("replaced", slots);
-        }
         d.put("sites", all);
         if (!passkeys.isEmpty()) {
             List<Object> keys = new ArrayList<>();
@@ -477,17 +496,6 @@ public final class Sites {
             }
             if (all.size() > SITES_MAX || out.entries.size() != all.size()) throw new Json.Bad("entries");
             latest = 0;
-            if (d.containsKey("replaced")) {
-                if (!(d.get("replaced") instanceof List)) throw new Json.Bad("replaced");
-                for (Object o : (List<?>) d.get("replaced")) {
-                    if (!(o instanceof List) || ((List<?>) o).size() != 2) throw new Json.Bad("replaced");
-                    int slot = (int) number(((List<?>) o).get(0), Passwords.SEEDS_MAX);
-                    int g = (int) number(((List<?>) o).get(1), GENERATION_MAX);
-                    if (g == 0 || slot <= (out.replaced.isEmpty() ? 0 : out.replaced.lastKey())) throw new Json.Bad("replaced");
-                    out.replaced.put(slot, g);
-                    latest = Math.max(latest, g);
-                }
-            }
             if (d.containsKey("passkeys")) {
                 if (!(d.get("passkeys") instanceof List)) throw new Json.Bad("passkeys");
                 List<?> keys = (List<?>) d.get("passkeys");
@@ -513,18 +521,24 @@ public final class Sites {
     // -- as the device carries it, which has little room: the same, packed (carry() and carried() in sites.py)
 
     byte[] carry(List<Branch> branches, int generation) {
-        byte[] nonce = new byte[12], text = text();
+        byte[] nonce = new byte[12], text = text(), packed = packed(text);
         new SecureRandom().nextBytes(nonce);
-        byte[] packed = new byte[text.length + text.length / 1000 + 1024];      // never less than deflate can need
-        Deflater z = new Deflater(9);
-        z.setInput(text);
-        z.finish();
-        int n = z.deflate(packed);
-        z.end();
-        byte[] plain = Arrays.copyOf(packed, (n + 511) / 512 * 512), key = Passwords.listKey(branches);
+        byte[] plain = Arrays.copyOf(packed, (packed.length + 511) / 512 * 512), key = Passwords.listKey(branches);
         byte[] head = ByteBuffer.allocate(8).put(CARRIED).putInt(generation).array();
         byte[] out = Bytes.join(head, nonce, Aead.seal(key, nonce, carriedAad(generation), plain));
         Bytes.wipe(key, text, packed, plain);
+        return out;
+    }
+
+    private static byte[] packed(byte[] text) {
+        byte[] room = new byte[text.length + text.length / 1000 + 1024];      // never less than deflate can need
+        Deflater z = new Deflater(9);
+        z.setInput(text);
+        z.finish();
+        int n = z.deflate(room);
+        byte[] out = Arrays.copyOf(room, n);
+        z.end();
+        Bytes.wipe(room);
         return out;
     }
 
@@ -621,6 +635,11 @@ public final class Sites {
 
     static String text(Object o) throws Json.Bad {
         if (!(o instanceof String)) throw new Json.Bad("text");
+        return (String) o;
+    }
+
+    private static String mark(Object o) throws Json.Bad {
+        if (!text(o).matches("[0-9a-f]{" + 2 * Passwords.ID + "}")) throw new Json.Bad("mark");
         return (String) o;
     }
 

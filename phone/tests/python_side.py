@@ -17,7 +17,7 @@ from authority.holder import SoftwareHolder     # noqa: E402
 from authority.recognizer import Recognizer     # noqa: E402
 from browser import address     # noqa: E402
 from authority.secret_store import FileStore, StoreHolder     # noqa: E402
-from desktop import carry, computers, qr, replace      # noqa: E402
+from desktop import carry, computers, hot, qr, replace      # noqa: E402
 
 WORDS = ['abandon ' * 11 + 'about', 'legal winner thank year wave sausage worth useful legal winner thank yellow',
          'zoo ' * 11 + 'wrong']
@@ -36,22 +36,26 @@ def branches(generation, seeds):
     return [K.everyday_branch(s, 0, generation) for s in seeds]
 
 
+def now(generation: int, seeds: int) -> S.Now:
+    return S.Now(generation, branches(generation, SEEDS[:seeds]), [hot.mark_of(s) for s in SEEDS[:seeds]])
+
+
 def pack(bs) -> str:
     return ' '.join(c.hex() + k.hex() for c, k in bs)
 
 
 def a_list(rng, n: int, clock=1_800_000_000) -> S.Sites:
-    s = S.Sites(replaced={1: 1, 3: 2})
+    s = S.Sites()
     S.time.time = lambda: clock
     for i in range(n):
-        s.add(f's{i % 7}.example', i % 3, f'{rng.choice(LOGINS)} {i}', rng.choice([S.EVERYDAY, S.DEVICE]), rng.choice(list(W.STYLES)), rng.choice([1, 1, 3, 15]))
+        s.add(f's{i % 7}.example', now(i % 3, rng.choice([1, 1, 3])), f'{rng.choice(LOGINS)} {i}', rng.choice([S.EVERYDAY, S.DEVICE]), rng.choice(list(W.STYLES)))
     for e in s.shown()[::3]:
-        s.change(e['id'], 2, seeds=3)
+        s.change(e['id'], now(2, 3))
     s.remove(s.shown()[0]['id'])
     for i in range(n // 4):
         s.add_passkey(rng.randbytes(32), f's{i % 7}.example', rng.randbytes(rng.choice([0, 1, 16, 64])),
-                      f'{rng.choice(LOGINS)} {i}', i % 3, rng.choice([1, 3, 15])) if i % 4 else \
-            s.add_passkey(rng.randbytes(32), 'long.example', rng.randbytes(64), '', 0, 1)
+                      f'{rng.choice(LOGINS)} {i}', now(i % 3, rng.choice([1, 3]))) if i % 4 else \
+            s.add_passkey(rng.randbytes(32), 'long.example', rng.randbytes(64), '', now(0, 1))
     s.remove_passkey(s.shown_passkeys()[1]['id'])
     return s
 
@@ -136,19 +140,19 @@ def make(d: str):
     # one list, then changed apart in two places
     one = a_list(rng, 20)
     write('merge0.sealed', one.seal(branches(2, SEEDS[:1]), 0, 2))
-    two = S.Sites(list(one.entries.values()), one.replaced, list(one.passkeys.values()))
+    two = S.Sites(one.entries.values(), one.passkeys.values())
     S.time.time = lambda: 1_800_000_100
     ids = [e['id'] for e in one.shown() if not e['before']]
-    two.change(ids[0], 2)
+    two.change(ids[0], now(2, 1))
     two.remove(ids[1])
-    two.add('new.example', 2)
+    two.add('new.example', now(2, 1))
     two.remove_passkey(two.shown_passkeys()[0]['id'])
-    two.add_passkey(rng.randbytes(32), 'new.example', b'me', 'me', 2, 1)
+    two.add_passkey(rng.randbytes(32), 'new.example', b'me', 'me', now(2, 1))
     write('merge1.sealed', two.seal(branches(2, SEEDS[:1]), 0, 2))
     S.time.time = lambda: 1_800_000_050
-    one.change(ids[0], 2, style=W.SYMBOL)
+    one.change(ids[0], now(2, 1), style=W.SYMBOL)
     one.rename(ids[2], 'other')
-    one.add('new.example', 2)
+    one.add('new.example', now(2, 1))
     write('merge2.sealed', one.seal(branches(2, SEEDS[:1]), 0, 2))
     n = one.merge(two)
     write('merged.json', f'{n}\n' + json.dumps([e for e in sorted(one.entries.values(), key=lambda e: e['id'])], separators=(',', ':')))
@@ -158,21 +162,19 @@ def make(d: str):
         ids = iter(rng.sample(range(10 ** 15, 10 ** 16), 80))
 
         def some(old):
-            out = S.Sites(list(old.entries.values()), old.replaced, list(old.passkeys.values()))
-            for _ in range(rng.randrange(3)):
-                out.seed_replaced(rng.randrange(1, 3), rng.sample(range(1, 4), rng.randrange(1, 3)))
+            out = S.Sites(old.entries.values(), old.passkeys.values())
             for _ in range(12):
                 S.time.time = lambda: 1_800_000_000 + rng.randrange(40)
-                have, newest = [e['id'] for e in out.shown()], max(out.replaced.values(), default=0)     # no key in use is older
+                have = [e['id'] for e in out.shown()]
                 what, one = rng.randrange(6 if have else 1), rng.choice(have) if have else ''
                 try:
                     if what < 2:
-                        e = out.add(f'm{rng.randrange(6)}.example', max(1, newest), kind=rng.choice([S.EVERYDAY, S.DEVICE]), seeds=rng.choice([1, 3]))
+                        e = out.add(f'm{rng.randrange(6)}.example', now(1, rng.choice([1, 3])), kind=rng.choice([S.EVERYDAY, S.DEVICE]))
                         del out.entries[e['id']]
                         e = dict(e, id=str(next(ids)))
                         out.entries[e['id']] = e
                     else:
-                        [None, None, lambda: out.change(one, max(rng.randrange(3), newest), seeds=rng.choice([1, 3])), lambda: out.undo(one), lambda: out.done(one),
+                        [None, None, lambda: out.change(one, now(rng.randrange(3), rng.choice([1, 3]))), lambda: out.undo(one), lambda: out.done(one),
                          lambda: out.remove(one)][what]()
                 except S.SitesError:
                     pass
@@ -180,7 +182,7 @@ def make(d: str):
                 S.time.time = lambda: 1_800_000_000 + rng.randrange(3)
                 key, have = rng.choice(pool), out.shown_passkeys()
                 if rng.randrange(3) or not have:
-                    out.add_passkey(key, f'm{rng.randrange(3)}.example', rng.choice([b'a', b'b']), rng.choice(LOGINS), rng.randrange(3), 1)
+                    out.add_passkey(key, f'm{rng.randrange(3)}.example', rng.choice([b'a', b'b']), rng.choice(LOGINS), now(rng.randrange(3), 1))
                 else:
                     out.remove_passkey(rng.choice(have)['id'])
             return out
@@ -197,7 +199,7 @@ def make(d: str):
             write(f'apart{i}{name}.carried', raw)
             both.append(S.Sites.carried(raw, bs))
         left, right = both
-        again = S.Sites(list(left.entries.values()), left.replaced, list(left.passkeys.values()))
+        again = S.Sites(left.entries.values(), left.passkeys.values())
         n, m = left.merge(right), again.merge(right, earlier=True)
         write(f'apart{i}.json', '\n'.join([str(n), json.dumps(left.inside(), separators=(',', ':')),
                                            str(m), json.dumps(again.inside(), separators=(',', ':'))]))
@@ -309,8 +311,8 @@ def computer(d: str, port: str, seeds: str):
         s = S.Sites()
         for site, login, kind in (('shop.example', 'me@mail.example', S.EVERYDAY), ('bank.example', '', S.DEVICE),
                                   ('forum.example', 'somebody', S.EVERYDAY), ('mail.example', 'me', S.EVERYDAY)):
-            s.add(site, 1, login, kind, seeds=n)
-        s.change(next(e['id'] for e in s.shown() if e['site'] == 'forum.example'), 1, seeds=n)
+            s.add(site, now(1, n), login, kind)
+        s.change(next(e['id'] for e in s.shown() if e['site'] == 'forum.example'), now(1, n))
         S.write(os.path.join(home, S.NAME), s.seal(branches(1, SEEDS[:n]), 0, 1))
         assert carry.sync(dev, home, store) == 0 and carry.state(home) == (carry.SAME, 0)
         dev.call('logout')
@@ -334,8 +336,8 @@ def again(d: str, port: str, seeds: str):
     with device.Device.tcp('127.0.0.1', int(port)) as dev:
         assert dev.auth_user(holder=StoreHolder(store))
         ours = mine()       # changed here too meanwhile
-        ours.add('computer.example', 1, seeds=n)
-        ours.add('both.example', 1, seeds=n)
+        ours.add('computer.example', now(1, n))
+        ours.add('both.example', now(1, n))
         S.write(os.path.join(home, S.NAME), ours.seal(branches(1, SEEDS[:n]), 0, 1))
         assert carry.sync(dev, home, store) == 3      # one added, one changed, one removed on the phones
         ours = mine()

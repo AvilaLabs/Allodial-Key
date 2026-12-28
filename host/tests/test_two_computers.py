@@ -16,22 +16,24 @@ from authority import passwords as W
 from authority import sites as S
 from authority import system
 from authority.device import DeviceError
-from authority.secret_store import FileStore, get_everyday, record_branches
-from desktop import carry, computers, replace, setup
+from authority.secret_store import FileStore, get_everyday
+from desktop import carry, computers, replace, setup, words
 from tests import test_examples as E
 
-SEEDS = [K.bip39_seed(w) for w in (E.ABANDON, E.LEGAL, E.ZOO)]
+SEEDS = [K.bip39_seed(w) for w in (E.ABANDON, E.LEGAL, E.ZOO)] + [hashlib.sha512(b'seed %d' % i).digest() for i in range(9)]
 branch = functools.lru_cache(None)(K.everyday_branch)
 
 
 class Device:
     """What it makes from the seeds it has, and the list it carries (main/list_store.h)"""
-    def __init__(self):
+    def __init__(self, seeds=1):
         self.known = set()          # the numbers that whoever has seen its list can know of
-        self.now, self.old, self.raw, self.full = [SEEDS[0]], {}, b'', False
+        self.fresh = iter(SEEDS)
+        self.now, self.old, self.raw, self.full = [next(self.fresh) for _ in range(seeds)], {}, b'', False
+        self.step = lambda act: act()
 
-    def replace_seed(self):
-        self.old, self.now = {1: self.now[0]}, [SEEDS[1], *self.now[1:]]
+    def replace_seed(self, slot=1):
+        self.old[slot], self.now[slot - 1] = self.now[slot - 1], next(self.fresh)
 
     def seed_marks(self):
         def mark(seed):
@@ -52,10 +54,11 @@ class Device:
             raise DeviceError(carry.TOO_OFTEN, 'Too many changes')
         if was != self._hash():
             raise DeviceError(-1, 'The list has changed')
-        self.raw = raw
+        self.step(lambda: setattr(self, 'raw', raw))
         return self._hash()
 
     def get_password_key(self, site, number, wallet, old, seeds):
+        assert len(self.now) >= seeds and (not old or min(self.old) <= seeds)
         return W.device_key([self.old.get(i, s) if old else s for i, s in enumerate(self.now, 1)][:seeds], wallet, site, number)
 
 
@@ -66,29 +69,35 @@ class Computer:
         replace.move(dev, home, self.store)
 
     @property
+    def now(self):
+        return replace.current(self.home, self.store)
+
+    @property
     def generation(self):
         return get_everyday(self.store, 0)['generation']
 
     def sites(self) -> S.Sites:
         raw = S.read(self.home)
-        if raw is None:
-            return S.Sites()
-        g = S.Sites.head(raw)['generation']
-        return S.fitted(replace.earlier(self.store, g), lambda b: S.Sites.open(raw, b, 0, g))[1]
+        return S.Sites() if raw is None else replace.open_list(self.store, raw)
 
     def edit(self, act):
-        sites, branches = self.sites(), record_branches(get_everyday(self.store, 0))
-        out = act(sites, self.generation, len(branches))
-        S.write(os.path.join(self.home, S.NAME), sites.seal(branches, 0, self.generation))
+        sites, now = self.sites(), self.now
+        out = act(sites, now)
+        S.write(os.path.join(self.home, S.NAME), sites.seal(now.branches, 0, now.generation))
         replace.prune(self.store, sites)
         return out
 
     def new_key(self):
-        replace.move(self.dev, self.home, self.store)
+        """What the app does for it, all in one go"""
+        try:
+            carry.renew(self.dev, self.home, self.store)
+        except setup.SetupError as e:       # it has the key, and the list there is of one nobody here has
+            if str(e) != words.NOT_CARRIED or carry.state(self.home)[0] not in (carry.CLOSED, carry.EARLIER_KEY, carry.NEWER_KEY):
+                raise
 
     def sync(self) -> str:
         """What a person does who plugs it in and follows what the app says."""
-        for _ in range(4):
+        for _ in range(6):
             if replace.compare(computers.Book(self.home), *self.dev.seed_marks()) != replace.SAME:
                 self.new_key()
             carry.sync(self.dev, self.home, self.store, ask=lambda: None)
@@ -100,17 +109,21 @@ class Computer:
             if state != carry.NEWER_KEY:
                 return state
             g = carry.listed(self.dev)
-            replace.move(self.dev, self.home, self.store, *carry.newer(self.dev, g, g))
+            try:
+                replace.move(self.dev, self.home, self.store, *carry.newer(self.dev, g, g))
+            except carry.Closed:
+                carry.closed(self.home, self.store, self.dev.get_list()[0])
         return state
 
     def password(self, site, how):
         """None if nobody can make it any more, which the app says."""
-        gone = self.sites().gone(how['generation'], how['seeds'])
-        if how['kind'] == S.DEVICE:
-            return replace.password_key(self.dev, site, how, gone)
-        keys = replace.earlier(self.store, how['generation'], how['seeds']) or \
-            (None if gone else self.dev.get_everyday_branches(how['generation']))
-        return keys and W.everyday_key(keys[:how['seeds']], site, how['number'])
+        try:
+            if how['kind'] == S.DEVICE:
+                return replace.password_key(self.dev, site, how)
+            keys = replace.key_of(self.store, how) or replace.key_from_device(self.dev, self.store, how)
+        except setup.SetupError:
+            return None
+        return W.everyday_key(keys, site, how['number'])
 
 
 class Two(unittest.TestCase):
@@ -122,8 +135,8 @@ class Two(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def two(self, name='', both=True):
-        dev = Device()
+    def two(self, name='', both=True, seeds=1):
+        dev = Device(seeds)
         a = Computer(dev, os.path.join(self.dir, name + 'a'))
         a.sync()
         b = Computer(dev, os.path.join(self.dir, name + 'b')) if both else None
@@ -135,15 +148,15 @@ class Told(Two):
         """It knows only that it was after the last key it had, and must not call old what was made since."""
         for twice in (False, True):
             dev, a, b = self.two(str(twice))
-            bank = a.edit(lambda s, g, n: s.add('bank.example', g, kind=S.DEVICE))['id']
-            shop = a.edit(lambda s, g, n: s.add('shop.example', g))['id']
+            bank = a.edit(lambda s, now: s.add('bank.example', now, kind=S.DEVICE))['id']
+            shop = a.edit(lambda s, now: s.add('shop.example', now))['id']
             for c in (a, b):
                 self.assertEqual(c.sync(), carry.SAME)
             dev.replace_seed()
             a.sync()
             for i in (bank, shop):
                 self.clock += 60
-                a.edit(lambda s, g, n: (s.change(i, g), s.done(i)))
+                a.edit(lambda s, now: (s.change(i, now), s.done(i)))
             right = {i: a.password(e['site'], e['now']) for i, e in a.sites().entries.items()}
             a.sync()
             if twice:
@@ -153,7 +166,7 @@ class Told(Two):
                 self.assertEqual(c.sync(), carry.SAME)
             for c in (a, b):
                 self.assertEqual({e['id']: c.password(e['site'], e['now']) for e in c.sites().shown()}, right)
-                self.assertFalse(c.sites().entries[bank]['now']['old'])
+                self.assertFalse(c.now.is_old(c.sites().entries[bank]['now'], S.DEVICE))
 
     def test_a_key_replaced_with_no_site_in_the_list(self):
         """The other computer's next one must be another, or whoever has the first computer has that one too."""
@@ -167,7 +180,7 @@ class Told(Two):
         dev, a, b = self.two()
         dev.now.append(SEEDS[2])
         a.new_key()
-        a.edit(lambda s, g, n: s.add('shop.example', g, seeds=n))
+        a.edit(lambda s, now: s.add('shop.example', now))
         a.sync()
         replace.move(dev, b.home, b.store, a.generation, [branch(SEEDS[0], 0, a.generation)])
         carry.sync(dev, b.home, b.store)
@@ -182,7 +195,7 @@ class Crash(BaseException):
 
 
 class Histories(Two):
-    ACTS = 'add', 'add', 'change', 'change', 'done', 'undo', 'remove', 'sync', 'sync', 'sync', 'key', 'seed'
+    ACTS = 'add', 'add', 'change', 'change', 'done', 'undo', 'remove', 'sync', 'sync', 'sync', 'key', 'seed', 'more'
 
     def test_whatever_is_done(self):
         """No site is lost, no number is given out again by anybody who could know, and every password stays what it was."""
@@ -192,19 +205,20 @@ class Histories(Two):
 
     def history(self, n: int):
         r, left = random.Random(n), [0]
-        dev, *both = self.two(str(n))
+        dev, *both = self.two(str(n), seeds=r.choice((1, 1, 2, 3)))
         made, added, removed, said = {}, set(), set(), []
         for c in both:
             c.known = set()
 
-        def write(path, raw):
-            """The program or the cable stops here once, before the file is there or after."""
+        def step(act):
+            """The program or the cable stops here once, before something is kept or after."""
             left[0] -= 1
             if left[0] == 0 and r.random() < .5:
                 raise Crash()
-            system.write(path, raw)
+            act()
             if left[0] == 0:
                 raise Crash()
+        dev.step, real, delete = step, system.replace, FileStore.delete
 
         def sync(c):
             state = c.sync()
@@ -212,21 +226,25 @@ class Histories(Two):
             c.known |= dev.known
             dev.known = set(c.known)
 
-        with mock.patch.object(S, 'write', write):
+        with mock.patch.object(system, 'replace', lambda a, b: step(lambda: real(a, b))), \
+                mock.patch.object(FileStore, 'delete', lambda *a: step(lambda: delete(*a))):
             for _ in range(24):
                 self.clock += r.choice((0, 1, 60))
                 c, act = r.choice(both), r.choice(self.ACTS)
-                left[0] = r.randrange(1, 7) if act in ('sync', 'add') and r.random() < .4 else 0
+                left[0] = r.randrange(1, 12) if r.random() < .3 else 0
                 said.append(('ab'[both.index(c)], act, left[0]))
                 try:
                     if act == 'sync':
                         sync(c)
-                    elif act == 'key':          # the app does both in one go (window.replaceEveryday)
+                    elif act == 'key':
                         c.new_key()
                         sync(c)
                     elif act == 'seed':
-                        if not dev.old and r.random() < .3:
-                            dev.replace_seed()
+                        if r.random() < .5:
+                            dev.replace_seed(r.randint(1, len(dev.now)))
+                    elif act == 'more':
+                        if not dev.old and len(dev.now) < 4 and r.random() < .3:
+                            dev.now.append(next(dev.fresh))
                     else:
                         self.change(r, c, act, made, added, removed, said)
                 except Crash:
@@ -242,11 +260,16 @@ class Histories(Two):
         for c in both:
             for e in c.sites().shown():
                 for h in (e['now'], e['before']):
-                    was = h and made.get((e['id'], h['kind'], h['number'], h['generation']))
+                    was, seeds = h and made.get((e['id'], h['kind'], h['number'], h['of'])) or (None, None)
                     got = was and c.password(e['site'], h)
                     self.assertIn(got, (was, None), (said, e))
                     if was and not got:         # only one of a seed that is gone, which the app says
-                        self.assertTrue(c.sites().gone(h['generation'], h['seeds']))
+                        self.assertNotIn(seeds, self.seeds_there(dev, h['seeds'], h['kind']), said)
+
+    @staticmethod
+    def seeds_there(dev, n: int, kind: str) -> list:
+        """What the device can still make a password of so many seeds from"""
+        return [dev.now[:n]] + ([[dev.old.get(i, s) for i, s in enumerate(dev.now, 1)][:n]] if kind == S.DEVICE else [])
 
     def change(self, r, c, act, made, added, removed, said):
         shown = c.sites().shown()
@@ -256,19 +279,22 @@ class Histories(Two):
             return
         if act in ('add', 'change') and replace.compare(computers.Book(c.home), *c.dev.seed_marks()) != replace.SAME:
             kind = S.EVERYDAY       # the device makes none before this computer goes on with its new seed (replace.known)
-        out = c.edit(lambda s, g, n: s.add(site, g, login, kind, seeds=n) if act == 'add' else s.change(e['id'], g, kind, seeds=n)
-                     if act == 'change' else getattr(s, act)(e['id']))
+        if act == 'remove':     # even if it stops right after
+            removed.add((e['site'], e['login']))
+        out = c.edit(lambda s, now: s.add(site, now, login, kind) if act == 'add' else s.change(e['id'], now, kind) if act == 'change'
+                     else getattr(s, act)(e['id']))
         said.append((out['site'], out['login'], out['now']))
         if act == 'add':
             added.add((site, login))
             removed.discard((site, login))
-        elif act == 'remove':
-            removed.add((e['site'], e['login']))
         if act in ('add', 'change'):
             how = out['now']
             self.assertNotIn((out['site'], how['number']), c.known, said)
             c.known.add((out['site'], how['number']))
-            made[out['id'], how['kind'], how['number'], how['generation']] = c.password(out['site'], how)
+            key = replace.key_of(c.store, how) if how['kind'] == S.EVERYDAY else None
+            made[out['id'], how['kind'], how['number'], how['of']] = c.password(out['site'], how), next((
+                s for s in (*self.seeds_there(c.dev, how['seeds'], S.DEVICE), [])
+                if not key or key == [branch(x, 0, how['generation']) for x in s]), None)
 
 
 if __name__ == '__main__':

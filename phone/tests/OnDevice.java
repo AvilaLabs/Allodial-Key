@@ -160,7 +160,7 @@ public final class OnDevice {
                 Main.check(k.generation() == 2 && k.unkept(), "and the newer key");
                 Main.same(Main.json(k.sites()), want, "as on the computer");
                 Main.same(k.sync(d, false, false, () -> asked[0]++), 0, "nothing more");
-                k.fetchKey(d, 0, false, null);
+                k.fetchKey(d, new Sites.How(false, Passwords.Style.LONG, 0, 0, 1, Passwords.keyId(d.everyday(0).subList(0, 1))));
                 Main.same(k.generation(), 2, "the newer key is used");
             }
             Main.same(asked[0], 2, "one approval each");

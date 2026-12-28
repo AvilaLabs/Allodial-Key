@@ -334,8 +334,7 @@ class Life(unittest.TestCase, T.Sites):
         return [K.owner_pubkey(s, 0, name).hex() for s in seeds]
 
     def list(self) -> S.Sites:
-        now = get_everyday(self.store, 0)['generation']
-        return S.Sites.open(S.read(self.home), replace.earlier(self.store, now), 0, now)
+        return replace.open_list(self.store, S.read(self.home))
 
     def test_without_a_device(self):
         self.assertTrue(all(self.signs_in(n) for n in NAMES))
@@ -349,13 +348,13 @@ class Life(unittest.TestCase, T.Sites):
         self.assertEqual(self.owner('a.example'), self.keys('a.example', [self.seed.seed]))
 
     def test_everything_moves(self):
-        sites = S.Sites()
-        e = sites.add('shop.example', 0)['id']
-        S.write(os.path.join(self.home, S.NAME), sites.seal(replace.earlier(self.store, 0), 0, 0))
+        sites, now = S.Sites(), replace.current(self.home, self.store)
+        e = sites.add('shop.example', now)['id']
+        S.write(os.path.join(self.home, S.NAME), sites.seal(now.branches, 0, 0))
         replace.leave_computer(self.dev, self.home, self.store)
         self.assertEqual((self.state(), hot.left(self.home), hot.may_erase(self.home, self.store)), (hot.LEAVING, (list(NAMES), []), False))
         self.assertTrue(all(self.signs_in(n) for n in NAMES))       # with the key each place has
-        self.assertEqual((replace.unfinished(self.home, self.store), self.list().replaced), (1, {1: 1}))
+        self.assertEqual(replace.unfinished(self.home, self.store), 1)
         self.assertIn(e, self.list().entries)
         self.came.clear()
         self.tell('a.example')
@@ -608,9 +607,9 @@ class Life(unittest.TestCase, T.Sites):
             while True:
                 at += 1
                 self.begin(NAMES[:2])
-                sites = S.Sites()
-                e = sites.add('shop.example', 0)
-                S.write(os.path.join(self.home, S.NAME), sites.seal(replace.earlier(self.store, 0), 0, 0))
+                sites, now = S.Sites(), replace.current(self.home, self.store)
+                e = sites.add('shop.example', now)
+                S.write(os.path.join(self.home, S.NAME), sites.seal(now.branches, 0, 0))
                 with self.stops(at, after) as count:
                     self.go_on()
                 with self.subTest(at=at, after=after):
@@ -622,8 +621,8 @@ class Life(unittest.TestCase, T.Sites):
                     for n in NAMES[:2]:
                         self.assertEqual(self.owner(n), self.keys(n))
                         self.assertTrue(self.signs_in(n))
-                    now = self.list().entries[e['id']]['now']       # the password can still be made, and is due
-                    self.assertTrue(replace.earlier(self.store, now['generation']))
+                    how = self.list().entries[e['id']]['now']       # the password can still be made, and is due
+                    self.assertEqual(replace.key_of(self.store, how), now.branches)
                     self.assertEqual(replace.unfinished(self.home, self.store), 1)
                 if len(count) < at:
                     break

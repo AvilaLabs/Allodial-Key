@@ -230,8 +230,8 @@ public final class Main {
             }
             Sites.Entry e = s.shown().get(3);
             if (e.before != null) s.undo(e.id);
-            s.change(e.id, 2, 1, true, Style.SYMBOL);
-            s.add("new.example", 2, 1, " J\u00fcrgen \ud83d\udd11 \"\\/\u007f".replace("\u007f", ""), false);
+            s.change(e.id, now(2), true, Style.SYMBOL);
+            s.add("new.example", now(2), " J\u00fcrgen \ud83d\udd11 \"\\/\u007f".replace("\u007f", ""), false);
             Files.write(files.resolve("java" + n + ".sealed"), s.seal(keys, 2));
             Files.write(files.resolve("java" + n + ".json"), utf8(json(s)));
             Files.write(files.resolve("java" + n + ".carried"), s.carry(keys, 2));
@@ -271,7 +271,7 @@ public final class Main {
 
         // sealed properly, and still not right
         String good = "{'id':'0123456789abcdef','site':'a.example','login':'','now':{'kind':'everyday','style':'long','generation':0,"
-            + "'number':0,'old':false,'seeds':1},'before':null,'changed':1,'gone':false}";
+            + "'number':0,'seeds':1,'of':'0123456789ab'},'before':null,'changed':1,'gone':false}";
         inside("{'sites':[" + good + "]}", true);
         inside("{'sites':[" + good + "],'later':1}", true);     // as Python: only the entries are strict
         for (String[] change : new String[][] {{"a.example", "A.example"}, {"a.example", ""},
@@ -288,13 +288,15 @@ public final class Main {
             inside("{'sites':[" + good.replace(change[0], change[1]) + "]}", false);
         }
         inside("{'sites':[" + good + "," + good + "]}", false);
-        inside("{'sites':[" + good.replace(",'seeds':1", "") + "]}", true);     // as it was written once
+        inside("{'sites':[" + good.replace(",'seeds':1", "") + "]}", false);
+        for (String bad : new String[] {"'0123456789a'", "'0123456789abc'", "'0123456789AB'", "''", "null", "7"})
+            inside("{'sites':[" + good.replace("'0123456789ab'", bad) + "]}", false);
         for (String bad : new String[] {"0", "16", "true", "null", "'1'", "1.0"})
             inside("{'sites':[" + good.replace("'seeds':1", "'seeds':" + bad) + "]}", false);
-        String key = "{'id':'" + "ab".repeat(32) + "','site':'a.example','user':'0f','login':'me','generation':0,'seeds':1,'changed':1,'gone':false}";
+        String key = "{'id':'" + "ab".repeat(32) + "','site':'a.example','user':'0f','login':'me','generation':0,'seeds':1,'of':'0123456789ab','changed':1,'gone':false}";
         inside("{'sites':[" + good + "],'passkeys':[" + key + "]}", true);
         for (String[] change : new String[][] {{"abab'", "ab'"}, {"abab'", "ababab'"}, {"abab'", "ABAB'"}, {"a.example", ""}, {"'0f'", "'0'"},
-            {"'0f'", "'" + "00".repeat(65) + "'"}, {"'0f'", "null"}, {"'me'", "' me'"}, {"'seeds':1", "'seeds':0"}, {"'gone':false", "'gone':0"},
+            {"'0f'", "'" + "00".repeat(65) + "'"}, {"'0f'", "null"}, {"'me'", "' me'"}, {"'seeds':1", "'seeds':0"}, {"789ab", "789a"}, {"'gone':false", "'gone':0"},
             {"'changed':1", "'changed':-1"}, {",'gone':false", ""}, {"'gone':false", "'gone':false,'x':1"}}) {
             check(key.contains(change[0]), change[0]);
             inside("{'sites':[" + good + "],'passkeys':[" + key.replace(change[0], change[1]) + "]}", false);
@@ -302,17 +304,14 @@ public final class Main {
         inside("{'sites':[" + good + "],'passkeys':[" + key + "," + key + "]}", false);
         inside("{'sites':[" + good + "],'passkeys':{}}", false);
         inside("{'sites':[" + good + "],'passkeys':[" + key.replace("'generation':0", "'generation':2") + "]}", What.LIST_DAMAGED);
-        for (String bad : new String[] {"{}", "7", "[7]", "[[1]]", "[[1,1,1]]", "[[0,1]]", "[[16,1]]", "[[1,0]]", "[[2,1],[1,1]]", "[[1,1],[1,1]]"})
-            inside("{'replaced':" + bad + ",'sites':[" + good + "]}", false);
         inside("{'sites':{}}", false);
         inside("{}", false);
         inside("{'sites':[" + good + "]} x", false);
         // nothing in it can come from a later key than its own, which is number 1
-        inside("{'replaced':[[1,1],[3,1]],'sites':[" + good.replace("'generation':0", "'generation':1") + "]}", null);
-        inside("{'replaced':[[2,2]],'sites':[]}", What.LIST_DAMAGED);
+        inside("{'sites':[" + good.replace("'generation':0", "'generation':1") + "]}", null);
         inside("{'sites':[" + good.replace("'generation':0", "'generation':2") + "]}", What.LIST_DAMAGED);
         inside("{'sites':[" + good.replace("'before':null", "'before':{'kind':'device','style':'long',"
-            + "'generation':1023,'number':0,'old':false}") + "]}", What.LIST_DAMAGED);
+            + "'generation':1023,'number':0,'seeds':1,'of':'0123456789ab'}") + "]}", What.LIST_DAMAGED);
         // a time that cannot be is the earliest
         for (String[] at : new String[][] {{"1800000000", "1800000000"}, {"4102444800", "1"},
             {"9007199254740992", "1"}})
@@ -417,44 +416,42 @@ public final class Main {
 
     static void changes() throws Exception {
         Sites s = new Sites();
-        Sites.Entry a = s.add("a.example", 0, 1, "", false), b = s.add("a.example", 0, 1, "two", true);
+        Sites.Entry a = s.add("a.example", now(0), "", false), b = s.add("a.example", now(0), "two", true);
         same(b.now.number, 1, "a second account has its own number");
-        trouble(What.IN_LIST, () -> s.add("a.example", 0, 1, " ", false));
-        trouble(What.LOGIN_LONG, () -> s.add("b.example", 0, 1, "x".repeat(101), false));
-        trouble(What.LOGIN_LONG, () -> s.add("b.example", 0, 1, "a\u202eb", false));
-        trouble(What.NOT_A_SITE, () -> s.add("B.example", 0, 1, "", false));
-        Sites.Entry c = s.change(a.id, 1, 1, false, Style.PLAIN);
+        trouble(What.IN_LIST, () -> s.add("a.example", now(0), " ", false));
+        trouble(What.LOGIN_LONG, () -> s.add("b.example", now(0), "x".repeat(101), false));
+        trouble(What.LOGIN_LONG, () -> s.add("b.example", now(0), "a\u202eb", false));
+        trouble(What.NOT_A_SITE, () -> s.add("B.example", now(0), "", false));
+        Sites.Entry c = s.change(a.id, now(1), false, Style.PLAIN);
         same(c.now.number, 2, "next number");
         same(c.before, a.now, "the one it has");
         check(c.changed > a.changed, "later");
-        trouble(What.CHANGING, () -> s.change(a.id, 1, 1, false, Style.PLAIN));
+        trouble(What.CHANGING, () -> s.change(a.id, now(1), false, Style.PLAIN));
         same(s.undo(a.id).now, a.now, "undone");
-        same(s.change(a.id, 1, 1, false, Style.PLAIN).now.number, 3, "somebody may have seen the undone one");
+        same(s.change(a.id, now(1), false, Style.PLAIN).now.number, 3, "somebody may have seen the undone one");
         same(s.done(a.id).before, null, "done");
         s.remove(a.id);
         same(s.shown().size(), 1, "removed");
         trouble(What.GONE, () -> s.done(a.id));
-        same(s.add("a.example", 1, 1, "", false).now.number, 4, "no number twice");
+        same(s.add("a.example", now(1), "", false).now.number, 4, "no number twice");
         for (int i = 5; i < 1024; i++) {
-            s.change(b.id, 1, 1, true, Style.LONG);
+            s.change(b.id, now(1), true, Style.LONG);
             s.done(b.id);
         }
-        trouble(What.TOO_MANY, () -> s.change(b.id, 1, 1, true, Style.LONG));
+        trouble(What.TOO_MANY, () -> s.change(b.id, now(1), true, Style.LONG));
         same(s.get(b.id).now.number, 1023, "the last number");
 
-        // A seed is replaced.  The computer has marked its list and changed a password since; this phone hears of it
-        // later
-        Sites pc = new Sites(), phone;
-        Sites.Entry x = pc.add("x.example", 0, 1, "", true), y = pc.add("y.example", 0, 1, "", true);
-        phone = Sites.open(Sites.Head.read(pc.seal(KEY, 1)), KEY);
-        Sites.Entry own = phone.add("own.example", 0, 1, "", true);
-        pc.seedReplaced(1, 1);
-        pc.change(x.id, 1, 1, true, Style.LONG);
-        phone.seedReplaced(1, 1);
-        check(phone.get(own.id).now.old && phone.get(y.id).now.old, "marked");
-        phone.merge(pc, false);
-        same(phone.get(x.id).now, pc.get(x.id).now, "the computer's change wins over the phone's mark");
-        check(!phone.get(x.id).now.old && phone.get(x.id).before.old && phone.get(own.id).now.old, "old and new");
+        // a seed is replaced.  What was made with it is known by its mark, whoever hears of it first
+        Sites pc = new Sites();
+        Sites.Now was = now(1), is = new Sites.Now(2, keyOf(2), List.of(mark(5)));
+        Sites.Entry x = pc.add("x.example", was, "", true), y = pc.add("y.example", was, "", false);
+        check(!x.isOld(was) && !y.isOld(was) && x.isOld(is) && y.isOld(is), "old and new");
+        check(!pc.change(x.id, is, true, Style.LONG).isOld(is), "a new one");
+        // the same number, of other seeds
+        check(pc.change(y.id, new Sites.Now(1, KEY, List.of(mark(5))), false, Style.LONG).isOld(was), "another key");
+        // of a key made from fewer seeds it cannot be told, and from more it is as it was
+        Sites.Now more = new Sites.Now(1, List.of(keyOf(1).get(0), KEY.get(0)), List.of(mark(1), mark(2)));
+        check(!pc.add("z.example", more, "", true).isOld(was) && !x.isOld(more), "seeds that were added");
     }
 
     // -- codes
@@ -558,7 +555,7 @@ public final class Main {
         List<String> lines = lines("addresses.txt");
         List<Sites.Entry> all = new ArrayList<>();
         Sites s = new Sites();
-        for (String site : lines.get(0).split(" ")) all.add(s.add(site, 0, 1, "", false));
+        for (String site : lines.get(0).split(" ")) all.add(s.add(site, now(0), "", false));
         for (String line : lines.subList(1, lines.size())) {
             String[] p = line.split("\\|", -1);
             String host = Address.host("https", p[0]);
@@ -949,7 +946,7 @@ public final class Main {
                 Branch b = step(new Branch(new byte[32], mark32(now)), g);
                 r = map("chain_code", b.chain, "privkey", b.key);
             } else {
-                r = map("key", mark32(now));
+                r = map("key", mark32(Boolean.TRUE.equals(((Map<?, ?>) m.get("params")).get("old")) ? old : now));
             }
             return new Object[] {map("id", m.get("id"), "result", r)};
         }));
@@ -991,7 +988,7 @@ public final class Main {
             k.fetchPaired(several(one, asked, new Carrier()), false, false);
             k.startEmpty();
         }
-        Sites.Entry e = phone.sites().add("a.example", 1, 1, "", false), d = phone.sites().add("b.example", 1, 1, "", true);
+        Sites.Entry e = phone.add("a.example", "", false), d = phone.add("b.example", "", true);
         String first = phone.password(e, false);
         byte[] copy = phone.sealedList();
         phone.sync(several(one, asked, c), false, false, () -> { });
@@ -1017,7 +1014,7 @@ public final class Main {
         try {
             late.password(late.sites().get(e.id), true);
         } catch (Trouble.NeedsKey k) {
-            late.fetchKey(several(three, asked, c), 1, false, null);
+            late.fetchKey(several(three, asked, c), k.how);
         }
         same(late.password(late.sites().get(e.id), true), first, "and the one before");
 
@@ -1037,7 +1034,7 @@ public final class Main {
             third.merge(copy);
             check(false, "the earlier key is needed");
         } catch (Trouble.NeedsKey k) {
-            third.fetchKey(several(three, asked, c), 1, false, copy);
+            third.fetchKey(several(three, asked, c), copy, false);
         }
         third.merge(copy);
         same(third.password(third.sites().get(e.id), true), first, "from a copy");
@@ -1048,7 +1045,7 @@ public final class Main {
         moved.sync(several(three, asked, c), false, false, () -> { });
         move(moved, several(new int[] {1, 4, 3}, asked, c), 3, true);
         Sites.Entry bank = moved.sites().get(d.id);
-        check(bank.now.old && !bank.before.old, "only what it had a part in");
+        check(moved.now().isOld(bank.now) && !moved.now().isOld(bank.before), "only what it had a part in");
         moved.devicePassword(several(new int[] {1, 4, 3}, asked, c), bank, true);
         same(asked.get(asked.size() - 1), -1, "from the first");
         trouble(What.KEY_GONE, () -> moved.devicePassword(several(new int[] {1, 4, 3}, asked, c), bank, false));
@@ -1080,7 +1077,7 @@ public final class Main {
         Keep phone = keep(1);
         phone.fetchPaired(device(1, null, asked), false, false);
         phone.startEmpty();
-        Sites.Entry e = phone.sites().add("a.example", 1, 1, "", false), d = phone.sites().add("b.example", 1, 1, "", true);
+        Sites.Entry e = phone.add("a.example", "", false), d = phone.add("b.example", "", true);
         String first = phone.password(e, false);
         byte[] list = phone.sealedList();
         Keep pc = keep(1);
@@ -1089,7 +1086,7 @@ public final class Main {
 
         // the computer replaces the everyday key and changes a password
         move(pc, device(1, null, asked), 2, false);
-        pc.sites().change(e.id, 2, 1, false, Style.LONG);
+        pc.change(e.id, false, Style.LONG);
         byte[] newer = pc.sealedList();
         try {
             phone.merge(newer);
@@ -1097,13 +1094,13 @@ public final class Main {
         } catch (Trouble.NeedsKey k) {
             same(k.generation, 2, "which");
         }
-        phone.fetchKey(device(1, null, asked), 2, false, newer);
+        phone.fetchKey(device(1, null, asked), newer, false);
         same(phone.merge(newer), 1, "then it opens");
         same(phone.generation(), 2, "and the newer key is used");
         Sites.Entry now = phone.sites().get(e.id);
         same(phone.password(now, true), first, "the password the site still has");
         check(!phone.password(now, false).equals(first), "and the new one");
-        trouble(What.HAVE_KEY, () -> phone.fetchKey(device(1, null, asked), 2, false, newer));
+        trouble(What.HAVE_KEY, () -> phone.fetchKey(device(1, null, asked), newer, false));
 
         // kept and read again; the earlier key goes once nothing needs it
         Keep read = Keep.read(phone.secrets());
@@ -1118,19 +1115,23 @@ public final class Main {
         } catch (Trouble.NeedsKey k) {
             same(k.generation, 1, "and asked for again");
         }
-        later.fetchKey(device(1, null, asked), 1, false, null);
+        later.fetchKey(device(1, null, asked), list, false);
         same(later.generation(), 2, "an earlier key changes nothing");
         same(later.merge(list), 0, "nothing new");
 
         // device-only passwords, and a seed that was replaced or is another
         check(phone.devicePassword(device(1, null, asked), d, false).length() == 20, "from the device");
-        trouble(What.SEED_REPLACED, () -> phone.devicePassword(device(5, 1, asked), d, false));
+        same(phone.devicePassword(device(5, 1, asked), d, false), phone.devicePassword(device(1, null, asked), d, false),
+            "from the old seed, before this phone knows of the new one");
         trouble(What.SEED_REPLACED, () -> phone.devicePassword(device(6, null, asked), d, false));
-        trouble(What.KEY_GONE, () -> phone.fetchKey(device(5, 1, asked), 0, false, null));
+        trouble(What.SEED_REPLACED, () -> later.fetchKey(device(5, 1, asked), copy(keyOf(0), 0, list()), false));
+        Sites.How lost = new Sites.How(false, Style.LONG, 0, 0, 1, Passwords.keyId(keyOf(0)));
+        trouble(What.SEED_REPLACED, () -> later.fetchKey(device(5, 1, asked), lost));
         trouble(What.OTHER_SEED, () -> move(phone, device(6, null, asked), 3, false));
         same(phone.generation(), 2, "nothing happened");
         move(phone, device(5, 1, asked), 3, false);
-        check(phone.sites().get(d.id).now.old && !phone.sites().get(e.id).now.old, "marked");
+        check(phone.sites().get(d.id).isOld(phone.now()) && phone.sites().get(e.id).isOld(phone.now()), "both are due");
+        same(phone.password(phone.sites().get(e.id), true), first, "and can still be made");
         check(phone.devicePassword(device(5, 1, asked), phone.sites().get(d.id), false) != null,
             "the old seed is still there");
         trouble(What.KEY_GONE, () -> phone.devicePassword(device(5, null, asked), phone.sites().get(d.id), false));
@@ -1168,8 +1169,8 @@ public final class Main {
         same(sync(first, c, asked), 0, "nothing here or there");
         check(c.puts == 0 && first.state() == State.SAME, "and nothing to put");
 
-        Sites.Entry a = first.sites().add("a.example", 1, 1, "", false);
-        first.sites().add("b.example", 1, 1, "me", true);
+        Sites.Entry a = first.add("a.example", "", false);
+        first.add("b.example", "me", true);
         same(first.state(), State.CHANGED, "the device lacks something");
         same(sync(first, c, asked), 0, "nothing new here");
         check(c.puts == 1 && first.state() == State.SAME && first.synced().at > 0, "it has it now");
@@ -1187,10 +1188,10 @@ public final class Main {
         check(Arrays.equals(phone.sealedList(), file), "the file only changes with what is in it");
 
         // changed on both sides, and the same site added on both
-        phone.sites().change(a.id, 1, 1, false, Style.PLAIN);
-        phone.sites().add("new.example", 1, 1, "", false);
-        pc.sites().add("new.example", 1, 1, "", false);
-        pc.sites().add("c.example", 1, 1, "", false);
+        phone.change(a.id, false, Style.PLAIN);
+        phone.add("new.example", "", false);
+        pc.add("new.example", "", false);
+        pc.add("c.example", "", false);
         pc.sites().remove(pc.sites().shown().get(1).id);        // b.example
         same(sync(phone, c, asked), 0, "phone first");
         same(sync(pc, c, asked), 1, "one changed");
@@ -1203,7 +1204,7 @@ public final class Main {
 
         // cut off half way: the device keeps the one it had, and next time all is well
         Random rng = new Random(1);
-        for (int i = 0; i < 300; i++) pc.sites().add("s" + rng.nextLong() + ".example", 1, 1, "", i % 2 == 0);
+        for (int i = 0; i < 300; i++) pc.add("s" + rng.nextLong() + ".example", "", i % 2 == 0);
         byte[] had = c.raw;
         c.stopAt = 2;
         try {
@@ -1219,7 +1220,7 @@ public final class Main {
         check(c.raw.length > 2 * 2048, "in several parts");
 
         // no more lists for now: both keep what they have, and next time all is well
-        pc.sites().add("later.example", 1, 1, "", false);
+        pc.add("later.example", "", false);
         byte[] ours = pc.sealedList();
         had = c.raw;
         c.often = true;
@@ -1233,8 +1234,8 @@ public final class Main {
         // another list comes while ours is under way: it is read too
         Carrier two = new Carrier();
         Keep x = ready(1), y = ready(1);
-        x.sites().add("x.example", 1, 1, "", false);
-        y.sites().add("y.example", 1, 1, "", false);
+        x.add("x.example", "", false);
+        y.add("y.example", "", false);
         sync(y, two, asked);
         two.swap = two.raw;
         two.raw = new byte[0];
@@ -1255,12 +1256,12 @@ public final class Main {
         move(pc, device(1, null, new ArrayList<>()), 3, false);
         Sites.Entry plain = null;
         for (Sites.Entry e : pc.sites().shown()) if (e.before == null) plain = e;
-        pc.sites().change(plain.id, 3, 1, false, Style.LONG);
+        pc.change(plain.id, false, Style.LONG);
         sync(pc, c, asked);
         same(Sites.carriedGeneration(c.raw), 3, "sealed with the newer key");
         // refused on the device: nothing is written
         Keep third = ready(1);
-        third.sites().add("third.example", 1, 1, "", false);
+        third.add("third.example", "", false);
         Fake no = new Fake(m -> new Object[] {m.get("method").equals("authority_get_everyday") ? map("id", m.get("id"),
             "error", map("code", -32000, "message", "User")) : m.get("method").equals("authority_get_keyset")
             ? map("id", m.get("id"), "result", map("slots", 1, "marks", List.of(mark(1)), "old", List.of(), "old_marks",
@@ -1279,7 +1280,7 @@ public final class Main {
         // the phone has the newer key and the list an older one, which is asked for once
         Carrier before = new Carrier(), lost = new Carrier();
         Keep one = ready(1), four = ready(4), five = ready(4);
-        one.sites().add("one.example", 1, 1, "", false);
+        one.add("one.example", "", false);
         sync(one, before, asked);
         lost.raw = before.raw;
         asked.clear();
@@ -1287,7 +1288,7 @@ public final class Main {
         same(asked, List.of(1), "asked for");
         same(Sites.carriedGeneration(before.raw), 4, "and sealed anew");
         // that key cannot be made any more: ours takes its place if the person says so
-        five.sites().add("five.example", 4, 1, "", false);
+        five.add("five.example", "", false);
         trouble(What.OTHER_LIST, () -> five.sync(device(5, 1, asked, lost), false, false, () -> { }));
         same(five.sync(device(5, 1, asked, lost), false, true, () -> { }), 0, "a list from an old seed");
         same(Sites.carriedGeneration(lost.raw), 4, "replaced");
@@ -1300,7 +1301,7 @@ public final class Main {
             Carrier w = new Carrier();
             w.raw = bad;
             Keep k = ready(1);
-            k.sites().add("k.example", 1, 1, "", false);
+            k.add("k.example", "", false);
             trouble(What.OTHER_LIST, () -> sync(k, w, asked));
             check(w.raw == bad, "left there");
             same(over(k, w), 0, "bad bytes");
@@ -1311,13 +1312,13 @@ public final class Main {
         Branch b = step(new Branch(new byte[32], mark32(1)), 1);
         later.raw = carried(List.of(b), 1, new byte[512]);
         byte[] kept = later.raw;
-        k.sites().add("k.example", 1, 1, "", false);
+        k.add("k.example", "", false);
         trouble(What.NEWER_APP, () -> sync(k, later, asked));
         check(later.raw == kept && k.state() == State.NEWER_APP && k.sites().shown().size() == 1, "left alone");
 
         // too many for the device
         Keep full = ready(1);
-        for (int i = 0; i < 1500; i++) full.sites().add("s" + rng.nextLong() + "." + rng.nextLong() + ".example", 1, 1, "",
+        for (int i = 0; i < 1500; i++) full.add("s" + rng.nextLong() + "." + rng.nextLong() + ".example", "",
             false);
         trouble(What.TOO_LONG, () -> sync(full, new Carrier(), asked));
         same(full.state(), State.TOO_LONG, "it says so");
@@ -1334,6 +1335,9 @@ public final class Main {
 
     // -- lists and codes that somebody made to do harm
 
+    /** With that key, on a device with the first of these seeds. */
+    static Sites.Now now(int generation) { return new Sites.Now(generation, keyOf(generation), List.of(mark(1))); }
+
     static List<Branch> keyOf(int generation) {
         return List.of(step(new Branch(new byte[32], mark32(1)), generation));
     }
@@ -1342,12 +1346,11 @@ public final class Main {
         boolean gone) {
         return "{'id':'" + id + "','site':'" + site + "','login':'" + login + "','now':{'kind':'"
             + (device ? "device" : "everyday") + "','style':'long','generation':" + generation + ",'number':" + number
-            + ",'old':false},'before':null,'changed':" + changed + ",'gone':" + gone + "}";
+            + ",'seeds':1,'of':'" + (device ? Passwords.seedsId(List.of(mark(1))) : Passwords.keyId(keyOf(generation)))
+            + "'},'before':null,'changed':" + changed + ",'gone':" + gone + "}";
     }
 
-    static String list(int since, String... entries) {
-        return (since > 0 ? "{'replaced':[[1," + since + "]]," : "{") + "'sites':[" + String.join(",", entries) + "]}";
-    }
+    static String list(String... entries) { return "{'sites':[" + String.join(",", entries) + "]}"; }
 
     /** A device whose list has this inside, sealed properly. */
     static Carrier with(int generation, String text) throws Exception {
@@ -1367,17 +1370,17 @@ public final class Main {
         byte[] junk = new byte[600];
         new Random(1).nextBytes(junk);
         System.arraycopy(utf8("AKL1"), 0, junk, 0, 4);
-        // on the device: at most 16 ahead, and only if the key opens it
-        for (int g : new int[] {1023, 18, 17, 2}) {
+        // on the device: at most 64 ahead, and only if the key opens it
+        for (int g : new int[] {1023, 66, 65, 2}) {
             ByteBuffer.wrap(junk).putInt(4, g);
             Keep k = ready(1);
-            k.sites().add("a.example", 1, 1, "", false);
+            k.add("a.example", "", false);
             Carrier c = new Carrier();
             c.raw = junk.clone();
             asked.clear();
             trouble(What.OTHER_LIST, () -> sync(k, c, asked));
-            same(asked, g > 17 ? List.of() : List.of(g), "asked for");
-            check(k.generation() == 1 && k.lacks(g) && Arrays.equals(c.raw, junk), "nothing is changed");
+            same(asked, g > 65 ? List.of() : List.of(g), "asked for");
+            check(k.generation() == 1 && !k.opens(junk) && Arrays.equals(c.raw, junk), "nothing is changed");
             same(k.state(), State.CHANGED, "and the list's page does not say that they are the same");
             same(over(k, c), 0, "the person said so");
             same(Sites.carriedGeneration(c.raw), 1, "ours takes its place");
@@ -1385,8 +1388,8 @@ public final class Main {
             same(sync(k, c, asked), 0, "again");
         }
         // sealed properly, but too far ahead; and one that says what cannot be
-        for (Object[] x : new Object[][] {{18, list(0)}, {3, list(4)},
-            {3, list(0, entry(ID, "x.example", "", false, 4, 0, 5,
+        for (Object[] x : new Object[][] {{66, list()},
+            {3, list(entry(ID, "x.example", "", false, 4, 0, 5,
             false))}}) {
             Keep k = ready(1);
             Carrier c = with((Integer) x[0], (String) x[1]);
@@ -1395,8 +1398,8 @@ public final class Main {
             check(k.generation() == 1 && c.raw == had, "not believed");
         }
         Keep far = ready(1);
-        same(sync(far, with(17, list(0, entry(ID, "x.example", "", false, 17, 0, 5, false))), asked), 1, "16 ahead");
-        check(far.generation() == 17, "the key opened it");
+        same(sync(far, with(65, list(entry(ID, "x.example", "", false, 65, 0, 5, false))), asked), 1, "64 ahead");
+        check(far.generation() == 65, "the key opened it");
         Keep later = ready(1);
         Carrier unknown = with(2, "{}");
         trouble(What.NEWER_APP, () -> sync(later, unknown, asked));
@@ -1404,7 +1407,7 @@ public final class Main {
 
         // a copy file
         Keep k = ready(1);
-        k.sites().add("a.example", 1, 1, "", false);
+        k.add("a.example", "", false);
         byte[] raw = utf8("{\"kind\":\"" + Sites.KIND + "\",\"identity\":0,\"generation\":7,\"nonce\":\""
             + "00".repeat(12)
             + "\",\"sealed\":\"" + "AAAA".repeat(20) + "\"}");
@@ -1414,28 +1417,25 @@ public final class Main {
         } catch (Trouble.NeedsKey t) {
             same(t.generation, 7, "which");
         }
-        trouble(What.SEALED_OTHERWISE, () -> k.fetchKey(device(1, null, asked), 7, false, raw));
-        for (int g : new int[] {18, 1023}) {
-            byte[] high = copy(keyOf(g), g, list(0));
+        trouble(What.SEALED_OTHERWISE, () -> k.fetchKey(device(1, null, asked), raw, false));
+        for (int g : new int[] {66, 1023}) {
+            byte[] high = copy(keyOf(g), g, list());
             trouble(What.LIST_DAMAGED, () -> k.merge(high));
-            trouble(What.LIST_DAMAGED, () -> k.fetchKey(device(1, null, asked), g, false, high));
+            trouble(What.LIST_DAMAGED, () -> k.fetchKey(device(1, null, asked), high, false));
         }
-        trouble(What.LIST_DAMAGED, () -> k.fetchKey(device(1, null, asked), 8, false, raw));
-        trouble(What.LIST_DAMAGED, () -> k.fetchKey(device(1, null, asked), 7, false, null));
-        trouble(What.LIST_DAMAGED, () -> k.merge(copy(keyOf(1), 1, list(1023))));
-        trouble(What.LIST_DAMAGED, () -> k.merge(copy(keyOf(1), 1, list(0, entry(ID, "x.example", "", false, 1023, 0, 5,
+        trouble(What.LIST_DAMAGED, () -> k.merge(copy(keyOf(1), 1, list(entry(ID, "x.example", "", false, 1023, 0, 5,
             false)))));
-        check(k.generation() == 1 && k.lacks(7) && k.sites().shown().size() == 1, "nothing changed");
-        byte[] fine = copy(keyOf(7), 7, list(0, entry(ID, "x.example", "", false, 7, 0, 5, false)));
-        k.fetchKey(device(1, null, asked), 7, false, fine);
+        check(k.generation() == 1 && !k.opens(raw) && k.sites().shown().size() == 1, "nothing changed");
+        byte[] fine = copy(keyOf(7), 7, list(entry(ID, "x.example", "", false, 7, 0, 5, false)));
+        k.fetchKey(device(1, null, asked), fine, false);
         check(k.merge(fine) == 1 && k.generation() == 7, "one that opens");
 
         // the code that connects a phone: with nothing here yet the device's list tells, if its key opens it
-        for (int[] x : new int[][] {{1, 0, 1}, {16, 0, 16}, {17, 0, -1}, {1023, 0, -1}, {1, 1, 1},
-            {1, 30, 30}, {30, 30, 30},
-            {30, 20, 30}, {1023, 20, 20}, {3, 2, 3}, {1, -30, -2}, {30, -30, -2}, {1023, -1023, -2}, {1, -1, -2}}) {
+        for (int[] x : new int[][] {{1, 0, 1}, {64, 0, 64}, {65, 0, -1}, {1023, 0, -1}, {1, 1, 1},
+            {1, 90, 90}, {90, 90, 90},
+            {90, 70, 90}, {1023, 70, 70}, {3, 2, 3}, {1, -90, -2}, {90, -90, -2}, {1023, -1023, -2}, {1, -1, -2}}) {
             Keep one = keep(x[0]);
-            Carrier c = x[1] <= 0 ? new Carrier() : with(x[1], list(0));
+            Carrier c = x[1] <= 0 ? new Carrier() : with(x[1], list());
             if (x[1] < 0) {
                 ByteBuffer.wrap(junk).putInt(4, -x[1]);
                 c.raw = junk.clone();
@@ -1460,10 +1460,10 @@ public final class Main {
         same(first.generation(), 2, "a device that cannot carry a list");
         Keep has = ready(3);
         byte[] before = has.secrets();
-        trouble(What.TOO_FAR, () -> has.pair(pairing(20)));
+        trouble(What.TOO_FAR, () -> has.pair(pairing(68)));
         check(Arrays.equals(has.secrets(), before), "nothing was taken from it");
-        move(has, device(1, null, asked), 19, false);
-        same(has.generation(), 19, "16 ahead");
+        move(has, device(1, null, asked), 67, false);
+        same(has.generation(), 67, "64 ahead");
     }
 
     static String show(Keep k) {
@@ -1477,12 +1477,12 @@ public final class Main {
         List<Integer> asked = new ArrayList<>();
         // a time far ahead: it can be saved, read again and changed, and loses to a change of today
         Keep k = ready(1);
-        Carrier c = with(1, list(0, entry(ID, "bank.example", "", false, 1, 0, 1L << 53, false)));
+        Carrier c = with(1, list(entry(ID, "bank.example", "", false, 1, 0, 1L << 53, false)));
         same(sync(k, c, asked), 1, "taken in");
-        k.sites().change(ID, 1, 1, false, Style.LONG);
+        k.change(ID, false, Style.LONG);
         k.sites().done(ID);
         same(show(restarted(k)), "bank.example everyday 1 1; ", "after a restart");
-        k.merge(copy(keyOf(1), 1, list(0, entry(ID, "bank.example", "", false, 1, 0, (1L << 53) - 5, false))));
+        k.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, (1L << 53) - 5, false))));
         same(show(k), "bank.example everyday 1 1; ", "the change stays");
         sync(k, c, asked);
         Keep other = ready(1);
@@ -1490,8 +1490,8 @@ public final class Main {
         // from a clock that is months ahead it counts, and what is changed next is later all the same
         long ahead = System.currentTimeMillis() / 1000 + Sites.YEAR / 2;
         Keep last = ready(1);
-        last.merge(copy(keyOf(1), 1, list(0, entry(ID, "a.example", "", false, 1, 0, ahead, false))));
-        last.sites().change(ID, 1, 1, false, Style.LONG);
+        last.merge(copy(keyOf(1), 1, list(entry(ID, "a.example", "", false, 1, 0, ahead, false))));
+        last.change(ID, false, Style.LONG);
         check(restarted(last).sites().get(ID).changed == ahead + 1, "later");
 
         // more than fits: 5000 sites that were removed leave no room, and nothing here is lost
@@ -1499,52 +1499,52 @@ public final class Main {
         for (int i = 0; i < many.length; i++)
             many[i] = entry(String.format("%016x", i), "s.example", "", false, 1, 0, 5, true);
         Keep full = ready(1);
-        full.sites().add("mine.example", 1, 1, "", false);
-        same(sync(full, with(1, list(0, many)), asked), 0, "removed ones");
+        full.add("mine.example", "", false);
+        same(sync(full, with(1, list(many)), asked), 0, "removed ones");
         same(show(restarted(full)), "mine.example everyday 1 0; ", "after a restart");
-        trouble(What.LIST_FULL, () -> full.sites().add("more.example", 1, 1, "", false));
+        trouble(What.LIST_FULL, () -> full.add("more.example", "", false));
         // and names so wide that the file would be too large: the list is as before, here and on the device
         String[] wide = new String[2700];
         for (int i = 0; i < wide.length; i++)
             wide[i] = entry(String.format("%016x", i), "s.example", "\\ud840\\udc00".repeat(100),
                 false, 1, 0, 5, false);
         Keep large = ready(1);
-        large.sites().add("mine.example", 1, 1, "", false);
+        large.add("mine.example", "", false);
         byte[] had = large.sealedList();
-        Carrier w = with(1, list(0, wide));
+        Carrier w = with(1, list(wide));
         byte[] there = w.raw;
         trouble(What.LIST_FULL, () -> sync(large, w, asked));
         check(w.raw == there && Arrays.equals(large.sealedList(), had) && large.sites().shown().size() == 1,
             "as before");
-        large.sites().add("next.example", 1, 1, "", false);
+        large.add("next.example", "", false);
         same(restarted(large).sites().shown().size(), 2, "and it goes on");
         // a list that says something it could not be read with again is not saved either
-        large.sites().add("later.example", 5, 1, "", false);
+        large.sites().add("later.example", now(5), "", false);
         trouble(What.UNREADABLE, large::sealedList);
         same(restarted(large).sites().shown().size(), 2, "the one from before");
 
         // sealed with a key that was replaced, perhaps because somebody has it: it can add, and not take away
         Keep owner = ready(1);
-        Sites.Entry bank = owner.sites().add("bank.example", 1, 1, "", true),
-            shop = owner.sites().add("shop.example", 1, 1, "", false),
-            mail = owner.sites().add("mail.example", 1, 1, "", false);
+        Sites.Entry bank = owner.add("bank.example", "", true),
+            shop = owner.add("shop.example", "", false),
+            mail = owner.add("mail.example", "", false);
         move(owner, device(1, null, asked), 2, false);
-        owner.sites().change(shop.id, 2, 1, false, Style.LONG);
+        owner.change(shop.id, false, Style.LONG);
         owner.sites().done(shop.id);
         String now = show(owner);
         long at = System.currentTimeMillis() / 1000 + 1000;
-        String bad = list(0, entry("1".repeat(16), "shop.example", "x", false, 1, 1023, at, false),
+        String bad = list(entry("1".repeat(16), "shop.example", "x", false, 1, 1023, at, false),
             entry("2".repeat(16), "shop.example", "", false, 1, 90, at, true), entry(bank.id, "bank.example", "", false, 1, 0, at, false),
             entry(shop.id, "shop.example", "",
             false, 1, 0, at, false), entry(mail.id, "mail.example", "", false, 1, 0, at, true));
         same(sync(owner, with(1, bad), asked) + owner.merge(copy(keyOf(1), 1, bad)), 0, "nothing");
         same(show(owner), now, "as it was");
-        same(owner.sites().change(shop.id, 2, 1, false, Style.LONG).now.number, 91, "its numbers are used up as far as 100");
+        same(owner.change(shop.id, false, Style.LONG).now.number, 91, "its numbers are used up as far as 100");
         owner.sites().undo(shop.id);
-        same(owner.sites().change(shop.id, 2, 1, false, Style.LONG).now.number, 92, "never twice, also after going back");
-        same(owner.merge(copy(keyOf(1), 1, list(0, entry(ID, "new.example", "", false, 1, 0, 5, false)))), 1,
+        same(owner.change(shop.id, false, Style.LONG).now.number, 92, "never twice, also after going back");
+        same(owner.merge(copy(keyOf(1), 1, list(entry(ID, "new.example", "", false, 1, 0, 5, false)))), 1,
             "a new one");
-        same(owner.merge(copy(keyOf(2), 2, list(0, entry(mail.id, "mail.example", "", false, 1, 0, at, true)))), 1,
+        same(owner.merge(copy(keyOf(2), 2, list(entry(mail.id, "mail.example", "", false, 1, 0, at, true)))), 1,
             "with the key of now it is believed");
 
         // what an app calls itself

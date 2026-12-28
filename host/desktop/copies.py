@@ -8,6 +8,7 @@ passkeys, which their sites know, are nobody's business."""
 import hashlib
 import json
 import os
+import stat
 import time
 
 from authority import aead, passwords
@@ -22,10 +23,11 @@ def _name() -> str:
 
 
 class Box:
-    """Seals with the everyday key of now, and opens what was sealed with it or, through `earlier`, one before it."""
+    """Seals with the everyday key of now, and opens what was sealed with it or one before it.  `keys`: those this computer has
+    with a number."""
 
-    def __init__(self, branches, generation: int, earlier=lambda generation: None):
-        self.branches, self.generation, self.earlier = branches, generation, earlier
+    def __init__(self, now: S.Now, keys):
+        self.now, self.keys = now, keys
 
     @staticmethod
     def _aad(generation: int) -> bytes:
@@ -34,14 +36,13 @@ class Box:
     def seal(self, d: dict) -> dict:
         nonce, inside = os.urandom(12), json.dumps(d, separators=(',', ':')).encode()
         inside += b' ' * (-len(inside) % 4096)
-        return {'generation': self.generation, 'nonce': nonce.hex(),
-                'sealed': aead.encrypt(passwords.list_key(self.branches), nonce, self._aad(self.generation), inside).hex()}
+        return {'generation': self.now.generation, 'nonce': nonce.hex(),
+                'sealed': aead.encrypt(passwords.list_key(self.now.branches), nonce, self._aad(self.now.generation), inside).hex()}
 
     def open(self, d: dict) -> dict:
         g = d['generation']
-        branches = self.branches if g == self.generation else self.earlier(g)
-        if not isinstance(g, int) or not branches:
-            raise ValueError('its key is gone')
+        if not isinstance(g, int):
+            raise ValueError('generation')
         nonce, sealed = bytes.fromhex(d['nonce']), bytes.fromhex(d['sealed'])
 
         def one(b):
@@ -49,11 +50,11 @@ class Box:
                 return json.loads(aead.decrypt(passwords.list_key(b), nonce, self._aad(g), sealed))
             except aead.BadTag:
                 raise S.SitesError('damaged') from None
-        return S.fitted(branches, one)[1]
+        return S.opened_by(self.keys(g), one)[1]
 
 
 def load(home: str, box: Box) -> dict:
-    """{'folder': the path or '', 'name': of the file there, 'made': {kind: {'at', 'hash', 'generation', 'seeds', 'has': {id: changed}}}}"""
+    """{'folder': the path or '', 'name': of the file there, 'made': {kind: {'at', 'hash', 'seeds', 'has': {id: changed}}}}"""
     folder = ''
     try:
         with open(os.path.join(home, NAME), encoding='utf-8') as f:
@@ -62,7 +63,7 @@ def load(home: str, box: Box) -> dict:
         if not isinstance(d['folder'], str) or not name or os.path.basename(name) != name:
             raise ValueError('folder')
         folder = d['folder']
-        made = {k: {'at': int(m['at']), 'hash': str(m['hash']), 'generation': int(m['generation']), 'seeds': int(m['seeds']), 'has': {str(i): int(c) for i, c in m['has'].items()}}
+        made = {k: {'at': int(m['at']), 'hash': str(m['hash']), 'seeds': [str(s) for s in m['seeds']], 'has': {str(i): int(c) for i, c in m['has'].items()}}
                 for k, m in box.open(d['made']).items() if k in _KINDS}
         return {'folder': folder, 'name': name, 'made': made}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -78,6 +79,8 @@ def _save(home: str, d: dict, box: Box):
 def _hash(path: str):
     """Of the file there now, or None if there is none."""
     try:
+        if not stat.S_ISREG(os.stat(path).st_mode):     # a pipe would never end
+            raise OSError('not a file')
         with open(path, 'rb') as f:
             return hashlib.sha256(f.read(S.SIZE_MAX + 1)).hexdigest()
     except FileNotFoundError:
@@ -97,8 +100,8 @@ def note(home: str, kind: str, sites: S.Sites, box: Box, raw: bytes = b''):
 
 def _note(home: str, kind: str, sites: S.Sites, box: Box, raw: bytes):
     d = load(home, box)
-    d['made'][kind] = {'at': int(time.time()), 'hash': hashlib.sha256(raw).hexdigest(), 'generation': box.generation,
-                       'seeds': len(box.branches), 'has': _entries(sites)}
+    d['made'][kind] = {'at': int(time.time()), 'hash': hashlib.sha256(raw).hexdigest(), 'seeds': box.now.marks,
+                       'has': _entries(sites)}
     _save(home, d, box)
 
 
@@ -149,7 +152,7 @@ def _keep(home: str, sites: S.Sites, raw, box: Box) -> dict:
     if d['made'] and not _is_of(home, box):         # under the newest key, before the one it was sealed with is forgotten
         _save(home, d, box)
     # one from before a seed was replaced needs the words of then
-    now, made = _entries(sites), {k: m for k, m in d['made'].items() if not sites.gone(m['generation'], m['seeds'])}
+    now, made = _entries(sites), {k: m for k, m in d['made'].items() if m['seeds'] == box.now.marks[:len(m['seeds'])]}
     missing = sum(all(m['has'].get(i) != c for m in made.values()) for i, c in now.items())
     return {'folder': d['folder'], 'file': os.path.join(d['folder'], d['name']) if d['folder'] else '', 'away': away,
             'at': made.get('folder', {}).get('at', 0), 'paper': made.get('paper', {}).get('at', 0), 'missing': missing}
@@ -158,6 +161,6 @@ def _keep(home: str, sites: S.Sites, raw, box: Box) -> dict:
 def _is_of(home: str, box: Box) -> bool:
     try:
         with open(os.path.join(home, NAME), encoding='utf-8') as f:
-            return json.load(f)['made']['generation'] == box.generation
+            return json.load(f)['made']['generation'] == box.now.generation
     except (OSError, ValueError, KeyError, TypeError):
         return False

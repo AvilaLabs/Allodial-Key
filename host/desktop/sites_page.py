@@ -12,7 +12,7 @@ from PySide6.QtGui import QDesktopServices
 from authority import passwords as W
 from authority import sites as S
 from authority.protocol import REPLACE_STEP
-from authority.secret_store import everyday_record, get_everyday, make_store, put_everyday, record_branches
+from authority.secret_store import get_everyday, make_store
 
 from . import carry, copies, hot, moving, paper, replace, words
 from .clipboard import SECONDS, Clipboard
@@ -23,11 +23,11 @@ IDENTITY = 0
 
 
 class NeedsKey(Exception):
-    """An everyday key of an earlier generation, which only the device can give again.  `seeds`: how many of the device's
-    it was made from, unless it is for the list in `raw`, which shows that itself."""
-    def __init__(self, generation: int, seeds: int):
+    """An everyday key of another generation, which only the device can give again.  It is the one that opens the list in
+    `raw`, or that made the password `how`."""
+    def __init__(self, generation: int, raw: bytes = b'', how: dict = None):
         super().__init__(generation)
-        self.generation, self.seeds, self.raw = generation, seeds, b''
+        self.generation, self.raw, self.how = generation, raw, how
 
 
 class Passwords(QObject, Worker):
@@ -47,7 +47,7 @@ class Passwords(QObject, Worker):
         self._home, self._store_kind, self._key = home, store, key
         self._state, self._list, self._chosen, self._note = 'looking', [], '', ''
         self._added, self._copied, self._revealed = '', ('', ''), ('', '', '')
-        self._again, self._saved, self._came, self._unopened, self._seeds, self._wants = {}, False, -1, b'', 1, None
+        self._again, self._saved, self._came, self._needs, self._wants = {}, False, -1, None, None
         self._carried = (carry.NEVER, 0)
         self._backup, self._export, self._waiting = {}, '', []     # the last is for the thread at work only
         key.synced.connect(self._on_synced)
@@ -83,7 +83,7 @@ class Passwords(QObject, Worker):
 
     @Slot()
     def look(self):
-        self._do(lambda sites, generation, seeds: None, save=False)
+        self._do(lambda sites, now: None, save=False)
 
     @Slot(str)
     def choose(self, entry_id: str):
@@ -100,12 +100,12 @@ class Passwords(QObject, Worker):
 
     @Slot(str, str, bool)
     def add(self, typed: str, login: str, device_only: bool):
-        def work(sites, generation, seeds):
+        def work(sites, now):
             try:
                 site = W.site_name(typed)
             except ValueError:
                 raise S.SitesError('Give the site\'s address, such as shop.example.') from None
-            return sites.add(site, generation, login, S.DEVICE if device_only else S.EVERYDAY, seeds=seeds)['id']
+            return sites.add(site, now, login, S.DEVICE if device_only else S.EVERYDAY)['id']
         self._do(work, choose=True)
 
     @Slot(str, str)
@@ -121,37 +121,37 @@ class Passwords(QObject, Worker):
 
     @Slot(str)
     def change(self, entry_id: str):
-        self._do(lambda sites, generation, seeds: sites.change(entry_id, generation, seeds=seeds))
+        self._do(lambda sites, now: sites.change(entry_id, now))
 
     @Slot(str, bool)
     def setDeviceOnly(self, entry_id: str, on: bool):
-        self._do(lambda sites, generation, seeds: sites.change(entry_id, generation, S.DEVICE if on else S.EVERYDAY, seeds=seeds))
+        self._do(lambda sites, now: sites.change(entry_id, now, S.DEVICE if on else S.EVERYDAY))
 
     @Slot(str, str)
     def setStyle(self, entry_id: str, style: str):
-        def work(sites, generation, seeds):
-            sites.change(entry_id, generation, style=style, seeds=seeds)
+        def work(sites, now):
+            sites.change(entry_id, now, style=style)
             if any(e['id'] == entry_id for e in self._waiting):
                 sites.done(entry_id)        # the site never had the one before
         self._do(work)
 
     @Slot(str)
     def done(self, entry_id: str):
-        self._do(lambda sites, generation, seeds: sites.done(entry_id))
+        self._do(lambda sites, now: sites.done(entry_id))
 
     @Slot(str)
     def undo(self, entry_id: str):
-        self._do(lambda sites, generation, seeds: sites.undo(entry_id))
+        self._do(lambda sites, now: sites.undo(entry_id))
 
     @Slot(str)
     def remove(self, entry_id: str):
-        self._do(lambda sites, generation, seeds: (sites.remove_passkey if entry_id in sites.passkeys else sites.remove)(entry_id))
+        self._do(lambda sites, now: (sites.remove_passkey if entry_id in sites.passkeys else sites.remove)(entry_id))
 
     @Slot(QUrl)
     def saveCopy(self, file: QUrl):
         path = local_path(file)
 
-        def work(sites, generation, seeds):
+        def work(sites, now):
             raw = S.read(self._home)
             if raw is None:
                 raise S.SitesError('There is no list to copy yet.')
@@ -165,9 +165,8 @@ class Passwords(QObject, Worker):
     def printCopy(self, file: QUrl):
         path = local_path(file)
 
-        def work(sites, generation, seeds):
-            branches = record_branches(get_everyday(make_store(self._store_kind, self._home), IDENTITY))
-            _to_file(paper.draw, path, sites.carry(branches, generation))
+        def work(sites, now):
+            _to_file(paper.draw, path, sites.carry(now.branches, now.generation))
             copies.note(self._home, 'paper', sites, self._box)
             return f'Print this file: {path}'
         if path:
@@ -178,7 +177,7 @@ class Passwords(QObject, Worker):
         """Save a copy in this folder after each change from now on, or with no folder, stop."""
         path = local_path(folder)
 
-        def work(sites, generation, seeds):
+        def work(sites, now):
             if path and os.path.realpath(path) == os.path.realpath(self._home):
                 raise S.SitesError('That is where the list itself is. Pick another folder.')
             copies.choose(self._home, path, self._box)
@@ -206,7 +205,7 @@ class Passwords(QObject, Worker):
     def readExport(self, file: QUrl):
         path = local_path(file)
 
-        def work(sites, generation, seeds):
+        def work(sites, now):
             found, skipped = moving.read_export(_to_file(_bytes, path, moving.FILE_MAX))
             before = len(self._waiting)
             self._waiting = moving.settled(moving.join(self._waiting, found), sites)
@@ -221,7 +220,7 @@ class Passwords(QObject, Worker):
     def deleteExport(self):
         path = self._export
 
-        def work(sites, generation, seeds):
+        def work(sites, now):
             _to_file(os.unlink, os.path.realpath(path))     # and not a link to it
             if os.path.islink(path):
                 _to_file(os.unlink, path)
@@ -245,21 +244,21 @@ class Passwords(QObject, Worker):
     @Slot(str)
     def move(self, row: str):
         """Make a new password for a site that waits."""
-        def work(sites, generation, seeds):
+        def work(sites, now):
             e = self._waits(row)
-            e['id'] = sites.add(e['site'], generation, e['login'], seeds=seeds)['id']
+            e['id'] = sites.add(e['site'], now, e['login'])['id']
             return e['id']
         self._do(work, choose=True)
 
     @Slot(str)
     def moved(self, row: str):
-        def work(sites, generation, seeds):
+        def work(sites, now):
             self._waiting.remove(self._waits(row))
         self._do(work, save=False)
 
     @Slot(str)
     def notNow(self, row: str):
-        def work(sites, generation, seeds):
+        def work(sites, now):
             e = self._waits(row)
             sites.remove(e['id'])
             e['id'] = ''
@@ -291,16 +290,13 @@ class Passwords(QObject, Worker):
             raise S.SitesError('The list has changed. Look again.')
         return e
 
-    def _read_waiting(self, store, sites, branches, generation: int) -> list:
+    def _read_waiting(self, store, sites) -> list:
         """What waits by the file, less what the list has by now."""
         raw = moving.read(self._home)
         if raw is None:
             return []
         try:
-            n = moving.head(raw)
-            keys = branches if n == generation else replace.earlier(store, n)
-            if keys:
-                return moving.settled(S.fitted(keys, lambda b: moving.opened(raw, b))[1], sites)
+            return moving.settled(S.opened_by(replace.keys(store, moving.head(raw)), lambda b: moving.opened(raw, b))[1], sites)
         except S.SitesError:
             pass
         return []       # its export can be read again
@@ -317,7 +313,7 @@ class Passwords(QObject, Worker):
             return
         self._carried = carry.state(self._home)
         if came:
-            self._do(lambda sites, generation, seeds: _sites(came, 'came from the device'), save=False, say=True)
+            self._do(lambda sites, now: _sites(came, 'came from the device'), save=False, say=True)
         self.changed.emit()
 
     # -- underneath
@@ -328,57 +324,45 @@ class Passwords(QObject, Worker):
         def first():        # without the list's lock: pictures take a while
             copy[:] = [_to_file(paper.read, paths)]
 
-        def work(sites, generation, seeds):
+        def work(sites, now):
             store = make_store(self._store_kind, self._home)
-            n = sites.merge(self._opened(copy[0], store), earlier=_number(copy[0]) < generation)
+            n = sites.merge(self._opened(copy[0], store), earlier=_number(copy[0]) < now.generation)
             return 'Nothing in it was new.' if not n else _sites(n, 'added or brought up to date')
         self._do(work, say=True, again=lambda: self._open_copy(paths), first=first)
-
-    @staticmethod
-    def _branches(store, generation: int, seeds: int = 1, gone=()):
-        found = replace.earlier(store, generation, seeds)
-        if found:
-            return found
-        if gone:
-            raise S.SitesError('That password was made from a seed that has since been replaced, on a computer this one '
-                               'has not heard from. Use the site\'s own way to reset it.')
-        raise NeedsKey(generation, seeds)
 
     def _opened(self, raw: bytes, store) -> S.Sites:
         generation = _number(raw)
         # no key gets so far ahead, unless this computer began with the first for want of knowing better.  It has to open it anyway
         if generation > get_everyday(store, IDENTITY)['generation'] + REPLACE_STEP and not Book(self._home).unsure:
             raise S.SitesError('That is not a list of sites, or it is damaged.')
-        try:
-            branches = self._branches(store, generation)
-        except NeedsKey as e:
-            e.raw = raw
-            raise
-        return S.fitted(branches, lambda b: _open(raw, b, generation))[1]
+        keys = replace.keys(store, generation)
+        if not keys:
+            raise NeedsKey(generation, raw)
+        return S.opened_by(keys, lambda b: _open(raw, b, generation))[1]
 
     def _do(self, act, save: bool = True, choose: bool = False, say: bool = False, again=None, first=None):
-        """Open the list, do something with it, and keep it.  `act` gets the list, the everyday key's
-        generation, and the number of seeds it is from.  `first`: what to do before anything is opened."""
+        """Open the list, do something with it, and keep it.  `act` gets the list, and what
+        a password would be made with now.  `first`: what to do before anything is opened."""
         def work():
             if first:
                 first()
             store = make_store(self._store_kind, self._home)
-            record = get_everyday(store, IDENTITY)
-            if not record:
+            now = replace.current(self._home, store)
+            if not now:
                 self.seen.emit(json.dumps({'state': 'nokey', 'sites': []}))
                 return
-            generation, branches = record['generation'], record_branches(record)
-            self._box = copies.Box(branches, generation, lambda g: replace.earlier(store, g))
+            generation, branches = now.generation, now.branches
+            self._box = copies.Box(now, lambda g: replace.keys(store, g))
             with S.locked(self._home):
                 raw = S.read(self._home)
                 try:
                     sites = S.Sites() if raw is None else self._opened(raw, store)
-                    self._waiting = self._read_waiting(store, sites, branches, generation)
+                    self._waiting = self._read_waiting(store, sites)
                     begun = {e['id'] for e in self._waiting}
-                    out = act(sites, generation, len(branches))
+                    out = act(sites, now)
                     self._waiting = moving.settled(self._waiting, sites)
                 except NeedsKey as e:
-                    self._unopened, self._seeds, self._wants = e.raw, e.seeds, (e.generation, name)
+                    self._needs, self._wants = e, (e.generation, name)
                     return
                 none = {e['id'] for e in self._waiting} <= begun
                 if not none:       # what the list gets for a site that waits is known here first (moving.settled)
@@ -392,7 +376,7 @@ class Passwords(QObject, Worker):
             if save:
                 replace.prune(store, sites)
                 self._saved = True
-            self.seen.emit(json.dumps({'state': 'list', 'sites': _rows(sites, generation, self._waiting),
+            self.seen.emit(json.dumps({'state': 'list', 'sites': _rows(sites, now, self._waiting),
                                        'backup': backup,
                                        **({'chosen': out} if choose else {}), **({'note': out} if say else {})}))
         if self._busy:
@@ -405,24 +389,25 @@ class Passwords(QObject, Worker):
 
     def _make(self, entry_id: str, which: str, use: str):
         """Make a password, here or on the device."""
-        def act(sites, generation, seeds):
+        def act(sites, now):
             e = sites.entries[entry_id]
             how = e['before'] if which == 'before' else e['now']
             if how['kind'] == S.DEVICE:
-                self.made.emit(entry_id, which, 'device ' + use, json.dumps([e['site'], how, sites.gone(how['generation'], how['seeds'])]))
+                self.made.emit(entry_id, which, 'device ' + use, json.dumps([e['site'], how]))
                 return
-            branches = self._branches(make_store(self._store_kind, self._home), how['generation'], how['seeds'],
-                                      sites.gone(how['generation'], how['seeds']))[:how['seeds']]
+            branches = replace.key_of(make_store(self._store_kind, self._home), how)
+            if not branches:
+                raise NeedsKey(how['generation'], how=how)
             self.made.emit(entry_id, which, use, W.write(W.everyday_key(branches, e['site'], how['number']), how['style']))
         self._do(act, save=False)
 
     @Slot(str, str, str, str)
     def _on_made(self, entry_id: str, which: str, use: str, text: str):
         if use.startswith('device '):
-            site, how, gone = json.loads(text)
+            site, how = json.loads(text)
 
             def ask(dev):
-                key = replace.password_key(dev, site, how, gone)
+                key = replace.password_key(dev, site, how)
                 self.made.emit(entry_id, which, use[7:], W.write(key, how['style']))
             self._key.ask('password', ask)
             return
@@ -437,23 +422,24 @@ class Passwords(QObject, Worker):
     @Slot(int, str)
     def _on_wanted(self, generation: int, name: str):
         """Get an earlier everyday key from the device, keep it, and do again what needed it."""
-        again, raw, seeds = self._again.get(name), self._unopened, self._seeds
+        again, needs = self._again.get(name), self._needs
 
         def opened(branches):
-            return _open(raw, branches, generation)
+            return _open(needs.raw, branches, generation)
 
         def ask(dev):
             store = make_store(self._store_kind, self._home)
             if generation > get_everyday(store, IDENTITY)['generation']:    # it was replaced on another computer
                 branches = dev.get_everyday_branches(generation, IDENTITY)
-                if raw:         # anybody can write a number on a list: it counts if the key opens it
+                if needs.raw:   # anybody can write a number on a list: it counts if the key opens it
                     branches = S.fitted(branches, opened)[0]
                 replace.move(dev, self._home, store, generation, branches)
             else:
                 replace.known(dev, self._home)
-                branches = dev.get_everyday_branches(generation, IDENTITY)
-                branches = S.fitted(branches, opened)[0] if raw else branches[:seeds]
-                put_everyday(store, f'{IDENTITY}-{generation}', everyday_record(IDENTITY, generation, branches), 'earlier')
+                if needs.how:
+                    replace.key_from_device(dev, store, needs.how)
+                else:
+                    replace.keep(store, generation, S.fitted(dev.get_everyday_branches(generation, IDENTITY), opened)[0])
             self.wanted.emit(-1, name)
         if generation >= 0:
             if self._state == 'looking':
@@ -525,19 +511,18 @@ def _open(raw: bytes, branches, generation: int) -> S.Sites:
     return S.Sites.carried(raw, branches) if raw[:4] == S.CARRIED else S.Sites.open(raw, branches, IDENTITY, generation)
 
 
-def _rows(sites, generation: int, waiting=()) -> list:
+def _rows(sites, now: S.Now, waiting=()) -> list:
     begun = {e['id']: e for e in waiting if e['id']}
     keys = [{'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': 'passkey', 'style': '',
-             'due': 'old' if sites.old_passkey(e) else ''} for e in sites.shown_passkeys()]
+             'due': 'old' if now.is_old(e, S.DEVICE) else ''} for e in sites.shown_passkeys()]
     keys += [{'id': moving.row_id(e), 'site': e['site'], 'login': e['login'], 'kind': 'move', 'style': '', 'due': 'move',
               'host': e['host']} for e in waiting if not e['id']]
-    mine = [dict(_row(e, generation), **({'due': 'moving', 'host': begun[e['id']]['host']} if e['id'] in begun else {}))
+    mine = [dict(_row(e, now), **({'due': 'moving', 'host': begun[e['id']]['host']} if e['id'] in begun else {}))
             for e in sites.shown()]
     return sorted(mine + keys, key=lambda r: (r['site'], r['login'], r['kind']))
 
 
-def _row(e: dict, generation: int) -> dict:
+def _row(e: dict, now: S.Now) -> dict:
     """An entry for the page: texts only, for Qt."""
-    now = e['now']
-    return {'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': now['kind'], 'style': now['style'],
-            'due': 'changing' if e['before'] else 'old' if S.Sites.is_due(e, generation) else ''}
+    return {'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': e['now']['kind'], 'style': e['now']['style'],
+            'due': 'changing' if e['before'] else 'old' if S.Sites.is_due(e, now) else ''}

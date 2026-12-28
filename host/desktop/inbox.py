@@ -120,7 +120,7 @@ class Program:
         record = holder.known[self.domain]
         keys = {}
         for g in {record['generation'], *earlier}:
-            branches = replace.earlier(store, g) or holder.kept.get(g)
+            branches = next(iter(replace.keys(store, g)), None) or holder.kept.get(g)
             if not branches:
                 raise SetupError(f'The inbox still has everyday key number {g + 1}, which this computer does not have.')
             holder.kept[g] = branches

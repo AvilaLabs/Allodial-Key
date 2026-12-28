@@ -18,6 +18,7 @@ from authority import sites as S
 from authority.device import LIST_MAX, LIST_PART, DeviceError
 from authority.secret_store import FileStore, StoreHolder, everyday_record, put_everyday
 from desktop import carry
+from tests.listed import now
 from tests.test_device import MNEMONIC, connect
 
 SEED = K.bip39_seed(MNEMONIC)
@@ -35,9 +36,9 @@ def packed(plain: bytes, generation=0) -> bytes:
 
 class Packed(unittest.TestCase):
     def test_there_and_back(self):
-        a = S.Sites(replaced={1: 2})
+        a = S.Sites()
         for i in range(40):
-            a.add(f'shop{i}.example', 3, 'me@mail.example')
+            a.add(f'shop{i}.example', now(3), 'me@mail.example')
         raw = a.carry(branches(3), 3)
         self.assertEqual((len(raw) - 36) % 512, 0)
         self.assertEqual(S.Sites.carried_generation(raw), 3)
@@ -58,13 +59,13 @@ class Packed(unittest.TestCase):
 
     def test_the_same_site_added_on_two_computers(self):
         a, b = S.Sites(), S.Sites()
-        a.add('shop.example', 0)
-        b.add('shop.example', 0)
+        a.add('shop.example', now())
+        b.add('shop.example', now())
         self.assertEqual((a.merge(b), b.merge(a)), (0, 0))
         self.assertEqual((a.inside(), len(a.entries)), (b.inside(), 1))
 
     def test_two_changes_in_the_same_second(self):
-        e = S.Sites().add('shop.example', 0)
+        e = S.Sites().add('shop.example', now())
         how = dict(e['now'], number=1)
         versions = [dict(e, now=how), dict(e, now=dict(how, kind='device')), dict(e, now=how, before=e['now']), dict(e, login='me'),
                     dict(e, gone=True)]
@@ -77,7 +78,7 @@ class Packed(unittest.TestCase):
                 self.assertEqual(a.entries[e['id']]['gone'], x['gone'] and y['gone'])
 
     def test_a_list_that_has_it_twice(self):
-        e = S.Sites().add('shop.example', 0)
+        e = S.Sites().add('shop.example', now())
         for mine in 'abc':
             a = S.Sites([dict(e, id=mine * 16)])
             b = S.Sites([dict(e, id=i * 16) for i in 'abc' if i != mine])
@@ -177,17 +178,17 @@ class OnTheDevice(unittest.TestCase):
                 self.assertEqual(carry.state(homes[i]), ('same', 0))
                 return n
             self.assertEqual((carry.state(homes[0]), sync(0)), (('never', 0), 0))
-            a = edit(0, lambda s: s.add('a.example', 0))
-            edit(1, lambda s: s.add('b.example', 0))
+            a = edit(0, lambda s: s.add('a.example', now()))
+            edit(1, lambda s: s.add('b.example', now()))
             for i in range(2):
-                edit(i, lambda s: s.add('both.example', 0))
+                edit(i, lambda s: s.add('both.example', now()))
             self.assertEqual(carry.state(homes[0]), ('changed', 0))
             self.assertEqual([sync(0), sync(1), sync(0), sync(1)], [0, 1, 1, 0])
             self.assertEqual(list_of(0).inside(), list_of(1).inside())
             self.assertEqual([e['site'] for e in list_of(0).shown()], ['a.example', 'b.example', 'both.example'])
             at = self.dev.get_list()[0]
             edit(0, lambda s: s.remove(a['id']))
-            edit(1, lambda s: s.change(a['id'], 0))         # the later one counts
+            edit(1, lambda s: s.change(a['id'], now()))         # the later one counts
             self.assertEqual([sync(0), sync(1), sync(0)], [0, 0, 1])
             self.assertNotEqual(self.dev.get_list()[0], at)
             self.assertTrue(list_of(0).entries[a['id']]['before'])

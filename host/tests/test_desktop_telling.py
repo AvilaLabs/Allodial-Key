@@ -105,7 +105,7 @@ class Telling(unittest.TestCase, Sites):
         self.assertTrue(self.signs_in('a.example'))         # with the key the place still has
         self.assertFalse(any(done for _, _, done in replace.told(self.home)))
         for g in (0, 1):
-            for c, k in replace.earlier(self.store, g):
+            for c, k in replace.keys(self.store, g)[0]:
                 self.assertNotIn(k.hex(), self.file())
                 self.assertNotIn(c.hex(), self.file())
         self.assertEqual(os.stat(os.path.join(self.home, telling.NAME)).st_mode & 0o077 if os.name == 'posix' else 0, 0)

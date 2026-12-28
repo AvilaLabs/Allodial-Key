@@ -122,7 +122,7 @@ the device has the seeds for them.
 The holder does this when a computer or phone is lost. The device signs the replacement (DESIGN.md
 section 6) for generation `g` and the new everyday key.
 
-The recognizer accepts only `g` greater than the stored generation and at most 16 more. The old
+The recognizer accepts only `g` greater than the stored generation and at most 64 more. The old
 everyday key stops working at once. **A site must end the sessions it started with the old key.** A
 session records the everyday generation it was begun with, and is ended once the record's generation
 is greater (the reference site, `web.py`, does this on each request).

@@ -5,7 +5,6 @@
                                                                                 itself: an emulator or a board
 PICTURES=dir saves the pages."""
 
-import hashlib
 import json
 import os
 import time
@@ -17,9 +16,10 @@ from authority import passwords as W
 from authority import sites as S
 from authority.device import DeviceError
 from authority.secret_store import FileStore, StoreHolder, everyday_record, get_everyday, put_everyday
-from desktop import carry, computers, replace, words
+from desktop import carry, computers, hot, replace, words
 from tests import test_desktop_key as D
 from tests import test_desktop_window as V
+from tests.listed import now, seen
 from tests.test_device import MNEMONIC, connect
 
 SEED = K.bip39_seed(MNEMONIC)
@@ -35,10 +35,7 @@ def device(site, number=0, style=W.LONG):
 
 class FakeDevice(D.FakeDevice):
     seeds = [SEED]
-
-    def seed_marks(self):
-        marks, old = super().seed_marks()
-        return marks + [hashlib.sha256(s).hexdigest()[:16] for s in self.seeds[1:]], old
+    marks = property(lambda self: [hot.mark_of(s) for s in self.seeds])
 
     def get_everyday_branches(self, generation, wallet=0):
         self.calls.append(('everyday', generation))
@@ -88,6 +85,7 @@ class Page(D.Page):
         self.store = FileStore(self.home)
         if generation is not None:
             put_everyday(self.store, 0, everyday_record(0, generation, [K.everyday_branch(SEED, 0, generation)]))
+            seen(self.home)
         self.show(dev or FakeDevice([D.A]))
         self.page = self.passwords
         self.addCleanup(self.page._clipboard.forget)      # as at the end of the app
@@ -183,11 +181,10 @@ class Page(D.Page):
 
     def test_passkeys_are_in_the_list(self):
         sites = S.Sites()
-        old = sites.add_passkey(b'1' * 32, 'bank.example', b'me', 'me@mail.example', 0, 1)['id']
-        sites.seed_replaced(1)
+        old = sites.add_passkey(b'1' * 32, 'bank.example', b'me', 'me@mail.example', now(0, bytes(64)))['id']
         put_everyday(FileStore(self.home), 0, everyday_record(0, 1, [K.everyday_branch(SEED, 0, 1)]))
-        sites.add('shop.example', 1, 'me@mail.example')
-        new = sites.add_passkey(b'2' * 32, 'shop.example', b'me', 'me@mail.example', 1, 1)['id']
+        sites.add('shop.example', now(1), 'me@mail.example')
+        new = sites.add_passkey(b'2' * 32, 'shop.example', b'me', 'me@mail.example', now(1))['id']
         S.write(os.path.join(self.home, S.NAME), sites.seal([K.everyday_branch(SEED, 0, 1)], 0, 1))
         self.start()
         self.assertEqual([(e['site'], e['kind'], e['due']) for e in self.page.sites],
@@ -387,7 +384,7 @@ class Page(D.Page):
         self.assertEqual(self.page.carried, 'changed')
         self.picture('passwords-not-synced')
         phone = self.on_the_device()        # which meanwhile was at the phone
-        phone.add('forum.example', 0)
+        phone.add('forum.example', now())
         dev.carried = phone.carry([K.everyday_branch(SEED, 0, 0)], 0)
         self.click('Sync')
         self.until(lambda: self.page.note)
@@ -446,7 +443,7 @@ class Page(D.Page):
         self.page.remove(next(e['id'] for e in self.page.sites if e['site'] == 'bank.example'))
         self.ready()
         other = S.Sites()
-        other.add('forum.example', 2)
+        other.add('forum.example', now(2))
         dev.carried = other.carry([K.everyday_branch(SEED, 0, 2)], 2)      # the key was replaced on another computer
         self.click('Sync')
         self.ready()
@@ -458,7 +455,7 @@ class Page(D.Page):
         self.assertEqual((self.key.everydayNumber, self.page.carried, self.page.due), (3, 'same', 1))
         self.assertEqual(S.Sites.carried_generation(dev.carried), 2)
         other = S.Sites()
-        other.add('forum.example', 1)
+        other.add('forum.example', now(1))
         dev.carried = other.carry([K.everyday_branch(SEED, 0, 1)], 1)      # one this computer never had
         dev.calls.clear()
         self.key.look()
@@ -474,7 +471,7 @@ class Page(D.Page):
         dev.carried = b''
         self.start(dev)
         self.add('shop.example')
-        for number, asked in ((1023, False), (17, False), (3, True)):
+        for number, asked in ((1023, False), (65, False), (3, True)):
             dev.carried = b'AKL1' + number.to_bytes(4, 'big') + bytes(60)
             dev.calls.clear()
             self.click('Sync')
@@ -503,12 +500,12 @@ class Page(D.Page):
 
     def page_list(self):
         s = S.Sites()
-        s.add('planted.example', 0)
+        s.add('planted.example', now())
         return s
 
     def test_a_mistyped_passphrase_at_a_new_computer(self):
         dev, list_ = FakeDevice([D.A]), S.Sites()
-        list_.add('shop.example', 0)
+        list_.add('shop.example', now())
         dev.carried = had = list_.carry([K.everyday_branch(SEED, 0, 0)], 0)
         dev.seeds = [K.bip39_seed(MNEMONIC, 'typo')]
         self.start(dev, generation=None)
@@ -527,7 +524,7 @@ class Page(D.Page):
 
     def test_other_words_on_purpose(self):
         dev, list_ = FakeDevice([D.A]), S.Sites()
-        list_.add('shop.example', 0)
+        list_.add('shop.example', now())
         dev.carried = had = list_.carry([K.everyday_branch(SEED, 0, 0)], 0)
         dev.seeds = [K.bip39_seed(MNEMONIC, 'another')]
         self.start(dev, generation=None)
@@ -563,7 +560,7 @@ class Page(D.Page):
         e = self.add('bank.example', device_only=True)
         self.key.lock()
         self.ready()
-        dev.marks = ['ab' * 8]          # a passphrase was mistyped when it was unlocked
+        dev.seeds = [K.bip39_seed(MNEMONIC, 'typo')]    # a passphrase was mistyped when it was unlocked
         self.page.copy(e, 'now')
         self.until(lambda: self.key.error)
         self.ready()
@@ -572,7 +569,7 @@ class Page(D.Page):
 
     def test_the_first_key_is_the_one_the_others_have(self):
         dev, list_ = FakeDevice([D.A]), S.Sites()
-        list_.add('shop.example', 4)
+        list_.add('shop.example', now(4))
         dev.carried = list_.carry([K.everyday_branch(SEED, 0, 4)], 4)
         self.start(dev, generation=None)
         self.click('Put it on this computer')
@@ -585,7 +582,7 @@ class Page(D.Page):
         sites = S.Sites()
         for i, n in enumerate(('github.com', 'bank.example', 'news.example', 'shop.example', 'forum.example', 'mail.example',
                                'x' * 40 + '.example', 'travel.example', 'music.example', 'library.example', 'games.example')):
-            sites.add(n, 0, 'me@mail.example' if i % 2 else '', S.DEVICE if i == 1 else S.EVERYDAY)
+            sites.add(n, now(), 'me@mail.example' if i % 2 else '', S.DEVICE if i == 1 else S.EVERYDAY)
         S.write(os.path.join(self.home, S.NAME), sites.seal([K.everyday_branch(SEED, 0, 0)], 0, 0))
         self.page.look()
         self.ready()

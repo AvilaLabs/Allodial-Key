@@ -18,7 +18,7 @@ from authority import passwords as W
 from authority import sites as S
 from authority.secret_store import FileStore, everyday_record, get_everyday, put_everyday
 from authority.server import Client, Recognizer, make_server
-from desktop import computers, replace, setup, telling
+from desktop import computers, hot, replace, setup, telling
 from tests import test_desktop_key as D
 from tests import test_desktop_passwords as P
 from tests import test_desktop_window as V
@@ -26,12 +26,12 @@ from tests.test_device import MNEMONIC, connect
 
 NEXT = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
 SEEDS = [K.bip39_seed(MNEMONIC), K.bip39_seed(NEXT)]
-MARKS = ['01' * 8, '02' * 8]
+MARKS = [hot.mark_of(s) for s in SEEDS]
 
 
 class FakeDevice(D.FakeDevice):
     """One whose seed can be replaced."""
-    seed = 0
+    seed, marks = 0, MARKS[:1]
 
     def get_everyday_branches(self, generation, wallet=0):
         self.calls.append(('everyday', generation))
@@ -51,37 +51,39 @@ class Keeping(unittest.TestCase):
         self.home, self.store, self.dev = tmp.name, FileStore(tmp.name), FakeDevice([D.A])
 
     def list(self) -> S.Sites:
-        now = get_everyday(self.store, 0)['generation']
-        return S.Sites.open(S.read(self.home), replace.earlier(self.store, now), 0, now)
+        return replace.open_list(self.store, S.read(self.home))
+
+    @property
+    def now(self) -> S.Now:
+        return replace.current(self.home, self.store)
 
     def keep(self, sites: S.Sites):
-        now = get_everyday(self.store, 0)['generation']
-        S.write(os.path.join(self.home, S.NAME), sites.seal(replace.earlier(self.store, now), 0, now))
+        S.write(os.path.join(self.home, S.NAME), sites.seal(self.now.branches, 0, self.now.generation))
 
     def password(self, how, site='a.example') -> str:
-        return W.write(W.everyday_key(replace.earlier(self.store, how['generation']), site, how['number']), how['style'])
+        return W.write(W.everyday_key(replace.key_of(self.store, how), site, how['number']), how['style'])
 
     def test_the_old_key_is_kept_until_no_password_needs_it(self):
         replace.move(self.dev, self.home, self.store)
         self.assertEqual(get_everyday(self.store, 0)['generation'], 0)
         sites = S.Sites()
-        e = sites.add('a.example', 0)
+        e = sites.add('a.example', self.now)
         self.keep(sites)
         was = self.password(e['now'])
         self.assertEqual(replace.unfinished(self.home, self.store), 0)
         for g in (1, 2):
             replace.move(self.dev, self.home, self.store)
             self.assertEqual((get_everyday(self.store, 0)['generation'], computers.Book(self.home).generation), (g, g))
-        self.assertEqual(self.store.names('earlier'), ['0-0', '0-1'])
+        self.assertEqual(replace.kept(self.store), [0, 1])
         self.assertEqual(replace.unfinished(self.home, self.store), 1)
         sites = self.list()
-        self.assertEqual((self.password(sites.entries[e['id']]['now']), sites.replaced), (was, {}))
+        self.assertEqual(self.password(sites.entries[e['id']]['now']), was)
         replace.prune(self.store, sites)
-        self.assertEqual(self.store.names('earlier'), ['0-0'])
-        sites.change(e['id'], 2)
+        self.assertEqual(replace.kept(self.store), [0])
+        sites.change(e['id'], self.now)
         self.keep(sites)
         replace.prune(self.store, sites)
-        self.assertEqual((self.store.names('earlier'), replace.unfinished(self.home, self.store)), (['0-0'], 1))
+        self.assertEqual((replace.kept(self.store), replace.unfinished(self.home, self.store)), ([0], 1))
         sites.done(e['id'])
         self.keep(sites)
         replace.prune(self.store, sites)
@@ -90,18 +92,19 @@ class Keeping(unittest.TestCase):
     def test_a_replaced_seed(self):
         replace.move(self.dev, self.home, self.store)
         sites = S.Sites()
-        a, b = sites.add('a.example', 0)['id'], sites.add('bank.example', 0, kind=S.DEVICE)['id']
+        a, b = sites.add('a.example', self.now)['id'], sites.add('bank.example', self.now, kind=S.DEVICE)['id']
         self.keep(sites)
         self.dev.another_seed()
         replace.move(self.dev, self.home, self.store)
         self.assertEqual(computers.Book(self.home).seeds, MARKS[1:])
         self.assertEqual(replace.unfinished(self.home, self.store), 2)
         sites = self.list()
-        self.assertEqual((sites.replaced, sites.entries[b]['now']['old'], sites.entries[a]['now']['old']), ({1: 1}, True, False))
-        sites.change(b, 2)
-        self.assertEqual([sites.entries[b][k]['old'] for k in ('now', 'before')], [False, True])
-        self.assertEqual(S.Sites.open(sites.seal(replace.earlier(self.store, 2), 0, 2),
-                                      replace.earlier(self.store, 2), 0, 2).replaced, {1: 1})
+        self.assertEqual([e['id'] for e in sites.due(self.now)], [a, b])
+        sites.change(b, self.now)
+        self.assertEqual([self.now.is_old(sites.entries[b][k], S.DEVICE) for k in ('now', 'before')], [False, True])
+        for which, seed in (('now', SEEDS[1]), ('before', SEEDS[0])):
+            how = sites.entries[b][which]
+            self.assertEqual(replace.password_key(self.dev, 'bank.example', how), W.device_key([seed], 0, 'bank.example', how['number']))
 
     def test_which_seeds(self):
         book = computers.Book(self.home)
@@ -128,7 +131,7 @@ class Keeping(unittest.TestCase):
         """The list was copied from a computer that has the newer key already."""
         replace.move(self.dev, self.home, self.store)
         sites = S.Sites()
-        sites.add('a.example', 2)
+        sites.add('a.example', S.Now(2, self.dev.get_everyday_branches(2)))
         S.write(os.path.join(self.home, S.NAME), sites.seal(self.dev.get_everyday_branches(2), 0, 2))
         self.assertEqual(replace.unfinished(self.home, self.store), -1)
         replace.move(self.dev, self.home, self.store, generation=2)
@@ -224,23 +227,24 @@ class TwoReplaced(unittest.TestCase):
 
     def test_the_wrong_one_is_never_given(self):
         dev = mock.Mock()
-        for old, how_old, gone, seeds, given in (
-                ({}, False, [], 3, True), ({2: 'm'}, True, [2], 3, True), ({1: 'm', 2: 'm'}, True, [1, 2], 3, True),
-                ({1: 'm', 2: 'm'}, True, [1], 1, True),      # made from the first alone
-                ({2: 'm'}, True, [1, 2], 3, False),          # one of them is gone
-                ({1: 'm', 2: 'm'}, True, [2], 3, False),     # made after the first was replaced
-                ({}, True, [1], 1, False),
-                ({1: 'm'}, True, [], 1, True)):              # marked on another computer
-            with self.subTest(old=old, gone=gone):
+        a, b, c, x, y = (f'{n:02x}' * 8 for n in range(5))
+        for old, made, given in (
+                ({}, [a, b, c], False), ({2: x}, [a, x, c], True), ({1: x, 2: y}, [x, y, c], True), ({2: x}, [a, b, c], False),
+                ({1: x, 2: y}, [x], True), ({2: x}, [a], False),    # made from the first alone
+                ({2: x}, [y, x, c], None),                  # one of them is gone
+                ({1: x, 2: y}, [a, y, c], None),            # made after the first was replaced
+                ({1: y}, [x], None),                        # replaced twice
+                ({}, [x], None), ({}, [a, b, c, x], None)):
+            with self.subTest(old=old, made=made):
                 dev.reset_mock()
-                dev.seed_marks.return_value = (['a', 'b', 'c'], old)
-                how = {'number': 4, 'old': how_old, 'seeds': seeds}
-                if given:
-                    replace.password_key(dev, 'bank.example', how, gone)
-                    dev.get_password_key.assert_called_once_with('bank.example', 4, 0, how_old, seeds)
+                dev.seed_marks.return_value = ([a, b, c], old)
+                how = {'number': 4, 'seeds': len(made), 'of': S.seeds_id(made)}
+                if given is not None:
+                    replace.password_key(dev, 'bank.example', how)
+                    dev.get_password_key.assert_called_once_with('bank.example', 4, 0, given, len(made))
                 else:
                     with self.assertRaisesRegex(setup.SetupError, 'no longer has together'):
-                        replace.password_key(dev, 'bank.example', how, gone)
+                        replace.password_key(dev, 'bank.example', how)
                     dev.get_password_key.assert_not_called()
 
 

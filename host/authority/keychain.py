@@ -4,7 +4,7 @@ is 'allodial-key', and no others."""
 import ctypes
 from ctypes import c_int32, c_long, c_uint32, c_void_p
 
-from .secret_store import APPLICATION, HINT, KINDS, SecretStoreError, check_kind_name, label
+from .secret_store import APPLICATION, HINT, KINDS, SecretStoreError, check_kind_name, named, label
 
 FRAMEWORKS = '/System/Library/Frameworks/{0}.framework/{0}'
 UTF8 = 0x08000100
@@ -147,4 +147,4 @@ class KeychainStore:
                 return []
             items = [r.cf.CFArrayGetValueAtIndex(found, i) for i in range(r.cf.CFArrayGetCount(found))]
             accounts = [r.text(r.cf.CFDictionaryGetValue(i, r.const('kSecAttrAccount'))) for i in items]
-        return sorted(a.partition('/')[2] for a in accounts if a.partition('/')[0] == kind)
+        return sorted(n for k, _, n in (a.partition('/') for a in accounts) if k == kind and named(kind, n))

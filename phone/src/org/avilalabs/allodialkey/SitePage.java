@@ -43,7 +43,7 @@ final class SitePage extends Page {
             pill(Look.Pill.PLAIN, R.string.change_undo, 6, () -> act(() -> Vault.keep.sites().undo(id)));
             return;
         }
-        if (e.isOld(Vault.keep.generation())) say(on.getText(R.string.old_text), R.color.copper, 20);
+        if (e.isOld(Vault.keep.now())) say(on.getText(R.string.old_text), R.color.copper, 20);
         password(e, false, 0);
         line(28);
         if (styles) {
@@ -144,7 +144,7 @@ final class SitePage extends Page {
         try {
             use.of(Vault.keep.password(e, before));
         } catch (Trouble.NeedsKey k) {
-            on.go(Cable.key(on, R.string.key_for_password, k.generation, null,
+            on.go(Cable.key(on, R.string.key_for_password, k, null,
                 () -> get(on, page, e, before, use)));
         } catch (Trouble t) {
             page.trouble(t);

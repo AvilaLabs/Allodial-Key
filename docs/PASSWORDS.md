@@ -102,7 +102,7 @@ ten minutes. A change that has to wait goes over the next time.
 If you replaced the everyday key on another computer, the device's copy is encrypted with the newer
 key, and the app offers to get that key first. Anyone the device was ever unlocked for could have
 put that copy there. So the app only takes the new key if it really opens the copy, and never one
-more than 16 numbers ahead.
+more than 64 numbers ahead.
 
 If the device's key doesn't open the copy, the app leaves it there and tells you. The likely reason
 is that you mistyped your passphrase, which gives you a different key and different passwords with
@@ -111,14 +111,15 @@ no other warning. The copy is only written over if you say so.
 Two computers must not give the same number to different everyday keys. So a new key goes past the
 number on the list the device is carrying, and the app puts the list back on the device with the new
 number right after. If you pull the cable in between, the app tells you to sync again before you
-replace the key anywhere else. After you've replaced a seed it leaves out one number as well, in
-case another computer was stopped at that point with a key from the old seed.
+replace the key anywhere else. If it happens anyway, no password is lost, because the list doesn't
+go by the number alone.
 
 You may have replaced the everyday key because somebody stole it, and they could use the old one to
 make up a list. So a copy made with an earlier key can add sites, but it can't change anything about
-one you have already, or say that a seed was replaced. A change dated more than a year from now
-counts as the oldest one, because otherwise a made-up date, or a computer with a wrong clock, could
-win forever.
+one you have already. It also can't fill up your list, because once the device's copy is half full
+the app adds nothing more from an earlier key. A change dated more than a year from now counts as
+the oldest one, because otherwise a made-up date, or a computer with a wrong clock, could win
+forever.
 
 If you add the same site separately on two computers, the two entries become one when the lists
 meet. After that, a copy from before can bring the site back once you've removed it. We haven't
@@ -127,12 +128,14 @@ they get the same password. The list shows both, and changing one of them fixes 
 
 **Seeds that were added or replaced.** Your passwords don't change by themselves when you add a seed
 or replace one. For each password, the list says how many seeds it was made from, counting from the
-first, as `seeds`. It also says which seeds were replaced, as `"replaced": [[slot, generation],
-...]`, and every everyday key before that generation is from the old seed. Each computer writes down
-the last one it knew, and the highest is right. From that the app can work out which device-only
-passwords came from a replaced seed, and it corrects a list that hasn't heard about it. The device
-always gives an everyday key with one part for each seed it has, and the app uses as many of the
-first parts as it needs.
+first, as `seeds`. It also has a mark of the key that made it, as `of`. For an everyday password
+that is the first 6 bytes of `SHA256(k)`, where `k` is the key this list would be encrypted with
+under that everyday key. For a device-only one it's the first 6 bytes of the SHA256 of the marks the
+device gives for those seeds, one after the other. The app compares the mark with what you have now.
+That's how it knows which passwords came from a replaced key or seed, and if the right one is gone
+it tells you so, where it would otherwise give you a wrong password. The device always gives an
+everyday key with one part for each seed it has, and the app uses as many of the first parts as it
+needs.
 
 **The copy on the device.** The connection is slow and the device doesn't have much room, so its
 copy is packed:
@@ -191,8 +194,8 @@ need every seed.
 
 If you replace a seed, both kinds change. As long as the device has the old seed, it can still make
 the earlier device-only ones for you (`old` in the request, and the screen says so). It uses all the
-old seeds it has, so if you've replaced several, the app first checks that they're the right ones
-and tells you if they aren't.
+old seeds it has, so if you've replaced several, or the same one twice, the app first checks that
+they're the right ones and tells you if they aren't.
 
 
 ## 5. The clipboard

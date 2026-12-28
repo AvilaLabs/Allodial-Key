@@ -8,7 +8,7 @@ import java.util.Locale;
 /** Passwords for sites, made from the everyday key or on the device (docs/PASSWORDS.md; host/authority/passwords.py).
  * */
 public final class Passwords {
-    static final int NUMBER_MAX = 1023, SEEDS_MAX = 15;
+    static final int NUMBER_MAX = 1023, SEEDS_MAX = 15, ID = 6;
     private static final String TAG = "authority/v0/password/";
     private static final String LETTERS = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
@@ -72,6 +72,19 @@ public final class Passwords {
         }
         String host = net.substring(net.lastIndexOf('@') + 1).split(":", 2)[0];
         return host.indexOf('%') >= 0 ? "" : host.toLowerCase(Locale.ROOT);
+    }
+
+    /** A mark of an everyday key, for the list to name it by. */
+    static String keyId(List<Branch> branches) {
+        byte[] key = listKey(branches);
+        String id = Bytes.hex(Bytes.sha256(key)).substring(0, 2 * ID);
+        Bytes.wipe(key);
+        return id;
+    }
+
+    /** The same of the device's seeds, from the marks it gives of each. */
+    static String seedsId(List<byte[]> marks) {
+        return Bytes.hex(Bytes.sha256(Bytes.join(marks.toArray(new byte[0][])))).substring(0, 2 * ID);
     }
 
     // -- the secret behind a password

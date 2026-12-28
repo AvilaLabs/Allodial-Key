@@ -480,19 +480,14 @@ class Key(QObject, Worker):
 
     @Slot()
     def replaceEveryday(self):
-        take = replace.leave_computer if self.hot.leaving else replace.move
+        leaving = self.hot.leaving
 
         def act(dev):
-            take(dev, self._home, self._store())
-            if isinstance(dev, hot.Seed):
-                return
-            # the device has to have the list with the new number, or another computer could give that to another key
-            try:
-                carry.sync(dev, self._home, self._store())
-            except (DeviceError, setup.SetupError):
-                pass
-            if carry.state(self._home)[0] not in (carry.SAME, carry.OLD_SOFTWARE):
-                raise setup.SetupError(words.NOT_CARRIED)
+            if leaving:
+                replace.leave_computer(dev, self._home, self._store())
+                carry.carry_new(dev, self._home, self._store())
+            else:
+                carry.renew(dev, self._home, self._store())
         self.ask('everyday', act, hot.shows_everyday(self.everydayNumber))
 
     @Slot(str)

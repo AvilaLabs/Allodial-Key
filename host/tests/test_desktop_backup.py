@@ -11,12 +11,12 @@ import unittest
 from unittest import mock
 
 from authority import keys as K
-from authority import passwords as W
 from authority import sites as S
 from authority.secret_store import everyday_record, put_everyday
 from desktop import copies, moving
 from tests import test_desktop_passwords as T
 from tests import test_desktop_window as V
+from tests.listed import now
 
 try:
     from authority import qr as reader
@@ -27,13 +27,14 @@ if V.window:
     from desktop import paper
 
 BRANCHES, NEXT = [K.everyday_branch(T.SEED, 0, 0)], [K.everyday_branch(T.SEED, 0, 1)]
-BOX = copies.Box(BRANCHES, 0)
+KEYS = {0: [BRANCHES], 1: [NEXT]}
+BOX = copies.Box(now(), lambda g: [BRANCHES])
 
 
 def filled(n=3):
     s = S.Sites()
     for i in range(n):
-        s.add(f'shop{i}.example', 0, f'me{i}@mail.example')
+        s.add(f'shop{i}.example', now(), f'me{i}@mail.example')
     return s
 
 
@@ -59,7 +60,7 @@ class Copies(unittest.TestCase):
         (name,) = os.listdir(self.stick)
         with open(os.path.join(self.stick, name), 'rb') as f:
             self.assertEqual(f.read(), raw)
-        sites.add('new.example', 0)
+        sites.add('new.example', now())
         raw, view = self.keep(sites)
         self.assertEqual((os.listdir(self.stick), view['missing']), ([name], 0))
         with open(view['file'], 'rb') as f:
@@ -73,7 +74,7 @@ class Copies(unittest.TestCase):
         copies.choose(self.home, self.stick, BOX)
         self.keep(sites)
         os.rename(self.stick, self.stick + '-away')
-        sites.add('new.example', 0)
+        sites.add('new.example', now())
         raw, view = self.keep(sites)
         self.assertEqual((view['away'], view['missing'], os.path.exists(self.stick)), (True, 1, False))
         os.rename(self.stick + '-away', self.stick)
@@ -84,7 +85,7 @@ class Copies(unittest.TestCase):
         sites = filled()
         copies.choose(self.home, self.stick, BOX)
         old, _ = self.keep(sites)
-        sites.add('new.example', 0)
+        sites.add('new.example', now())
         new, view = self.keep(sites)
         copies.keep(self.home, filled(), old, BOX)       # one who read the list before the change, and comes late
         with open(view['file'], 'rb') as f:
@@ -106,7 +107,7 @@ class Copies(unittest.TestCase):
         _, view = self.keep(sites)
         self.assertEqual(view['missing'], 0)
         self.assertGreater(view['paper'], 0)
-        sites.change(next(iter(sites.entries)), 0)
+        sites.change(next(iter(sites.entries)), now())
         with mock.patch.object(S.time, 'time', lambda: 4e9):
             sites.done(next(iter(sites.entries)))
         self.assertEqual(self.keep(sites)[1]['missing'], 1)
@@ -117,22 +118,21 @@ class Copies(unittest.TestCase):
         _, view = self.keep(sites)
         with open(view['file'], 'wb') as f:         # put back from a backup of the folder, say
             f.write(b'something else')
-        sites.add('new.example', 0)
-        raw, now = self.keep(sites)
-        self.assertNotEqual(now['file'], view['file'])
-        with open(view['file'], 'rb') as f, open(now['file'], 'rb') as g:
-            self.assertEqual((f.read(), g.read(), now['missing']), (b'something else', raw, 0))
-        self.assertEqual(self.keep(sites)[1]['file'], now['file'])
+        sites.add('new.example', now())
+        raw, after = self.keep(sites)
+        self.assertNotEqual(after['file'], view['file'])
+        with open(view['file'], 'rb') as f, open(after['file'], 'rb') as g:
+            self.assertEqual((f.read(), g.read(), after['missing']), (b'something else', raw, 0))
+        self.assertEqual(self.keep(sites)[1]['file'], after['file'])
 
     def test_one_from_before_a_seed_was_replaced(self):
         """The words of now do not open it, so it does not count."""
         sites = filled()
         copies.note(self.home, 'paper', sites, BOX)
         self.assertEqual(self.keep(sites)[1]['missing'], 0)
-        sites.seed_replaced(1, [1])
         raw = sites.seal(NEXT, 0, 1)
         S.write(os.path.join(self.home, S.NAME), raw)
-        box = copies.Box(NEXT, 1, lambda g: BRANCHES if g == 0 else None)
+        box = copies.Box(S.Now(1, NEXT, ['ab' * 8]), KEYS.get)
         view = copies.keep(self.home, sites, raw, box)
         self.assertEqual((view['missing'], view['paper']), (3, 0))
         copies.note(self.home, 'paper', sites, box)
@@ -140,7 +140,7 @@ class Copies(unittest.TestCase):
 
     def test_the_note_tells_nothing_by_itself(self):
         sites = filled()
-        key = sites.add_passkey(bytes(range(32)), 'pass.example', b'me', 'me', 0, 1)
+        key = sites.add_passkey(bytes(range(32)), 'pass.example', b'me', 'me', now())
         copies.choose(self.home, self.stick, BOX)
         _, view = self.keep(sites)
         path = os.path.join(self.home, copies.NAME)
@@ -149,17 +149,17 @@ class Copies(unittest.TestCase):
         for e in [*sites.entries.values(), *sites.passkeys.values()]:
             self.assertNotIn(e['id'], text)
             self.assertNotIn(str(e['changed']), text)
-        sites.add('one.example', 0)
+        sites.add('one.example', now())
         self.keep(sites)
         self.assertEqual(os.path.getsize(path), len(text))
         # under a new everyday key it goes on, and needs the one before no more
-        after = copies.Box(NEXT, 1, lambda g: BRANCHES if g == 0 else None)
+        after = copies.Box(now(1), KEYS.get)
         raw = sites.seal(NEXT, 0, 1)
         S.write(os.path.join(self.home, S.NAME), raw)
         self.assertEqual(copies.keep(self.home, sites, raw, after)['file'], view['file'])
-        self.assertEqual(copies.keep(self.home, sites, raw, copies.Box(NEXT, 1))['file'], view['file'])
+        self.assertEqual(copies.keep(self.home, sites, raw, copies.Box(now(1), lambda g: [NEXT]))['file'], view['file'])
         # one that cannot be opened: the folder is known still, and the file there is left alone
-        later = copies.keep(self.home, sites, raw, copies.Box(BRANCHES, 5))
+        later = copies.keep(self.home, sites, raw, copies.Box(now(5), lambda g: [now(5).branches] if g == 5 else []))
         self.assertEqual((later['folder'], later['missing']), (self.stick, 0))
         self.assertNotEqual(later['file'], view['file'])
 

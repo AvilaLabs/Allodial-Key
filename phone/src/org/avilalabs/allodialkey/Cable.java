@@ -37,9 +37,11 @@ final class Cable extends Page {
     }
 
     /** Get an everyday key.  `copy`: the saved copy of the list that needs it, if one does. */
-    static Cable key(MainActivity on, int why, int generation, byte[] copy, Runnable then) {
+    static Cable key(MainActivity on, int why, Trouble.NeedsKey need, byte[] copy, Runnable then) {
         return new Cable(on, why, R.string.approve_key, (k, d, other, over) -> {
-            if (k.lacks(generation)) k.fetchKey(d, generation, other, copy);    // else it came before something failed
+            if (!k.lacks(need, copy)) return;       // it came before something failed
+            if (need.how != null) k.fetchKey(d, need.how);
+            else k.fetchKey(d, copy, other);
         }, then);
     }
 
