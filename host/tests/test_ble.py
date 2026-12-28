@@ -237,7 +237,7 @@ class LinkTests(unittest.TestCase):
         """A reply split across indications reaches the Device's reader whole."""
         srv = FakeServer()
         dev = Device(ble.Link(srv))
-        reply = cbor.encode({'id': '1', 'result': {'v': b'\x01' * 700}})
+        reply = cbor.encode({'id': str(dev.next_id + 1), 'result': {'v': b'\x01' * 700}})
         for i in range(0, len(reply), 200):
             srv.indicate(reply[i:i + 200])
         self.assertEqual(dev.call('x', timeout=2), {'v': b'\x01' * 700})
