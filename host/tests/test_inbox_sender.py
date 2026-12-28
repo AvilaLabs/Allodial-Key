@@ -151,10 +151,20 @@ class Checking(unittest.TestCase):
         self.proven(m.replace(b'7bit', b'quoted-printable'))        # nothing in it that would be read otherwise
         for body in (b'a = b\r\n', b'caf\xc3\xa9\r\n', b'=C3=A9 =x\r\n'):
             self.refused(signed(head.replace(b'7bit', b'quoted-printable'), body), 'laid out')
-        self.proven(signed(head.replace(b'7bit', b'quoted-printable'), b'caf=C3=A9 =3D =\r\nx =  \r\ny=\r\n'))
+        self.proven(signed(head.replace(b'7bit', b'quoted-printable'), b'caf=C3=A9 =3D =\r\nx =  \r\ny=20\r\nz=20=\r\n'))
+        for body in (b'to=31415926\r\n', b'a=20b\r\n', b'x=4\r\n', b'=7e\r\n'):       # it would be read as something else
+            self.refused(signed(head.replace(b'7bit', b'quoted-printable'), body), 'laid out')
         self.refused(m.replace(b'Content-Type', b'Content-Disposition: attachment\r\nContent-Type'), 'laid out')
         self.proven(m.replace(b'Content-Type', b'Content-Disposition: inline\r\nContent-Type'))
         self.proven(signed(head.replace(b'7bit', b'base64'), b'aGVsbG8=\r\n'))
+        # a second one on top, where the first is signed
+        own = b'Content-Disposition: inline\r\n'
+        self.refused(b'Content-Disposition: attachment\r\n' + signed(HEAD + own, BODY, h='From:To:Subject:Date:Content-Disposition'),
+                     'more than one Content-Disposition')
+        parts = b'--b\r\n\r\nWarning: x.\r\n\r\nBye\r\n--b--\r\n'
+        m = signed(HEAD + b'Content-Type: multipart/mixed; boundary=b\r\n', parts)
+        self.proven(m)
+        self.refused(m.replace(b'/mixed', b'/digest'), 'laid out')
 
     def test_changing_any_signed_part(self):
         for c in ('relaxed/relaxed', 'simple/simple'):

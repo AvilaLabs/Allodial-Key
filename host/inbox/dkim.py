@@ -30,7 +30,7 @@ FROM_MAX = 2000
 TRIED_MAX = 4                   # signatures that are checked, and keys that are looked up, for one message
 RECORD_MAX = 4096
 ONCE = ('from', 'sender', 'reply-to', 'to', 'cc', 'subject', 'date', 'message-id', 'mime-version', 'content-type',
-        'content-transfer-encoding')
+        'content-transfer-encoding', 'content-disposition')
 
 _FIELD = re.compile(rb'([\x21-\x39\x3b-\x7e]+):([^\r\n]*(?:\r\n[ \t][^\r\n]*)*)\r\n')
 _CONTROL = re.compile(rb'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
@@ -360,6 +360,8 @@ def _laid_out(fields, body: bytes, signed: list) -> bool:
     head = message_from_bytes(b''.join(f + b'\r\n' for n, f in fields if n.startswith('content-')) + b'\r\n', policy=Policy())
     if 'content-type' in names and 'content-type' not in signed:
         if head.get_content_maintype() == 'multipart':
+            if head.get_content_subtype() not in ('mixed', 'alternative', 'related'):
+                return False        # in a digest, say, the first lines of a part are headers of something else
             # the first line and the last are its boundary's: there is nothing before the parts, nor after
             line, text = b'--' + (head.get_boundary() or '').encode(), body.strip(b'\r\n')
             text = text.removeprefix(b'This is a multi-part message in MIME format.').lstrip(b'\r\n')
@@ -374,7 +376,9 @@ def _laid_out(fields, body: bytes, signed: list) -> bool:
         if how == 'base64':
             return re.search(rb'[^A-Za-z0-9+/=\r\n]', body) is None
         if how == 'quoted-printable':
-            return re.search(rb'[^\x00-\x7f]|=(?![0-9A-Fa-f]{2}|[ \t]*\r\n|[ \t]*\Z)', body) is None
+            # nor is anything encoded that needs it not: in plain text, the =31 of "to=31415926" would become a 1
+            return re.search(rb'[^\x00-\x7f]|=(?![0-9A-Fa-f]{2}|[ \t]*\r\n|[ \t]*\Z)|'
+                             rb'=(?!3[Dd]|(?:20|09)[ \t]*(?:=?\r\n|\Z))(?:[2-6][0-9A-Fa-f]|7[0-9A-Ea-e])', body) is None
         return how in ('7bit', '8bit', 'binary')        # the standard library knows others, and decodes them
     return True
 

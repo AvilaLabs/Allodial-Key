@@ -111,7 +111,10 @@
       n ? el('div', { className: 'waiting' }, ...state.held.map((m) => el('div', { className: 'held' },
         el('div', {}, m.from, el('small', { textContent: `${day(m.when)}, ${m.when.slice(11)}` })),
         el('button', { className: 'main', textContent: 'Release', onclick: () => asOwner('release', { ids: [m.id] }) }))),
-        el('button', { className: 'plain', textContent: n > 1 ? `Delete all ${n} unread` : 'Delete it unread', onclick: () => asOwner('discard') })) : null, ...due());
+        el('button', { className: 'plain', textContent: n > 1 ? `Delete all ${n} unread` : 'Delete it unread', onclick: () => asOwner('discard',
+          { last: state.held.map((m) => m.id).sort().pop() }) })) : null,
+      state.gone.length ? el('p', {}, el('a', { href: '#/deleted', textContent: `${state.gone.length} deleted from another program or computer` })) : null,
+      ...due());
   };
 
   // -- one message -----------------------------------------------------------------------

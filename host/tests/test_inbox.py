@@ -351,6 +351,11 @@ class Holding(Running):
         left = self.conn.look()['messages']
         self.assertEqual([m['state'] for m in left], ['open', 'held'])
         self.assertNotIn(left[1]['id'], held)
+        self.send('keys')
+        self.conn.discard(last=left[1]['id'])           # nor is one that came since the page was drawn
+        self.assertEqual(len([m for m in self.conn.look()['messages'] if m['state'] == 'held']), 1)
+        with self.assertRaisesRegex(client.InboxError, 'nothing is held'):
+            self.conn.discard(last=left[1]['id'])
 
     def test_a_new_server_turns_nothing_away(self):
         self.conn.claim(self.code)
@@ -662,6 +667,9 @@ class Door(Running):
         self.assertEqual(self.smtp.budget.left, 4 << 20)
         c[0].sendall(b'\r\n.\r\n')
         self.assertEqual(int(c[1].readline()[:3]), 552)
+        until = time.monotonic() + 5
+        while not self.smtp.allowance.used and time.monotonic() < until:       # counted after the answer
+            time.sleep(0.02)
         size, count = next(iter(self.smtp.allowance.used.values()))
         self.assertTrue(size > 1 << 20 and count == 1)
         self.smtp.allowance.waste('127.0.0.1', 1 << 30)
@@ -686,6 +694,17 @@ class Door(Running):
         go.set()
         self.assertEqual(int(slow[1].readline()[:3]), 250)
         self.assertEqual(seen, [b'Subject: slow\r\n\r\nxxx', b'Subject: fast\r\n\r\nxxx'])
+
+    def test_one_that_only_waits_to_be_kept_is_not_given_up(self):
+        go = threading.Event()
+        self.smtp.prepare = lambda head: go.wait(10) and None
+        c = self.started()
+        c[0].sendall(b'Subject: x\r\n\r\ny\r\n.\r\n')
+        time.sleep(0.3)
+        with mock.patch('inbox.smtp.QUIET', -1), self.smtp.lock:
+            self.assertFalse(self.smtp._make_room())
+        go.set()
+        self.assertEqual(int(c[1].readline()[:3]), 250)
 
     def test_kept_or_not_acknowledged(self):
         def broken(*a):
@@ -742,7 +761,29 @@ class Encrypted(Running):
             self.assertTrue(s.recv(1000).startswith(b'503'))
 
 
+    def test_one_that_is_slow_to_start_tls_can_be_ended(self):
+        with socket.create_connection(('127.0.0.1', self.smtp.address[1]), 5) as s:
+            s.recv(100)
+            for say in (b'EHLO x\r\n', b'STARTTLS\r\n'):
+                s.sendall(say)
+                s.recv(1000)
+            time.sleep(0.2)
+            with self.smtp.lock:
+                (session,) = self.smtp.sessions
+                self.smtp._end(session)
+            self.assertEqual(s.recv(100), b'')
+            time.sleep(0.2)
+            self.assertEqual((self.smtp.sessions, self.smtp.peers), (set(), {}))
+
+
 class Showing(unittest.TestCase):
+    def test_parts_after_any_end_of_a_line(self):
+        for end in (b'\n', b'\r\n', b'\r'):
+            raw = b'Content-Type: multipart/mixed; boundary=x\r\n\r\n' + (b'--x' + end + b'a' + end) * 30000
+            t = time.monotonic()
+            self.assertFalse(mail.parse(raw).is_multipart(), end)
+            self.assertLess(time.monotonic() - t, 5)
+
     def test_nothing_steers_the_terminal(self):
         raw = ('From: =?utf-8?b?' + __import__('base64').b64encode('\x1b[31mBank\u202e'.encode()).decode() + '?= <a@b.example>\r\n'
                'Subject: a\tb\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n\x1b]0;title\x07 hi\u200b\u202e \x9b31m\r\n')
@@ -1109,9 +1150,12 @@ class InTheBrowser(Running):
     def test_all_held_mail_is_discarded(self):
         self.send('keys')
         self.send('keys')
-        self.assertEqual(len(self.post('fetch')['held']), 2)
-        self.assertEqual(self.post('discard')['held'], [])
+        held = self.post('fetch')['held']
+        self.assertEqual(len(held), 2)
         self.post('discard', ok=False)
+        last = max(m['id'] for m in held)
+        self.assertEqual(self.post('discard', last=last)['held'], [])
+        self.post('discard', ok=False, last=last)
         self.send('keys')
         self.assertEqual(quiet(client.main, self.args + ['discard', 'all']), (0, 'discarded\n'))
 

@@ -73,8 +73,8 @@ def parse(raw: bytes):
     """The message, its headers cut to a length that can be handled.  One that the standard library cannot take apart is
     a message with no headers, whose text is all that came: whatever a stranger sends, it can be shown."""
     try:
-        for edge in (rb'^--', rb'^[!-9;-~]+:'):
-            if sum(1 for _ in re.finditer(edge, raw, re.MULTILINE)) > LINES_MAX:
+        for edge in (rb'--', rb'[!-9;-~]+:'):       # after either end of a line, as the library has it
+            if sum(1 for _ in re.finditer(rb'(?:\A|(?<=[\r\n]))' + edge, raw)) > LINES_MAX:
                 raise ValueError('too many parts')
         msg = message_from_bytes(raw, policy=dkim.Policy())
         for i, part in enumerate(msg.walk()):

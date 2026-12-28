@@ -124,7 +124,8 @@ class Session:
         self.errors = 0
         self.end = time.monotonic() + SESSION_MAX
         self.useful, self.named = time.monotonic(), False       # when it last got somewhere; it has named somebody here
-        self.finishing = self.ended = False
+        self.whole = self.ended = False         # its message is all here, and only has to be kept; it was given up
+        self.big = False        # it is the one that may finish a big message now
         self.reset()
 
     def reset(self):
@@ -134,7 +135,7 @@ class Session:
 
     def _more(self):
         left = self.end - time.monotonic()
-        if left <= 0:
+        if left <= 0 or self.ended:
             raise _Close
         self.sock.settimeout(min(IDLE if self.named else IDLE_FIRST, left))
         data = self.sock.recv(65536)
@@ -201,7 +202,11 @@ class Session:
         context = self.server.tls()
         self.reply(220, 'go ahead')
         self.sock.settimeout(30)
-        self.sock = context.wrap_socket(self.sock, server_side=True)
+        # taken over first, so that it can be ended from outside while the other side takes its time
+        self.sock = context.wrap_socket(self.sock, server_side=True, do_handshake_on_connect=False)
+        if self.ended:
+            raise _Close
+        self.sock.do_handshake()
         self.tls, self.helo = True, None
         self.reset()
 
@@ -273,8 +278,9 @@ class Session:
             self.useful = time.monotonic()
             self.reply(250, 'kept')
         finally:
-            if self.finishing:
-                self.finishing = False
+            self.whole = False
+            if self.big:
+                self.big = False
                 self.server.big.release()
             self._give()        # also when the sender hangs up half way
             if wasted:
@@ -327,11 +333,14 @@ class Session:
             self.reset()
             self.reply(*why)
             return None, why[0] == 552
+        with self.server.lock:      # from here on nobody ends it: the sender would hear nothing, and send it again
+            if self.ended:
+                raise _Close
+            self.whole = True
         prepared = self.server.prepare(bytes(data[2:HEAD_MAX]))      # may wait for others, so before its turn
         if end > BIG:
-            self.useful = float('inf')
             self.server.big.acquire()
-            self.finishing = True
+            self.big = True
         del data[end + 2:]
         return bytes(data).replace(b'\r\n.', b'\r\n')[2:], prepared
 
@@ -418,7 +427,7 @@ class SmtpServer:
             if self.budget.full(session.network, n) or time.monotonic() > until:
                 return False
             with self.lock:
-                slow = [s for s in self.sessions if s is not session and s.taken and not s.finishing and not s.ended
+                slow = [s for s in self.sessions if s is not session and s.taken and not s.whole and not s.ended
                         and time.monotonic() - s.began > QUIET and s.speed() < session.speed()]
                 if slow:
                     self._end(min(slow, key=lambda s: s.speed()))
@@ -429,7 +438,7 @@ class SmtpServer:
 
     @staticmethod
     def _end(session):
-        session.ended, session.useful = True, float('inf')
+        session.ended = True
         try:
             session.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -437,7 +446,7 @@ class SmtpServer:
 
     def _make_room(self) -> bool:
         """End the connection that has gone longest without getting anywhere.  Holds the lock."""
-        idle = [s for s in self.sessions if not s.finishing and time.monotonic() - s.useful > QUIET]
+        idle = [s for s in self.sessions if not s.whole and not s.ended and time.monotonic() - s.useful > QUIET]
         if not idle or len(self.sessions) > self.connections + 20:      # those that were ended are not all gone yet
             return False
         self._end(min(idle, key=lambda s: s.useful))

@@ -191,9 +191,9 @@ class App:
     def release(self, body) -> dict:
         return self._as_owner(lambda conn: conn.release(body['ids']))
 
-    def discard(self, body=None) -> dict:
-        """All that is held."""
-        return self._as_owner(lambda conn: conn.discard())
+    def discard(self, body) -> dict:
+        """All that is held, up to the last one that the page shows."""
+        return self._as_owner(lambda conn: conn.discard(last=body['last']))
 
     def address(self, body) -> dict:
         name = body['name']

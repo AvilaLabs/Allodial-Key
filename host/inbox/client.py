@@ -151,10 +151,11 @@ class Connection:
         s = rules.release_statement([(i, held[i]) for i in ids])
         self.call('release', signed_in=False, ids=list(ids), **self._approve(s))
 
-    def discard(self, ids=None):
-        """Erase these held messages, or all that are there now."""
+    def discard(self, ids=None, last: str = None):
+        """Erase these held messages, or all that are there now, or all up to `last`: what came after that nobody has seen."""
         held = {m['id']: m['from'] for m in self.look()['messages'] if m['state'] == 'held'}
         if ids is None:
+            held = {i: who for i, who in held.items() if last is None or i <= last}
             if not held:
                 raise InboxError('nothing is held')
             what = {'last': max(held)}
