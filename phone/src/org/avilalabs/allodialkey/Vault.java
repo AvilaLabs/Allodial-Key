@@ -192,12 +192,21 @@ final class Vault {
     /** Keep a change to the list.  If that fails there was none: what is shown is what is kept. */
     static void saveList(Context c) throws Trouble {
         try {
-            write(file(c, "list"), keep.sealedList());
-        } catch (IOException e) {
+            saveSyncedList(c);
+        } catch (Trouble t) {
             try {
-                keep.goBack(list(c, keep));
+                if (t.what == What.NOT_KEPT) keep.goBack(list(c, keep));
             } catch (IOException x) {       // nor can it be read now
             }
+            throw t;
+        }
+    }
+
+    /** Keep the list as a sync left it.  If that fails it stays as it is, and can be tried again. */
+    static void saveSyncedList(Context c) throws Trouble {
+        try {
+            write(file(c, "list"), keep.sealedList());
+        } catch (IOException e) {
             throw new Trouble(What.NOT_KEPT, e.toString());
         }
     }

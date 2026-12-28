@@ -117,7 +117,7 @@ class Inbox(QObject, Worker):
         if not self._busy:
             self.close()
             os.unlink(os.path.join(self._home, inbox.SETTINGS))
-            self._where = {}
+            self._where, self._spoiled = {}, False
             self.changed.emit()
 
     @Slot()

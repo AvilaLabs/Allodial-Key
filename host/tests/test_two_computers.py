@@ -232,6 +232,47 @@ class Told(Two):
             c.sync()
             self.assertEqual(c.sites().shown(), [])
 
+    def test_a_later_password_after_the_clock_was_ahead(self):
+        """One has the new key and changed the site.  The other has not, and gives it another password hours later."""
+        for ahead in 0, 86400:
+            _, a, b = self.two(name=str(ahead))
+            self.clock += ahead
+            i = a.edit(lambda s, now: s.add('shop.example', now, 'me'))['id']
+            a.sync(), b.sync()
+            self.clock += 3600 - ahead
+            a.new_key()
+            a.edit(lambda s, now: s.change(i, now))
+            a.edit(lambda s, now: s.done(i))
+            a.edit(lambda s, now: s.rename(i, 'me too'))
+            self.clock += 18000
+            b.edit(lambda s, now: s.change(i, now))
+            b.edit(lambda s, now: s.done(i))
+            site = b.password('shop.example', b.sites().entries[i]['now'])
+            for c in (b, a, b, a):
+                c.sync()
+            for c in (a, b):
+                self.assertIn(site, [c.password('shop.example', e['now']) for e in c.sites().shown()], ahead)
+
+    def test_a_date_from_the_end_of_time_does_not_outlast_the_key(self):
+        """Somebody who had the old key wrote it.  What is done with the new one keeps its order all the same."""
+        dev, a, b = self.two()
+        i = a.edit(lambda s, now: s.add('shop.example', now, 'me'))['id']
+        a.sync(), b.sync()
+        branches = dev.get_everyday_branches(0)
+        thief = S.Sites.carried(dev.raw, branches)
+        thief.entries[i] = dict(thief.entries[i], changed=S.ENDLESS)
+        dev.raw = thief.carry(branches, 0)
+        a.sync(), b.sync()
+        a.new_key()
+        for act in ((lambda s, now: s.rename(i, 'mine')), (lambda s, now: s.change(i, now)), (lambda s, now: s.done(i)), (lambda s, now: s.remove(i))):
+            self.clock += 60
+            a.edit(act)
+            want = a.sites().entries[i]
+            for c in (a, b, a):
+                c.sync()
+                self.assertEqual({k: c.sites().entries[i][k] for k in ('login', 'now', 'before', 'gone')}, {k: want[k] for k in ('login', 'now', 'before', 'gone')})
+        self.assertEqual(a.sites().shown(), [])
+
     def test_a_key_that_the_device_does_not_know_of(self):
         """With no site in the list either.  Another computer could give its number to another key."""
         dev, a, _ = self.two(both=False)

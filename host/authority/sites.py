@@ -237,8 +237,12 @@ def _has(e: dict, other: dict) -> bool:
 def _untold(won: dict, lost: dict) -> bool:
     """Whether the version that lost has a password that the other tells nothing of, set later on a computer that did not have
     the newer everyday key yet."""
-    return won['changed'] >> CLOCK > lost['changed'] >> CLOCK and won['changed'] & ENDLESS < lost['changed'] & ENDLESS \
-        and not lost['gone'] and (won['gone'] or not _has(won, lost))
+    if lost['gone'] or won['changed'] >> CLOCK <= lost['changed'] >> CLOCK:
+        return False
+    after = (lost['changed'] & ENDLESS) - (won['changed'] & ENDLESS)
+    if won['gone']:         # later than all that was known of when it was removed (_later)
+        return after > 0 or after == 0 and won['changed'] & ENDLESS != ENDLESS
+    return after > 0 and not _has(won, lost)
 
 
 def _numbers(entries, most: int = passwords.NUMBER_MAX) -> dict:
@@ -259,10 +263,11 @@ def _used(site: str, number: int) -> dict:
 
 
 def _later(e: dict, generation: int, **changes) -> dict:
-    """A new version of an entry, later than the one it replaces whatever the clock says.  Its seconds are later too, also with
-    a newer key: _untold() goes by them, and the clock may have been ahead before."""
-    was, key = e.get('changed', -1), generation << CLOCK
-    seconds = min(max(0, int(time.time()), (was & ENDLESS) + 1 if was >= 0 else 0), ENDLESS)
+    """A new version of an entry, later than the one it replaces whatever the clock says.  When it is removed the seconds
+    are later too, also with a newer key: the clock may have been ahead before, and _untold() would bring it back each time.  Not
+    otherwise, or a date from the end of time would outlast the key."""
+    was, key = e.get('changed', 0), generation << CLOCK
+    seconds = min(max(0, int(time.time()), (was & ENDLESS) + 1 if changes.get('gone') else 0), ENDLESS)
     return dict(e, **changes, changed=min(max(key | seconds, was + 1), max(key, was) | ENDLESS))
 
 
@@ -291,8 +296,8 @@ class Sites:
 
     def _next(self, site: str) -> int:
         """The lowest number never used at this site, whatever it was used for.  Nobody changes a password so often that the last
-        one is reached, but somebody with the everyday key could write it into the list.  Then it is any free one, past what the
-        site has now if there is one: those that the list tells of no more were lower."""
+        one is reached, but somebody with the everyday key could write it into the list.  Then it is any free one of the upper
+        half: those that the list tells of no more were low."""
         used = {h['number'] for e in self.entries.values() if e['site'] == site for h in (e['now'], e['before']) if h}
         n = max(used, default=-1) + 1
         if n <= passwords.NUMBER_MAX:
@@ -300,8 +305,7 @@ class Sites:
         free = sorted(set(range(passwords.NUMBER_MAX)) - used)
         if not free:
             raise SitesError('This site has had too many passwords.')
-        most = max((e['now']['number'] for e in self.shown() if e['site'] == site), default=0)
-        return secrets.choice([n for n in free if n > most] or free)
+        return secrets.choice([n for n in free if n > passwords.NUMBER_MAX // 2] or free)
 
     def _dropped(self, site: str, how: dict):
         """A number that no entry has any more.  The highest one tells that it was used, unless that is the last there is."""

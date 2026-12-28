@@ -195,7 +195,11 @@ public final class Sites {
         /** Whether this version, which has lost to the other, has a password that the other tells nothing of, set later on a
          * computer that did not have the newer everyday key yet. */
         private boolean untoldBy(Entry won) {
-            return won.changed >> CLOCK > changed >> CLOCK && (won.changed & ENDLESS) < (changed & ENDLESS) && !gone && (won.gone || !won.has(this));
+            if (gone || won.changed >> CLOCK <= changed >> CLOCK) return false;
+            long after = (changed & ENDLESS) - (won.changed & ENDLESS);
+            // one that was removed is later than all that was known of then (put)
+            if (won.gone) return after > 0 || after == 0 && (won.changed & ENDLESS) != ENDLESS;
+            return after > 0 && !won.has(this);
         }
 
         /** Whether it has the password that the other one says is the site's, or is to be. */
@@ -298,9 +302,10 @@ public final class Sites {
 
     private Entry put(Entry e, String login, How now, How before, boolean gone) {
         // later than what it replaces, whatever the clock
-        // the seconds are later too, also with a newer key: untoldBy() goes by them, and the clock may have been ahead before
-        long key = (long) generation << CLOCK;
-        long clock = Math.min(Math.max(Math.max(0, System.currentTimeMillis() / 1000), (e.changed & ENDLESS) + 1), ENDLESS);
+        // when it is removed the seconds are later too, also with a newer key: the clock may have been ahead before, and
+        // untoldBy() would bring it back each time.  Not otherwise, or a date from the end of time would outlast the key
+        long key = (long) generation << CLOCK, clock = Math.max(System.currentTimeMillis() / 1000, gone ? (e.changed & ENDLESS) + 1 : 0);
+        clock = Math.min(clock, ENDLESS);
         long at = Math.min(Math.max(key | clock, e.changed + 1), Math.max(key, e.changed) | ENDLESS);
         e = new Entry(e.id, e.site, login, now, before, at, gone);
         entries.put(e.id, e);
@@ -308,8 +313,8 @@ public final class Sites {
     }
 
     /** The lowest number never used at this site, whatever it was used for.  Nobody changes a password so often that the last
-     * one is reached, but somebody with the everyday key could write it into the list.  Then it is any free one, past what
-     * the site has now if there is one: those that the list tells of no more were lower. */
+     * one is reached, but somebody with the everyday key could write it into the list.  Then it is any free one of the
+     * upper half: those that the list tells of no more were low. */
     private int nextNumber(String site) throws Trouble {
         int n = 0;
         List<Integer> free = new ArrayList<>();
@@ -322,11 +327,9 @@ public final class Sites {
         }
         if (n <= Passwords.NUMBER_MAX) return n;
         if (free.isEmpty()) throw new Trouble(What.TOO_MANY);
-        int most = 0;
-        for (Entry e : shown()) if (e.site.equals(site)) most = Math.max(most, e.now.number);
-        List<Integer> past = new ArrayList<>();
-        for (int i : free) if (i > most) past.add(i);
-        if (!past.isEmpty()) free = past;
+        List<Integer> upper = new ArrayList<>();
+        for (int i : free) if (i > Passwords.NUMBER_MAX / 2) upper.add(i);
+        if (!upper.isEmpty()) free = upper;
         return free.get(new SecureRandom().nextInt(free.size()));
     }
 

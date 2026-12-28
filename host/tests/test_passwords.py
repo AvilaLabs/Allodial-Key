@@ -252,9 +252,6 @@ class Listing(unittest.TestCase):
         a.done(e['id'])
         a.generation = 1
         a.rename(e['id'], 'mine'), a.remove_passkey(p['id'])
-        self.assertEqual((a.merge(thief, earlier=True), [(x['login'], x['now']['number']) for x in a.shown()]), (0, [('mine', 1)]))
-        # written only after the key was replaced, it cannot be told from a change made on another computer
-        a.entries[e['id']]['changed'] = 1 << S.CLOCK | int(time.time())
         self.assertEqual(a.merge(thief, earlier=True), 1)
         self.assertEqual([(x['login'], x['now']['number'], S.signs_in(x, a.shown())) for x in a.shown()], [('me (2)', 0, 'me (2)'), ('mine', 1, 'mine')])
         a.remove(next(x['id'] for x in a.shown() if x['now']['number'] == 0))

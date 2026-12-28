@@ -131,7 +131,7 @@ Item {
 
                 Pill {
                     visible: text !== '' && !page.working
-                    text: ({ locked: 'Unlock', strange: 'Open pairing file', blank: 'Set it up', silent: 'Look again', used: 'Look again', denied: 'Look again' })[page.key.state] ?? ''
+                    text: ({ locked: 'Unlock', strange: 'Open pairing file', blank: 'Set it up', silent: 'Look again', stuck: 'Look again', used: 'Look again', denied: 'Look again' })[page.key.state] ?? ''
                     Layout.topMargin: 24
                     onClicked: {
                         switch (page.key.state) {

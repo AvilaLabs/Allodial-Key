@@ -637,6 +637,7 @@ class Page(Somewhere, V.Window):
         V.wait(80)
         self.assertEqual(self.win.property('tab'), 'accounts')
         self.assertIn('damaged', self.accounts.trouble)
+        self.picture('accounts-damaged')
         self.click('Remove the list')
         V.wait(80)
         self.assertEqual((self.accounts.trouble, self.accounts.accounts), ('', []))

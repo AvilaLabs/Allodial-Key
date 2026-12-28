@@ -273,6 +273,24 @@ class Page(W.Window):
     def url(self, path):
         return W.QUrl.fromLocalFile(path)
 
+    def test_an_error_at_the_first_look(self):
+        """It may have been only for a moment, so the way on is to look again"""
+        dev = FakeDevice([A])
+        self.show(dev)
+        real = dev.list_holders
+        dev.list_holders = mock.Mock(side_effect=DeviceError(-32603, 'busy just now'))
+        self.found = []
+        self.key._cable()
+        self.settle('none')
+        self.found = ['/dev/ttyACM0']
+        self.key._cable()
+        self.settle()
+        self.assertEqual(self.key.state, 'stuck')
+        dev.list_holders = real
+        self.click('Look again')
+        self.settle()
+        self.assertNotIn(self.key.state, ('stuck', 'silent'))
+
     def test_nothing_is_sent_while_nobody_does_anything(self):
         self.show(FakeDevice([A]))
         self.assertEqual(self.key.state, 'unlocked')

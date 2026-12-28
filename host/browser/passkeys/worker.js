@@ -45,7 +45,8 @@ function owner(origin) {
     if (shared.has('!' + here)) return here
     if (!shared.has('!' + below) && (shared.has(below) || shared.has('*.' + parts.slice(i + 2).join('.')))) return here
   }
-  return parts.slice(-2).join('.')
+  // without the list, as when a download of this folder left it out: rather one name too many
+  return parts.slice(shared.size < 1000 && parts.at(-2)?.length <= 3 ? -3 : -2).join('.')
 }
 const often = who => {
   const { times = 0, at = 0 } = noes.get(who) ?? {}
