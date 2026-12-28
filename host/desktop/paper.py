@@ -183,4 +183,6 @@ def read(paths: list) -> bytes:
     if not pieces.found:
         raise PaperError('There is no code in that picture that can be read. Take it straight from above, in good light.')
     n = pieces.missing()
+    if not n:
+        raise PaperError('The codes in that picture do not belong together. Take it again closer, one page at a time.')
     raise PaperError(f'{n} code{"s are" if n > 1 else " is"} missing. Pick the photos of all the pages together, or take them again closer.')

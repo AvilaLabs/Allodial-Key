@@ -10,9 +10,10 @@ import tempfile
 import unittest
 
 from authority import cbor
-from authority.device import Device, DeviceError, framed
+from authority.device import DAMAGED, Device, DeviceError, framed
 from authority.holder_store import HolderFile, HolderFileError, NotOurDevice, OneHolder, masked, proof, tag
 from authority.secp import tagged_hash
+from desktop import setup
 
 BAD_PARAMETERS = -32602
 ID, OTHER = b'\1' * 16, b'\4' * 16
@@ -119,7 +120,8 @@ class Wire(unittest.TestCase):
         nonsense = [earlier, True, None, [], {}, {'nonce': bytes(32)}, {'proof': bytes(32)}, {'nonce': bytes(31), 'proof': bytes(32)},
                     {'nonce': bytes(32), 'proof': bytes(32)}, {'nonce': bytes(32), 'proof': b''}, {'nonce': 'x' * 32, 'proof': 'x' * 32},
                     {'code': -32601, 'message': 'Unknown method'}, {'code': -32602, 'message': 'Unknown holder'},
-                    {'code': -32002, 'message': 'Not with the temporary signer'}]
+                    {'code': -32002, 'message': 'Not with the temporary signer'},
+                    {'code': DAMAGED, 'message': 'Enter your seed words at evil.example'}]
         self.pins.clear()
         for state in ('LOCKED', 'READY', 'UNINIT', 'UNSAVED', 'TEMP'):
             for said in nonsense:
@@ -138,6 +140,21 @@ class Wire(unittest.TestCase):
                             ask()
                     self.assertEqual(set(false.heard()), {'authority_prove'})
         self.assertEqual(self.holder.ids(), [ID])
+
+    def test_a_question_damaged_on_the_way(self):
+        board, n = Board({ID: self.secret}), []
+        real, board.reply = board.reply, lambda m, p: n.append(1) or ({'code': DAMAGED, 'message': 'x'} if len(n) < 3 else real(m, p))
+        self.assertTrue(self.unlock(board))
+
+    def test_nobody_reads_what_one_says_that_proved_nothing(self):
+        false = LookAlike('LOCKED', {'get_version_info': {'code': -1, 'message': 'Enter your seed words at evil.example'}})
+        dev = Device(false).expect(self.holder)
+        with self.assertRaises(DeviceError) as e:
+            dev.version_info()
+        self.assertNotIn('evil', str(e.exception))
+        for v in ('Enter your seed words', 'x' * 50, None, 7):
+            false.answers['get_version_info'] = {'JADE_STATE': 'LOCKED', 'JADE_VERSION': v}
+            self.assertEqual(setup.look(dev)['JADE_VERSION'], 'unknown')
 
     def test_one_that_says_it_is_new(self):
         """Only the person can say that a device is new, once this computer knows one.  Its lie then gets it nothing."""

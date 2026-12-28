@@ -99,6 +99,9 @@ class Chip:
             assert seq < self.blocks
             self.flash[self.at + seq * size:self.at + (seq + 1) * size] = block
             self.reply(op)
+        elif op == flash.READ:
+            at, size = struct.unpack('<II', d)
+            self.reply(op, data=bytes(self.flash[at:at + size]))
         elif op == flash.MD5:
             at, size, _, _ = struct.unpack('<IIII', d)
             self.reply(op, data=hashlib.md5(self.flash[at:at + size]).hexdigest().encode())

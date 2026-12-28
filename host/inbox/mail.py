@@ -85,6 +85,9 @@ def parse(raw: bytes):
             if i > PARTS_MAX:
                 raise ValueError('too many parts')
             part.get_content_type(), part.get_content_disposition()
+            if not part.is_multipart() and str(part['content-transfer-encoding']).strip().lower() == 'quoted-printable':
+                # white space at the end of a line was added on the way (RFC 2045 section 6.7), and hides a line that goes on
+                part._payload = re.sub(r'[ \t]+(?=\r?\n|\Z)', '', part._payload)
         return msg
     except Exception:
         whole = EmailMessage(policy=dkim.Policy())

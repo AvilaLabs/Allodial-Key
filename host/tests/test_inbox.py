@@ -679,6 +679,7 @@ class Door(Running):
                 c[0].sendall(b'x' * 100)
             time.sleep(1)
             self.assertEqual(self.in_two(self.started()), 250)
+            time.sleep(0.3)         # it gives back its own after the answer
             self.assertEqual(sum(not s.ended for s in self.smtp.sessions if s.taken), 3)
 
     def test_having_been_fast_keeps_no_memory(self):
@@ -705,6 +706,12 @@ class Door(Running):
         self.dial('127.0.0.78')
         time.sleep(0.2)
         self.assertEqual(self.say(lines[-1], 'NOOP'), 250)          # the one that is alone in its network stays
+        self.say(lines[0], 'RSET')
+        with self.smtp.lock:
+            before = {s: s.useful for s in self.smtp.sessions}
+        for x in ('MAIL FROM:<>', f'RCPT TO:<me@{DOMAIN}>'):
+            self.assertEqual(self.say(lines[1], x), 250 if 'RCPT' in x else 503)
+        self.assertEqual({s: s.useful for s in before}, before)
         with self.smtp.lock:
             self.smtp.sessions = {s for s in self.smtp.sessions if s.network in ('127.0.0.77', '127.0.0.78')}
             self.assertFalse(self.smtp._make_room())

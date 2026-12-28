@@ -108,6 +108,11 @@ PAGES = {
     '/swap3': '<form><input name=user><input name=pass type=password onfocus="this.type=`text`"></form>',
     '/again': '''<script>(async () => { for (;;) await navigator.credentials.get({publicKey: {rpId: location.hostname,
         challenge: new Uint8Array(16)}}).catch(() => {}) })()</script>''',
+    '/many': '''<script>navigator.credentials.get({publicKey: {rpId: 'evil.example', challenge: new Uint8Array(16)}}).catch(() => {})
+        .then(() => { location = 'https://x' + (+location.hostname.split('.')[0].slice(1) + 1) + '.evil.example/many' })</script>''',
+    '/flash': '''<script>(async () => { for (;;) { const a = new AbortController(); setTimeout(() => a.abort(), 1500)
+        await navigator.credentials.get({signal: a.signal, publicKey: {rpId: location.hostname, challenge: new Uint8Array(16)}})
+          .catch(() => {}) } })()</script>''',
     '/leave': SIGN_IN + '''<script>
         document.querySelector('[name=user]').addEventListener('input', () => {
           location = 'https://evil.example%s/login' })
@@ -870,7 +875,7 @@ class WithPasskeys(Setup):
         self.flag('slow')
         self.create(more={'extensions': {'credProps': True}})
         text = self.until('Make a passkey?')
-        for said in 'shop.example', 'me@mail.example', 'Approve it there':
+        for said in 'shop.example', 'Account name from the page: me@mail.example', 'Approve it there':
             self.assertIn(said, text)
         self.picture('passkey-make')
         os.unlink(os.path.join(self.home, 'slow'))
@@ -1009,24 +1014,57 @@ class WithPasskeys(Setup):
         os.unlink(os.path.join(self.home, 'slow'))
         self.site.made(self.out())
 
-    def test_a_page_that_asks_all_the_time(self):
-        """In another tab.  It keeps nobody else from signing in, and a no holds for longer each time."""
+    def behind(self, path, host):
+        """A page in another tab."""
         b = self.browser
-        there = b.call('Target.createTarget', url=self.url('/again', 'evil.example'), background=True)['targetId']
-        self.addCleanup(b.call, 'Target.closeTarget', targetId=there)
+        there = b.call('Target.createTarget', url=self.url(path, host), background=True)['targetId']
+
+        def gone():
+            with contextlib.suppress(RuntimeError):
+                b.call('Target.closeTarget', targetId=there)
+        self.addCleanup(gone)
         self.until('evil.example')
         b.call('Target.activateTarget', targetId=b.tab)
-        b.popup = None
-        self.make()
-        b.call('Target.activateTarget', targetId=b.tab)
-        for n in range(2, 4):
-            self.until('evil.example')
-            b.close_popup()
-            time.sleep(0.5)
-            self.assertEqual(self.worker("[noes.get('https://evil.example%s').times, noes.size]" % b.suffix), [n, 1])
-        time.sleep(3)
-        self.assertIsNone(b.in_popup('document.title'))
-        self.make(user='AQM')
+        return gone
+
+    def press(self, text):
+        self.browser.in_popup('[...document.querySelectorAll("button")].find(b => b.textContent === %s).click()' % json.dumps(text))
+        self.browser.popup = None
+
+    def test_a_page_that_asks_all_the_time(self):
+        """In another tab.  It keeps nobody else from signing in, and a no holds for longer each time."""
+        for path, host in ('/again', 'evil.example'), ('/many', 'x1.evil.example'):
+            with self.subTest(path):
+                self.worker('noes.clear()')
+                gone = self.behind(path, host)
+                for user in 'AQM', 'AQQ':
+                    self.create(user=user)
+                    self.until('another tab asks too')
+                    self.picture('passkey-two')
+                    self.press('shop.example')
+                    self.site.made(self.out())
+                    self.until('evil.example')
+                self.browser.close_popup()
+                time.sleep(4)
+                self.assertIsNone(self.browser.in_popup('document.title'))
+                self.assertEqual(self.worker("[...noes.keys()]"), ['evil.example'])
+                self.make()
+                gone()
+                time.sleep(0.5)
+
+    def test_a_page_that_takes_it_back_all_the_time(self):
+        self.worker('void (globalThis.made = 0, chrome.windows.onCreated.addListener(() => { made++ }))')
+        self.behind('/flash', 'evil.example')
+        time.sleep(15)
+        self.assertLess(self.worker('made'), 6)
+
+    def test_the_other_page_gives_up_first(self):
+        self.behind('/flash', 'evil.example')
+        self.flag('slow')
+        self.create()
+        self.assertIn('shop.example', self.until('Make a passkey?'))
+        os.unlink(os.path.join(self.home, 'slow'))
+        self.site.made(self.out())
 
     def test_trying_again_after_a_no(self):
         self.flag('slow')
@@ -1036,10 +1074,18 @@ class WithPasskeys(Setup):
         self.out()
         os.unlink(os.path.join(self.home, 'slow'))
         self.create()
-        self.assertEqual(self.out(2), 'NotAllowedError: ' + NOT_ALLOWED)         # nobody is that quick
-        time.sleep(2)
-        self.make()
+        time.sleep(1)
+        self.assertEqual((self.browser.in_page('window.out'), self.browser.in_popup('document.title')), (None, None))
+        self.site.made(self.out())
         self.assertEqual(self.worker('noes.size'), 0)
+        # and after many the page hears nothing at once either, also from an extension that was stopped meanwhile
+        self.worker("saidNo('https://shop.example', 5)")
+        for t in self.browser.targets('service_worker'):
+            self.browser.call('Target.closeTarget', targetId=t['targetId'])
+        self.create()
+        time.sleep(4)
+        self.assertEqual((self.browser.in_page('window.out'), self.browser.in_popup('document.title')), (None, None))
+        self.assertEqual(self.out(20), 'NotAllowedError: ' + NOT_ALLOWED)
 
     def test_a_window_that_is_left_open(self):
         """The browser would stop the extension after half a minute, and the page would hear nothing any more."""

@@ -405,7 +405,9 @@ class Device:
                     continue  # stale reply to an earlier, abandoned request
                 if 'error' in reply:
                     e = reply['error']
-                    raise DeviceError(e.get('code'), e.get('message'), e.get('data'))
+                    # nobody reads the words of one that has yet to prove that it is ours: they may be a look-alike's
+                    known = self.holder is None or self.proved or self.by_hand
+                    raise DeviceError(e.get('code'), e.get('message') if known else 'no reason given', e.get('data'))
                 return reply.get('result')
         finally:
             self.waiting = None
@@ -440,15 +442,18 @@ class Device:
         if not ids:
             raise HolderFileError('this computer has no unlock secret for the device: do not enter a PIN on it')
         for hid in ids:
-            secret, nonce = holder.get(hid), os.urandom(32)
+            secret = holder.get(hid)
             if secret is None:
                 continue
-            try:
-                r = self.call('authority_prove', {'id': hid, 'nonce': nonce}, timeout)
-            except DeviceError as e:
-                if e.code == DAMAGED:
-                    raise
-                continue        # it does not know this one, or it says so
+            for _ in range(3):
+                nonce = os.urandom(32)
+                try:
+                    r = self.call('authority_prove', {'id': hid, 'nonce': nonce}, timeout)
+                    break
+                except DeviceError as e:
+                    r = None    # it does not know this one, or it says so
+                    if e.code != DAMAGED:       # on the way there, which happens
+                        break
             theirs, shown = (r.get('nonce'), r.get('proof')) if isinstance(r, dict) else (None, None)
             if isinstance(theirs, bytes) and len(theirs) == 32 and isinstance(shown, bytes) \
                     and hmac.compare_digest(shown, proof(secret, hid, nonce, theirs)):

@@ -95,6 +95,15 @@ class NotAnswering(unittest.TestCase):
         self.assertEqual(run(chip, erase_key=True)['JADE_STATE'], 'UNINIT')
         self.assertEqual(run(chip)['JADE_STATE'], 'UNINIT')         # nothing in its storage any more
         self.assertEqual(run(T.Chip())['JADE_STATE'], 'UNINIT')     # another maker's software
+        for there, asks in ((table((1, 2, *KEEP), (1, 4, 0x50000, 0x1000)), True),      # another version, or Jade's own
+                            (table((1, 2, *KEEP), (0, 0x10, 0x10000, 0x20000)), False)):
+            chip = T.Chip()
+            chip.flash[0x9000:0x9000 + 3072] = there
+            if asks:
+                with self.assertRaisesRegex(setup.HasKey, 'may hold a key'):
+                    run(chip)
+            else:
+                run(chip)
 
 
 class Release(unittest.TestCase):

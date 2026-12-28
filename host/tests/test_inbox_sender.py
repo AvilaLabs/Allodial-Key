@@ -184,6 +184,15 @@ class Checking(unittest.TestCase):
                      (b'x.txt\r\n\r\n', b'x.txt\r\n \r\n'), (b'us.\r\n\r\n', b'us.\r\n  \r\n'), (b'--b\r\n', b'--b  \r\n')):
             self.assertIn(a, m)
             self.assertEqual(shown(m.replace(a, b)), shown(m), a)
+        qp = signed(HEAD + b'Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n',
+                    b'Transfer 1=\r\n00 dollars =3D=\r\n b\r\n', h=how + ':Content-Transfer-Encoding')
+        self.assertEqual(shown(qp)[2], 'Transfer 100 dollars = b')
+        self.assertEqual(shown(qp.replace(b'=\r\n', b'= \t\r\n')), shown(qp))
+        for line in (b'"a b"', b'a b', b'\r\n "a b"'):
+            two = parts.replace(b'--b', b'--a b')
+            self.refused(signed(HEAD + b'Content-Type: multipart/mixed; boundary=' + line + b'\r\n', two, h=how), 'laid out')
+            inside = b'--q\r\nContent-Type: multipart/mixed; boundary=' + line + b'\r\n\r\n' + two + b'--q--\r\n'
+            self.refused(signed(HEAD + b'Content-Type: multipart/mixed; boundary=q\r\n', inside, h=how), 'laid out')
         odd = signed(HEAD + b'Content-Type: multipart/mixed; boundary=b\r\n', parts.replace(b'utf-8\r\n', b'utf-8\n'), h=how)
         self.assertEqual(shown(odd.replace(b'utf-8\n\r\n', b'utf-8\n \r\n')), shown(odd))
 

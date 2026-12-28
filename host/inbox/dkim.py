@@ -357,6 +357,9 @@ def _laid_out(fields, body: bytes, signed: list) -> bool:
     unsigned.  Changed on the way, they could make a stranger's words, quoted somewhere in the text, all that is
     shown.  So unsigned they are believed if the text bears them out."""
     names = [n for n, _ in fields]
+    # white space may be added inside one on the way, and then it is not the line between the parts any more
+    if re.search(rb'(?i)boundary[^=\r\n]{0,20}=\s*(?:"[^"]*[ \t]|[^";\s]+[ \t]+[^;\s])', b'\r\n'.join([*(f for _, f in fields), body])):
+        return False
     # taken apart as it will be when it is shown (mail.py)
     head = message_from_bytes(b''.join(f + b'\r\n' for n, f in fields if n.startswith('content-')) + b'\r\n', policy=Policy())
     if 'content-type' in names and 'content-type' not in signed:

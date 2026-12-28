@@ -63,13 +63,13 @@ class Budget:
                 del self.used[who]
 
 
-def network(peer: str) -> str:
-    """Whose connections are counted together: one IPv4 address, or the /64 that one IPv6 customer gets."""
+def network(peer: str, bits: int = 64) -> str:
+    """Whose connections are counted together: one IPv4 address, or the /64 that one IPv6 customer gets.  Some get a /48."""
     try:
         ip = ipaddress.ip_address(peer.partition('%')[0])
     except ValueError:
         return peer
-    return peer if ip.version == 4 else str(ipaddress.IPv6Address(int(ip) >> 64 << 64))
+    return peer if ip.version == 4 else str(ipaddress.IPv6Address(int(ip) >> 128 - bits << 128 - bits))
 
 
 class Allowance:
@@ -125,6 +125,7 @@ class Session:
         self.errors = 0
         self.end = time.monotonic() + SESSION_MAX
         self.useful, self.named = time.monotonic(), False       # when it last got somewhere; it has named somebody here
+        self.brought = False    # part of a message, now or before
         self.whole = self.ended = False         # its message is all here, and only has to be kept; it was given up
         self.big = False        # it is the one that may finish a big message now
         self.reset()
@@ -249,7 +250,7 @@ class Session:
                 return self.refuse(550, 'no such address')
         except TryLater:
             return self.reply(450, 'not ready, try later')
-        if not self.recipients:
+        if not self.named:              # naming somebody again and again is no progress
             self.useful, self.named = time.monotonic(), True
         self.recipients.append(local)
         self.reply(250, 'ok')
@@ -276,7 +277,7 @@ class Session:
                 self.server.deliver(sender, recipients, self._trace(sender, recipients) + body, prepared)
             except Exception:       # whatever went wrong, the message is not safely kept: ask for it again
                 return self.reply(451, 'not kept, try again')
-            self.useful = time.monotonic()
+            self.useful, self.brought = time.monotonic(), True
             self.reply(250, 'kept')
         finally:
             self.whole = False
@@ -329,6 +330,7 @@ class Session:
             step += len(more)
             if step >= STEP and not over:       # a byte now and then does not keep its place
                 now = time.monotonic()
+                self.brought = True
                 self.pace = step / max(now - max(self.useful, self.began), 0.1)
                 step, self.useful = 0, now
         if not over and end > self.server.size_max:
@@ -449,15 +451,16 @@ class SmtpServer:
             pass
 
     def _make_room(self) -> bool:
-        """End the connection that has gone longest without getting anywhere.  If all of them just did, one of the network
-        that has the most: naming somebody again and again would do to keep them all.  Holds the lock."""
+        """End the connection that has gone longest without getting anywhere.  If all of them just did, one that brought
+        nothing yet, of the network that has the most of those.  Holds the lock."""
         if len(self.sessions) > self.connections + 20:      # those that were ended are not all gone yet
             return False
         found = [s for s in self.sessions if not s.whole and not s.ended]
         idle = [s for s in found if time.monotonic() - s.useful > QUIET]
         if not idle:
-            lines = collections.Counter(s.network for s in found)
-            idle = [s for s in found if lines[s.network] == max(lines.values()) > 1]
+            found = [(network(s.peer, 48), s) for s in found if not s.brought]
+            lines = collections.Counter(n for n, _ in found)
+            idle = [s for n, s in found if lines[n] == max(lines.values()) > 1]
         if not idle:
             return False
         self._end(min(idle, key=lambda s: s.useful))

@@ -317,6 +317,24 @@ class Rules(Somewhere, unittest.TestCase):
                                  ('same', self.world.url, self.dev.get_plc_key(self.did)))
                 self.assertFalse(public.behind(self.home, public.load(self.home)[self.did]))
 
+    def test_how_often_the_device_is_asked(self):
+        asked, ask = [], self.dev.get_plc_keys
+
+        def count(*a):
+            asked.append(1)
+            return ask(*a)
+        self.dev.get_plc_keys = count
+        self.protect()
+        self.assertEqual(len(asked), 1)
+        self.new_seed()
+        for i in range(8):
+            self.world.by_server(services=pds(THIEF), rotationKeys=[other_key(1), other_key(200 + i)])
+        asked.clear()
+        public.forget(self.home, self.did)
+        self.assertIsNone(public.take_over(self.dev, self.home, self.way(), self.did))
+        self.assertEqual(len(asked), 3)         # the record now, the one from before all this, and the one with the key
+        self.assertEqual(self.look()['state'], 'changed')
+
     def test_taken_out_long_ago(self, new_seed=False):
         self.protect()
         if new_seed:

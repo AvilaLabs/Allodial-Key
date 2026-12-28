@@ -23,10 +23,11 @@ SECTOR = 0x1000
 SLOW, FAST = 115200, 460800
 CHECKSUM = 0xEF
 TABLE = 0x9000              # where the partition table is
+NVS_KEYS = 4                # the kind of a partition for the keys of an encrypted storage
 IOSSIOSPEED = 0x80045402    # macOS: any speed
 
 READ_REG, FLASH_BEGIN, FLASH_DATA, SYNC = 0x0A, 0x02, 0x03, 0x08
-SPI_PARAMS, SPI_ATTACH, BAUD, MD5 = 0x0B, 0x0D, 0x0F, 0x13
+SPI_PARAMS, SPI_ATTACH, READ, BAUD, MD5 = 0x0B, 0x0D, 0x0E, 0x0F, 0x13
 
 MAGIC_REG = 0x40001000      # differs from chip to chip
 CHIPS = {0x00f01d83: 'esp32'}
@@ -43,7 +44,7 @@ class LockedChip(FlashError):
 
 
 class InUse(FlashError):
-    """It runs this firmware already, and there is something in its storage."""
+    """It has a place for a key, as Jade's firmware and this one do, and there is something in its storage."""
 
 
 class Port:
@@ -227,22 +228,30 @@ class Rom:
         return self.command(MD5, struct.pack('<IIII', offset, size, 0, 0), timeout=10 + 10 * size / 2 ** 20,
                             reply=32)[1].decode('ascii', 'replace')
 
+    def read(self, offset: int, size: int) -> bytes:
+        """What is in the flash.  It comes in pieces of 64 bytes, which is slow."""
+        return b''.join(self.command(READ, struct.pack('<II', at, 64), reply=64)[1] for at in range(offset, offset + size, 64))
+
     def restart(self):
         self.port.lines(boot=False, reset=True)
         time.sleep(0.1)
         self.port.lines(boot=False, reset=False)
 
 
-def storage(table: bytes) -> list:
-    """[(offset, size)] of what a partition table (ESP-IDF's format) keeps for the key and its settings."""
+def _rows(table: bytes) -> list:
+    """[(kind, sub-kind, offset, size)] of a partition table in ESP-IDF's format"""
     out = []
     for i in range(0, len(table) - 31, 32):
         magic, kind, sub, offset, size = struct.unpack('<HBBII', table[i:i + 12])
         if magic != 0x50AA:
             break
-        if kind == 1 and sub != 0:      # data, but not the note of which copy of the software to start
-            out.append((offset, size))
+        out.append((kind, sub, offset, size))
     return out
+
+
+def storage(table: bytes) -> list:
+    """[(offset, size)] of what it keeps for the key and its settings: data, but not the note of which copy to start"""
+    return [(offset, size) for kind, sub, offset, size in _rows(table) if kind == 1 and sub != 0]
 
 
 def _keeps(rom, bundle):
@@ -257,9 +266,10 @@ def _keeps(rom, bundle):
                          'key. Nothing was changed.')
 
 
-def _in_use(rom, bundle) -> bool:
-    table = dict(bundle.parts).get(TABLE, b'')
-    return bool(table) and rom.md5(TABLE, len(table)) == hashlib.md5(table).hexdigest() \
+def _in_use(rom) -> bool:
+    """Every version of Jade's firmware and of this one has a place for the keys of its storage, and other makers' demos none."""
+    table = rom.read(TABLE, 1024)
+    return any(row[:2] == (1, NVS_KEYS) for row in _rows(table)) \
         and any(rom.md5(o, n) != hashlib.md5(b'\xff' * n).hexdigest() for o, n in storage(table))
 
 
@@ -280,7 +290,7 @@ def install(port, bundle, say=lambda phase, share: None, keep: bool = False, car
         if keep:
             _keeps(rom, bundle)
         else:
-            if careful and _in_use(rom, bundle):
+            if careful and _in_use(rom):
                 raise InUse
             say('erase', 0)
             rom.erase(0, bundle.flash_size)     # also whatever an earlier owner left in its storage

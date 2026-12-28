@@ -87,7 +87,8 @@ def look(dev, tries: int = 1):
         except (TimeoutError, DeviceError):
             continue
         if isinstance(info, dict) and 'JADE_STATE' in info:
-            return info
+            v = info.get('JADE_VERSION')        # it is shown, and a look-alike could write a letter there
+            return info | {'JADE_VERSION': v if isinstance(v, str) and re.fullmatch(r'[0-9A-Za-z.+-]{1,40}', v) else 'unknown'}
     return None
 
 

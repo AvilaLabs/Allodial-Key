@@ -77,7 +77,7 @@ class Worker:
                 return 'error', 'Stopped on the device. Nothing was changed.'
             if e.code == HW_LOCKED:
                 return 'error', 'The device has locked itself. Unlock it and try again.'
-            return 'error', f'The device refused: {e.message}.'
+            return 'error', f'The device refused: {str(e.message).splitlines()[0][:200] if e.message else "no reason given"}.'
         except PermissionError:
             return 'error', words.DEVICE['denied'][1]
         except (OSError, TimeoutError):

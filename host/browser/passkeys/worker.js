@@ -14,46 +14,49 @@ const NO = {
 }
 const refused = (name = 'NotAllowedError') => ({ error: { name, message: NO[name] } })
 
-let now = null          // the one request being answered: { id, make, ask, site, origin, says, helper, view, window, asked, failed }
+let now = null          // the request being answered: { id, make, ask, site, origin, says, helper, view, window, asked, failed, over }
+let others = []         // those of pages in other tabs, until the person turns to one of them
+const held = new Map()  // request: timer, of those that hear something later
 
-// A page that asks again and again would leave no room for another one.  So after a no it is refused for a while without a
-// window, longer each time.  That is too short to notice for a person who only wants to try again.
-const noes = new Map()      // address: { times, at }, of the last minutes
+// A page that asks again and again would be in the way of the others.  So after a no it waits before its next window opens,
+// longer each time.  One that takes its question back does it for half: many pages do that once, to ask another way.
+const noes = new Map()      // site: { times, at }, of the last minutes
 const MINUTES = 5
-const often = origin => {
-  const { times = 0, at = 0 } = noes.get(origin) ?? {}
+const LONGEST = 8000        // more than this nobody would wait for
+const ready = chrome.storage.session.get('noes').then(d => { for (const [site, no] of d.noes ?? []) noes.set(site, no) }).catch(() => {})
+/** Whose page it is, near enough: names below one name are often one's own. */
+function owner(origin) {
+  const name = new URL(origin).hostname, parts = name.split('.')
+  return /^[\d.]+$|:/.test(name) ? name : parts.slice(parts.at(-2)?.length <= 3 ? -3 : -2).join('.')
+}
+const often = who => {
+  const { times = 0, at = 0 } = noes.get(who) ?? {}
   return Date.now() - at < MINUTES * 60000 ? times : 0
 }
-const waits = origin => often(origin) && Date.now() - noes.get(origin).at < 500 * 4 ** often(origin)
-function saidNo(origin) {
-  noes.set(origin, { times: often(origin) + 1, at: Date.now() })
+function waits(origin) {
+  const who = owner(origin), n = Math.floor(often(who))
+  return n && Math.max(0, noes.get(who).at + 500 * 4 ** n - Date.now())
+}
+function saidNo(origin, times = 1) {
+  const who = owner(origin)
+  noes.set(who, { times: often(who) + times, at: Date.now() })
   for (const other of [...noes.keys()]) if (!often(other)) noes.delete(other)
+  void chrome.storage.session.set({ noes: [...noes] })
 }
 
 // -- the request
 
 function begin(request, make) {
   const id = request.requestId
-  const refuse = () => complete({ id, make }, refused())
   let d, from
   try {
     d = JSON.parse(request.requestDetailsJson)
     from = d.extensions.remoteDesktopClientOverride        // the browser's own words, never the page's
     if (typeof from.origin !== 'string') throw new Error()
   } catch {
-    return refuse()
+    return complete({ id, make }, refused())
   }
-  if (waits(from.origin)) return refuse()
-  if (now?.failed) finish(refused())
-  // a page in another tab may have been there first.  It gives way as long as nothing was asked on the device
-  else if (now && !now.over && !now.asked && now.origin !== from.origin && from.sameOriginWithAncestors && !often(from.origin)) {
-    saidNo(now.origin)
-    finish(refused())
-  }
-  if (now?.over) close()      // its window was only still saying what happened
-  if (now) return refuse()
   const algorithms = d.pubKeyCredParams ?? []
-  const other = make && algorithms.length && !algorithms.some(p => p.alg === ES256)
   const ids = list => (list ?? []).map(c => c.id).filter(i => i.length === 43)      // ours are 32 bytes
   const site = (make ? d.rp?.id : d.rpId) ?? new URL(from.origin).hostname
   const ask = { address: from.origin, site, challenge: d.challenge, crossed: !from.sameOriginWithAncestors }
@@ -65,11 +68,76 @@ function begin(request, make) {
     // that it names some, and that none can be ours, is not the same as that it names none
     Object.assign(ask, { ask: 'use', ids: ids(d.allowCredentials).slice(0, 200), sure: false })
   }
-  now = { id, make, ask, site, origin: from.origin, says: { is: 'wait' } }
-  if (other) fail('This site takes only a kind of passkey that the device does not make.')
-  else if (!make && d.allowCredentials?.length && !ask.ids.length) say({ is: 'none', maybe: false })
-  else send(ask)
+  arrive({ id, make, ask, site, origin: from.origin, says: { is: 'wait' },
+    other: make && algorithms.length > 0 && !algorithms.some(p => p.alg === ES256),
+    none: !make && d.allowCredentials?.length > 0 && !ask.ids.length })
+}
+
+function arrive(which) {
+  const wait = waits(which.origin)
+  if (wait > LONGEST) return refuseLater(which)
+  if (wait) return hold(which, wait, () => arrive(which))
+  if (!now || now.over) {         // the window of one before was only still saying what happened
+    close()
+    return start(which)
+  }
+  if (now.origin === which.origin) {
+    saidNo(now.origin, 0.5)
+    finish(refused(), true)
+    close()
+    return start(which)
+  }
+  const same = others.filter(o => owner(o.origin) === owner(which.origin))
+  others = [...others.filter(o => !same.includes(o)), which]
+  same.forEach(refuseLater)
+  if (others.length > 20) refuseLater(others.shift())
+  say(now.says)
+  if (now.window) void chrome.windows.update(now.window, { focused: true, height: 460 }).catch(() => {})
+}
+
+function start(which) {
+  now = which
+  if (now.other) fail('This site takes only a kind of passkey that the device does not make.')
+  else if (now.none) say({ is: 'none', maybe: false })
+  else send(now.ask)
   openWindow(now)
+}
+
+function hold(which, time, act) {
+  held.set(which.id, setTimeout(() => { held.delete(which.id); act() }, time))
+}
+
+/** A no that comes at once would tell the page that nobody saw its question, or that somebody just used a passkey elsewhere. */
+function refuseLater(which) {
+  hold(which, 5000 + Math.random() * 15000, () => complete(which, refused()))
+}
+
+/** The page takes it back. */
+function cancelled(id) {
+  clearTimeout(held.get(id))
+  held.delete(id)
+  const other = others.find(o => o.id === id)
+  if (other) {
+    saidNo(other.origin, 0.5)
+    others = others.filter(o => o !== other)
+    say(now.says)
+  }
+  if (now?.id !== id) return
+  if (!now.over) saidNo(now.origin, 0.5)
+  finish(null, true)
+  close()
+  if (others.length) start(others.shift())
+}
+
+/** The person turns to the page of another tab. */
+function turn(id) {
+  const which = others.find(o => o.id === id)
+  if (!which) return
+  others = others.filter(o => o !== which)
+  saidNo(now.origin)
+  finish(refused(), true)
+  close()
+  start(which)
 }
 
 function complete(which, answer) {
@@ -78,9 +146,13 @@ function complete(which, answer) {
   void (which.make ? proxy.completeCreateRequest(details) : proxy.completeGetRequest(details)).catch(() => {})
 }
 
-/** Give the page its answer, once.  The window may stay, to say what happened. */
-function finish(answer) {
+/** Give the page its answer, once.  The window may stay, to say what happened.  Unless it is `goingOn`, the others hear a no. */
+function finish(answer, goingOn = false) {
   if (!now || now.over) return
+  if (!goingOn) {
+    others.forEach(refuseLater)
+    others = []
+  }
   now.over = true
   if (answer) complete(now, answer)
   now.helper?.disconnect()
@@ -113,7 +185,8 @@ function send(ask) {
 
 function heard(m) {
   if (m.is === 'passkey') {
-    noes.delete(now.origin)
+    noes.delete(owner(now.origin))
+    void chrome.storage.session.set({ noes: [...noes] })
     finish({ responseJson: JSON.stringify(m.passkey) })
     close()
   } else {
@@ -140,7 +213,7 @@ async function openWindow(mine) {
 }
 
 function say(m) {
-  now.says = { ...m, site: now.site, make: now.make, login: now.ask.login }
+  now.says = { ...m, site: now.site, make: now.make, login: now.ask.login, others: others.map(o => ({ id: o.id, site: o.site })) }
   now.view?.postMessage(now.says)
 }
 
@@ -173,6 +246,8 @@ chrome.runtime.onConnect.addListener(view => {
       void setAside()
     } else if (mine.over) {
       return
+    } else if (m.do === 'turn') {
+      turn(m.id)
     } else if (m.do === 'choose') {
       say({ is: 'wait' })
       send({ ...mine.ask, ids: [m.id], sure: true })
@@ -216,12 +291,8 @@ chrome.action.onClicked.addListener(async () => {
 chrome.alarms.onAlarm.addListener(async () => { await chrome.alarms.clear('back'); await settle() })
 chrome.runtime.onStartup.addListener(() => {})      // so that this runs when the browser starts, and settles below
 chrome.runtime.onInstalled.addListener(() => {})
-proxy.onCreateRequest.addListener(r => begin(r, true))
-proxy.onGetRequest.addListener(r => begin(r, false))
+proxy.onCreateRequest.addListener(async r => { await ready; begin(r, true) })
+proxy.onGetRequest.addListener(async r => { await ready; begin(r, false) })
 proxy.onIsUvpaaRequest.addListener(r => proxy.completeIsUvpaaRequest({ requestId: r.requestId, isUvpaa: true }))
-proxy.onRequestCanceled.addListener(id => {
-  if (now?.id !== id) return
-  finish(null)
-  close()
-})
+proxy.onRequestCanceled.addListener(async id => { await ready; cancelled(id) })
 void settle()

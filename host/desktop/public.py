@@ -5,6 +5,8 @@ accounts.json has their names and the last version of each record that its owner
 changed since is found out from the directory, which anybody can ask, and checked here (authority/plc.py)."""
 
 import contextlib
+import datetime
+import itertools
 import os
 import threading
 import time
@@ -104,15 +106,22 @@ def device_key(dev, did: str, op: dict) -> tuple:
     return key, earlier, dev.seed_marks()[0]
 
 
-def _once(dev, did: str, h: plc.History) -> list:
-    """The device's keys from seeds it had before, wherever the record ever had one.  The newest first."""
-    found, asked = [], set()
-    for x in reversed(h.live):
-        if not asked.issuperset(plc.keys_of(x.op)):
-            with contextlib.suppress(PlcError):     # a version that the device cannot read
-                found += [k for k in dev.get_plc_keys(did, plc.modern(x.op))[1] if k not in found]
-                asked.update(plc.keys_of(x.op))
-    return found
+def _once(dev, did: str, h: plc.History, asked):
+    """The device's keys from seeds it had before, wherever the record ever had one that is not in `asked`.  The device wants
+    each look approved, so the likeliest version comes first, the last one before the changes that can still be undone."""
+    marks, replaced = dev.seed_marks()
+    if not replaced and len(marks) == 1:
+        return              # it never had another
+    now, asked = datetime.datetime.now(datetime.timezone.utc), set(asked)
+    old = [x for x in h.live if now - x.when >= plc.WINDOW]
+    for x in old[-1:] + h.live[len(old):] + old[-2::-1]:
+        if asked.issuperset(plc.keys_of(x.op)):
+            continue
+        asked.update(plc.keys_of(x.op))
+        try:
+            yield from dev.get_plc_keys(did, plc.modern(x.op))[1]
+        except PlcError:        # a version that the device cannot read
+            continue
 
 
 def _put(dev, home: str, way: Way, did: str, now: dict, new: dict, key: str, seeds: list, cid: str = None) -> plc.History:
@@ -194,8 +203,8 @@ def take_over(dev, home: str, way: Way, did: str):
         if _seen(h, a).news:
             raise Unseen()
     else:           # new here, or this computer lost what it knew.  A change that the device could undo now may be a theft
-        before = _once(dev, did, h)
-        for k in (key, *before):
+        for k in itertools.chain([key, *earlier], _once(dev, did, h, plc.keys_of(h.now))):
+            before.append(k)
             back = h.undoable(k)
             if back:
                 kept(home, h, k, seeds if k == key else [], back[0].cid)
