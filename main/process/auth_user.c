@@ -356,7 +356,9 @@ static bool get_pin_load_keys(jade_process_t* process, const bool suppress_pin_c
             const char* warning[] = { "Other computers will", "be disconnected" };
             if (holder_count() > 1 && !await_yesno_activity("Change PIN", warning, 2, true)) {
                 JADE_LOGW("Abandoned change-PIN");
+                set_request_change_pin(false);
                 await_error("Change-PIN abandoned");
+                jade_process_reply_to_message_ok(process); // it is unlocked
                 goto cleanup;
             }
             char new_pin_title[40]; // sufficient
@@ -375,6 +377,7 @@ static bool get_pin_load_keys(jade_process_t* process, const bool suppress_pin_c
                 } else {
                     JADE_LOGE("Failed to re-encrypt with changed PIN data");
                     await_error("Failed to re-encrypt key data!");
+                    jade_process_reply_to_message_ok(process); // it is unlocked, and has the PIN it had
                     goto cleanup;
                 }
             } else {

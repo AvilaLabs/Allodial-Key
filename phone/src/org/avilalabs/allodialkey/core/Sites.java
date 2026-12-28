@@ -30,7 +30,7 @@ public final class Sites {
     private static final byte[] CARRIED = Bytes.ascii("AKL1");
     static final int PASSKEYS_MAX = 1000, USER_MAX = 64, PASSKEY_ID = 32;
     static final int SITES_MAX = 5000, LOGIN_MAX = 100, GENERATION_MAX = 1023, IDENTITY = 0;
-    static final long YEAR = 366 * 86400L, CLOCK = 1_798_000_000L;      // December 2026: a clock that shows less is wrong
+    static final long LATEST = 1L << 52, HONEST = 4_102_444_800L;    // no clock shows the first; the year 2100
     private static final int EARLIER_NUMBER_MAX = 100;      // what a list from an earlier key may take of a site's numbers
 
     /** How a password is made. */
@@ -106,8 +106,10 @@ public final class Sites {
 
         /** Whether it was made with a key or a seed that has been replaced since. */
         boolean isOld(How h) {
+            // one from more seeds than there were when the key here came, and from before that, is of a device that had others
+            if (h.generation < generation && (!h.device || !marks.isEmpty() && marks.size() < h.seeds)) return true;
             String of = of(h.device, h.seeds);
-            return !h.device && h.generation < generation || !of.isEmpty() && !of.equals(h.of);
+            return !of.isEmpty() && !of.equals(h.of);
         }
     }
 
@@ -164,10 +166,26 @@ public final class Sites {
         }
 
         byte[] rank() {
-            StringBuilder t = new StringBuilder(site + '\n' + login);
-            for (How h : new How[] {now, before}) t.append('\n').append(h == null ? "-" : (h.device ? "device|"
-                : "everyday|") + h.style.key() + '|' + h.generation + '|' + h.number + '|' + h.seeds + '|' + h.of);
-            return Bytes.sha256(t.toString().getBytes(StandardCharsets.UTF_8));
+            return Bytes.sha256((site + '\n' + login + '\n' + line(now) + '\n' + line(before)).getBytes(StandardCharsets.UTF_8));
+        }
+
+        private static String line(How h) {
+            return h == null ? "-" : (h.device ? "device|" : "everyday|") + h.style.key() + '|' + h.generation + '|'
+                + h.number + '|' + h.seeds + '|' + h.of;
+        }
+
+        /** The same as a second entry for the site, the same one on every computer (_beside in sites.py). */
+        Entry beside() {
+            String id = Bytes.hex(Bytes.sha256(("beside " + this.id + ' ' + line(now)).getBytes(StandardCharsets.UTF_8))).substring(0, 16);
+            int n = login.codePointCount(0, login.length());
+            String name = login.substring(0, login.offsetByCodePoints(0, Math.min(n, LOGIN_MAX - 4)));
+            return new Entry(id, site, (name + " (2)").trim(), now, before, changed, gone);
+        }
+
+        /** Whether it has every password of the other one. */
+        private boolean has(Entry e) {
+            for (How h : new How[] {e.now, e.before}) if (h != null && !h.equals(now) && !h.equals(before)) return false;
+            return true;
         }
 
         /** Whether a list from an earlier key may add this one.  A made-up one could use up all the numbers of its site. */
@@ -201,6 +219,18 @@ public final class Sites {
                 || !Passwords.nameValid(site) || !login.equals(cleanLogin(login)) || seeds == 0) {
                 throw new Json.Bad("passkey");
             }
+        }
+
+        private Passkey(Passkey e, long changed) {
+            id = e.id;
+            site = e.site;
+            user = e.user;
+            login = e.login;
+            generation = e.generation;
+            seeds = e.seeds;
+            of = e.of;
+            gone = e.gone;
+            this.changed = changed;
         }
 
         Map<String, Object> json() {
@@ -324,7 +354,8 @@ public final class Sites {
 
     /** Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
      * `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
-     * it, so such a list may add sites, and changes nothing about one that is here already. */
+     * it, so such a list may add sites, and changes nothing about one that is here already.  If it says that one got
+     * another password later, that may be so, and it is added beside the one here. */
     int merge(Sites other, boolean earlier) {
         int n = 0;
         // of a site that is neither here nor added, an earlier key tells nothing: it could fill the list unseen
@@ -339,6 +370,10 @@ public final class Sites {
         for (Entry e : shown()) same.put(e.what(), e.id);
         for (Entry e : other.entries.values()) {
             Entry mine = entries.get(e.id);
+            if (earlier && mine != null && !mine.gone && e.after(mine) && !mine.has(e)) {
+                e = e.beside();
+                mine = entries.get(e.id);
+            }
             if (earlier && (mine != null || !e.isAddable() || same.containsKey(e.what()))) continue;
             String twin = e.gone ? null : same.get(e.what());
             if (mine == null && twin != null && !other.entries.containsKey(twin)) {
@@ -353,6 +388,10 @@ public final class Sites {
             if (mine == null ? entries.size() >= SITES_MAX : !e.after(mine)) continue;
             entries.put(e.id, e);
             if (!e.gone || mine != null && !mine.gone) n++;
+        }
+        for (Entry e : new ArrayList<>(entries.values())) {     // what was put beside it for safety is of no more use once the entry itself has it
+            Entry b = entries.get(e.beside().id);
+            if (b != null && !b.gone && e.has(b)) entries.put(b.id, new Entry(b.id, b.site, "", b.now, null, b.changed + 1, true));
         }
         for (Passkey e : other.passkeys.values()) {
             Passkey mine = passkeys.get(e.id);
@@ -369,6 +408,12 @@ public final class Sites {
             entries.put(e.id, e);
         });
         return n;
+    }
+
+    /** For the moment a new everyday key comes (settle() in sites.py). */
+    void settle() {
+        entries.replaceAll((id, e) -> e.changed < HONEST ? e : new Entry(id, e.site, e.login, e.now, e.before, 1, e.gone));
+        passkeys.replaceAll((id, e) -> e.changed < HONEST ? e : new Passkey(e, 1));
     }
 
     /** merge() with the list on the device.  Whoever has an earlier key could fill this one until the device can carry it
@@ -599,10 +644,15 @@ public final class Sites {
         return text.replaceAll("[\\s\\p{Z}\\x1c-\\x1f\\x85]+", " ").replaceAll("^ | $", "");
     }
 
+    /** Control and format characters, surrogates, and those for private use, written out as in sites.py: Python and Java learn
+     * of new ones at different times, and then one could not read the other's list. */
+    private static final int[] HIDDEN = {0, 0x1f, 0x7f, 0x9f, 0xad, 0xad, 0x600, 0x605, 0x61c, 0x61c, 0x6dd, 0x6dd, 0x70f, 0x70f,
+        0x890, 0x891, 0x8e2, 0x8e2, 0x180e, 0x180e, 0x200b, 0x200f, 0x202a, 0x202e, 0x2060, 0x206f, 0xd800, 0xf8ff, 0xfeff, 0xfeff,
+        0xfff9, 0xfffb, 0x110bd, 0x110bd, 0x110cd, 0x110cd, 0x13430, 0x1345f, 0x1bca0, 0x1bca3, 0x1d173, 0x1d17a, 0xe0000, 0x10ffff};
+
     private static boolean prints(int c) {
-        int type = Character.getType(c);        // one this phone does not know yet may be new on the computer
-        return type != Character.CONTROL && type != Character.FORMAT && type != Character.SURROGATE
-            && type != Character.PRIVATE_USE;
+        for (int i = 0; i < HIDDEN.length; i += 2) if (c >= HIDDEN[i] && c <= HIDDEN[i + 1]) return false;
+        return true;
     }
 
     /** What somebody else wrote, fit to be shown: one line of its first characters, without those that do not print or
@@ -621,11 +671,11 @@ public final class Sites {
         return (Map<?, ?>) o;
     }
 
-    /** A time more than a year from now counts as the earliest: no change could come after it for that long.  A clock may
-     * be wrong by less, and what is changed next is later all the same. */
+    /** The clock may be wrong, here or where the change was made, and that is no harm: what is changed next is later whatever
+     * the clock shows (put).  Only a time that leaves no room for that counts as the earliest. */
     private static long when(Object o) throws Json.Bad {
         long at = number(o, 1L << 53);
-        return at > Math.max(System.currentTimeMillis() / 1000, CLOCK) + YEAR ? 1 : at;
+        return at < LATEST ? at : 1;
     }
 
     static long number(Object o, long top) throws Json.Bad {

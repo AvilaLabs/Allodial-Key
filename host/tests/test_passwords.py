@@ -230,18 +230,36 @@ class Listing(unittest.TestCase):
         a = S.Sites()
         e = a.add('a.example', now())
         b = S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0)
-        for far in (int(time.time()) + 2 * S.YEAR, 4_102_444_800, 1 << 53):
+        for far in (S.LATEST, 1 << 53):
             b.entries[e['id']] = dict(b.entries[e['id']], login='planted', changed=far)
             came = S.Sites.open(b.seal(branches(), 0, 0), branches(), 0, 0)
             self.assertEqual((came.entries[e['id']]['changed'], a.merge(came)), (1, 0))
-        # one from a clock that is months ahead counts, and what is done next is later all the same
-        b.entries[e['id']] = dict(e, login='ahead', changed=int(time.time()) + S.YEAR // 2)
-        self.assertEqual(a.merge(S.Sites.open(b.seal(branches(), 0, 0), branches(), 0, 0)), 1)
-        a.rename(e['id'], 'mine')
-        self.assertEqual((a.merge(b), b.merge(a), b.entries[e['id']]['login']), (0, 1, 'mine'))
-        with mock.patch.object(S.time, 'time', lambda: 0):      # a clock that starts at nothing takes everybody's for later, not for never
-            a.entries[e['id']]['changed'] = S.CLOCK
-            self.assertEqual(S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0).entries[e['id']]['changed'], S.CLOCK)
+        # one from a clock that is years ahead counts, also where the clock is years behind, and what is done next is later all the same
+        for clock in (0, 1_600_000_000, time.time()):
+            with mock.patch.object(S.time, 'time', lambda: clock):
+                b.entries[e['id']] = dict(e, login='ahead', changed=max(a.entries[e['id']]['changed'], int(time.time()) + 9 * 366 * 86400))
+                self.assertEqual(a.merge(S.Sites.open(b.seal(branches(), 0, 0), branches(), 0, 0)), 1)
+                a.rename(e['id'], 'mine')
+                self.assertEqual((a.merge(b), b.merge(a), b.entries[e['id']]['login']), (0, 1, 'mine'))
+
+    def test_a_late_date_does_not_outlast_the_key(self):
+        a = S.Sites()
+        e, p = a.add('a.example', now()), a.add_passkey(b'4' * 32, 'a.example', b'they', '', now())
+        a.entries[e['id']]['changed'] = a.passkeys[p['id']]['changed'] = S.LATEST - 1
+        a.settle()
+        a.change(e['id'], now(1))
+        again = S.Sites.open(a.seal(branches(1), 0, 1), branches(1), 0, 1)
+        self.assertEqual((again.inside(), again.passkeys[p['id']]['changed']), (a.inside(), 1))
+
+    def test_a_name_reads_the_same_everywhere(self):
+        """Python and Java each know other characters.  The list says itself which ones do not print."""
+        for c in '\U00013439', '\U0001345f', '\xad', '\u202e', '\ue000', '\ud800':
+            s = S.Sites()
+            self.assertEqual(s.add_passkey(b'4' * 32, 'a.example', b'me', f'a{c}b', now())['login'], 'a b')
+            with self.assertRaises(S.SitesError):
+                s.add('a.example', now(), f'a{c}b')
+        for c in '\U00013430', '\u0378', '\U0001f511', '\u0301':
+            self.assertEqual(S._prints(c), c != '\U00013430')
 
     def test_a_number_above_its_own_key_is_damage(self):
         s = S.Sites()
@@ -318,8 +336,17 @@ class Listing(unittest.TestCase):
         before = {k: dict(v) for k, v in a.entries.items()}
         a.merge(b, earlier=True)
         self.assertEqual([a.entries[i] for i in before], list(before.values()))
-        self.assertEqual((len(a.entries), a.add('w.example', now(1), 'two')['now']['number']), (len(before) + 2, 6))
+        # where it says that a site got another password since, that is shown beside the one here
+        self.assertEqual([(e['login'], e['now']['kind']) for e in a.shown() if e['site'] == 'y.example'], [('', S.DEVICE), ('(2)', S.EVERYDAY)])
+        self.assertEqual((len(a.entries), a.add('w.example', now(1), 'two')['now']['number']), (len(before) + 3, 6))
         self.assertIn('new.example', [e['site'] for e in a.shown()])
+        inside = a.inside()
+        self.assertEqual((a.merge(b, earlier=True), a.inside()), (0, inside))
+        c = S.Sites.open(b.seal(branches(1), 0, 1), branches(1), 0, 1)     # the computer it is from has the key of now too
+        c.merge(a)
+        self.assertEqual([(e['login'], e['now']['kind']) for e in c.shown() if e['site'] == 'y.example'], [('', S.EVERYDAY)])
+        a.merge(c)
+        self.assertEqual(a.inside(), c.inside())
 
     def test_an_earlier_key_cannot_fill_the_list(self):
         """Not with what is never shown, and not until the device can carry it no more."""

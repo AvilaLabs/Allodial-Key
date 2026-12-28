@@ -166,4 +166,6 @@ def settled(waiting: list, sites: S.Sites) -> list:
             out.append(e)
         elif (e['site'], e['login']) not in have:
             out.append(dict(e, id=''))
+        elif e['id']:       # another computer began with it too, and the two entries became one under the other's name
+            out.append(dict(e, id=have[e['site'], e['login']]))
     return out

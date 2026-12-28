@@ -395,7 +395,13 @@ bool keyset_apply(void)
         return false;
     }
     keychain_set_passphrase_frequency(plan->first == PASS_ASK ? PASSPHRASE_ALWAYS : PASSPHRASE_NEVER);
-    keychain_persist_key_flags();
+    if (!keychain_persist_key_flags()) {
+        plan_clear();
+        keychain_clear();
+        JADE_LOGE("Failed to store the passphrase setting");
+        await_error("Failed to save");
+        return false;
+    }
     return true;
 }
 

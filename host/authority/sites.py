@@ -23,9 +23,9 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import sys
 import time
-import unicodedata
 import zlib
 
 from . import aead, passkeys, passwords
@@ -38,8 +38,8 @@ NAME = 'sites.sealed'
 EVERYDAY, DEVICE = 'everyday', 'device'
 SIZE_MAX, SITES_MAX, LOGIN_MAX = 4_000_000, 5000, 100
 PASSKEYS_MAX, USER_MAX = 1000, 64
-YEAR = 366 * 86400
-CLOCK = 1_798_000_000       # December 2026: a clock that shows less is wrong
+LATEST = 1 << 52            # no clock shows such a time
+HONEST = 4_102_444_800      # the year 2100
 EARLIER_NUMBER_MAX = 100    # what a list made with an earlier key may take of a site's numbers
 CARRIED, CARRIED_MAX = b'AKL1', 28608        # as the device keeps it (main/list_store.h)
 UNKNOWN_METHOD = -32601     # from a device whose software cannot carry a list
@@ -82,9 +82,15 @@ def _made_with(d):
         raise ValueError('seeds')
 
 
+# Characters that do not print: control and format characters, surrogates, and those for private use.  They are written out here
+# and in Sites.java, because Python and Java learn of new ones at different times, and then one could not read the other's list.
+_HIDDEN = re.compile('[\0-\x1f\x7f-\x9f\xad\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f'
+                     '\ud800-\uf8ff\ufeff\ufff9-\ufffb\U000110bd\U000110cd\U00013430-\U0001345f\U0001bca0-\U0001bca3\U0001d173-\U0001d17a'
+                     '\U000e0000-\U0010ffff]')
+
+
 def _prints(text: str) -> bool:
-    """A character that Python doesn't know yet may be new on the phone, and counts as one that prints."""
-    return not any(unicodedata.category(c) in ('Cc', 'Cf', 'Cs', 'Co') for c in text)
+    return not _HIDDEN.search(text)
 
 
 def clean_login(text: str) -> str:
@@ -95,9 +101,9 @@ def clean_login(text: str) -> str:
 
 
 def _changed(v) -> int:
-    """A time more than a year from now counts as the earliest: no change could come after it for that long.  A clock may be
-    wrong by less, and what is changed next is later all the same."""
-    return v if _int(v, 1 << 53) <= max(time.time(), CLOCK) + YEAR else 1
+    """The clock may be wrong, here or where the change was made, and that is no harm: what is changed next is later whatever the
+    clock shows (_later).  Only a time that leaves no room for that counts as the earliest."""
+    return v if _int(v, 1 << 53) < LATEST else 1
 
 
 def _entry(d) -> dict:
@@ -154,7 +160,10 @@ class Now:
 
     def is_old(self, how: dict, kind: str) -> bool:
         """Whether it was made with a key or a seed that has been replaced since."""
-        return kind == EVERYDAY and how['generation'] < self.generation or self._of(kind, how['seeds']) not in ('', how['of'])
+        # one from more seeds than there were when the key here came, and from before that, is of a device that had others
+        if how['generation'] < self.generation and (kind == EVERYDAY or 0 < len(self.marks) < how['seeds']):
+            return True
+        return self._of(kind, how['seeds']) not in ('', how['of'])
 
 
 def fitted(branches, opened) -> tuple:
@@ -185,11 +194,14 @@ def opened_by(keys, opened) -> tuple:
     raise error
 
 
+def _text(h) -> str:
+    return f'{h["kind"]}|{h["style"]}|{h["generation"]}|{h["number"]}|{h["seeds"]}|{h["of"]}' if h else '-'
+
+
 def _rank(e: dict) -> tuple:
     """Of two versions the later counts.  Of two made in the same second, one that is still there, and else either, as
     long as every computer picks the same."""
-    how = [e['site'], e['login']] + [f'{h["kind"]}|{h["style"]}|{h["generation"]}|{h["number"]}|{h["seeds"]}|{h["of"]}' if h else '-'
-                                     for h in (e['now'], e['before'])]
+    how = [e['site'], e['login'], _text(e['now']), _text(e['before'])]
     return e['changed'], not e['gone'], hashlib.sha256('\n'.join(how).encode()).digest()
 
 
@@ -201,6 +213,17 @@ def _passkey_rank(e: dict) -> tuple:
 def _addable(e: dict) -> bool:
     """Whether a list made with an earlier key may add this one.  A made-up one could use up all the numbers of its site."""
     return not e['gone'] and max(h['number'] for h in (e['now'], e['before']) if h) <= EARLIER_NUMBER_MAX
+
+
+def _beside(e: dict) -> dict:
+    """The same as a second entry for the site, the same one on every computer"""
+    return dict(e, id=hashlib.sha256(f'beside {e["id"]} {_text(e["now"])}'.encode()).hexdigest()[:16],
+                login=f'{e["login"][:LOGIN_MAX - 4]} (2)'.strip())
+
+
+def _has(e: dict, other: dict) -> bool:
+    """Whether it has every password of the other one."""
+    return all(h in (e['now'], e['before']) for h in (other['now'], other['before']) if h)
 
 
 def _numbers(entries, most: int = passwords.NUMBER_MAX) -> dict:
@@ -322,7 +345,8 @@ class Sites:
     def merge(self, other: 'Sites', earlier: bool = False) -> int:
         """Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
         `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
-        it, so such a list may add sites, and changes nothing about one that is here already."""
+        it, so such a list may add sites, and changes nothing about one that is here already.  If it says that one got
+        another password later, that may be so, and it is added beside the one here."""
         # of a site that is neither here nor added, an earlier key tells nothing: it could fill the list unseen
         n, sites = 0, {e['site'] for e in self.entries.values()} | {e['site'] for e in other.entries.values() if _addable(e)}
         used = _numbers([e for e in other.entries.values() if not earlier or e['site'] in sites],
@@ -332,6 +356,9 @@ class Sites:
         same = {(e['site'], e['login'], str(e['now'])): e['id'] for e in self.shown()}
         for i, e in other.entries.items():
             mine = self.entries.get(i)
+            if earlier and mine and not mine['gone'] and _rank(e) > _rank(mine) and not _has(mine, e):
+                e = _beside(e)
+                i, mine = e['id'], self.entries.get(e['id'])
             if earlier and (mine or not _addable(e) or (e['site'], e['login'], str(e['now'])) in same):
                 continue
             twin = None if e['gone'] else same.get((e['site'], e['login'], str(e['now'])))
@@ -346,6 +373,10 @@ class Sites:
             if mine is None or _rank(e) > _rank(mine):
                 self.entries[i] = e
                 n += not (e['gone'] and (mine is None or mine['gone']))
+        for e in list(self.entries.values()):       # what was put beside it for safety is of no more use once the entry itself has it
+            b = self.entries.get(_beside(e)['id'])
+            if b and not b['gone'] and _has(e, b):
+                self.entries[b['id']] = dict(b, gone=True, before=None, login='', changed=b['changed'] + 1)
         for i, e in other.passkeys.items():
             mine = self.passkeys.get(i)
             if mine is None and len(self.passkeys) >= 2 * PASSKEYS_MAX or earlier and (mine or e['gone']):       # the one change there is takes it away
@@ -359,6 +390,14 @@ class Sites:
                 e = _used(site, most)       # it was in a version that has lost to another
                 self.entries[e['id']] = e
         return n
+
+    def settle(self):
+        """For the moment a new everyday key comes.  Somebody who had the last one may have dated a change so late that hardly any
+        other could follow it, and that would last longer than their key does."""
+        for d in (self.entries, self.passkeys):
+            for i, e in d.items():
+                if e['changed'] >= HONEST:
+                    d[i] = dict(e, changed=1)
 
     def take(self, carried: 'Sites', earlier: bool) -> int:
         """merge() with the list on the device.  Whoever has an earlier key could fill this one until the device can carry it no
@@ -413,6 +452,8 @@ class Sites:
     def _read(cls, inside: bytes, generation: int) -> 'Sites':
         try:
             d = json.loads(inside)
+            if not isinstance(d['sites'], list) or not isinstance(d.get('passkeys', []), list):
+                raise ValueError('lists')
             entries = [_entry(e) for e in d['sites']]
             keys = [_passkey(e) for e in d.get('passkeys', [])]
             if len(entries) > SITES_MAX or len({e['id'] for e in entries}) != len(entries) \

@@ -216,7 +216,7 @@ PASSWORDS = {   # the passwords page, by its state
     'damaged': ('Passwords', 'The list on this computer cannot be opened.'),
 }
 BACKUP = 'Your [[seed]] words bring back every key, but not this list. Keep a copy of it. It is encrypted and your words open it, so it can lie anywhere.'
-BACKUP_FOLDER = 'Pick a folder, such as one on a USB stick or one that syncs. The app saves a new copy there after every change. Whoever runs that folder sees its size and when it changes, and nothing else.'
+BACKUP_FOLDER = 'Pick a folder, such as one on a USB stick or one that syncs. The app saves a new copy there after every change. Whoever runs that folder sees that it is from this app, its size, when it changes and how often you replaced your [[everyday key]], but no site.'
 BACKUP_PAPER = 'Print it and keep it with your words. It has the list as it is today, so print it again after a while.'
 MOVE = ('Export your passwords from the old app or browser as a CSV file and pick that file here. Only the names of the sites and what you '
         'sign in with are taken. Then change the password at one site after the other, and keep the old app until you are through.')
@@ -356,7 +356,7 @@ CARRIED = {     # the list here and the one the device carries
     'software': 'The device\'s software is too old to carry the list.',
     'newer': 'The list on the device needs everyday key number {}.',
     'earlier': 'The list on the device needs an earlier everyday key.',
-    'app': 'The list on the device is from a newer version of this app.',
+    'app': 'The list on the device is from a newer version of this app. Update this one, and replace that list only if that does not help.',
     'long': 'The list is too long for the device to carry.',
     'later': 'The device takes no more changes for now. Sync again in ten minutes.',
     'closed': 'The device has a list that does not open here.',

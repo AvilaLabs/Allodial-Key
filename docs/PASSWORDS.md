@@ -112,14 +112,20 @@ Two computers must not give the same number to different everyday keys. So a new
 number on the list the device is carrying, and the app puts the list back on the device with the new
 number right after. If you pull the cable in between, the app tells you to sync again before you
 replace the key anywhere else. If it happens anyway, no password is lost, because the list doesn't
-go by the number alone.
+go by the number alone. Before a new key counts, the app first takes over everything the list on the
+device has, so a computer that switches off in the middle has it too.
 
 You may have replaced the everyday key because somebody stole it, and they could use the old one to
 make up a list. So a copy made with an earlier key can add sites, but it can't change anything about
-one you have already. It also can't fill up your list, because once the device's copy is half full
-the app adds nothing more from an earlier key. A change dated more than a year from now counts as
-the oldest one, because otherwise a made-up date, or a computer with a wrong clock, could win
-forever.
+one you have already. If such a copy says that a site got another password later, the app can't know
+if that was you on another computer, so it shows both. The one from the copy has "(2)" behind the
+name, and it goes away once your computers have synced. A site you removed in the meantime can come
+back this way. A copy from an earlier key also can't fill up your list, because once the device's
+copy is half full the app adds nothing more from one.
+
+A computer's clock can be wrong, so every change is dated later than the one before it, whatever the
+clock says. Somebody who had your key could still have dated a change so far ahead that nothing
+comes after it. When you replace the key, every date past the year 2100 is set back to the start.
 
 If you add the same site separately on two computers, the two entries become one when the lists
 meet. After that, a copy from before can bring the site back once you've removed it. We haven't
@@ -155,8 +161,9 @@ aren't in any copy yet. Your words open all of them, so it doesn't matter much w
 You can pick a folder, for example on a USB stick or one that syncs to a server. The app then saves
 a new copy there after every change, also when the browser extension adds a site. If the folder
 isn't there because you've unplugged the stick, it tries again the next time you open the page.
-Whoever runs the folder sees how large the file is and when it changes, so they learn about when you
-sign up for things, but not where. If you start over with an empty list, the copy of the old one
+Whoever runs the folder sees that the file belongs to Allodial Key, how large it is, when it changes
+and the number of your everyday key. So they learn about when you sign up for things and how often
+you replaced that key, but not where you have accounts. If you start over with an empty list, the copy of the old one
 stays and the new list gets a file of its own. The same goes if the file in the folder isn't the one
 the app wrote there last.
 

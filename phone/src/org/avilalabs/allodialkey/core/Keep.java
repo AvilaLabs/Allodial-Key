@@ -362,6 +362,7 @@ public final class Keep {
         boolean use = k.generation >= generation;
         put(k, d, use);
         if (!use) return;
+        if (k.generation > generation && sites != null) sites.settle();
         generation = k.generation;
         seeds = new ArrayList<>(k.marks.now.subList(0, Math.min(k.key.size(), k.marks.now.size())));
         now = null;

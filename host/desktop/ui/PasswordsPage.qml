@@ -420,18 +420,18 @@ Item {
             visible: !page.here
             textFormat: Text.PlainText
             text: page.key.phase === 'sync' || page.key.phase === 'carry' ? 'Syncing.' : page.list.carriedText
-            color: ['changed', 'newer', 'earlier', 'long', 'closed'].includes(page.list.carried) ? Theme.copper : Theme.dim
+            color: ['changed', 'newer', 'earlier', 'long', 'closed', 'app'].includes(page.list.carried) ? Theme.copper : Theme.dim
             font.pixelSize: 13; horizontalAlignment: Text.AlignRight; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.rightMargin: 12
         }
         Pill {
             soft: true
             visible: !page.here
-            text: page.list.carried === 'newer' ? 'Get that key' : page.list.carried === 'closed' ? 'Replace it with this one' : 'Sync'
+            text: page.list.carried === 'newer' ? 'Get that key' : ['closed', 'app'].includes(page.list.carried) ? 'Replace it with this one' : 'Sync'
             Accessible.name: text + ' with the device'
             enabled: !page.working
             onClicked: {
                 if (page.list.carried === 'newer') page.key.getEveryday(page.list.carriedNumber)
-                else if (page.list.carried === 'closed') page.key.replaceList()
+                else if (['closed', 'app'].includes(page.list.carried)) page.key.replaceList()
                 else page.key.sync()
             }
         }

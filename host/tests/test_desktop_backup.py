@@ -217,6 +217,17 @@ class Exports(unittest.TestCase):
             with self.assertRaises(moving.MovingError, msg=raw):
                 moving.read_export(raw)
 
+    def test_begun_on_two_computers(self):
+        """The two entries of the site become one, perhaps under the other's id, and what waits here goes with it."""
+        now = S.Now(0, BRANCHES)
+        a, b = S.Sites(), S.Sites()
+        waiting = [{'site': 'shop.example', 'login': 'me', 'host': 'shop.example', 'id': s.add('shop.example', now, 'me')['id']} for s in (a, b)]
+        a.merge(b), b.merge(a)
+        (one,) = a.shown()
+        for w, s in zip(waiting, (a, b)):
+            self.assertEqual([e['id'] for e in moving.settled([w], s)], [one['id']])
+        self.assertEqual(moving.settled([dict(waiting[0], id='')], a), [])      # never begun here, and it is done
+
     def test_what_waits_is_sealed(self):
         with tempfile.TemporaryDirectory() as home:
             waiting = moving.join([], [{'site': 'shop.example', 'login': 'me', 'host': 'www.shop.example'}])

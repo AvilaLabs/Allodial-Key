@@ -145,9 +145,15 @@ def move(dev, home: str, store, generation: int = None, branches=None, unsure: b
         if raw and not have:
             raise SetupError('Open the passwords page first: the list there needs an earlier key.')
         sites = S.opened_by(have, lambda b: S.Sites.open(raw, b, IDENTITY, g))[1] if raw else None
+        if sites and record:
+            sites.settle()
         if theirs[1]:
             sites = sites or S.Sites()
+            if theirs[0] <= now:
+                theirs[1].settle()
             sites.take(theirs[1], earlier=theirs[0] < now)
+            if record and theirs[0] <= now:     # if this ends before the new key's list is written, it has been taken
+                S.write(os.path.join(home, S.NAME), sites.seal(record_branches(record), IDENTITY, now))
         if record:      # stopped anywhere from here on, it can be begun again: whatever opens or made something is kept
             keep(store, now, record_branches(record))
             holder, save = _holder(dev, home, store)
@@ -306,13 +312,13 @@ def _reach(context: str, call, *what) -> dict:
 
 
 def unfinished(home: str, store) -> int:
-    """How many passwords still come from a key that was replaced, or -1 if the list cannot be opened now."""
+    """How many passwords and passkeys still come from a key that was replaced, or -1 if the list cannot be opened now."""
     raw, now = S.read(home), current(home, store)
     if raw is None or not now:
         return 0
     try:
         sites = open_list(store, raw)
-        return -1 if sites is None else len(sites.due(now))
+        return -1 if sites is None else len(sites.due(now)) + sum(now.is_old(e, S.DEVICE) for e in sites.shown_passkeys())
     except S.SitesError:
         return -1
 

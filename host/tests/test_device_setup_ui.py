@@ -490,12 +490,8 @@ class SetupUi(unittest.TestCase):
 
     # -- adding seeds ----------------------------------------------------------------------------------------
 
-    def test_a_passphrase_for_one_unlock(self):
-        """The next unlock gives other keys, so nothing that lasts is made with these: no seeds are added beside them, and no
-        account is moved to them."""
-        move = {'context': CTX, 'old_key_set': bytes(32), 'generation': 1, 'sequence': 1, 'slots': [1, 2], 'old_slots': [],
-                'ae_host_commitments': [bytes(32)] * 2}
-        self.set_up_two_of_two()
+    def once(self):
+        """Unlock with a passphrase that is asked for this once."""
         self.ui.call('logout')
         self.step('right', 2, name='once-locked-options')
         self.step(name='once-menu')
@@ -510,6 +506,14 @@ class SetupUi(unittest.TestCase):
         self.step('left', name='once-back-2')
         self.step(name='once-left-2')
         self.unlock()
+
+    def test_a_passphrase_for_one_unlock(self):
+        """The next unlock gives other keys, so nothing that lasts is made with these: no seeds are added beside them, and no
+        account is moved to them."""
+        move = {'context': CTX, 'old_key_set': bytes(32), 'generation': 1, 'sequence': 1, 'slots': [1, 2], 'old_slots': [],
+                'ae_host_commitments': [bytes(32)] * 2}
+        self.set_up_two_of_two()
+        self.once()
         self.assertEqual(self.slot_key(1), owner_key(0, 'pass1'))
         with self.assertRaisesRegex(RuntimeError, 'passphrase for one unlock'):
             self.ui.call('authority_move', move)
@@ -887,16 +891,49 @@ class SetupUi(unittest.TestCase):
 
     def test_cut_while_replacing_a_seed(self):
         self.set_up_two_of_three()
-        both = ((3, 2, [], [1]), [owner_key(i) for i in range(3)], [owner_key(0)])      # the old one twice, which works
-        for slot, allowed in ((2, []), (1, [both])):
+        for slot in 2, 1:
             start = self.ui.libjade('get_nvs')
-
-            def act():
-                self.replace(slot)
-                self.finish_replace()
-                self.leave_options(after_action=True)
-            self.everywhere(act, allowed)
+            self.everywhere(self.replacing(slot))
             self.from_storage(start)
+
+    def replacing(self, slot, **how):
+        def act():
+            self.replace(slot, **how)
+            self.finish_replace()
+            self.leave_options(after_action=True)
+        return act
+
+    def test_cut_while_replacing_seed_1_with_a_passphrase(self):
+        """Whether to ask for one is stored apart from the seed, and a seed without its passphrase is another seed."""
+        self.one_seed_wallet()
+        self.everywhere(self.replacing(None, passphrase='ask'))
+
+    def test_cut_while_replacing_seed_1_that_had_a_passphrase(self):
+        self.set_up_two_of_three(('ask', 'none', 'none'))
+        self.everywhere(self.replacing(1))
+
+    def test_cut_while_replacing_a_seed_that_is_on_the_device_only(self):
+        """Until the new one is there it does not count as written down."""
+        self.begin()
+        self.choose_two_of_three()
+        self.step('right')
+        for _ in range(9):
+            self.step()
+        self.set_pin()
+        self.assertEqual(self.keyset(), (3, 2, [1], []))
+        self.everywhere(self.replacing(1))
+
+    def test_a_passphrase_for_one_unlock_after_a_failed_replacement(self):
+        self.set_up_two_of_two()
+        self.once()
+        for fail in 0, 1:
+            with self.assertRaisesRegex(RuntimeError, 'passphrase for one unlock'):
+                self.ui.call('authority_move', {'context': CTX, 'old_key_set': bytes(32), 'generation': 1, 'sequence': 1, 'slots': [1, 2],
+                                                'old_slots': [], 'ae_host_commitments': []})
+            if not fail:
+                self.ui.libjade('watch_nvs', fail=1)
+                self.replacing(1)()
+                self.ui.libjade('watch_nvs')
 
     def test_cut_while_removing_the_old_seed(self):
         self.one_seed_wallet()

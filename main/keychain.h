@@ -42,7 +42,7 @@ void keychain_set_passphrase_frequency(passphrase_freq_t freq);
 passphrase_freq_t keychain_get_passphrase_freq();
 void keychain_set_passphrase_type(passphrase_type_t type);
 passphrase_type_t keychain_get_passphrase_type();
-void keychain_persist_key_flags(void);
+bool keychain_persist_key_flags(void);
 
 void keychain_set_temporary(void);
 bool keychain_has_temporary(void);
@@ -102,6 +102,8 @@ typedef struct {
     bool master;
     bool ready;
     bool present;
+    bool was_device_only; // of an old seed 1: how it was before
+    bool side; // of an old seed 1: which main blob replaced it (see MAIN_SIDE)
 } keychain_seed_t;
 
 uint8_t keychain_slot_count(void); // n, 1 if none set

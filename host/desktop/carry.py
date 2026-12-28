@@ -51,7 +51,7 @@ def _note(home: str, **now):
 def state(home: str) -> tuple:
     """(how the two lists stand, the number of the everyday key that is missing here if one is)."""
     last = _last(home)
-    if last['state'] == SAME and last['file'] != _hash(S.read(home)):
+    if last['state'] == SAME and (last['file'] != _hash(S.read(home)) or last['key'] != Book(home).generation):
         return CHANGED, 0
     return last['state'], last['number']
 
@@ -179,6 +179,11 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
                 raise
             _note(home, state=LATER)        # it still has the list it had, and the next sync tries again
             return n
+    with replace.STATE:
+        book = Book(home)
+        if book.generation != now:      # it was stopped while the key was replaced, or computers.json is damaged
+            book.generation = now
+            book.save()
     _note(home, state=SAME, device=digest.hex(), file=_hash(file), key=now)
     return n
 

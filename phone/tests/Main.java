@@ -313,7 +313,7 @@ public final class Main {
         inside("{'sites':[" + good.replace("'before':null", "'before':{'kind':'device','style':'long',"
             + "'generation':1023,'number':0,'seeds':1,'of':'0123456789ab'}") + "]}", What.LIST_DAMAGED);
         // a time that cannot be is the earliest
-        for (String[] at : new String[][] {{"1800000000", "1800000000"}, {"4102444800", "1"},
+        for (String[] at : new String[][] {{"4102444800", "4102444800"}, {"4503599627370495", "4503599627370495"}, {"4503599627370496", "1"},
             {"9007199254740992", "1"}})
             check(json(inside("{'sites':[" + good.replace("'changed':1", "'changed':" + at[0]) + "]}", null))
                 .contains("\"changed\":" + at[1] + "}"), at[0]);
@@ -451,7 +451,9 @@ public final class Main {
         check(pc.change(y.id, new Sites.Now(1, KEY, List.of(mark(5))), false, Style.LONG).isOld(was), "another key");
         // of a key made from fewer seeds it cannot be told, and from more it is as it was
         Sites.Now more = new Sites.Now(1, List.of(keyOf(1).get(0), KEY.get(0)), List.of(mark(1), mark(2)));
-        check(!pc.add("z.example", more, "", true).isOld(was) && !x.isOld(more), "seeds that were added");
+        Sites.Entry z = pc.add("z.example", more, "", true);
+        check(!z.isOld(was) && !x.isOld(more), "seeds that were added");
+        check(z.isOld(is), "another device, with fewer");
     }
 
     // -- codes
@@ -1484,11 +1486,17 @@ public final class Main {
         same(show(restarted(k)), "bank.example everyday 1 1; ", "after a restart");
         k.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, (1L << 53) - 5, false))));
         same(show(k), "bank.example everyday 1 1; ", "the change stays");
+        // one that hardly any other could follow does not outlast the key
+        Keep robbed = ready(1);
+        robbed.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, Sites.LATEST - 1, false))));
+        move(robbed, device(1, null, asked), 2, false);
+        robbed.change(ID, false, Style.LONG);
+        same(show(restarted(robbed)), "bank.example everyday 2 1; ", "the new one counts");
         sync(k, c, asked);
         Keep other = ready(1);
         same(sync(other, c, asked), 1, "another phone reads it");
-        // from a clock that is months ahead it counts, and what is changed next is later all the same
-        long ahead = System.currentTimeMillis() / 1000 + Sites.YEAR / 2;
+        // from a clock that is years ahead it counts, and what is changed next is later all the same
+        long ahead = System.currentTimeMillis() / 1000 + 9 * 366 * 86400L;
         Keep last = ready(1);
         last.merge(copy(keyOf(1), 1, list(entry(ID, "a.example", "", false, 1, 0, ahead, false))));
         last.change(ID, false, Style.LONG);
@@ -1537,8 +1545,10 @@ public final class Main {
             entry("2".repeat(16), "shop.example", "", false, 1, 90, at, true), entry(bank.id, "bank.example", "", false, 1, 0, at, false),
             entry(shop.id, "shop.example", "",
             false, 1, 0, at, false), entry(mail.id, "mail.example", "", false, 1, 0, at, true));
-        same(sync(owner, with(1, bad), asked) + owner.merge(copy(keyOf(1), 1, bad)), 0, "nothing");
-        same(show(owner), now, "as it was");
+        same(sync(owner, with(1, bad), asked), 2, "what it says is shown beside");
+        same(owner.merge(copy(keyOf(1), 1, bad)), 0, "once");
+        for (Sites.Entry e : owner.sites().shown()) if (e.login.equals("(2)")) owner.sites().remove(e.id);
+        same(show(owner), now, "the others are as they were");
         same(owner.change(shop.id, false, Style.LONG).now.number, 91, "its numbers are used up as far as 100");
         owner.sites().undo(shop.id);
         same(owner.change(shop.id, false, Style.LONG).now.number, 92, "never twice, also after going back");

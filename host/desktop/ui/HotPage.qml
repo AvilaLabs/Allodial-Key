@@ -119,7 +119,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.topMargin: 12
                 spacing: 12
-                Said { text: page.key.due === 1 ? 'One password is still to be changed.' : page.key.due + ' passwords are still to be changed.'; color: Theme.copper }
+                Said { text: page.key.due === 1 ? 'One password or passkey is still to be changed.' : page.key.due + ' passwords and passkeys are still to be changed.'; color: Theme.copper }
                 Pill { soft: true; text: 'See which'; enabled: !page.working; onClicked: page.passwords() }
             }
 

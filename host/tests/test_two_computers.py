@@ -143,7 +143,86 @@ class Two(unittest.TestCase):
         return dev, a, b
 
 
+class Crash(BaseException):
+    pass
+
+
 class Told(Two):
+    def test_a_new_key_that_is_interrupted_loses_no_change(self):
+        """What the other computer changed was with the key before, and nobody would believe that one afterwards."""
+        real = system.replace
+        for seed in (False, True):
+            for at in range(1, 12):
+                dev, a, b = self.two(f'{seed}{at}')
+                shop = a.edit(lambda s, now: s.add('shop.example', now))['id']
+                a.sync(), b.sync()
+                self.clock += 60
+                a.edit(lambda s, now: (s.change(shop, now), s.done(shop)))
+                a.sync()
+                site = a.password('shop.example', a.sites().entries[shop]['now'])
+                if seed:
+                    dev.replace_seed()
+                left = [at]
+
+                def stop(x, y):
+                    real(x, y)
+                    left[0] -= 1
+                    if not left[0]:
+                        raise Crash()
+                try:
+                    with mock.patch.object(system, 'replace', stop):
+                        carry.renew(dev, b.home, b.store)
+                except Crash:
+                    pass
+                self.assertEqual(b.sync(), carry.SAME)
+                self.assertEqual(b.password('shop.example', b.sites().entries[shop]['now']), site, (seed, at))
+                self.assertEqual(computers.Book(b.home).generation, b.generation)
+                if left[0] > 0:
+                    break
+            self.assertGreater(at, 4)
+
+    def test_one_ahead_in_numbers_shows_the_later_password_too(self):
+        """The first computer cannot tell how far the others got, so it goes on with number 17, and theirs count as earlier ones."""
+        dev, a, b = self.two()
+        book = computers.Book(a.home)
+        book.unsure = True
+        book.save()
+        shop = a.edit(lambda s, now: s.add('shop.example', now, 'me', kind=S.DEVICE))['id']
+        a.sync(), b.sync()
+        b.new_key()
+        self.clock += 60
+        b.edit(lambda s, now: (s.change(shop, now), s.done(shop)))
+        b.sync()
+        site = b.password('shop.example', b.sites().entries[shop]['now'])
+        dev.replace_seed()
+        a.new_key()
+        b.sync()
+        carry.sync(dev, a.home, a.store, ask=lambda: None)
+        self.assertGreater(a.generation, b.generation)
+        rows = {e['login']: a.password('shop.example', e['now']) for e in a.sites().shown()}
+        self.assertEqual((set(rows), rows['me (2)']), ({'me', 'me (2)'}, site))
+        for c in (b, a):
+            self.assertEqual(c.sync(), carry.SAME)
+            self.assertEqual([(e['login'], c.password('shop.example', e['now'])) for e in c.sites().shown()], [('me', site)])
+
+    def test_a_key_that_the_device_does_not_know_of(self):
+        """With no site in the list either.  Another computer could give its number to another key."""
+        dev, a, _ = self.two(both=False)
+        self.assertEqual(carry.state(a.home)[0], carry.SAME)
+        with mock.patch.object(dev, 'put_list', side_effect=DeviceError(-1, 'unplugged')), self.assertRaises(setup.SetupError):
+            carry.renew(dev, a.home, a.store)
+        self.assertEqual(carry.state(a.home)[0], carry.CHANGED)
+        self.assertEqual(a.sync(), carry.SAME)
+
+    def test_another_device_with_fewer_seeds(self):
+        dev, a, _ = self.two(both=False, seeds=3)
+        a.edit(lambda s, now: s.add('bank.example', now, kind=S.DEVICE))
+        a.edit(lambda s, now: s.add_passkey(b'4' * 32, 'mail.example', b'me', '', now))
+        self.assertEqual(replace.unfinished(a.home, a.store), 0)
+        dev.now, dev.old = [SEEDS[11]], {}
+        a.new_key()
+        self.assertEqual(replace.unfinished(a.home, a.store), 2)
+
     def test_the_seed_was_replaced_while_the_other_was_away(self):
         """It knows only that it was after the last key it had, and must not call old what was made since."""
         for twice in (False, True):
@@ -188,10 +267,6 @@ class Told(Two):
         os.unlink(os.path.join(b.home, carry.NAME))
         carry.sync(dev, b.home, b.store, ask=lambda: None)
         self.assertEqual((carry.state(b.home)[0], len(b.sites().shown())), (carry.SAME, 1))
-
-
-class Crash(BaseException):
-    pass
 
 
 class Histories(Two):
