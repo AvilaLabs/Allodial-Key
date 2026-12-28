@@ -928,7 +928,7 @@ void authority_get_plc_key_process(void* process_ptr)
     if (!approve(process, &req)) {
         goto cleanup;
     }
-    const auth_plc_origin_t origin = { .seeds = keychain_slot_count(), .old = false };
+    const auth_plc_origin_t origin = { .seeds = keychain_slot_count(), .old = 0 };
     plc_reply_t reply = { .what = PLC_KEY };
     char text[AUTH_PLC_KEY_MAX + 1];
     uint8_t buf[128];
@@ -1011,7 +1011,7 @@ void authority_sign_plc_process(void* process_ptr)
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "This device has no key there");
         goto cleanup;
     }
-    const auth_plc_origin_t now = { .seeds = keychain_slot_count(), .old = false };
+    const auth_plc_origin_t now = { .seeds = keychain_slot_count(), .old = 0 };
     uint8_t pubkey_now[AUTH_EC_PUBKEY_LEN];
     char key_from[AUTH_PLC_KEY_MAX + 1], key_to[AUTH_PLC_KEY_MAX + 1];
     if (!authority_plc_pubkey(&origin, wallet, did, AUTH_PLC_DID_LEN, reply.pubkey, key_from)
@@ -1032,6 +1032,12 @@ void authority_sign_plc_process(void* process_ptr)
         .plc_key_to = { .s = key_to, .len = strlen(key_to) } };
     if (!auth_text_same(&to->op.keys[0], &req.plc_key_to)) {
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "This device's key has to come first");
+        goto cleanup;
+    }
+    // The screen says that it takes the place of the old one, whose seed somebody may have
+    if (!auth_text_same(&req.plc_key_from, &req.plc_key_to)
+        && auth_plc_key_index(&to->op, &req.plc_key_from) < to->op.n_keys) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "This device's old key would stay");
         goto cleanup;
     }
     if (!approve(process, &req)) {

@@ -63,6 +63,8 @@ Item {
                 color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage
             }
 
+            Said { visible: page.adding && page.accounts.wrong; text: 'Something is wrong with an account that you have here. Cancel this to see it.'; color: Theme.red; Layout.maximumWidth: 560; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
+
             // -- protecting one
             ColumnLayout {
                 visible: page.adding
@@ -126,6 +128,7 @@ Item {
                     Text { text: row.modelData.name; textFormat: Text.PlainText; color: Theme.ink; font.pixelSize: 17; font.weight: 500; elide: Text.ElideMiddle; Layout.fillWidth: true }
                     Said { visible: row.wrong; text: row.modelData.text; color: Theme.red; Accessible.role: Accessible.AlertMessage }
                     Said { visible: !row.wrong && row.modelData.state === 'same'; text: 'As you left it, at ' + row.modelData.server; color: Theme.mid }
+                    Said { visible: text !== ''; text: row.modelData.final; color: Theme.copper }
                     Said { visible: row.modelData.behind !== ''; text: 'The seed on the device is not the one its key was made from. Give the account the new key, and leave the old seed on the device until then.'; color: Theme.copper }
                     Said {
                         text: 'Last looked at on ' + row.modelData.checked + (row.modelData.late ? '. A change can only be undone for 72 hours.' : '')
@@ -134,12 +137,13 @@ Item {
                     Flow {
                         Layout.fillWidth: true
                         Layout.topMargin: 8
-                        Layout.leftMargin: row.modelData.state !== 'changed' && row.modelData.state !== 'below' && row.modelData.behind === '' ? -18 : 0     // a plain one alone
+                        Layout.leftMargin: !['changed', 'below', 'other', 'out'].includes(row.modelData.state) && row.modelData.behind === '' ? -18 : 0     // a plain one alone
                         spacing: 8
                         Pill { visible: row.modelData.undo !== ''; text: 'Undo it'; enabled: !page.working; Accessible.name: 'Undo what changed at ' + row.modelData.name; onClicked: page.accounts.undo(row.modelData.did) }
-                        Pill { visible: row.modelData.state === 'changed'; soft: true; text: 'It was me'; enabled: !page.working; onClicked: page.accounts.accept(row.modelData.did) }
+                        Pill { visible: row.modelData.state === 'changed'; soft: true; text: row.modelData.blind !== '' ? 'Keep it as it is' : 'It was me'; enabled: !page.working; onClicked: page.accounts.accept(row.modelData.did) }
                         Pill { visible: row.modelData.behind !== '' && row.modelData.state !== 'changed'; soft: true; text: 'Give it the new key'; enabled: !page.working; onClicked: page.accounts.renew(row.modelData.did) }
                         Pill { visible: row.modelData.state === 'below' && row.modelData.behind === ''; soft: true; text: 'Put the device\'s first'; enabled: !page.working; onClicked: page.accounts.renew(row.modelData.did) }
+                        Pill { visible: (row.modelData.state === 'other' || row.modelData.state === 'out') && row.modelData.behind === ''; soft: true; text: 'Check with the device'; enabled: !page.working; onClicked: page.accounts.renew(row.modelData.did) }
                         Pill { plain: !row.sure; soft: row.sure; text: row.sure ? 'Stop looking after it?' : 'Remove from the app'; enabled: !page.working; Accessible.name: text + ' ' + row.modelData.name; onClicked: if (row.sure) page.accounts.remove(row.modelData.did); else row.sure = true }
                     }
                 }

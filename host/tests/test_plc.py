@@ -405,7 +405,7 @@ class AtTheServer(unittest.TestCase):
                 import io
                 return io.BytesIO(self.raw)
         for raw in (b'x', b'\xff', b'[' * 200000, b'9' * 300000):
-            with self.assertRaises((OSError, ValueError)):
+            with self.assertRaises((OSError, ValueError, xrpc.TooMuch)):
                 xrpc.request(Says(raw), 'https://a.example')
         self.assertIsNone(xrpc.request(Says(b''), 'https://a.example'))
         for url in ('http://a.example', 'file:///etc/passwd', 'https://', 'http://a.onion', 'x'):

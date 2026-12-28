@@ -28,14 +28,16 @@ def handle_of(text: str) -> str:
 
 
 def did_of_handle(opener, name: str, resolver: str = RESOLVER) -> str:
-    """What the name says its account is.  That is only half of it: the record has to name it back (find)."""
-    try:
-        with whole(), opener.open(f'https://{name}/.well-known/atproto-did', timeout=20) as r:
-            did = r.read(100).decode('ascii', 'replace').strip()
-        if plc.did_valid(did):
-            return did
-    except (OSError, ValueError):
-        pass                    # most names of one's own say it in DNS, which the resolver looks up
+    """What the name says its account is.  That is only half of it: the record has to name it back (find).  A name that
+    Bluesky gave out is looked up there and nowhere else, or the network would see it."""
+    if not name.endswith('.bsky.social'):
+        try:
+            with whole(), opener.open(f'https://{name}/.well-known/atproto-did', timeout=20) as r:
+                did = r.read(100).decode('ascii', 'replace').strip()
+            if plc.did_valid(did):
+                return did
+        except (OSError, ValueError):
+            pass                    # most names of one's own say it in DNS, which the resolver looks up
     try:
         said = request(opener, f'{resolver}/xrpc/com.atproto.identity.resolveHandle?handle={name}')
     except XrpcError as e:
@@ -71,8 +73,8 @@ class Account:
     def __init__(self, opener, history: plc.History, password: str, code: str = ''):
         self.opener, self.history = opener, history
         url = plc.server(history.now)
-        if history.closed or not url:
-            raise PlcError('This account is closed, or has no server.')
+        if history.closed or not plc.host(url):
+            raise PlcError('This account is closed, or its record names no server that could be asked.')
         self.url = url.rstrip('/')
         body = {'identifier': history.did, 'password': password}
         if code.strip():

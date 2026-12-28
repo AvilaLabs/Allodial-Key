@@ -29,18 +29,20 @@ class NoTor(SetupError):
 
 
 def load(home: str) -> dict:
-    """{'tor', 'next', 'gap', 'waiting': {context: {'url', 'generation', 'steps': [[name, body]], 'refused'}}}.
+    """{'tor', 'next', 'gap', 'waiting': {context: {'url', 'generation', 'steps': [[name, body]], 'refused'}}}.  `tor` is None
+    if what was chosen cannot be read any more.
     What was signed for a key that has been replaced since is left out, but not a move to other keys: the place may have
     taken it and the answer been lost, and then only this says which keys it has."""
     newest = replace.Book(home).generation
     try:
         d = cli.Home(home).load_optional(NAME)
-        return {'tor': d.get('tor') is True, 'next': float(d.get('next', 0)), 'gap': float(d.get('gap', 0)),
+        tor = d.get('tor', False)
+        return {'tor': tor if isinstance(tor, bool) else None, 'next': float(d.get('next', 0)), 'gap': float(d.get('gap', 0)),
                 'waiting': {c: {k: w[k] for k in ('url', 'generation', 'steps', 'refused')}
                             for c, w in d.get('waiting', {}).items()
                             if w['generation'] == newest or w['steps'][0][0] == 'move'}}
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):       # damaged: the places are due again
-        return {'tor': False, 'next': 0, 'gap': 0, 'waiting': {}}
+        return {'tor': None, 'next': 0, 'gap': 0, 'waiting': {}}
 
 
 def _save(home: str, d: dict):
@@ -127,7 +129,10 @@ def send_due(home: str, store, now: float = None) -> bool:
 
 def ready(home: str):
     """The address of the Tor to go through, or None for the direct way.  Asked before the device signs anything too."""
-    if not load(home)['tor']:
+    tor = load(home)['tor']
+    if tor is None:
+        raise SetupError('Whether to go through Tor cannot be read any more. Choose it again.')
+    if not tor:
         return None
     proxy = transport.running_tor()
     if not proxy:

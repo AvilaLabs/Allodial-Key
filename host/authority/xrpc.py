@@ -4,6 +4,7 @@ Nothing they say is believed here.  plc.History checks the record of an account,
 signed."""
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -12,19 +13,21 @@ from .transport import check_url, whole
 
 TIMEOUT = 60                # Tor may take a while
 LIMIT = 1 << 18
+_NAME = re.compile(r'[A-Za-z]{1,40}')
 
 
 class XrpcError(Exception):
-    """A server said no.  `name` is its own short word for why, `status` the HTTP number."""
+    """A server said no.  `name` is its own short word for why, `status` the HTTP number.  What else it writes is not passed
+    on: in the app it would look like the app's own words."""
 
-    def __init__(self, status: int, name: str, message: str):
-        super().__init__(message or name or f'error {status}')
+    def __init__(self, status: int, name=None):
+        name = name if isinstance(name, str) and _NAME.fullmatch(name) else ''
+        super().__init__(name or f'error {status}')
         self.status, self.name = status, name
 
 
-def _plain(text) -> str:
-    """A text of theirs, fit to be shown."""
-    return ''.join(c for c in text if c.isprintable())[:200] if isinstance(text, str) else ''
+class TooMuch(Exception):
+    """An answer longer than this takes."""
 
 
 def request(opener, url: str, body=None, token: str = None, limit: int = LIMIT, post: bool = False):
@@ -49,10 +52,9 @@ def request(opener, url: str, body=None, token: str = None, limit: int = LIMIT, 
             said = json.loads(raw)
         except ValueError:
             said = None
-        said = said if isinstance(said, dict) else {}
-        raise XrpcError(e.code, _plain(said.get('error')), _plain(said.get('message'))) from None
+        raise XrpcError(e.code, said.get('error') if isinstance(said, dict) else None) from None
     if len(raw) > limit:
-        raise OSError(f'{host} sent too much')
+        raise TooMuch(host)
     if not raw:
         return None
     try:

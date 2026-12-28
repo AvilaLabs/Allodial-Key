@@ -8,10 +8,11 @@ import contextlib
 import os
 import threading
 import time
+from typing import NamedTuple, Optional
 
 from authority import atproto, cli, plc, transport
 from authority.plc import PlcError
-from authority.xrpc import XrpcError
+from authority.xrpc import TooMuch, XrpcError
 
 from . import telling
 from .computers import Book
@@ -20,13 +21,15 @@ from .setup import SetupError
 NAME = 'accounts.json'
 EVERY, AGAIN = 6 * 3600, 900        # seconds between looks, and after one that did not get through
 SAME, CHANGED, BELOW, OUT, CLOSED = 'same', 'changed', 'below', 'out', 'closed'
-FIELDS = {'handle': str, 'key': str, 'cid': str, 'seeds': list, 'checked': (int, float)}
+OTHER = 'other'         # the device's key was replaced with its own signature
+OLDER = 'older'         # the directory does not show what it showed before
+FIELDS = {'handle': str, 'key': str, 'cid': str, 'newest': str, 'seeds': list, 'checked': (int, float)}
 _lock = threading.RLock()
 
 
 def load(home: str) -> dict:
-    """{did: {'handle', 'key', 'cid', 'seeds', 'checked'}}: the device's key there, the operation the owner has seen last, the
-    seeds that the key is made from, and when the record was last looked at."""
+    """{did: {'handle', 'key', 'cid', 'newest', 'seeds', 'checked'}}: the device's key there, the operation the owner has seen
+    last, the last one that the directory showed, the seeds that the key is made from, and when the record was last looked at."""
     try:
         d = cli.Home(home).load_optional(NAME)
         out = {did: {k: a[k] for k in FIELDS} for did, a in d.items()}
@@ -56,7 +59,8 @@ class Way:
     """How the directory and the servers are reached, through Tor if that was chosen."""
 
     def __init__(self, home: str, directory: str = plc.DIRECTORY, resolver: str = atproto.RESOLVER):
-        self.opener = transport.opener(telling.ready(home))
+        # each time as another visitor, or the directory could tell from the way through Tor whose accounts belong together
+        self.opener = transport.opener(telling.ready(home), os.urandom(4).hex() + '.')
         self.directory, self.resolver = plc.Directory(self.opener, directory), resolver
 
 
@@ -69,6 +73,8 @@ def online(where: str):
         raise SetupError(str(e)) from None
     except XrpcError as e:
         raise SetupError(f'{where} refused: {str(e).rstrip(".")}.') from None
+    except TooMuch:
+        raise SetupError(f'{where} sent more than this app takes.') from None
     except (OSError, ValueError):
         raise SetupError(f'{where} could not be reached. Try again later.') from None
 
@@ -93,7 +99,7 @@ def device_key(dev, did: str) -> tuple:
     return dev.get_plc_key(did), dev.seed_marks()[0]
 
 
-def _put(dev, home: str, way: Way, did: str, now: dict, new: dict, key: str, seeds: list) -> plc.History:
+def _put(dev, home: str, way: Way, did: str, now: dict, new: dict, key: str, seeds: list, cid: str = None) -> plc.History:
     """Have the device sign `new`, and the directory take it.  What the directory says afterwards counts."""
     with online('The directory'):
         plc.check(now), plc.check(new)
@@ -107,25 +113,78 @@ def _put(dev, home: str, way: Way, did: str, now: dict, new: dict, key: str, see
     h = _history(way, did)
     if h.now != op:
         raise failed or SetupError('The directory did not take the change. Try again.')
-    kept(home, h, key, seeds)
+    kept(home, h, key, seeds, cid)
     return h
 
 
-def kept(home: str, h: plc.History, key: str, seeds: list):
-    """The owner has seen the record as it is, and the device's key is in it."""
-    _keep(home, h.did, handle=plc.handle(h.now) or '', key=key, cid=h.live[-1].cid, seeds=list(seeds),
+def kept(home: str, h: plc.History, key: str, seeds: list, cid: str = None):
+    """The device's key is in the record, and its owner has seen that as it is, or no further than `cid`."""
+    _keep(home, h.did, handle=name_of(h.now), key=key, cid=cid or h.live[-1].cid, newest=h.entries[-1].cid, seeds=list(seeds),
           checked=time.time())
 
 
-def take_over(dev, home: str, way: Way, did: str, was: str = None):
+def name_of(op: dict) -> str:
+    """The account's name, or '' if what stands there is none."""
+    try:
+        return atproto.handle_of(plc.handle(op) or '')
+    except ValueError:
+        return ''
+
+
+class Unseen(SetupError):
+    def __init__(self):
+        super().__init__('The record has changed since you last looked at it. See to that first.')
+
+
+class Seen(NamedTuple):
+    """The record next to what its owner knows of it."""
+    last: plc.Entry             # the last operation the owner knows, or that the device signed after it
+    own: list                   # the device's keys as far as the record shows them, the newest at the end
+    news: bool                  # whether anything came after that
+    back: Optional[tuple]       # (the entry to go back to, until when), if the device can
+
+
+def _seen(h: plc.History, a: dict) -> Seen:
+    if a['newest'] not in {x.cid for x in h.entries} or a['cid'] not in {x.cid for x in h.entries}:
+        raise Older()
+    at = next(i for i, x in enumerate(h.entries) if x.cid == a['cid'])
+    last, own, by_cid = h.entries[at], [a['key']], {x.cid: x.op for x in h.entries}
+    for x in h.entries[at + 1:]:
+        if x.undone:
+            continue
+        if x.signer is None or plc.keys_of(by_cid[x.op['prev']])[x.signer] not in own:
+            break
+        last, keys = x, plc.keys_of(x.op)       # by the device itself, with another computer
+        if own[-1] not in keys:
+            own += keys[:1]                     # it always puts its own first, and this one is from other seeds
+    if h.live[-1].cid == last.cid:
+        return Seen(last, own, False, None)
+    return Seen(last, own, True, next(filter(None, (h.undoable(k, since=last.cid) for k in reversed(own))), None))
+
+
+class Older(SetupError):
+    def __init__(self):
+        super().__init__('The directory shows an older record than it did before. Look again later.')
+
+
+def take_over(dev, home: str, way: Way, did: str):
     """Put the device's key before all others, signed by the device alone.  That works if a key of its is in the record: the
-    one of the seeds before (`was`), or one that another key was put above.  Returns (its key, the seeds) if none is: then
-    the account's server has to sign it."""
+    one of the seeds before, or one that another key was put above.  Nothing is signed on top of a change that the owner has
+    not seen: it is kept for the page to show.  Returns None, or if no key of the device is there and the account's server has
+    to sign, (its key, the seeds, whether one was there before)."""
     key, seeds = device_key(dev, did)
-    h = _history(way, did)
+    a, h = load(home).get(did), _history(way, did)
+    if a:
+        if _seen(h, a).news:
+            raise Unseen()
+    else:           # new here, or this computer lost what it knew.  A change that the device could undo now may be a theft
+        back = h.undoable(key)
+        if back:
+            kept(home, h, key, seeds, back[0].cid)
+            return None
     if h.closed:
         raise SetupError('This account is closed.')
-    keys = plc.keys_of(h.now)
+    keys, was = plc.keys_of(h.now), a and a['key']
     if keys[0] == key and (was == key or was not in keys):
         kept(home, h, key, seeds)
     elif key in keys or was in keys:
@@ -133,21 +192,24 @@ def take_over(dev, home: str, way: Way, did: str, was: str = None):
             new = plc.after(h.now, rotationKeys=plc.with_first(h.now, key, was))
         _put(dev, home, way, did, h.now, new, key, seeds)
     else:
-        return key, seeds
+        return key, seeds, any(key in plc.keys_of(x.op) or was in plc.keys_of(x.op) for x in h.live)
     return None
 
 
 def undo(dev, home: str, way: Way, did: str):
-    """Go back to how the record was before the changes that its owner did not make."""
+    """Go back to how the record was before the changes that its owner did not make, or as far as that still goes."""
     a = load(home)[did]
     h = _history(way, did)
-    found = h.undoable(a['key'], since=a['cid'])
-    if not found:
+    seen = _seen(h, a)
+    if not seen.back:
         raise SetupError('There is nothing left that this device could undo.')
-    back = found[0].op
+    key, seeds = device_key(dev, did)
+    back = seen.back[0]
     with online('The directory'):
-        new = plc.after(back, rotationKeys=plc.with_first(back, a['key']))
-    _put(dev, home, way, did, back, new, a['key'], a['seeds'])
+        first = plc.with_first(back.op, key, next((k for k in seen.own if k != key and k in plc.keys_of(back.op)), None))
+        new = plc.after(back.op, rotationKeys=first)
+    # what stays of the changes goes on being told
+    _put(dev, home, way, did, back.op, new, key, seeds, None if back.cid == seen.last.cid else seen.last.cid)
 
 
 # -- with the account's server, the first time
@@ -179,26 +241,63 @@ def protect(home: str, way: Way, account: atproto.Account, key: str, seeds: list
 # -- looking after them
 
 def look(home: str, way: Way, did: str) -> dict:
-    """How the account stands: {'state', 'handle', 'server', 'changes', 'until'}.  `changes` is what is not as its owner last
-    saw it, and `until` when that can be undone, if it can (a time)."""
+    """How the account stands: {'state', 'handle', 'server', 'changes', 'cid', 'when', 'until', 'part', 'blind', 'final'}, the times in
+    seconds or None.  `changes` is what is not as its owner last saw it, `when` that began and `until` when it can be undone, and
+    `part` where that leads if it is not all the way back.  `blind`: the device cannot read this version, and so can do nothing
+    after it.  `final`: until when a key that was above can take away the device's first place."""
     a, h = load(home)[did], _history(way, did)
-    at = next((i for i, x in enumerate(h.entries) if x.cid == a['cid']), None)
-    if at is None:
-        raise SetupError('The directory shows an older record than it did before. Look again later.')
-    seen, by_cid = h.entries[at], {x.cid: x.op for x in h.entries}
-    for x in h.entries[at + 1:]:
-        if x.undone:
-            continue
-        if x.signer is None or plc.keys_of(by_cid[x.op['prev']])[x.signer] != a['key']:
-            break
-        seen = x                # by the device itself, with another computer
-    last, keys = h.live[-1], plc.keys_of(h.now)
-    changes = [] if last.cid == seen.cid else ['closed'] if h.closed else sorted(plc.changed(seen.op, h.now)) or ['written']
-    found = h.undoable(a['key'], since=seen.cid) if changes else None
-    _keep(home, did, checked=time.time(), cid=seen.cid, handle=a['handle'] if changes else plc.handle(h.now) or '')
-    return {'state': CHANGED if changes else CLOSED if h.closed else OUT if a['key'] not in keys else BELOW if keys[0] != a['key'] else SAME,
-            'handle': plc.handle(h.now) or '', 'server': plc.server(h.now) or '', 'changes': changes, 'cid': last.cid,
-            'until': found[1].timestamp() if found else None}
+    try:
+        seen = _seen(h, a)
+    except Older:
+        return dict(dict.fromkeys(('when', 'until', 'part', 'final')), state=OLDER, handle=a['handle'], server='', changes=[],
+                    cid=h.entries[-1].cid + ' ' + a['newest'], blind=False)
+    now, last, keys = h.now, h.live[-1], plc.keys_of(h.now)
+    changes = differences(seen.last.op, now) if seen.news else []
+    done = {'cid': seen.last.cid} if len(seen.own) == 1 else {}
+    if not changes:
+        done['handle'] = name_of(now)
+    _keep(home, did, checked=time.time(), newest=h.entries[-1].cid, **done)
+    state = CHANGED if changes else CLOSED if h.closed else OTHER if len(seen.own) > 1 else OUT if a['key'] not in keys \
+        else BELOW if keys[0] != a['key'] else SAME
+    back, final = seen.back, h.contested(a['key']) if state == SAME else None
+    first = next((x for x in h.live[h.live.index(seen.last) + 1:]), None) if changes and seen.last in h.live else last
+    return {'state': state, 'handle': name_of(now), 'server': plc.host(plc.server(now)), 'changes': changes, 'cid': last.cid,
+            'when': first.when.timestamp(), 'until': back[1].timestamp() if back else None,
+            'part': [plc.host(plc.server(back[0].op)), back[0].when.timestamp()] if back and back[0].cid != seen.last.cid else None,
+            'blind': not h.closed and not _readable(now), 'final': final.timestamp() if final else None}
+
+
+def _readable(op: dict) -> bool:
+    try:
+        plc.check(plc.modern(op))
+        return True
+    except PlcError:
+        return False
+
+
+def differences(a: dict, b: dict) -> list:
+    """What to tell of a change, as the names of words.CHANGES."""
+    if b.get('type') == 'plc_tombstone':
+        return ['closed']
+    if a.get('type') == 'plc_tombstone':
+        return ['opened']
+    a, b = plc.modern(a), plc.modern(b)
+    out = []
+    for part, main, name, more in (('services', plc.server, 'server', 'service'), ('alsoKnownAs', plc.handle, 'name', 'names'),
+                                   ('verificationMethods', lambda op: (op.get('verificationMethods') or {}).get(plc.POSTS), 'posts', 'methods')):
+        if a.get(part) != b.get(part):
+            other = main(a) != main(b)
+            out += [name] if other else []
+            out += [more] if not other or _besides(a, part) != _besides(b, part) else []
+    return out + (['keys'] if plc.keys_of(a) != plc.keys_of(b) else []) or ['written']
+
+
+def _besides(op: dict, part: str):
+    """That part of the record without what has a word of its own."""
+    x = op.get(part)
+    if isinstance(x, dict):
+        return {k: v for k, v in x.items() if k not in (plc.SERVICE, plc.POSTS)}
+    return [n for n in x or [] if n != 'at://' + (plc.handle(op) or '')]
 
 
 def accept(home: str, did: str, cid: str, handle: str):

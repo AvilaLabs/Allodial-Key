@@ -30,14 +30,20 @@ record. Then there's no deadline, and the device can sign the move whenever you'
 
 The directory is run by one organization today. It can't make up a change to a Bluesky account,
 since every change is signed and the app checks them all from the first one on. But it could refuse
-to take yours, or hide a new one from you. The app notices if the record it gets is older than the
-one it saw before. Some other servers sign with P-256, and the app doesn't check those signatures.
+to take yours, or hide a new one from you. The app keeps the hash of
+the newest entry it was ever shown, and warns you if that one is missing later. Some other servers sign with P-256, and the app doesn't check those signatures.
 It tells you about the change all the same.
 
 Everyone can read the record. They can see that your account has another key at the top and when it
 was put there. They can't tell what kind of device it's on, and the key says nothing about your
-other keys. The directory sees the address of whoever asks about an account, so the app can go
-through Tor.
+other keys.
+
+If you have several accounts, the directory could still work out that they're yours, because the
+same address asks about all of them. The app can go through Tor to avoid that. It then takes another
+way for each account and doesn't ask about them all at the same moment, unless you press Look now.
+When you enter a name that ends in `.bsky.social`, the app looks it up at Bluesky. For a name at a
+domain of your own it asks the domain first, so your internet provider can see that domain if you
+don't use Tor.
 
 This works for accounts whose number starts with `did:plc:`, which is nearly all of them. A few
 people tie theirs to a web address instead (`did:web:`), and those have no such record.
@@ -57,12 +63,13 @@ section 3), with the tag `authority/v0/plc/did`. That gives d0 to d3. The number
 that and the number always stays the same.
 
 The key is on Bitcoin's curve, which the directory accepts. Each account gets another key, so two
-accounts of yours don't show that they belong to the same person.
+accounts of yours don't show by their keys that they belong to the same person.
 
 If you have several seeds, all of them go into it and all of them have to be on the device. It's
 one key as far as the directory knows, so a set where two of three seeds are enough doesn't work
 that way here. The device still knows its key from before you added a seed or replaced one, for as
-long as it has the old seed. The app then asks you to put the new key in the old one's place.
+long as it has the old seed. That's also so if you replaced two or three, one after the other. The
+app then asks you to put the new key in the old one's place.
 
 [examples.json](examples.json) has examples with one seed and with three.
 
@@ -83,6 +90,8 @@ It refuses in these cases.
 
 - Its own key isn't in the first operation, since the signature would be worth nothing.
 - Its own key isn't at the top of the second one. It won't sign itself out.
+- The new key would go in while the old one stays. If you replaced a seed because it was stolen,
+  whoever has it could go on using the old key.
 - The operation closes the account for good.
 - There's anything in it that the device can't read or can't show in full. The directory allows
   more than the device does here, and about one operation in 3,000 we looked at was refused.
@@ -123,6 +132,13 @@ You won't need the password for this again. The other keys stay where they were,
 the server needs one of them to go on working. If your key is in the record already, say because
 you did this on another computer, the device is enough.
 
+A server usually has two keys and signs with the lower one. For the first 72 hours the upper one
+could still undo this, and the app shows you until when.
+
+If the device had a key in the record and somebody changed it in the last three days, the app
+doesn't ask for your password. It shows you the change and offers to undo it. If the key was taken
+out longer ago, look closely at the server's name before you enter the password.
+
 
 ## 5. When something changes
 
@@ -133,6 +149,17 @@ Often it was you, because changing your name at Bluesky changes the record too. 
 was me**. If it wasn't, choose **Undo it**. The device signs the last version you knew, and
 nothing after that counts any more. The server can try again, and you can undo that too,
 but you'll want to move to another server at that point.
+
+The 72 hours run for each change by itself. If somebody made one four days ago and another
+yesterday, only the second can be undone, and the app says so and tells you where that leaves you.
+It goes on showing the first one until you say it was you.
+
+A server can also put something in the record that the device can't read, along with a change you
+asked for. After that the device couldn't sign anything for the account any more. The app warns you
+when that happens, and you should undo it even if the rest was your own doing.
+
+The app doesn't sign anything on top of a change you haven't seen. If it comes across one while
+giving the account a new key, it stops and shows you the change first.
 
 The device can sign the move. The app can't do the rest yet, which is making the account at the new
 server and bringing the posts over.

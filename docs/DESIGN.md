@@ -348,7 +348,8 @@ signer the messages are as in the table.
   when a holder is added, and never in the place of another.
 - Adding a holder asks for the PIN again, and counts it as an unlock does: an attempt is used before
   the check and restored if the PIN is right, and the last wrong one erases the device.
-- `wallet` is optional (default 0). Malformed input is refused, never crashes the device.
+- `wallet` is optional (default 0). Malformed input is refused. The exception is a text with a zero
+  byte in it, which restarts the device. Jade does that on purpose.
 
 ### Making a seed
 

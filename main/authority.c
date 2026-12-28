@@ -566,7 +566,7 @@ static bool plc_seckey(const auth_plc_origin_t* origin, const uint32_t wallet, c
     SENSITIVE_PUSH(keys, sizeof(keys));
     bool ok = true;
     for (uint8_t slot = 1; ok && slot <= origin->seeds; ++slot) {
-        ok = derive_from_master(slot, origin->old && keychain_slot_has_old(slot), path, AUTH_PLC_PATH_LEN, &derived);
+        ok = derive_from_master(slot, origin->old >> (slot - 1) & 1, path, AUTH_PLC_PATH_LEN, &derived);
         if (ok) {
             memcpy(keys + (size_t)(slot - 1) * AUTH_PRIVKEY_LEN, derived.priv_key + 1, AUTH_PRIVKEY_LEN);
         }
@@ -612,29 +612,49 @@ bool authority_plc_pubkey(const auth_plc_origin_t* origin, const uint32_t wallet
     return ok;
 }
 
+static bool plc_is_there(const auth_plc_op_t* op, const uint8_t seeds, const uint16_t old, const uint32_t wallet,
+    const char* did, const size_t did_len, auth_plc_origin_t* origin)
+{
+    uint8_t pubkey[AUTH_EC_PUBKEY_LEN];
+    char text[AUTH_PLC_KEY_MAX + 1];
+    const auth_plc_origin_t o = { .seeds = seeds, .old = old };
+    if (!authority_plc_pubkey(&o, wallet, did, did_len, pubkey, text)) {
+        return false;
+    }
+    const auth_text_t key = { .s = text, .len = strlen(text) };
+    if (auth_plc_key_index(op, &key) >= op->n_keys) {
+        return false;
+    }
+    *origin = o;
+    return true;
+}
+
 bool authority_plc_find(const auth_plc_op_t* op, const uint32_t wallet, const char* did, const size_t did_len,
     auth_plc_origin_t* origin)
 {
     JADE_ASSERT(op);
     JADE_ASSERT(origin);
     const uint8_t n = keychain_slot_count();
-    bool any_old = false;
+    uint16_t olds = 0;
     for (uint8_t slot = 1; slot <= n; ++slot) {
-        any_old |= keychain_slot_has_old(slot);
+        olds |= keychain_slot_has_old(slot) ? 1 << (slot - 1) : 0;
     }
-    for (int old = 0; old <= (any_old ? 1 : 0); ++old) {
-        for (uint8_t seeds = n; seeds >= 1; --seeds) {
-            uint8_t pubkey[AUTH_EC_PUBKEY_LEN];
-            char text[AUTH_PLC_KEY_MAX + 1];
-            const auth_plc_origin_t o = { .seeds = seeds, .old = old };
-            if (!authority_plc_pubkey(&o, wallet, did, did_len, pubkey, text)) {
-                return false;
-            }
-            const auth_text_t key = { .s = text, .len = strlen(text) };
-            if (auth_plc_key_index(op, &key) < op->n_keys) {
-                *origin = o;
-                return true;
-            }
+    for (uint8_t seeds = n; seeds >= 1; --seeds) {
+        if (plc_is_there(op, seeds, 0, wallet, did, did_len, origin)) {
+            return true;
+        }
+    }
+    for (uint8_t seeds = n; olds && seeds >= 1; --seeds) {
+        if (plc_is_there(op, seeds, olds, wallet, did, did_len, origin)) {
+            return true;
+        }
+    }
+    for (uint8_t slot = 1; slot <= n; ++slot) {
+        const uint16_t one = 1 << (slot - 1);
+        if ((olds & one) && olds != one
+            && (plc_is_there(op, n, one, wallet, did, did_len, origin)
+                || plc_is_there(op, n, olds & ~one, wallet, did, did_len, origin))) {
+            return true;
         }
     }
     return false;

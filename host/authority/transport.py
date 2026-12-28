@@ -114,19 +114,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def opener(proxy=None) -> urllib.request.OpenerDirector:
+def opener(proxy=None, purpose: str = '') -> urllib.request.OpenerDirector:
     """What to open requests with; proxy as parse_proxy gives it.  Each server is a purpose of its own there, so no two
-    of them see the same visitor.  No request says what program it is."""
+    of them see the same visitor, and with `purpose` one server does not see that two openers are the same visitor's.  No
+    request says what program it is."""
     handlers = [urllib.request.ProxyHandler({}), _NoRedirect()]
     if proxy:
         class Http(http.client.HTTPConnection):
             def connect(self):
-                self.sock = socks_connect(proxy, self.host, self.port, self.timeout, self.host)
+                self.sock = socks_connect(proxy, self.host, self.port, self.timeout, purpose + self.host)
 
         class Https(http.client.HTTPSConnection):
             def connect(self):
                 self.sock = ssl.create_default_context().wrap_socket(
-                    socks_connect(proxy, self.host, self.port, self.timeout, self.host), server_hostname=self.host)
+                    socks_connect(proxy, self.host, self.port, self.timeout, purpose + self.host), server_hostname=self.host)
 
         class HttpHandler(urllib.request.HTTPHandler):
             def http_open(self, req):

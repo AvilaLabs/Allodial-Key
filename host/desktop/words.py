@@ -82,8 +82,10 @@ HELP = {
         ('Where are the passwords kept?', 'Nowhere. Each one is worked out anew from the everyday key and the name of the '
                                           'site, so there is no vault to steal or to lose.'),
         ('What if the list is lost?', 'Add the same sites again and the same passwords come back. One that was changed '
-                                      'since comes back by choosing Change password until it fits. A saved copy '
-                                      'avoids that.'),
+                                      'since comes back by choosing Change password until it fits. A copy avoids '
+                                      'that. Backup, at the bottom of the page, makes one.'),
+        ('How do I come from another password manager?', 'Choose Move from another app at the bottom of the page. It takes the names of '
+                                                        'the sites from the old one, and you change them one by one.'),
         ('How does the list get to my phone or another computer?', 'The device carries it. Whenever it is unlocked here, the two '
                                                                    'lists become the same. Then plug it in there.'),
         ('What if this computer is stolen?', 'Whoever gets past its login can make every password here but the device-only '
@@ -213,6 +215,14 @@ PASSWORDS = {   # the passwords page, by its state
     'earlier': ('Passwords', 'This list was [[sealed]] with an earlier [[everyday key]]. The device can give it again.'),
     'damaged': ('Passwords', 'The list on this computer cannot be opened.'),
 }
+BACKUP = 'Your [[seed]] words bring back every key, but not this list. Keep a copy of it. It is encrypted and your words open it, so it can lie anywhere.'
+BACKUP_FOLDER = 'Pick a folder, such as one on a USB stick or one that syncs. The app saves a new copy there after every change. Whoever runs that folder sees its size and when it changes, and nothing else.'
+BACKUP_PAPER = 'Print it and keep it with your words. It has the list as it is today, so print it again after a while.'
+MOVE = ('Export your passwords from the old app or browser as a CSV file and pick that file here. Only the names of the sites and what you '
+        'sign in with are taken. Then change the password at one site after the other, and keep the old app until you are through.')
+TO_MOVE = 'It still has its old password, which is in your old app.'
+MOVING = ('Sign in with the old password, change it there to this one, and then say so here. If the change page does not open, look for '
+          'it in the settings of your account.')
 ADDED = 'For a new account, sign up with this password. If the account is there already, change its password at the site to this one.'
 PASSKEY = 'A [[passkey]]. The site keeps no secret of it, and the device signs in there. Removing it here does not remove it at the site.'
 PASSKEY_OLD = 'It was made from a seed that has been replaced. Make a new [[passkey]] at the site, and take this one away there.'
@@ -246,15 +256,28 @@ ACCOUNTS = {    # the page for public accounts: with nothing going on, and by th
     'code': '{server} has sent a code by email. With it the device\'s key goes in the [[public record]], above all others.',
 }
 CHANGES = {     # what is not as its owner left it
-    'services': 'It is at another server now, {server}.', 'alsoKnownAs': 'Its name is {name} now.',
-    'rotationKeys': 'Other keys control it now.', 'verificationMethods': 'Its posts are signed with another key now.',
-    'closed': 'It was closed.', 'written': 'Its record was written again with nothing changed.',
+    'server': 'It is at another server now, {server}.', 'service': 'A service besides the server was added, changed or taken away.',
+    'name': 'Its name is {name} now.', 'names': 'Another name was added or taken away.',
+    'posts': 'Its posts are signed with another key now.', 'methods': 'A key for something other than posts was added, changed or taken away.',
+    'keys': 'Other keys control it now.', 'closed': 'It was closed.', 'opened': 'It was closed, and is open again.',
+    'written': 'Its record was written again with nothing changed.',
 }
 CAN_UNDO = 'If that was not you, the device can undo it until {until}.'
-CANNOT_UNDO = 'If that was not you, it is too late to undo it with this device.'
+CAN_UNDO_PART = ('If that was not you, part of it is too old to undo. Until {until} the device can go back to how the record was on '
+                 '{then}, at {there}.')
+CANNOT_UNDO = 'That was on {when}. If it was not you, it is too late to undo it with this device.'
+BLIND = ('There is something in this version that the device cannot read, and the device can do nothing more for this account while '
+         'it is there.')
+BLIND_NOW = 'So undo it, also if you made the change yourself, and make it again without that.'
+FINAL = 'A key that was above the device\'s can still take this back until {final}. After that the device is safely first.'
+ACCOUNTS_BEFORE = ('This device had a key in the record before, and somebody took it out. Go on only if {server} is the server you '
+                   'want the account to be at.')
 STANDS = {
     'below': 'Another key ranks above the device\'s, so whoever has that one can undo what you do.',
     'out': 'The device\'s key is not in the record any more, and this no longer protects the account.',
+    'other': 'The device\'s key there was replaced, with its own signature. If you did that with another computer, check it here with '
+             'the device. If not, somebody has your seed.',
+    'older': 'The directory shows an older record than it did before. It may have a fault, or somebody may be hiding a change.',
     'closed': 'It was closed.',
 }
 DEVICE_ONLY = 'Make it [[device only]], for a bank and the like'

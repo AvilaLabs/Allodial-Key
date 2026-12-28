@@ -24,6 +24,7 @@ DID_TAG, MULTI_TAG = 'authority/v0/plc/did', 'authority/v0/plc/multi'
 BRANCH = 5
 SERVICE, SERVICE_TYPE, POSTS = 'atproto_pds', 'AtprotoPersonalDataServer', 'atproto'
 OP_MAX, KEYS_MAX, ITEMS_MAX, TEXT_MAX = 7500, 5, 10, 256
+LOG_MAX = 1 << 24         # a record of a few thousand operations.  Most have three
 WINDOW = datetime.timedelta(hours=72)       # in which a key can undo what a lesser one signed
 _B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 _DID = re.compile(r'did:plc:[a-z2-7]{24}')
@@ -63,6 +64,8 @@ def _b58(raw: bytes) -> str:
 
 
 def _unb58(text: str) -> bytes:
+    if len(text) > TEXT_MAX:            # the time goes with the square of it
+        raise ValueError('too long')
     n = 0
     for c in text:
         n = n * 58 + _B58.index(c)
@@ -235,20 +238,39 @@ class History:
 
     def undoable(self, key: str, now: datetime.datetime = None, since: str = None):
         """(the entry to go back to, until when), or None: the one before the first change that `key` can still undo.
-        That is one signed by a lesser key less than 72 hours ago, since `key` itself last signed and since the operation
-        with the CID `since`.  All that came after it goes too."""
+        That is one signed by a lesser key less than 72 hours ago, since the operation with the CID `since`, or without one,
+        since `key` itself last signed.  All that came after it goes too.  A change that this computer's clock has in the
+        future is a recent one."""
         now = now or datetime.datetime.now(datetime.timezone.utc)
         found, live = None, self.live
         for before, x in zip(live, live[1:]):
             if before.cid == since:
                 found = None
             keys = keys_of(before.op)
-            if key in keys and x.signer == keys.index(key):
+            if key not in keys:
+                continue
+            by = _least(keys) if x.signer is None else x.signer
+            if by == keys.index(key) and since is None:
                 found = None
-            elif not found and key in keys and (x.signer is None or x.signer > keys.index(key)) \
-                    and datetime.timedelta(0) <= now - x.when < WINDOW:
+            elif not found and by > keys.index(key) and now - x.when < WINDOW:
                 found = before, x.when + WINDOW
         return found if live[-1].cid != since else None
+
+    def contested(self, key: str, now: datetime.datetime = None):
+        """Until when a key that was above can undo that `key` was put first, or None if none can."""
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        live = self.live
+        for before, x in reversed(list(zip(live, live[1:]))):
+            if keys_of(x.op)[:1] != [key]:
+                return None
+            if keys_of(before.op)[:1] != [key]:
+                return x.when + WINDOW if x.signer != 0 and now - x.when < WINDOW else None
+        return None
+
+
+def _least(keys: list) -> int:
+    """The highest rank that a signature can have which none of the keys that are checked here made."""
+    return min(i for i, k in enumerate(keys) if _k1_key(k) is None)
 
 
 def signer(op: dict, keys: list) -> Optional[int]:
@@ -267,6 +289,12 @@ def signer(op: dict, keys: list) -> Optional[int]:
 
 def server(op: dict) -> Optional[str]:
     return (op.get('services') or {}).get(SERVICE, {}).get('endpoint') or op.get('service')
+
+
+def host(url) -> str:
+    """Where an address of a server leads, or '' if it is not one with nothing else in it, such as text for a person to read."""
+    m = re.fullmatch(r'https?://([A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?)/?', url) if isinstance(url, str) else None
+    return m[1].lower() if m else ''
 
 
 def handle(op: dict) -> Optional[str]:
@@ -368,7 +396,7 @@ class Directory:
     def history(self, did: str) -> History:
         if not did_valid(did):
             raise PlcError('That is not an account number (did:plc:...).')
-        return History(did, request(self.opener, f'{self.url}/{did}/log/audit', limit=1 << 22))
+        return History(did, request(self.opener, f'{self.url}/{did}/log/audit', limit=LOG_MAX))
 
     def submit(self, did: str, op: dict):
         request(self.opener, f'{self.url}/{did}', op)

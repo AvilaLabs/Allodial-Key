@@ -198,7 +198,7 @@ class Key(QObject, Worker):
         self.told.connect(self._on_told, Qt.QueuedConnection)
         self._sending = False
         self._post = QTimer(self, interval=20000, timeout=self._send_due)
-        self._through_tor = telling.load(home)['tor']
+        self._through_tor = bool(telling.load(home)['tor'])
         self.browsers = Browsers(self, home, store)
         self.hot = Hot(self, home, store)       # a seed on this computer, in the place of a device or moving to one
 
@@ -506,7 +506,7 @@ class Key(QObject, Worker):
     def setTor(self, on: bool):
         if not self._busy:
             telling.set_tor(self._home, on)
-        self._through_tor = telling.load(self._home)['tor']
+        self._through_tor = bool(telling.load(self._home)['tor'])
         self.changed.emit()
 
     def begin(self):

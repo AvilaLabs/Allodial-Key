@@ -130,15 +130,16 @@ bool authority_password_key(uint8_t seeds, bool old, uint32_t wallet, const char
 bool authority_passkey_slot_key(uint8_t slot, bool old, uint32_t wallet, const char* site, size_t site_len, uint8_t key[AUTH_PRIVKEY_LEN]);
 
 // This device's key for a public account (docs/PUBLIC.md), named by its DID: with one seed the key at the path above,
-// with more TH("authority/v0/plc/multi", k_1 || ... || k_n).  'seeds' and 'old' as for a password.  The directory
-// takes ECDSA signatures only.  The public key is written as it is in the record, "did:key:z..."
+// with more TH("authority/v0/plc/multi", k_1 || ... || k_n).  'seeds' as for a password, and 'old' has a bit for each
+// slot whose replaced seed takes the place of the one it has now, the lowest for slot 1.  The directory takes ECDSA signatures only.  The public key is written as it is in the record, "did:key:z..."
 typedef struct {
     uint8_t seeds;
-    bool old;
+    uint16_t old;
 } auth_plc_origin_t;
 bool authority_plc_pubkey(const auth_plc_origin_t* origin, uint32_t wallet, const char* did, size_t did_len,
     uint8_t pubkey[AUTH_EC_PUBKEY_LEN], char text[AUTH_PLC_KEY_MAX + 1]);
-// Which of this device's keys is in the record: the newest of them.  False if none is
+// Which of this device's keys is in the record: the newest of them.  It looks for those from before all the seeds were
+// replaced that have been, before each one was, and between two that were replaced one after the other.  False if none is
 bool authority_plc_find(
     const auth_plc_op_t* op, uint32_t wallet, const char* did, size_t did_len, auth_plc_origin_t* origin);
 // Anti-exfil as above, by the ECDSA part of the same standard: first the commitment to the nonce, then the

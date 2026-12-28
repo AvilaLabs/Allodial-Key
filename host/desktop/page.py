@@ -1,6 +1,7 @@
 """What every page of the window shares."""
 
 import os
+import re
 import threading
 
 from PySide6.QtCore import Qt
@@ -25,6 +26,13 @@ def local_path(file) -> str:
     """The path of a file picked in a dialog, as this system writes it, or ''."""
     path = file.toLocalFile()
     return path and os.path.normpath(path)
+
+
+def filled(words: list, **what) -> list:
+    """Words with {name} in them, given their values.  Those come from others: put in now, no mark in them means anything."""
+    def put(text):
+        return re.sub(r'\{([a-z]+)\}', lambda m: what.get(m[1], m[0]), text)
+    return [[dict(part, text=put(part['text'])) for part in word] for word in words]
 
 
 class Worker:

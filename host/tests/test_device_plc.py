@@ -172,7 +172,21 @@ class PublicAccount(unittest.TestCase):
         self.refused(now, plc.after(now), says='first')
         op = self.dev.sign_plc(DID, now, plc.after(now, rotationKeys=plc.with_first(now, mine, was)))
         self.assertEqual((op['rotationKeys'], plc.signer(op, now['rotationKeys'])), ([mine, other_key(1)], 0))
+        # and the old one goes, as the screen says.  Whoever has the old seed could go on with it
+        self.refused(now, plc.after(now, rotationKeys=[mine, was, other_key(1)]), says='stay')
         self.dev.debug_set_mnemonic(words)
+        self.refused(now, plc.after(now, rotationKeys=[mine]), says='no key')
+
+    def test_seeds_replaced_one_after_the_other(self):
+        words, before = [fixed_words(i) for i in range(3)], [fixed_words(20 + i) for i in range(2)]
+        new, old = [K.bip39_seed(w) for w in words], [K.bip39_seed(w) for w in before]
+        self.dev.debug_set_mnemonic(words[0], mnemonics=words[1:], threshold=2, old=[(1, before[0]), (2, before[1])])
+        mine = key(new)
+        for seeds in ([old[0], old[1], new[2]], [new[0], old[1], new[2]], [old[0], new[1], new[2]], [old[0], old[1]]):
+            now = self.record(key(seeds), other_key(1))
+            op = self.dev.sign_plc(DID, now, plc.after(now, rotationKeys=plc.with_first(now, mine, key(seeds))))
+            self.assertEqual(plc.signer(op, now['rotationKeys']), 0)
+        now = self.record(key([new[1], new[0], new[2]]), other_key(1))
         self.refused(now, plc.after(now, rotationKeys=[mine]), says='no key')
 
 

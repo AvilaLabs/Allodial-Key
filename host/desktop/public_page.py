@@ -10,8 +10,12 @@ from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 from authority import atproto, plc
 
 from . import public, words
-from .page import Worker, shown
+from .page import Worker, filled, shown
 from .setup import SetupError
+
+
+LATE = plc.WINDOW.total_seconds() / 2
+SPREAD = 600                # seconds between the first looks at several accounts, through Tor
 
 
 class Accounts(QObject, Worker):
@@ -29,25 +33,31 @@ class Accounts(QObject, Worker):
         self._start()
         self._home, self._key = home, key
         self._way = way or functools.partial(public.Way, home)
-        self._step, self._found, self._stands, self._trouble = '', {}, {}, ''
+        self._step, self._found, self._stands, self._troubles = '', {}, {}, {}
+        self._told = set()          # those whose looks have failed for so long that it was said
         self._history = self._account = None    # of the account that is being protected
         self._asked = False         # the device is busy for this page
         self.got.connect(self._on_got, Qt.QueuedConnection)
         key.finished.connect(self._on_key, Qt.QueuedConnection)
         key.dropped.connect(self._on_key, Qt.QueuedConnection)
         self._clock = QTimer(self, interval=60_000, timeout=self._due)
-        self._next = 0
+        self._next = {}             # when each is looked at again
 
     step = Property(str, lambda self: self._step, notify=changed)       # of protecting one: '', 'name', 'password', 'step', 'code'
-    text = Property('QVariantList', lambda self: shown(words.ACCOUNTS[self._step].replace('{server}', self._found.get('server', ''))
-                                                       .replace('{name}', self._found.get('name', ''))), notify=changed)
+    text = Property('QVariantList', lambda self: filled(shown(self._says()), server=self._found.get('server', ''), name=self._found.get('name', '')),
+                    notify=changed)
     offer = Property('QVariantList', lambda self: shown(words.ACCOUNTS_OFFER), constant=True)
     help = Property('QVariantList', lambda self: [{'ask': a, 'answer': b} for a, b in words.HELP['accounts']], constant=True)
     accounts = Property('QVariantList', lambda self: self._shown(), notify=changed)
     some = Property(bool, lambda self: bool(self._listed()), notify=changed)
     behind = Property(bool, lambda self: any(public.behind(self._home, a) for a in self._listed().values()), notify=changed)
-    trouble = Property(str, lambda self: self._damaged() or self._trouble, notify=changed)
+    trouble = Property(str, lambda self: self._damaged() or next(iter(self._troubles.values()), ''), notify=changed)
+    wrong = Property(bool, lambda self: any(s['state'] not in (public.SAME, public.CLOSED) for s in self._stands.values()), notify=changed)
     damaged = Property(bool, lambda self: bool(self._damaged()), notify=changed)
+
+    def _says(self) -> str:
+        warn = words.ACCOUNTS_BEFORE + ' ' if self._step == 'password' and self._found.get('before') else ''
+        return warn + words.ACCOUNTS[self._step]
 
     def _listed(self) -> dict:
         try:
@@ -66,20 +76,24 @@ class Accounts(QObject, Worker):
         out = []
         for did, a in self._listed().items():
             s = self._stands.get(did, {})
-            state, until = s.get('state', ''), s.get('until')
-            now = time.time()
+            state, until, now = s.get('state', ''), s.get('until'), time.time()
             undo = bool(until) and until > now
             if state == public.CHANGED:
-                text = ' '.join(words.CHANGES[c].replace('{server}', _host(s['server']) or 'none').replace('{name}', s['handle'] or 'missing') for c in s['changes'])
-                text += ' ' + (words.CAN_UNDO.replace('{until}', _when(until)) if undo else words.CANNOT_UNDO)
-            elif state in words.STANDS:
-                text = words.STANDS[state]
+                text = ' '.join(words.CHANGES[c] for c in s['changes']) + ' '
+                text += words.CANNOT_UNDO if not undo else words.CAN_UNDO_PART if s['part'] else words.CAN_UNDO
             else:
-                text = ''
+                text = words.STANDS.get(state, '')
+            if s.get('blind'):
+                text = ' '.join(filter(None, (text, words.BLIND, words.BLIND_NOW if undo else '')))
+            there, then = s.get('part') or ('', 0)
+            text = shown_text(text, server=s.get('server') or 'an address that is none', name=s.get('handle') or 'missing', when=_when(s.get('when') or 0),
+                              until=_when(until or 0), there=there or 'an address that is none', then=_when(then))
             out.append({'did': did, 'name': a['handle'] or did, 'state': state, 'text': text, 'undo': 'yes' if undo else '',
                         'behind': 'yes' if public.behind(self._home, a) else '',
-                        'late': 'yes' if now - a['checked'] > plc.WINDOW.total_seconds() / 2 else '',
-                        'checked': _when(a['checked']), 'server': _host(s.get('server', ''))})
+                        'late': 'yes' if now - a['checked'] > LATE else '',
+                        'blind': 'yes' if s.get('blind') else '',
+                        'final': words.FINAL.replace('{final}', _when(s['final'])) if s.get('final') else '',
+                        'checked': _when(a['checked']), 'server': s.get('server', '')})
         return out
 
     # -- protecting one
@@ -99,7 +113,7 @@ class Accounts(QObject, Worker):
         def work():
             h = public.find(self._way(), who)
             self._history = h
-            self.got.emit(json.dumps({'found': {'did': h.did, 'name': plc.handle(h.now) or h.did, 'server': _host(plc.server(h.now) or '')}}))
+            self.got.emit(json.dumps({'found': {'did': h.did, 'name': public.name_of(h.now) or h.did, 'server': plc.host(plc.server(h.now))}}))
         if self._step == 'name' and not self.working:
             self._key.clearError()
             self._work(work, 'find')
@@ -144,7 +158,10 @@ class Accounts(QObject, Worker):
         did = self._found['did']
 
         def act(dev):
-            left = public.take_over(dev, self._home, self._way(), did)
+            try:
+                left = public.take_over(dev, self._home, self._way(), did)
+            except public.Unseen:
+                left = None         # it is in the list already, which shows what changed
             self.got.emit(json.dumps({'key': left} if left else {'done': did}))
         self._ask(act)
 
@@ -166,7 +183,10 @@ class Accounts(QObject, Worker):
     def renew(self, did: str):
         """The device's key goes first again, or its new one takes the old one's place."""
         def act(dev):
-            left = public.take_over(dev, self._home, self._way(), did, self._listed()[did]['key'])
+            try:
+                left = public.take_over(dev, self._home, self._way(), did)
+            except public.Unseen:
+                left = None
             if left:
                 raise SetupError('No key of this device is in the record any more. Remove the account from the app, and protect it anew.')
             self.got.emit(json.dumps({'done': did}))
@@ -178,40 +198,49 @@ class Accounts(QObject, Worker):
     def start(self):
         """The app was opened."""
         self._clock.start()
-        self.look()
+        names = list(self._listed())
+        random.shuffle(names)
+        # through Tor not all in one go, or the directory sees which belong together.  Without it the address says so anyway
+        gap = SPREAD if self._key.throughTor else 0
+        self._next = {did: time.monotonic() + i * gap * random.uniform(0.5, 1.5) for i, did in enumerate(names)}
+        self._due()
 
     @Slot()
     def look(self):
-        if self._listed():
-            self._next = time.monotonic() + public.AGAIN        # unless it goes well
-            self._work(self._look, 'look')
+        self._look_at(list(self._listed()))
 
-    def _look(self, only=None):
-        way, wrong, names = self._way(), '', [only] if only else list(public.load(self._home))
-        random.shuffle(names)
+    def _look_at(self, names: list) -> bool:
+        if not names:
+            return True
+        self._next.update(dict.fromkeys(names, time.monotonic() + public.AGAIN))        # unless it goes well
+        return self._work(lambda: self._look(names), 'look')
+
+    def _look(self, names: list):
         for did in names:
             try:
-                self.got.emit(json.dumps({'stands': public.look(self._home, way, did), 'did': did}))
+                self.got.emit(json.dumps({'did': did, 'stands': public.look(self._home, self._way(), did)}))
             except SetupError as e:
-                wrong = str(e)
-        self.got.emit(json.dumps({'trouble': wrong}))
+                self.got.emit(json.dumps({'did': did, 'trouble': str(e)}))
 
     def _due(self):
-        if time.monotonic() >= self._next and not self.working and not self._step:
-            self.look()
+        now, listed = time.monotonic(), self._listed()
+        names = [did for did in listed if now >= self._next.get(did, 0)]
+        if names and not self.working:
+            self._look_at(names[:1] if self._key.throughTor else names)
 
     @Slot(str)
     def accept(self, did: str):
         s = self._stands.get(did)
         if s and not self.working:
             public.accept(self._home, did, s['cid'], s['handle'])
-            self._work(lambda: self._look(did), 'look')
+            self._look_at([did])
 
     @Slot(str)
     def remove(self, did: str):
         if not self.working:
             public.forget(self._home, did)
             self._stands.pop(did, None)
+            self._troubles.pop(did, None)
             self.changed.emit()
 
     @Slot()
@@ -243,7 +272,7 @@ class Accounts(QObject, Worker):
             self._found, self._step = m['found'], 'key'
             QTimer.singleShot(0, self._ask_key)
         elif 'key' in m:
-            self._found['key'], self._step = m['key'], 'password'
+            self._found['key'], self._found['before'], self._step = m['key'][:2], m['key'][2], 'password'
         elif 'step' in m:
             self._step = m['step']
         elif 'done' in m:
@@ -252,17 +281,22 @@ class Accounts(QObject, Worker):
         elif 'stands' in m:
             before = self._stands.get(m['did'], {})
             self._stands[m['did']] = m['stands']
+            self._troubles.pop(m['did'], None)
+            self._told.discard(m['did'])
+            self._next[m['did']] = time.monotonic() + public.EVERY * random.uniform(0.8, 1.2)
             if m['stands']['state'] != public.SAME and before.get('cid') != m['stands']['cid']:
                 self.alarm.emit()
         elif 'trouble' in m:
-            self._trouble = m['trouble']
-            if not m['trouble']:
-                self._next = time.monotonic() + public.EVERY * random.uniform(0.8, 1.2)
+            self._troubles[m['did']] = m['trouble']
+            a = self._listed().get(m['did'])
+            if a and time.time() - a['checked'] > LATE and m['did'] not in self._told:
+                self._told.add(m['did'])
+                self.alarm.emit()           # half of the time to undo something is over, and nobody would know
         self.changed.emit()
 
     def _again(self, did: str):
         """See how it stands after something was done to it."""
-        if not self._work(lambda: self._look(did), 'look'):
+        if not self._look_at([did] if did in self._listed() else []):
             QTimer.singleShot(300, functools.partial(self._again, did))
 
     @Slot(str, str)
@@ -284,5 +318,6 @@ def _when(t: float) -> str:
     return time.strftime('%d %B, %H:%M', time.localtime(t)).lstrip('0')
 
 
-def _host(url: str) -> str:
-    return url.partition('://')[2].split('/')[0] or url
+def shown_text(text: str, **what) -> str:
+    """filled(), for a text without marks."""
+    return filled([[{'text': text}]], **what)[0][0]['text']
