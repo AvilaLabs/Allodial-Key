@@ -32,7 +32,10 @@ ENVIRONMENT = ('PATH', 'LANG', 'LC_ALL', 'LC_TIME', 'TZ', 'SYSTEMROOT', 'TEMP', 
 
 def settings(home: str) -> dict:
     """{'domain', 'url', 'proxy'} of the inbox in the app, or {}."""
-    return cli.Home(home).load_optional(SETTINGS)
+    d = cli.Home(home).load_optional(SETTINGS)
+    if d and not (all(isinstance(d.get(k), str) for k in ('domain', 'url')) and d.get('proxy') in (None, 'tor')):
+        raise cli.FileDamaged(os.path.join(home, SETTINGS))
+    return d
 
 
 def wanted(domain: str, url: str, tor: bool) -> dict:

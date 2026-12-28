@@ -1,6 +1,7 @@
 """The desktop app's window (Qt Quick, from PySide6-Essentials).  The pages are in ui/, what they say in words.py, and
 what they do in setup.py, on a thread of its own so that the window never waits."""
 
+import contextlib
 import functools
 import gc
 import json
@@ -15,6 +16,7 @@ from PySide6.QtNetwork import QNetworkProxy
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
+from authority.cli import FileDamaged
 from authority.device import Device, DeviceBusy, DeviceError
 from authority.holder_store import HolderFileError
 from authority.protocol import GENERATION_MAX, REPLACE_STEP
@@ -27,7 +29,7 @@ from .browsers import Browsers
 from .bundle import Bundle, BundleError
 from .hot_page import Hot
 from .inbox_page import Inbox
-from .page import Worker, local_path, shown
+from .page import Worker, local_path, of_a_file, shown
 from .public_page import Accounts
 from .sites_page import Passwords
 
@@ -176,7 +178,7 @@ class Key(QObject, Worker):
     told = Signal()             # a place was told of a new key, or was tried
     busy = Property(bool, lambda self: self._busy, notify=changed)
     phase = Property(str, lambda self: self._phase, notify=changed)
-    error = Property(str, lambda self: self._error, notify=changed)
+    error = Property(str, lambda self: self._error or self._info.get('damaged', ''), notify=changed)
 
     def __init__(self, home: str, store: str, open_device=None, ports=setup.ports, bundle: str = '',
                  install=setup.install, fetch=None, release_key=None):
@@ -201,6 +203,8 @@ class Key(QObject, Worker):
         self._sending, self._since = False, 0.0
         self._closed = False        # the device's list was found not to open with the device's key
         self._post = QTimer(self, interval=20000, timeout=self._send_due)
+        with contextlib.suppress(SecretStoreError, OSError):        # said when something is done
+            replace.heal(home, self._store())
         self._through_tor = bool(telling.load(home)['tor'])
         self.browsers = Browsers(self, home, store)
         self.hot = Hot(self, home, store)       # a seed on this computer, in the place of a device or moving to one
@@ -253,8 +257,8 @@ class Key(QObject, Worker):
         """Whether this computer has a device's secret, to open on this page instead of the setup."""
         try:
             return self.hot.state != hot.NONE or bool(StoreHolder(self._store()).ids())
-        except (SecretStoreError, OSError):
-            return False
+        except (SecretStoreError, OSError):     # the page says what is wrong.  Somebody new sees the setup
+            return any(os.path.exists(os.path.join(self._home, n)) for n in (computers.NAME, f'protocol-{replace.IDENTITY}.json'))
 
     # -- what the person does
 
@@ -450,11 +454,11 @@ class Key(QObject, Worker):
             book, found = computers.Book(self._home), None
             self._closed = False
             try:
-                found = None if anyway else carry.newer(dev, book.generation, GENERATION_MAX)
+                found = None if anyway else carry.newer(dev, book.known, GENERATION_MAX)
             except carry.Closed:
                 self._closed = True
                 raise
-            generation, branches = found or (book.generation, None)
+            generation, branches = found or (book.known, None)
             # a pairing file has the other computer's name in it, and tells its number too
             replace.move(dev, self._home, self._store(), generation, branches, unsure=not found and not book.names)
         self.ask('everyday', act, hot.shows_everyday(computers.Book(self._home).generation))
@@ -464,7 +468,7 @@ class Key(QObject, Worker):
         """The one another computer has: its number is shown there, or on the device's list."""
         def act(dev):
             store, generation = self._store(), number - 1
-            if generation > computers.Book(self._home).generation + REPLACE_STEP:
+            if generation > computers.Book(self._home).known + REPLACE_STEP:
                 raise setup.SetupError('That number is too far ahead of the one here. Look at it again on the other '
                                        'computer.')
             branches = None
@@ -577,7 +581,12 @@ class Key(QObject, Worker):
             self.changed.emit()
 
     def _told_so_far(self) -> dict:
-        return {'places': replace.told(self._home), 'waiting': telling.waiting(self._home), 'fewer': replace.fewer(self._home, self._store())}
+        store = self._store()
+        replace.heal(self._home, store)
+        try:
+            return {'places': replace.told(self._home), 'waiting': telling.waiting(self._home), 'fewer': replace.fewer(self._home, store)}
+        except FileDamaged as e:
+            return {'places': [], 'damaged': str(e)}
 
     def _place(self, context: str, url: str, done: bool) -> dict:
         inbox = bool(self.inbox) and context == self.inbox.domain
@@ -681,6 +690,7 @@ class Key(QObject, Worker):
         def work():
             if here:
                 note = None
+                replace.heal(self._home, self._store())
                 try:
                     note = act(seed)
                 finally:
@@ -688,6 +698,7 @@ class Key(QObject, Worker):
                 return
             try:
                 holder = StoreHolder(self._store())
+                replace.heal(self._home, holder.store)
                 with self._open(port) as dev:
                     dev.expect(holder)      # whatever is asked of it, it proves first that it is ours
                     try:
@@ -697,6 +708,8 @@ class Key(QObject, Worker):
                         raise
                     self._see(dev, note)
             except (DeviceBusy, OSError) as e:
+                if of_a_file(e):
+                    raise
                 self.seen.emit(json.dumps({'state': 'used' if isinstance(e, DeviceBusy) else
                                            'denied' if isinstance(e, PermissionError) else 'silent'}))
                 if phase != 'look':

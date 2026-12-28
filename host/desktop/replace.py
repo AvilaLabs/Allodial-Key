@@ -22,7 +22,7 @@ from authority.secp import xonly_pubkey
 from authority.secret_store import everyday_record, get_everyday, put_everyday, record_branches
 
 from . import hot, words
-from .computers import Book
+from .computers import Book, _seeds
 from .setup import SetupError
 
 IDENTITY = 0
@@ -33,6 +33,22 @@ SAME, NEW, GROWN, OTHER = 'same', 'new', 'grown', 'other'
 
 class Refused(SetupError):
     pass
+
+
+def heal(home: str, store):
+    """What the everyday key's own record says counts, if this computer was stopped while it was replaced or computers.json was
+    lost.  Without it every place would seem to have the newest key, and a replaced seed would seem to be the one known."""
+    with STATE:
+        book, record = Book(home), get_everyday(store, IDENTITY)
+        if not record:
+            return
+        try:
+            marks = _seeds(record['marks'])
+        except (KeyError, ValueError, TypeError):
+            marks = book.seeds
+        if (book.generation, book.seeds) != (record['generation'], marks):
+            book.generation, book.seeds = record['generation'], marks
+            book.save()
 
 
 def compare(book: Book, now: list, old: dict) -> str:
@@ -107,9 +123,19 @@ def open_list(store, raw: bytes) -> S.Sites:
     return S.opened_by(have, lambda b: S.Sites.open(raw, b, IDENTITY, generation))[1] if have else None
 
 
-def _holder(dev, home: str, store):
+def set_aside(home: str):
+    """A list that cannot be read makes room for one that can.  It is not deleted: perhaps somebody can still read it."""
+    path, n = os.path.join(home, 'sites.damaged'), 1
+    while os.path.exists(path):
+        n += 1
+        path = os.path.join(home, f'sites.damaged{n}')
+    os.rename(os.path.join(home, S.NAME), path)
+
+
+def _holder(dev, home: str, store, **beside_key):
     seed = dev.seed if isinstance(dev, hot.Seed) else None
-    a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=home, open_device=lambda: dev, hot_seed=seed)
+    a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=home, open_device=lambda: dev, hot_seed=seed,
+                              beside_key=beside_key)
     holder, save = cli.open_holder(a, cli.Home(home), lambda: store)
     from . import telling
     holder.signed = {w['generation'] for w in telling.load(home)['waiting'].values()}
@@ -119,7 +145,7 @@ def _holder(dev, home: str, store):
 def following(store, book: Book, now: int) -> int:
     """The number of the next everyday key, for a computer that has this one.  One that never learned how far the lost
     computer had got goes past all it is likely to have had."""
-    return max(now, book.generation, UNSURE - 1 if book.unsure else 0, *kept(store)) + 1
+    return max(now, book.known, UNSURE - 1 if book.unsure else 0, *kept(store)) + 1
 
 
 def move(dev, home: str, store, generation: int = None, branches=None, unsure: bool = False, theirs=(None, None)):
@@ -131,7 +157,7 @@ def move(dev, home: str, store, generation: int = None, branches=None, unsure: b
     seeds, old = dev.seed_marks()
     now = record['generation'] if record else -1
     if generation is None:
-        generation = following(store, book, now) if record else book.generation
+        generation = following(store, book, now) if record else book.known
     if not now < generation <= GENERATION_MAX:
         raise SetupError(f'This computer has number {now + 1} already.')
     if not isinstance(dev, hot.Seed):
@@ -145,22 +171,18 @@ def move(dev, home: str, store, generation: int = None, branches=None, unsure: b
         if raw and not have:
             raise SetupError('Open the passwords page first: the list there needs an earlier key.')
         sites = S.opened_by(have, lambda b: S.Sites.open(raw, b, IDENTITY, g))[1] if raw else None
-        if sites and record:
-            sites.settle()
         if theirs[1]:
             sites = sites or S.Sites()
-            if theirs[0] <= now:
-                theirs[1].settle()
             sites.take(theirs[1], earlier=theirs[0] < now)
             if record and theirs[0] <= now:     # if this ends before the new key's list is written, it has been taken
                 S.write(os.path.join(home, S.NAME), sites.seal(record_branches(record), IDENTITY, now))
         if record:      # stopped anywhere from here on, it can be begun again: whatever opens or made something is kept
             keep(store, now, record_branches(record))
-            holder, save = _holder(dev, home, store)
+            holder, save = _holder(dev, home, store, marks=seeds)
             holder.move_to(generation, branches)
             save()
         else:
-            put_everyday(store, IDENTITY, everyday_record(IDENTITY, generation, branches))
+            put_everyday(store, IDENTITY, dict(everyday_record(IDENTITY, generation, branches), marks=seeds))
         if sites:
             S.write(os.path.join(home, S.NAME), sites.seal(branches, IDENTITY, generation))
         book.generation, book.seeds, book.unsure = generation, seeds, unsure
@@ -190,7 +212,7 @@ def leave_computer(dev, home: str, store):
         pass            # its software carries none
     except S.SitesError:
         raise SetupError('This device is in use with another computer already. Take one that was just set up.') from None
-    generation = max(get_everyday(store, IDENTITY)['generation'], Book(home).generation) + 1
+    generation = max(get_everyday(store, IDENTITY)['generation'], Book(home).known) + 1
     branches = dev.get_everyday_branches(generation, IDENTITY)      # refused on the device, nothing has begun
     hot.begin(home)
     move(dev, home, store, generation, branches)

@@ -32,7 +32,8 @@ class Vault:
 
     def accounts(self, name: str) -> list:
         """The entries for this host, and no word of any other."""
-        return address.closest(self._list()[0].shown(), name)
+        found = address.closest(self._list()[0].shown(), name)
+        return [dict(e, signs_in=S.signs_in(e, found)) for e in found]
 
     def add(self, name: str, login: str, device_only: bool) -> dict:
         try:
@@ -165,6 +166,7 @@ class Vault:
         branches, sites = S.opened_by(keys or new, lambda b: S.Sites.open(raw, b, IDENTITY, generation))
         if new:
             replace.keep(store, generation, branches)
+        sites.generation = now.generation
         return sites, now
 
     def _store(self):

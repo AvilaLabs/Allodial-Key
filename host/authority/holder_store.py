@@ -17,6 +17,7 @@ a device that only passes messages on cannot read it (docs/DESIGN.md section 7).
 
 import json
 import os
+import re
 
 from .secp import tagged_hash
 from .system import write
@@ -75,7 +76,8 @@ class HolderFile:
             return {}
         except ValueError:
             raise HolderFileError(f'{self.path} is not valid JSON; not touching it')
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or not all(re.fullmatch('[0-9a-f]{32}', k) and isinstance(s, str) and re.fullmatch('[0-9a-f]{64}', s)
+                                                 for k, s in data.items()):
             raise HolderFileError(f'{self.path} is not a holder file; not touching it')
         return data
 

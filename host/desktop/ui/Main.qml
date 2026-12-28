@@ -15,6 +15,7 @@ ApplicationWindow {
     property string tab: 'device'
     readonly property bool setup: !key.shown
     property int point: 0       // which of the step's points the drawing shows
+    readonly property bool covered: win.approvals.asking     // nothing below the question takes a key press either
     visible: true
     width: 920; height: 620
     minimumWidth: 860; minimumHeight: 560
@@ -42,6 +43,7 @@ ApplicationWindow {
     // -- the top line
     RowLayout {
         id: top
+        enabled: !win.covered
         anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 32; rightMargin: 24; topMargin: 20 }
         spacing: 10
         Image { source: 'logo.svg'; sourceSize: Qt.size(22, 22); Accessible.ignored: true }
@@ -126,6 +128,7 @@ ApplicationWindow {
     }
 
     DevicePage {
+        enabled: !win.covered
         key: win.key
         hot: win.hot
         browsers: win.browsers
@@ -141,6 +144,7 @@ ApplicationWindow {
     }
 
     HotPage {
+        enabled: !win.covered
         key: win.key
         hot: win.hot
         browsers: win.browsers
@@ -153,6 +157,7 @@ ApplicationWindow {
     }
 
     InboxPage {
+        enabled: !win.covered
         key: win.key
         inbox: win.inbox
         visible: !win.setup && win.tab === 'inbox'
@@ -161,6 +166,7 @@ ApplicationWindow {
     }
 
     AccountsPage {
+        enabled: !win.covered
         key: win.key
         accounts: win.accounts
         visible: !win.setup && win.tab === 'accounts'
@@ -169,6 +175,7 @@ ApplicationWindow {
     }
 
     PasswordsPage {
+        enabled: !win.covered
         key: win.key
         here: win.hot.here
         list: win.passwords
@@ -201,6 +208,7 @@ ApplicationWindow {
     // -- the step
     RowLayout {
         visible: win.setup
+        enabled: !win.covered
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: foot.top; leftMargin: 64; rightMargin: 64 }
         spacing: 56
         Flickable {
@@ -375,6 +383,7 @@ ApplicationWindow {
     RowLayout {
         id: foot
         visible: win.setup
+        enabled: !win.covered
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
         spacing: 8
         Text { textFormat: Text.PlainText; text: 'Step ' + win.model.number + ' of ' + win.model.count; color: Theme.dim; font.pixelSize: 14 }

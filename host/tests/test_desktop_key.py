@@ -155,7 +155,7 @@ class Files(unittest.TestCase):
         self.assertTrue(computers.accept(self.path, self.stores[1], computers.Book(self.homes[1]), dev))
         self.assertFalse(os.path.exists(self.path))
         self.assertEqual(StoreHolder(self.stores[1]).get(bytes.fromhex(C)), b's' * 32)
-        self.assertEqual(computers.Book(self.homes[1]).generation, 3)
+        self.assertEqual((computers.Book(self.homes[1]).known, computers.Book(self.homes[1]).generation), (3, 0))
         names = [[c['name'] for c in computers.listed(dev.ids, s, computers.Book(h))]
                  for s, h in zip(self.stores, self.homes)]
         self.assertEqual(names, [['This computer', 'Desk', 'My laptop'], ['This computer', computers.FIRST, 'Desk']])

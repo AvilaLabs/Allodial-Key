@@ -83,6 +83,10 @@ final class Pages {
 
         @Override void shown() {
             if (asking || !on.isSeen()) return;
+            if (!Vault.hasScreenLock(on)) {     // Android cannot ask then, and threw the key away with the lock
+                on.go(new Lost(on, new Trouble(What.KEY_LOST)));
+                return;
+            }
             asking = true;
             org.avilalabs.allodialkey.Unlock.ask(on, R.string.unlock_open, this::open, () -> asking = false);
         }

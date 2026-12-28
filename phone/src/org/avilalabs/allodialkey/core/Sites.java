@@ -30,7 +30,8 @@ public final class Sites {
     private static final byte[] CARRIED = Bytes.ascii("AKL1");
     static final int PASSKEYS_MAX = 1000, USER_MAX = 64, PASSKEY_ID = 32;
     static final int SITES_MAX = 5000, LOGIN_MAX = 100, GENERATION_MAX = 1023, IDENTITY = 0;
-    static final long LATEST = 1L << 52, HONEST = 4_102_444_800L;    // no clock shows the first; the year 2100
+    static final int CLOCK = 43;
+    static final long ENDLESS = (1L << CLOCK) - 1;      // the seconds in `changed`, and the last one there is
     private static final int EARLIER_NUMBER_MAX = 100;      // what a list from an earlier key may take of a site's numbers
 
     /** How a password is made. */
@@ -117,7 +118,7 @@ public final class Sites {
     public static final class Entry {
         public final String id, site, login;
         public final How now, before;
-        final long changed;
+        final long changed;     // the number of the everyday key it was done with, and in the lower bits the clock (sites.py)
         final boolean gone;
 
         Entry(String id, String site, String login, How now, How before, long changed, boolean gone) {
@@ -177,15 +178,29 @@ public final class Sites {
         /** The same as a second entry for the site, the same one on every computer (_beside in sites.py). */
         Entry beside() {
             String id = Bytes.hex(Bytes.sha256(("beside " + this.id + ' ' + line(now)).getBytes(StandardCharsets.UTF_8))).substring(0, 16);
-            int n = login.codePointCount(0, login.length());
-            String name = login.substring(0, login.offsetByCodePoints(0, Math.min(n, LOGIN_MAX - 4)));
-            return new Entry(id, site, (name + " (2)").trim(), now, before, changed, gone);
+            return new Entry(id, site, asSecond(), now, before, (changed & ENDLESS) == ENDLESS ? changed - 1 : changed, gone);
         }
 
-        /** Whether it has every password of the other one. */
+        private String asSecond() {
+            int n = login.codePointCount(0, login.length());
+            return (login.substring(0, login.offsetByCodePoints(0, Math.min(n, LOGIN_MAX - 4))).trim() + " (2)").trim();
+        }
+
+        /** The name for the site's own form: without the mark of one that stands beside another. */
+        public String signsIn(List<Entry> others) {
+            for (Entry o : others) if (!id.equals(o.id) && site.equals(o.site) && login.equals(o.asSecond())) return o.login;
+            return login;
+        }
+
+        /** Whether this version, which has lost to the other, has a password that the other tells nothing of, set later on a
+         * computer that did not have the newer everyday key yet. */
+        private boolean untoldBy(Entry won) {
+            return won.changed >> CLOCK > changed >> CLOCK && (won.changed & ENDLESS) < (changed & ENDLESS) && !gone && !won.has(this);
+        }
+
+        /** Whether it has the password that the other one says is the site's, or is to be. */
         private boolean has(Entry e) {
-            for (How h : new How[] {e.now, e.before}) if (h != null && !h.equals(now) && !h.equals(before)) return false;
-            return true;
+            return e.now.equals(now) || e.now.equals(before);
         }
 
         /** Whether a list from an earlier key may add this one.  A made-up one could use up all the numbers of its site. */
@@ -221,18 +236,6 @@ public final class Sites {
             }
         }
 
-        private Passkey(Passkey e, long changed) {
-            id = e.id;
-            site = e.site;
-            user = e.user;
-            login = e.login;
-            generation = e.generation;
-            seeds = e.seeds;
-            of = e.of;
-            gone = e.gone;
-            this.changed = changed;
-        }
-
         Map<String, Object> json() {
             Map<String, Object> d = new LinkedHashMap<>();
             d.put("id", id);
@@ -261,11 +264,13 @@ public final class Sites {
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
     private final TreeMap<String, Passkey> passkeys = new TreeMap<>();
+    int generation;     // the number of the everyday key that whoever changes it now has
 
     Sites copy() {
         Sites out = new Sites();
         out.entries.putAll(entries);
         out.passkeys.putAll(passkeys);
+        out.generation = generation;
         return out;
     }
 
@@ -293,7 +298,8 @@ public final class Sites {
 
     private Entry put(Entry e, String login, How now, How before, boolean gone) {
         // later than what it replaces, whatever the clock
-        long at = Math.max(System.currentTimeMillis() / 1000, e.changed + 1);
+        long key = (long) generation << CLOCK, clock = Math.max(0, Math.min(System.currentTimeMillis() / 1000, ENDLESS));
+        long at = Math.min(Math.max(key | clock, e.changed + 1), Math.max(key, e.changed) | ENDLESS);
         e = new Entry(e.id, e.site, login, now, before, at, gone);
         entries.put(e.id, e);
         return e;
@@ -317,6 +323,7 @@ public final class Sites {
     }
 
     Entry add(String site, Now now, String login, boolean device) throws Trouble {
+        generation = Math.max(generation, now.generation);
         login = cleanLogin(login);
         if (login == null) throw new Trouble(What.LOGIN_LONG);
         for (Entry e : shown()) if (e.site.equals(site) && e.login.equals(login)) throw new Trouble(What.IN_LIST);
@@ -330,6 +337,7 @@ public final class Sites {
     Entry change(String id, Now now, boolean device, Style style) throws Trouble {
         Entry e = need(id);
         if (e.before != null) throw new Trouble(What.CHANGING);
+        generation = Math.max(generation, now.generation);
         return put(e, e.login, now.how(device, style, nextNumber(e.site)), e.now, false);
     }
 
@@ -355,7 +363,8 @@ public final class Sites {
     /** Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
      * `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
      * it, so such a list may add sites, and changes nothing about one that is here already.  If it says that one got
-     * another password later, that may be so, and it is added beside the one here. */
+     * another password later, that may be so, and it is added beside the one here.  So is one that was set on a computer
+     * before it had the newer key, or it would be lost. */
     int merge(Sites other, boolean earlier) {
         int n = 0;
         // of a site that is neither here nor added, an earlier key tells nothing: it could fill the list unseen
@@ -368,9 +377,14 @@ public final class Sites {
         });
         Map<List<Object>, String> same = new HashMap<>();
         for (Entry e : shown()) same.put(e.what(), e.id);
+        List<Entry> untold = new ArrayList<>();
         for (Entry e : other.entries.values()) {
             Entry mine = entries.get(e.id);
-            if (earlier && mine != null && !mine.gone && e.after(mine) && !mine.has(e)) {
+            if (mine != null && !earlier) {
+                Entry won = e.after(mine) ? e : mine, lost = won == e ? mine : e;
+                if (lost.untoldBy(won)) untold.add(lost.beside());
+            }
+            if (earlier && mine != null && !mine.gone && (e.after(mine) && !mine.has(e) || e.untoldBy(mine))) {
                 e = e.beside();
                 mine = entries.get(e.id);
             }
@@ -389,9 +403,10 @@ public final class Sites {
             entries.put(e.id, e);
             if (!e.gone || mine != null && !mine.gone) n++;
         }
+        for (Entry e : untold) if (entries.size() < SITES_MAX && entries.putIfAbsent(e.id, e) == null) n++;
         for (Entry e : new ArrayList<>(entries.values())) {     // what was put beside it for safety is of no more use once the entry itself has it
             Entry b = entries.get(e.beside().id);
-            if (b != null && !b.gone && e.has(b)) entries.put(b.id, new Entry(b.id, b.site, "", b.now, null, b.changed + 1, true));
+            if (b != null && !b.gone && e.has(b)) entries.put(b.id, new Entry(b.id, b.site, "", b.now, null, Math.min(b.changed + 1, b.changed | ENDLESS), true));
         }
         for (Passkey e : other.passkeys.values()) {
             Passkey mine = passkeys.get(e.id);
@@ -408,12 +423,6 @@ public final class Sites {
             entries.put(e.id, e);
         });
         return n;
-    }
-
-    /** For the moment a new everyday key comes (settle() in sites.py). */
-    void settle() {
-        entries.replaceAll((id, e) -> e.changed < HONEST ? e : new Entry(id, e.site, e.login, e.now, e.before, 1, e.gone));
-        passkeys.replaceAll((id, e) -> e.changed < HONEST ? e : new Passkey(e, 1));
     }
 
     /** merge() with the list on the device.  Whoever has an earlier key could fill this one until the device can carry it
@@ -530,6 +539,7 @@ public final class Sites {
 
     private static Sites read(byte[] inside, int generation) throws Trouble {
         Sites out = new Sites();
+        out.generation = generation;
         int latest;
         try {
             Map<?, ?> d = map(Json.read(inside));
@@ -547,12 +557,12 @@ public final class Sites {
                 for (Object o : keys) {
                     Passkey e = new Passkey(o);
                     out.passkeys.put(e.id, e);
-                    latest = Math.max(latest, e.generation);
+                    latest = Math.max(latest, Math.max(e.generation, (int) (e.changed >> CLOCK)));
                 }
                 if (keys.size() > 2 * PASSKEYS_MAX || out.passkeys.size() != keys.size()) throw new Json.Bad("passkeys");
             }
-            for (Entry e : out.entries.values()) latest = Math.max(latest, Math.max(e.now.generation, e.before == null
-                ? 0 : e.before.generation));
+            for (Entry e : out.entries.values()) latest = Math.max(Math.max(latest, (int) (e.changed >> CLOCK)),
+                Math.max(e.now.generation, e.before == null ? 0 : e.before.generation));
         } catch (Json.Bad e) {
             throw new Trouble(What.NEWER_LIST);
         } finally {
@@ -671,12 +681,7 @@ public final class Sites {
         return (Map<?, ?>) o;
     }
 
-    /** The clock may be wrong, here or where the change was made, and that is no harm: what is changed next is later whatever
-     * the clock shows (put).  Only a time that leaves no room for that counts as the earliest. */
-    private static long when(Object o) throws Json.Bad {
-        long at = number(o, 1L << 53);
-        return at < LATEST ? at : 1;
-    }
+    private static long when(Object o) throws Json.Bad { return number(o, (long) GENERATION_MAX << CLOCK | ENDLESS); }
 
     static long number(Object o, long top) throws Json.Bad {
         if (!(o instanceof Long) || (Long) o < 0 || (Long) o > top) throw new Json.Bad("number");

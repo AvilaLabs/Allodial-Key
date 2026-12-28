@@ -1,11 +1,13 @@
 """What every page of the window shares."""
 
+import errno
 import os
 import re
 import threading
 
 from PySide6.QtCore import Qt
 
+from authority.cli import FileDamaged
 from authority.device import USER_CANCELLED, DeviceBusy, DeviceError
 from authority.holder_store import HolderFileError, NotOurDevice
 from authority.secret_store import SecretStoreError
@@ -33,6 +35,12 @@ def filled(words: list, **what) -> list:
     def put(text):
         return re.sub(r'\{([a-z]+)\}', lambda m: what.get(m[1], m[0]), text)
     return [[dict(part, text=put(part['text'])) for part in word] for word in words]
+
+
+def of_a_file(e: BaseException) -> bool:
+    """Whether this went wrong with a file on this computer, and not with the cable."""
+    return isinstance(e, OSError) and (isinstance(e.filename, str) and not e.filename.startswith(('/dev/', '\\\\.\\', 'COM'))
+                                       or e.errno in (errno.ENOSPC, errno.EROFS, getattr(errno, 'EDQUOT', errno.ENOSPC)))
 
 
 class Worker:
@@ -66,7 +74,7 @@ class Worker:
             return 'strange', 'This is not a device this computer knows. Do not enter a PIN on it.'
         except HolderFileError:
             return 'strange', 'This computer has no unlock secret for the device. No PIN try was used up.'
-        except (setup.SetupError, SecretStoreError, SitesError, ReleaseError) as e:
+        except (setup.SetupError, SecretStoreError, SitesError, ReleaseError, FileDamaged) as e:
             return 'error', str(e)
         except BundleError as e:
             return 'error', f'The software for this board cannot be used: {e}.'
@@ -78,9 +86,11 @@ class Worker:
             if e.code == HW_LOCKED:
                 return 'error', 'The device has locked itself. Unlock it and try again.'
             return 'error', f'The device refused: {str(e.message).splitlines()[0][:200] if e.message else "no reason given"}.'
-        except PermissionError:
-            return 'error', words.DEVICE['denied'][1]
-        except (OSError, TimeoutError):
+        except OSError as e:
+            if of_a_file(e):
+                return 'error', f'A file on this computer could not be used: {e.strerror}.' + (f' It is {e.filename}.' if e.filename else '')
+            if isinstance(e, PermissionError):
+                return 'error', words.DEVICE['denied'][1]
             return 'error', 'The device was unplugged. Plug it in and try again.'
         except Exception as e:      # never a page that waits for ever
             return 'error', f'Something went wrong in the app: {type(e).__name__}: {e}'

@@ -12,7 +12,7 @@ final class Unlock {
     static void ask(Activity a, int why, Runnable yes, Runnable no) {
         new BiometricPrompt.Builder(a).setTitle(a.getText(R.string.app)).setDescription(a.getText(why))
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG | Authenticators.DEVICE_CREDENTIAL)
-            .setConfirmationRequired(false).build()
+            .setConfirmationRequired(true).build()
             .authenticate(new CancellationSignal(), a.getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
                 @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) { yes.run(); }
 

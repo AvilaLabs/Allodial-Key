@@ -43,6 +43,8 @@ passphrase_freq_t keychain_get_passphrase_freq();
 void keychain_set_passphrase_type(passphrase_type_t type);
 passphrase_type_t keychain_get_passphrase_type();
 bool keychain_persist_key_flags(void);
+// The owner chose this one: it counts, whatever a replacement of seed 1 has still to set
+void keychain_choose_passphrase_frequency(passphrase_freq_t freq);
 
 void keychain_set_temporary(void);
 bool keychain_has_temporary(void);

@@ -101,6 +101,13 @@ class Window(unittest.TestCase):
         self.bring(button)
         QTest.mouseClick(self.win, Qt.LeftButton, Qt.NoModifier, self.middle(button))
 
+    def twice(self, first, then):
+        """A button that asks once more.  The second half of a double click is no answer."""
+        self.click(first)
+        self.click(then)
+        wait(700)
+        self.click(then)
+
     def bring(self, item):
         """Scroll to it, as a person would: how much fits depends on the letters this system has."""
         up = item.parentItem()

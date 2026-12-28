@@ -312,11 +312,11 @@ public final class Main {
         inside("{'sites':[" + good.replace("'generation':0", "'generation':2") + "]}", What.LIST_DAMAGED);
         inside("{'sites':[" + good.replace("'before':null", "'before':{'kind':'device','style':'long',"
             + "'generation':1023,'number':0,'seeds':1,'of':'0123456789ab'}") + "]}", What.LIST_DAMAGED);
-        // a time that cannot be is the earliest
-        for (String[] at : new String[][] {{"4102444800", "4102444800"}, {"4503599627370495", "4503599627370495"}, {"4503599627370496", "1"},
-            {"9007199254740992", "1"}})
-            check(json(inside("{'sites':[" + good.replace("'changed':1", "'changed':" + at[0]) + "]}", null))
-                .contains("\"changed\":" + at[1] + "}"), at[0]);
+        long last = 1L << Sites.CLOCK | Sites.ENDLESS, never = 1L << 53;
+        check(json(inside("{'sites':[" + good.replace("'changed':1", "'changed':" + last) + "]}", null)).contains("\"changed\":" + last + "}"), "the last time");
+        for (long at : new long[] {last + 1, never - 1, never}) for (String[] what : new String[][] {{good.replace("'changed':1", "'changed':" + at), key},
+            {good, key.replace("'changed':1", "'changed':" + at)}})
+            inside("{'sites':[" + what[0] + "],'passkeys':[" + what[1] + "]}", at == never ? What.NEWER_LIST : What.LIST_DAMAGED);
 
         Sites a = open("merge2.sealed", keys);
         List<String> merged = lines("merged.json");
@@ -1477,30 +1477,41 @@ public final class Main {
 
     static void hostile() throws Exception {
         List<Integer> asked = new ArrayList<>();
-        // a time far ahead: it can be saved, read again and changed, and loses to a change of today
+        // the last time there is: it can be saved, read again and changed
+        long one = 1L << Sites.CLOCK, last = one | Sites.ENDLESS;
         Keep k = ready(1);
-        Carrier c = with(1, list(entry(ID, "bank.example", "", false, 1, 0, 1L << 53, false)));
+        Carrier c = with(1, list(entry(ID, "bank.example", "", false, 1, 0, last, false)));
         same(sync(k, c, asked), 1, "taken in");
         k.change(ID, false, Style.LONG);
         k.sites().done(ID);
         same(show(restarted(k)), "bank.example everyday 1 1; ", "after a restart");
-        k.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, (1L << 53) - 5, false))));
+        k.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, last - 5, false))));
         same(show(k), "bank.example everyday 1 1; ", "the change stays");
-        // one that hardly any other could follow does not outlast the key
+        for (long no : new long[] {last + 1, 1L << 53, -1})
+            trouble(no < 0 || no > last + 1 ? What.NEWER_LIST : What.LIST_DAMAGED,
+                () -> ready(1).merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, no, false)))));
+        // it does not outlast the key
         Keep robbed = ready(1);
-        robbed.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, Sites.LATEST - 1, false))));
+        robbed.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, last, false))));
         move(robbed, device(1, null, asked), 2, false);
         robbed.change(ID, false, Style.LONG);
         same(show(restarted(robbed)), "bank.example everyday 2 1; ", "the new one counts");
+        robbed.sites().done(ID);
+        robbed.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, last, false))));
+        Sites.Entry second = robbed.sites().shown().get(1);
+        check(robbed.sites().get(ID).now.number == 1 && second.login.equals("(2)") && second.signsIn(robbed.sites().shown()).isEmpty(),
+            "and what the thief says stands beside it");
+        robbed.sites().remove(second.id);
+        same(robbed.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, last, false)))), 0, "once");
         sync(k, c, asked);
         Keep other = ready(1);
         same(sync(other, c, asked), 1, "another phone reads it");
         // from a clock that is years ahead it counts, and what is changed next is later all the same
-        long ahead = System.currentTimeMillis() / 1000 + 9 * 366 * 86400L;
-        Keep last = ready(1);
-        last.merge(copy(keyOf(1), 1, list(entry(ID, "a.example", "", false, 1, 0, ahead, false))));
-        last.change(ID, false, Style.LONG);
-        check(restarted(last).sites().get(ID).changed == ahead + 1, "later");
+        long ahead = one | System.currentTimeMillis() / 1000 + 9 * 366 * 86400L;
+        Keep slow = ready(1);
+        slow.merge(copy(keyOf(1), 1, list(entry(ID, "a.example", "", false, 1, 0, ahead, false))));
+        slow.change(ID, false, Style.LONG);
+        check(restarted(slow).sites().get(ID).changed == ahead + 1, "later");
 
         // more than fits: 5000 sites that were removed leave no room, and nothing here is lost
         String[] many = new String[Sites.SITES_MAX];
@@ -1554,7 +1565,7 @@ public final class Main {
         same(owner.change(shop.id, false, Style.LONG).now.number, 92, "never twice, also after going back");
         same(owner.merge(copy(keyOf(1), 1, list(entry(ID, "new.example", "", false, 1, 0, 5, false)))), 1,
             "a new one");
-        same(owner.merge(copy(keyOf(2), 2, list(entry(mail.id, "mail.example", "", false, 1, 0, at, true)))), 1,
+        same(owner.merge(copy(keyOf(2), 2, list(entry(mail.id, "mail.example", "", false, 1, 0, 2L << Sites.CLOCK | at, true)))), 1,
             "with the key of now it is believed");
 
         // what an app calls itself

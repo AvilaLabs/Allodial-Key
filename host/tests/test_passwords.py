@@ -226,14 +226,14 @@ class Listing(unittest.TestCase):
             with self.assertRaises(S.SitesError, msg=change):
                 S.Sites.open(s.seal(branches(), 0, 0), branches(), 0, 0)
 
-    def test_a_time_that_cannot_be_never_wins(self):
+    def test_what_comes_later(self):
         a = S.Sites()
         e = a.add('a.example', now())
         b = S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0)
-        for far in (S.LATEST, 1 << 53):
-            b.entries[e['id']] = dict(b.entries[e['id']], login='planted', changed=far)
-            came = S.Sites.open(b.seal(branches(), 0, 0), branches(), 0, 0)
-            self.assertEqual((came.entries[e['id']]['changed'], a.merge(came)), (1, 0))
+        for far in (1 << S.CLOCK, 1 << 53):         # done with a key that there is not yet
+            b.entries[e['id']] = dict(e, login='planted', changed=far)
+            with self.assertRaises(S.SitesError):
+                b.seal(branches(), 0, 0)
         # one from a clock that is years ahead counts, also where the clock is years behind, and what is done next is later all the same
         for clock in (0, 1_600_000_000, time.time()):
             with mock.patch.object(S.time, 'time', lambda: clock):
@@ -244,12 +244,43 @@ class Listing(unittest.TestCase):
 
     def test_a_late_date_does_not_outlast_the_key(self):
         a = S.Sites()
-        e, p = a.add('a.example', now()), a.add_passkey(b'4' * 32, 'a.example', b'they', '', now())
-        a.entries[e['id']]['changed'] = a.passkeys[p['id']]['changed'] = S.LATEST - 1
-        a.settle()
-        a.change(e['id'], now(1))
+        e, p = a.add('a.example', now(), 'me'), a.add_passkey(b'4' * 32, 'a.example', b'they', '', now())
+        thief = S.Sites([dict(e, changed=S.ENDLESS)], [dict(p, changed=S.ENDLESS)])
+        a.merge(thief)
+        a.change(e['id'], now())        # with the key that the thief has too, nothing can come later
+        self.assertEqual(a.entries[e['id']]['changed'], S.ENDLESS)
+        a.done(e['id'])
+        a.generation = 1
+        a.rename(e['id'], 'mine'), a.remove_passkey(p['id'])
+        self.assertEqual(a.merge(thief, earlier=True), 1)
+        self.assertEqual([(x['login'], x['now']['number'], S.signs_in(x, a.shown())) for x in a.shown()], [('me (2)', 0, 'me (2)'), ('mine', 1, 'mine')])
+        a.remove(next(x['id'] for x in a.shown() if x['now']['number'] == 0))
+        self.assertEqual((a.merge(thief, earlier=True), len(a.shown()), a.shown_passkeys()), (0, 1, []))
         again = S.Sites.open(a.seal(branches(1), 0, 1), branches(1), 0, 1)
-        self.assertEqual((again.inside(), again.passkeys[p['id']]['changed']), (a.inside(), 1))
+        self.assertEqual((again.inside(), again.generation), (a.inside(), 1))
+
+    def test_a_password_set_before_the_newer_key_came_is_not_lost(self):
+        """Two computers.  One has the new key and renames the site.  The other has not, and gives it a new password later."""
+        a = S.Sites()
+        for login in ('me', 'x' * 95 + ' yz', ''):
+            a.add('a.example', now(), login)
+        b = S.Sites.open(a.seal(branches(), 0, 0), branches(), 0, 0)
+        a.generation = 1
+        for e in a.shown():
+            a.done(e['id'])
+        clock = time.time() + 100
+        with mock.patch.object(S.time, 'time', lambda: clock):
+            for e in b.shown():
+                b.change(e['id'], now())
+                b.done(e['id'])
+        theirs = S.Sites(b.entries.values())
+        self.assertEqual((a.merge(b), b.merge(a)), (3, 6))
+        self.assertEqual(a.entries, b.entries)
+        self.assertEqual([(e['login'], S.signs_in(e, a.shown())) for e in a.shown() if e['now']['number'] > 2],
+                         [('(2)', ''), ('me (2)', 'me'), ('x' * 95 + ' (2)', 'x' * 95 + ' yz')])
+        self.assertEqual({e['now']['number'] for e in a.shown()}, set(range(6)))
+        self.assertEqual((a.merge(theirs), a.merge(theirs, earlier=True)), (0, 0))
+        self.assertEqual(S.Sites.open(a.seal(branches(1), 0, 1), branches(1), 0, 1).entries, a.entries)
 
     def test_a_name_reads_the_same_everywhere(self):
         """Python and Java each know other characters.  The list says itself which ones do not print."""

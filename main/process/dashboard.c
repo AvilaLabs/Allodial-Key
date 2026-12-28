@@ -773,7 +773,9 @@ static void handle_passphrase_prefs()
 
     // If user updated the passphrase settings, save the new settings
     if (freq != keychain_get_passphrase_freq() || type != keychain_get_passphrase_type()) {
-        keychain_set_passphrase_frequency(freq);
+        if (freq != keychain_get_passphrase_freq()) {
+            keychain_choose_passphrase_frequency(freq);
+        }
         keychain_set_passphrase_type(type);
         keychain_persist_key_flags();
     }

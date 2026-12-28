@@ -82,8 +82,9 @@ static slots_t kset = { .n = 1, .m = 1 };
 #define MAIN_HAS_SLOTS 1
 // Replacing seed 1 takes three writes, and the power can go between them.  The seeds blob comes first, with the old
 // seed and the side that the new main blob will have: each new one has the other side than the one before.  If they
-// differ at load the replacement did not finish, and slot 1 is as it was.  The passphrase setting is a third entry, so
-// until that is written the main blob says what it has to become.
+// differ at load the replacement did not finish, and slot 1 is as it was.  The side stays when the other seeds go, or
+// removing an old seed that is interrupted would look the same.  The passphrase setting is a third entry, so
+// until that is written the main blob says what it has to become, unless the owner has chosen one since.
 #define MAIN_SIDE 2
 #define MAIN_SET_PASSPHRASE 4
 #define MAIN_ASK 8
@@ -186,6 +187,12 @@ void keychain_set_passphrase_frequency(const passphrase_freq_t freq)
     default:
         JADE_LOGE("Unexpected passphrase frequency flag ignored: %u", freq);
     }
+}
+
+void keychain_choose_passphrase_frequency(const passphrase_freq_t freq)
+{
+    keychain_set_passphrase_frequency(freq);
+    key_flags |= KEY_FLAGS_OWNER_CHOSE;
 }
 
 passphrase_freq_t keychain_get_passphrase_freq(void)
@@ -726,8 +733,7 @@ static uint8_t main_mark(const uint8_t* clear, size_t* len)
     JADE_ASSERT(len);
     const size_t n = *len;
     if ((n != BIP39_ENTROPY_LEN_128 + 1 && n != BIP39_ENTROPY_LEN_256 + 1 && n != SERIALIZED_KEY_LEN + 1)
-        || !(clear[n - 1] & MAIN_HAS_SLOTS)
-        || (clear[n - 1] & ~(MAIN_HAS_SLOTS | MAIN_SIDE | MAIN_SET_PASSPHRASE | MAIN_ASK))) {
+        || !clear[n - 1] || (clear[n - 1] & ~(MAIN_HAS_SLOTS | MAIN_SIDE | MAIN_SET_PASSPHRASE | MAIN_ASK))) {
         return 0;
     }
     --*len;
@@ -737,7 +743,7 @@ static uint8_t main_mark(const uint8_t* clear, size_t* len)
 // The passphrase setting that a main blob asks for (in memory)
 static void follow_mark(const uint8_t mark)
 {
-    if (mark & MAIN_SET_PASSPHRASE) {
+    if ((mark & MAIN_SET_PASSPHRASE) && !(key_flags & KEY_FLAGS_OWNER_CHOSE)) {
         keychain_set_passphrase_frequency((mark & MAIN_ASK) ? PASSPHRASE_ALWAYS : PASSPHRASE_NEVER);
     }
 }
@@ -762,7 +768,7 @@ static bool mark_main(const uint8_t* aeskey, const size_t aeslen, const bool has
         && get_decrypted_payload(aeskey, aeslen, enc, enc_len, clear, sizeof(clear), &len);
     if (ok) {
         const uint8_t mark = main_mark(clear, &len);
-        const uint8_t want = has_slots ? MAIN_HAS_SLOTS | (mark & MAIN_SIDE) : 0;
+        const uint8_t want = (has_slots ? MAIN_HAS_SLOTS : 0) | (mark & MAIN_SIDE);
         if (mark & MAIN_SET_PASSPHRASE) {
             follow_mark(mark);
             ok = keychain_persist_key_flags();
@@ -1209,6 +1215,18 @@ bool keychain_replace_first(const keychain_t* keydata, const char* mnemonic, con
         || mnemonic_entropy_len || kset.old[0].present || !keychain_has_pin()) {
         return false;
     }
+    // A setting that the owner chose before now does not count over the one of this replacement
+    if (key_flags & KEY_FLAGS_OWNER_CHOSE) {
+        const uint8_t flags = key_flags;
+        bool cleared = mark_main(aeskey, aeslen, slots_needed()); // (nothing older is left to set)
+        key_flags &= ~KEY_FLAGS_OWNER_CHOSE;
+        cleared = cleared && keychain_persist_key_flags();
+        if (!cleared) {
+            key_flags = flags;
+            JADE_LOGE("Failed to replace seed 1");
+            return false;
+        }
+    }
     const bool once = passphrase_once;
     slots_t* const snap = slots_snapshot();
     keychain_t* const old_keydata = JADE_MALLOC(sizeof(keychain_t));
@@ -1242,9 +1260,7 @@ bool keychain_replace_first(const keychain_t* keydata, const char* mnemonic, con
         keychain_set(old_keydata, userdata, false);
         passphrase_once = once;
         memcpy(&kset, snap, sizeof(kset));
-        if (!keychain_encrypt_and_save_slots(aeskey, aeslen)) {
-            JADE_LOGE("Failed to put back the key set in storage");
-        }
+        // What is stored stays, as after a cut of the power: the next unlock sees whether the new seed got there
     } else {
         // The passphrase setting follows the seed: asked for (always) or not
         if (!mark_main(aeskey, aeslen, true)) {
@@ -1293,7 +1309,7 @@ bool keychain_load(const uint8_t* aeskey, const size_t aeslen)
         SENSITIVE_PUSH(sclear, AES_PADDED_LEN(SLOTS_BLOB_MAX_LEN));
         size_t sclear_len = 0;
         bool present = false;
-        const bool due = mark;
+        const bool due = mark & MAIN_HAS_SLOTS;
         const bool ok = keychain_read_slots_blob(aeskey, aeslen, sclear, AES_PADDED_LEN(SLOTS_BLOB_MAX_LEN), &sclear_len, &present)
             && (present ? keychain_load_slots(sclear, sclear_len) : !due);
         SENSITIVE_POP(sclear);

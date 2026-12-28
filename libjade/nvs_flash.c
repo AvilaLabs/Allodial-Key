@@ -130,7 +130,8 @@ esp_err_t libjade_save_nvs(uint8_t** output, size_t* output_len)
 }
 
 // For tests of what a cut of the power leaves: the storage as it was after each write since libjade_watch_nvs.
-// The write numbered `fail` from there on fails, as one to a worn flash would (0: none does).
+// The write numbered `fail` from there on fails, as one to a worn flash would (0: none does).  With 256 added it is
+// done, and only said to have failed (ESP_ERR_NVS_REMOVE_FAILED).
 #define NVS_WATCHED_MAX 64
 static struct {
     uint8_t* image;
@@ -139,6 +140,7 @@ static struct {
 static size_t nvs_num_watched;
 static bool nvs_watching;
 static size_t nvs_fail;
+static bool nvs_fail_done;
 
 static void nvs_written(void)
 {
@@ -156,7 +158,8 @@ void libjade_watch_nvs(const size_t fail)
         free(nvs_watched[--nvs_num_watched].image);
     }
     nvs_watching = true;
-    nvs_fail = fail;
+    nvs_fail = fail & 0xff;
+    nvs_fail_done = fail & 0x100;
 }
 
 bool libjade_get_watched_nvs(const size_t step, const uint8_t** image, size_t* len)
@@ -179,11 +182,13 @@ esp_err_t nvs_open(const char* ns, nvs_open_mode_t open_mode, nvs_handle_t* out_
 
 esp_err_t nvs_set_blob(nvs_handle_t handle, const char* key, const void* value, size_t length)
 {
-    if (nvs_fails() || wally_map_replace(handle, (const unsigned char*)key, strlen(key), value, length) != WALLY_OK) {
+    const bool fails = nvs_fails();
+    if ((fails && !nvs_fail_done)
+        || wally_map_replace(handle, (const unsigned char*)key, strlen(key), value, length) != WALLY_OK) {
         return ESP_FAIL;
     }
     nvs_written();
-    return ESP_OK;
+    return fails ? ESP_FAIL : ESP_OK;
 }
 
 // A simplified emulation of nvs_find_key with no type support.

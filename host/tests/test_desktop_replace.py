@@ -18,7 +18,7 @@ from authority import passwords as W
 from authority import sites as S
 from authority.secret_store import FileStore, everyday_record, get_everyday, put_everyday
 from authority.server import Client, Recognizer, make_server
-from desktop import computers, hot, replace, setup, telling
+from desktop import carry, computers, hot, replace, setup, telling
 from tests import test_desktop_key as D
 from tests import test_desktop_passwords as P
 from tests import test_desktop_window as V
@@ -105,6 +105,56 @@ class Keeping(unittest.TestCase):
         for which, seed in (('now', SEEDS[1]), ('before', SEEDS[0])):
             how = sites.entries[b][which]
             self.assertEqual(replace.password_key(self.dev, 'bank.example', how), W.device_key([seed], 0, 'bank.example', how['number']))
+
+    def test_what_the_key_itself_tells_counts(self):
+        """computers.json is lost, or this computer was stopped before it was written."""
+        replace.move(self.dev, self.home, self.store)
+        path = os.path.join(self.home, computers.NAME)
+        with open(path) as f:
+            before = f.read()
+        self.dev.another_seed()
+        replace.move(self.dev, self.home, self.store)
+        for left in before, '', '{"names": 1}', None:
+            os.unlink(path)
+            if left is not None:
+                with open(path, 'w') as f:
+                    f.write(left)
+            replace.heal(self.home, self.store)
+            book = computers.Book(self.home)
+            self.assertEqual((book.generation, book.seeds), (1, MARKS[1:]))
+        self.assertEqual(replace.following(self.store, book, 1), 2)
+
+    def test_a_number_that_was_only_told(self):
+        replace.move(self.dev, self.home, self.store)
+        book = computers.Book(self.home)
+        book.heard = 3
+        book.save()
+        replace.heal(self.home, self.store)
+        book = computers.Book(self.home)
+        self.assertEqual((book.generation, book.known, replace.following(self.store, book, 0)), (0, 3, 4))
+
+    def test_a_damaged_list_and_the_one_on_the_device(self):
+        replace.move(self.dev, self.home, self.store)
+        sites = S.Sites()
+        sites.add('a.example', self.now)
+        self.keep(sites)
+        self.dev.carried = b''
+        carry.sync(self.dev, self.home, self.store)
+        path = os.path.join(self.home, S.NAME)
+        with open(path, 'rb') as f:
+            raw = f.read()
+        for n, name in enumerate(('sites.damaged', 'sites.damaged2')):
+            S.write(path, raw[:len(raw) // 2 + n])
+            self.assertEqual(carry.sync(self.dev, self.home, self.store), 1)
+            self.assertEqual([e['site'] for e in self.list().shown()], ['a.example'])
+            with open(os.path.join(self.home, name), 'rb') as f:
+                self.assertEqual(f.read(), raw[:len(raw) // 2 + n])
+        S.write(path, raw[:100])        # and nothing takes the place of it if there is none on the device
+        self.dev.carried = b''
+        with self.assertRaises(S.SitesError):
+            carry.sync(self.dev, self.home, self.store)
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), raw[:100])
 
     def test_which_seeds(self):
         book = computers.Book(self.home)
@@ -271,7 +321,7 @@ class Page(P.Page):
         self.until(lambda: self.key.everydayNumber == 2)
         self.settle()
         self.assertEqual((self.key.error, self.key.everydayNumber, self.key.due), ('', 2, 1))
-        self.assertTrue(self.shows('One password is still'))
+        self.assertTrue(self.shows('One password or passkey is still'))
         self.picture('key-replaced')
         self.click('See which')
         self.ready()

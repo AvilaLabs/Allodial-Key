@@ -147,6 +147,12 @@ def show(pages):
     print('Step through every page, then accept (or press X to refuse)...')
 
 
+class FileDamaged(ValueError):
+    def __init__(self, path: str):
+        super().__init__(f'The file {path} is damaged or cannot be read. If you have a backup of its folder, put the file back from '
+                         'there.')
+
+
 class Home:
     def __init__(self, path: str):
         self.path = path
@@ -173,11 +179,17 @@ class Home:
             raise SystemExit(f'no {name} in {self.path}: fetch it from the device first')
 
     def load_optional(self, name: str) -> dict:
+        """{} if there is none, and FileDamaged if it cannot be made out."""
         try:
             with open(self._file(name)) as f:
-                return json.load(f)
+                d = json.load(f)
         except FileNotFoundError:
             return {}
+        except (OSError, ValueError, RecursionError):
+            d = None
+        if not isinstance(d, dict):
+            raise FileDamaged(self._file(name))
+        return d
 
     def watchonly(self, wallet: int):
         d = self.load(f'watchonly-{wallet}.json')
@@ -385,7 +397,8 @@ def open_holder(a, home: Home, store):
                 home.save(name, out)
                 out['kept_generations'] = sorted(others)
             if holder.generation != stored[0]:
-                put_everyday(store(), w, secret_everyday_record(w, holder.generation, holder.kept[holder.generation]))
+                put_everyday(store(), w, dict(secret_everyday_record(w, holder.generation, holder.kept[holder.generation]),
+                                              **getattr(a, 'beside_key', {})))
                 stored[0] = holder.generation
             for g in unused:
                 store().delete('everyday', f'{w}-{g}')

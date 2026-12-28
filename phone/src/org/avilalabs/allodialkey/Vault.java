@@ -112,7 +112,8 @@ final class Vault {
             g.updateAAD(AAD);
             plain = g.doFinal(raw, 12, raw.length - 12);
             Keep k = Keep.read(plain);
-            if (file(c, "list").exists()) k.load(list(c, k));
+            byte[] list = list(c, k);
+            if (list != null) k.load(list);
             if (file(c, "synced").exists()) k.synced(Files.readAllBytes(file(c, "synced").toPath()));
             keep = k;
         } catch (UserNotAuthenticatedException e) {
@@ -126,14 +127,16 @@ final class Vault {
         }
     }
 
-    /** The list; or, if the app was stopped between its two files, the one that was about to take its place. */
+    /** The list; or, if the app was stopped between its two files, the one that was about to take its place.  Null if
+     * there is none. */
     private static byte[] list(Context c, Keep k) throws IOException {
-        byte[] now = Files.readAllBytes(file(c, "list").toPath());
+        File f = file(c, "list");
+        byte[] now = f.exists() ? Files.readAllBytes(f.toPath()) : null;
         File due = file(c, "list.due");
         if (due.exists()) {
             byte[] later = Files.readAllBytes(due.toPath());
             // the older one may still open too, and lacks which seeds were replaced
-            if (k.opens(later) && (!k.opens(now) || k.isOfNow(later) && !k.isOfNow(now))) return later;
+            if (k.opens(later) && (now == null || !k.opens(now) || k.isOfNow(later) && !k.isOfNow(now))) return later;
         }
         return now;
     }

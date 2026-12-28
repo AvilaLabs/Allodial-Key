@@ -490,8 +490,8 @@ class SetupUi(unittest.TestCase):
 
     # -- adding seeds ----------------------------------------------------------------------------------------
 
-    def once(self):
-        """Unlock with a passphrase that is asked for this once."""
+    def once(self, turns=1):
+        """Unlock with a passphrase that is asked for this once, or with 2 turns always from now on."""
         self.ui.call('logout')
         self.step('right', 2, name='once-locked-options')
         self.step(name='once-menu')
@@ -499,7 +499,7 @@ class SetupUi(unittest.TestCase):
         self.step(name='once-frequency')
         self.step('right', name='once-frequency-item')
         self.step(name='once-choose')
-        self.step('right', name='once-chosen')
+        self.step('right', turns, name='once-chosen')
         self.step(name='once-done')
         self.step('left', name='once-back')
         self.step(name='once-left')
@@ -908,6 +908,54 @@ class SetupUi(unittest.TestCase):
         self.one_seed_wallet()
         self.everywhere(self.replacing(None, passphrase='ask'))
 
+    def test_a_passphrase_setting_chosen_after_a_cut(self):
+        """The new seed's own setting may still have to be stored.  What its owner chose at the locked screen since then counts."""
+        self.one_seed_wallet()
+        start = self.ui.libjade('get_nvs')
+        self.ui.libjade('watch_nvs')
+        self.replacing(None)()
+        images = []
+        while True:
+            try:
+                images.append(self.ui.libjade('get_watched_nvs', step=len(images)))
+            except RuntimeError:
+                break
+        seen = 0
+        for turns in 1, 2:
+            for i, image in enumerate(images[-4:]):
+                if self.from_storage(image)[1] != [owner_key(15)]:
+                    continue
+                with self.subTest(turns=turns, cut=i - 4):
+                    seen += 1
+                    self.ui.call('logout')
+                    self.ui.libjade('set_nvs', bytes=image)
+                    self.once(turns)
+                    self.assertEqual(self.slot_key(1), owner_key(15, 'pass1'))
+                    self.logout_and_unlock()
+                    self.assertEqual(self.slot_key(1), owner_key(15, 'pass1' if turns == 2 else ''))
+        self.assertGreater(seen, 4)
+        # and a replacement after that has its own again, in each case
+        self.from_storage(start)
+        self.ui.call('logout')
+        self.once(2)
+        self.everywhere(self.replacing(None))
+        self.logout_and_unlock()
+        self.assertEqual(self.slot_key(1), owner_key(15))
+
+    def test_written_and_said_to_have_failed(self):
+        self.one_seed_wallet()
+        start = self.ui.libjade('get_nvs')
+        self.replacing(None)()
+        after = self.view()
+        for i in range(1, 9):
+            with self.subTest(write=i):
+                self.from_storage(start)
+                self.ui.libjade('watch_nvs', fail=256 + i)
+                self.replacing(None)()
+                self.ui.libjade('watch_nvs')
+                self.assertEqual(self.view(), after)
+                self.assertEqual(self.from_storage(self.ui.libjade('get_nvs')), after)
+
     def test_cut_while_replacing_seed_1_that_had_a_passphrase(self):
         self.set_up_two_of_three(('ask', 'none', 'none'))
         self.everywhere(self.replacing(1))
@@ -937,10 +985,13 @@ class SetupUi(unittest.TestCase):
 
     def test_cut_while_removing_the_old_seed(self):
         self.one_seed_wallet()
-        self.replace(None)
-        self.finish_replace()
-        self.leave_options(after_action=True)
+        for _ in range(2):      # the second time the stored keys have the other side (MAIN_SIDE)
+            self.replacing(None)()
+            self.everywhere(self.removing())
+            if self.keyset()[3]:
+                self.removing()()
 
+    def removing(self):
         def act():
             self.to_options()
             self.step('right')
@@ -950,7 +1001,7 @@ class SetupUi(unittest.TestCase):
             self.step()
             self.step()
             self.leave_options(after_action=True)
-        self.everywhere(act)
+        return act
 
 
 if __name__ == '__main__':

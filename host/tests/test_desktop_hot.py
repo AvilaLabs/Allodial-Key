@@ -1066,6 +1066,8 @@ class Page(A.Page):
         self.assertEqual((self.hot.erasable, list(self.hot.left)), (False, ['c.example']))
         self.picture('hot-one-left')
         self.click('Leave it behind')
+        self.click('Its account may be lost. Leave it?')
+        V.wait(700)      # not with a double click
         self.assertEqual(list(self.hot.left), ['c.example'])
         self.click('Its account may be lost. Leave it?')
         self.until(lambda: self.hot.erasable)
@@ -1073,8 +1075,10 @@ class Page(A.Page):
         self.assertIn('Left behind: c.example', self.says())
         self.picture('hot-erase')
         self.click('Erase the old seed')
+        V.wait(100)
+        self.click('Erase it for good')
+        V.wait(700)
         self.assertIsNotNone(self.store.get('seed', '0'))
-        V.wait(600)      # not with a double click
         self.click('Erase it for good')
         self.settle()
         self.assertEqual((self.hot.error, self.store.get('seed', '0'), self.hot.moving), ('', None, False))

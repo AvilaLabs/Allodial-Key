@@ -73,8 +73,7 @@ final class SitePage extends Page {
                 redraw();
                 return;
             }
-            act(() -> Vault.keep.sites().remove(id));
-            on.leave(this, on.getString(R.string.removed, e.site));
+            if (act(() -> Vault.keep.sites().remove(id))) on.leave(this, on.getString(R.string.removed, e.site));
         });
     }
 
@@ -158,15 +157,18 @@ final class SitePage extends Page {
 
     private interface Act { void run() throws Trouble; }
 
-    private void act(Act a) {
+    /** Whether it was done and kept. */
+    private boolean act(Act a) {
         open = password = copied = null;
         sure = false;
         try {
             a.run();
             Vault.saveList(on);
             redraw();
+            return true;
         } catch (Trouble t) {
             trouble(t);
+            return false;
         }
     }
 

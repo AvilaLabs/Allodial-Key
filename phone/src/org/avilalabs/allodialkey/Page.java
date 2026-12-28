@@ -10,6 +10,7 @@ import org.avilalabs.allodialkey.core.Trouble;
 
 /** One screen of the app.  It is drawn anew when something changes. */
 abstract class Page {
+    private static final int BUSY_MS = 300_000;
     final MainActivity on;
     private LinearLayout box;       // what is drawn into
     private CharSequence note;
@@ -103,6 +104,12 @@ abstract class Page {
         note = on.words(t);
         bad = true;
         redraw();
+    }
+
+    /** The screen stays on while the person is busy with something beside the phone, but not all night. */
+    static void keepOn(View v) {
+        v.setKeepScreenOn(true);
+        v.postDelayed(() -> v.setKeepScreenOn(false), BUSY_MS);
     }
 
     // -- what it is made of

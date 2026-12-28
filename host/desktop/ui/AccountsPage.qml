@@ -119,7 +119,6 @@ Item {
                 ColumnLayout {
                     id: row
                     required property var modelData
-                    property bool sure: false
                     readonly property bool wrong: modelData.text !== ''
                     Layout.fillWidth: true
                     Layout.maximumWidth: 620
@@ -144,7 +143,7 @@ Item {
                         Pill { visible: row.modelData.behind !== '' && row.modelData.state !== 'changed'; soft: true; text: 'Give it the new key'; enabled: !page.working; onClicked: page.accounts.renew(row.modelData.did) }
                         Pill { visible: row.modelData.state === 'below' && row.modelData.behind === ''; soft: true; text: 'Put the device\'s first'; enabled: !page.working; onClicked: page.accounts.renew(row.modelData.did) }
                         Pill { visible: (row.modelData.state === 'other' || row.modelData.state === 'out') && row.modelData.behind === ''; soft: true; text: 'Check with the device'; enabled: !page.working; onClicked: page.accounts.renew(row.modelData.did) }
-                        Pill { plain: !row.sure; soft: row.sure; text: row.sure ? 'Stop looking after it?' : 'Remove from the app'; enabled: !page.working; Accessible.name: text + ' ' + row.modelData.name; onClicked: if (row.sure) page.accounts.remove(row.modelData.did); else row.sure = true }
+                        Twice { plain: !sure; soft: sure; text: sure ? 'Stop looking after it?' : 'Remove from the app'; enabled: !page.working; Accessible.name: text + ' ' + row.modelData.name; onAgreed: page.accounts.remove(row.modelData.did) }
                     }
                 }
             }

@@ -6,6 +6,7 @@ import os
 
 from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
 
+from authority.cli import FileDamaged
 from authority.secret_store import SecretStoreError, make_store
 
 from . import hot, replace, words
@@ -33,7 +34,7 @@ class Hot(QObject, Worker):
         self._now = {'state': hot.NONE, 'left': [], 'behind': [], 'erasable': False, 'twin': False}
         try:
             self._now = self.look(self._store())
-        except (SecretStoreError, OSError):
+        except (SecretStoreError, FileDamaged, OSError):
             pass                # said when something is done
         self.opened.connect(self._on_opened, Qt.QueuedConnection)
 

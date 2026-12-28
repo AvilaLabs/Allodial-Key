@@ -6,6 +6,7 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.widget.TextView;
 import java.io.IOException;
 
 import org.avilalabs.allodialkey.core.Device;
@@ -56,7 +57,8 @@ final class Cable extends Page {
 
     @Override void draw() {
         title(on.getText(R.string.cable));
-        say(on.getText(why)).setKeepScreenOn(true);
+        TextView words = say(on.getText(why));
+        if (failed == null) keepOn(words);
         if (failed != null) {
             say(on.words(failed), R.color.red,
                 24).setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);

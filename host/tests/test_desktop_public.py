@@ -595,8 +595,7 @@ class Page(Somewhere, V.Window):
         self.click('Look now')
         self.idle()
         self.assertEqual(self.accounts.trouble, '')
-        self.click('Remove from the app')
-        self.click('Stop looking after it?')
+        self.twice('Remove from the app', 'Stop looking after it?')
         self.assertEqual(self.accounts.accounts, [])
 
     def test_another_seed(self):

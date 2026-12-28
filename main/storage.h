@@ -18,6 +18,7 @@
 #define KEY_FLAGS_AUTO_DEFAULT_PASSPHRASE 0x1
 #define KEY_FLAGS_USER_TO_ENTER_PASSPHRASE 0x2
 #define KEY_FLAGS_WORDLIST_PASSPHRASE 0x4
+#define KEY_FLAGS_OWNER_CHOSE 0x8 // the setting was chosen after seed 1 was last replaced (see MAIN_SET_PASSPHRASE)
 
 // A holder record: id (16 bytes), tag (32), and the wallet key wrapped under the
 // holder's key (96: iv and padded ciphertext 64, hmac 32).  Up to HOLDERS_MAX are

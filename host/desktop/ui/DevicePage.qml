@@ -273,18 +273,17 @@ Item {
                             RowLayout {
                                 id: still
                                 required property string modelData
-                                property bool sure: false
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 36
                                 spacing: 12
                                 Text { text: still.modelData; color: Theme.ink; font.pixelSize: 15; textFormat: Text.PlainText; elide: Text.ElideMiddle; Layout.fillWidth: true }
-                                Pill {
-                                    plain: !still.sure
-                                    soft: still.sure
+                                Twice {
+                                    plain: !sure
+                                    soft: sure
                                     enabled: !page.working
-                                    text: still.sure ? 'Its account may be lost. Leave it?' : 'Leave it behind'
+                                    text: sure ? 'Its account may be lost. Leave it?' : 'Leave it behind'
                                     Accessible.name: text + ' ' + still.modelData
-                                    onClicked: if (still.sure) page.hot.leaveBehind(still.modelData); else still.sure = true
+                                    onAgreed: page.hot.leaveBehind(still.modelData)
                                 }
                             }
                         }
@@ -295,12 +294,12 @@ Item {
                         }
                         RowLayout {
                             id: wipe
-                            property bool sure: false
+                            property alias sure: erase.sure
                             visible: page.hot.erasable
                             onVisibleChanged: sure = false
                             Layout.topMargin: 12
                             spacing: 8
-                            Pill { soft: true; text: wipe.sure ? 'Erase it for good' : 'Erase the old seed'; enabled: !page.working && !page.hot.busy; onClicked: if (wipe.sure) page.hot.erase(); else wipe.sure = true }
+                            Twice { id: erase; soft: true; text: sure ? 'Erase it for good' : 'Erase the old seed'; enabled: !page.working && !page.hot.busy; onAgreed: page.hot.erase() }
                             Pill { visible: wipe.sure; plain: true; text: 'Cancel'; onClicked: wipe.sure = false }
                         }
                         Line {}

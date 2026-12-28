@@ -119,13 +119,21 @@ You may have replaced the everyday key because somebody stole it, and they could
 make up a list. So a copy made with an earlier key can add sites, but it can't change anything about
 one you have already. If such a copy says that a site got another password later, the app can't know
 if that was you on another computer, so it shows both. The one from the copy has "(2)" behind the
-name, and it goes away once your computers have synced. A site you removed in the meantime can come
-back this way. A copy from an earlier key also can't fill up your list, because once the device's
-copy is half full the app adds nothing more from one.
+name. The same happens if you gave a site a new password on a computer that didn't have the new key
+yet. When your computers have synced, the "(2)" goes away if the entry itself has that password. If
+it stays, one of the two is what the site has, and you can remove the other. A site you removed in
+the meantime can come back this way. A copy from an earlier key also can't fill up your list,
+because once the device's copy is half full the app adds nothing more from one.
 
-A computer's clock can be wrong, so every change is dated later than the one before it, whatever the
-clock says. Somebody who had your key could still have dated a change so far ahead that nothing
-comes after it. When you replace the key, every date past the year 2100 is set back to the start.
+To know which of two changes came later, each one is dated in `changed`. The date starts with the
+number of the everyday key you had when you made the change, and the time on the clock comes after
+that. So whatever you do with a new key counts as later than anything done with an old one. Somebody
+who stole the old key can write any time they like, and it still comes before. A computer's clock can
+be wrong too, so a change is always dated later than the version it replaces, whatever the clock
+says.
+
+If the list on your computer is damaged, the app doesn't write over it. It takes the list from the
+device, or from a copy you open, and puts the damaged file aside as `sites.damaged`.
 
 If you add the same site separately on two computers, the two entries become one when the lists
 meet. After that, a copy from before can bring the site back once you've removed it. We haven't

@@ -11,6 +11,7 @@ Rectangle {
     property string ready: ''       // the question that has been in view long enough to be read
     readonly property bool working: asked.busy || key.working
     visible: asked.asking
+    onVisibleChanged: if (visible) forceActiveFocus()
     color: Theme.main
 
     Timer { id: pause; interval: 700; onTriggered: page.ready = page.asked.question }

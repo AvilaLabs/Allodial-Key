@@ -203,10 +203,13 @@ class Passwords(QObject, Worker):
 
     @Slot(QUrl)
     def readExport(self, file: QUrl):
-        path = local_path(file)
+        path, read = local_path(file), []
+
+        def first():        # without the list's lock: a long one takes a while
+            read[:] = moving.read_export(_to_file(paper.content, path, moving.FILE_MAX))
 
         def work(sites, now):
-            found, skipped = moving.read_export(_to_file(_bytes, path, moving.FILE_MAX))
+            found, skipped = read
             before = len(self._waiting)
             self._waiting = moving.settled(moving.join(self._waiting, found), sites)
             self._export = path
@@ -214,7 +217,7 @@ class Passwords(QObject, Worker):
             said = _sites(n, 'to move') if n else 'No site in it was new.'
             return said + (f' {skipped} {"entries have" if skipped > 1 else "entry has"} no address of a site and stayed out.' if skipped else '')
         if path:
-            self._do(work, save=False, say=True)
+            self._do(work, save=False, say=True, first=first)
 
     @Slot()
     def deleteExport(self):
@@ -328,7 +331,7 @@ class Passwords(QObject, Worker):
             store = make_store(self._store_kind, self._home)
             n = sites.merge(self._opened(copy[0], store), earlier=_number(copy[0]) < now.generation)
             return 'Nothing in it was new.' if not n else _sites(n, 'added or brought up to date')
-        self._do(work, say=True, again=lambda: self._open_copy(paths), first=first)
+        self._do(work, say=True, again=lambda: self._open_copy(paths), first=first, instead=True)
 
     def _opened(self, raw: bytes, store) -> S.Sites:
         generation = _number(raw)
@@ -340,9 +343,10 @@ class Passwords(QObject, Worker):
             raise NeedsKey(generation, raw)
         return S.opened_by(keys, lambda b: _open(raw, b, generation))[1]
 
-    def _do(self, act, save: bool = True, choose: bool = False, say: bool = False, again=None, first=None):
+    def _do(self, act, save: bool = True, choose: bool = False, say: bool = False, again=None, first=None, instead: bool = False):
         """Open the list, do something with it, and keep it.  `act` gets the list, and what
-        a password would be made with now.  `first`: what to do before anything is opened."""
+        a password would be made with now.  `first`: what to do before anything is opened.
+        `instead`: go on with an empty list if the one here is damaged."""
         def work():
             if first:
                 first()
@@ -355,8 +359,17 @@ class Passwords(QObject, Worker):
             self._box = copies.Box(now, lambda g: replace.keys(store, g))
             with S.locked(self._home):
                 raw = S.read(self._home)
+                aside = False
                 try:
-                    sites = S.Sites() if raw is None else self._opened(raw, store)
+                    try:
+                        sites = S.Sites() if raw is None else self._opened(raw, store)
+                    except (NeedsKey, S.NewerApp):
+                        raise
+                    except S.SitesError:
+                        if not instead:
+                            raise
+                        sites, aside = S.Sites(), True
+                    sites.generation = generation
                     self._waiting = self._read_waiting(store, sites)
                     begun = {e['id'] for e in self._waiting}
                     out = act(sites, now)
@@ -365,6 +378,8 @@ class Passwords(QObject, Worker):
                     self._needs, self._wants = e, (e.generation, name)
                     return
                 none = {e['id'] for e in self._waiting} <= begun
+                if aside:
+                    replace.set_aside(self._home)
                 if not none:       # what the list gets for a site that waits is known here first (moving.settled)
                     moving.keep(self._home, self._waiting, branches, generation)
                 if save or (raw is not None and S.Sites.head(raw)['generation'] != generation):
@@ -490,11 +505,6 @@ def _to_file(do, *a):
         return do(*a)
     except OSError as e:
         raise S.SitesError(f'That file or folder cannot be used: {e.strerror or e}.') from None
-
-
-def _bytes(path: str, most: int) -> bytes:
-    with open(path, 'rb') as f:
-        return f.read(most + 1)
 
 
 def _number(raw: bytes) -> int:

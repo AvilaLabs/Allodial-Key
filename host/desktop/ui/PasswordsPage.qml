@@ -298,13 +298,12 @@ Item {
                             enabled: !page.working
                             onClicked: actions.styles = true
                         }
-                        Pill {
-                            property bool sure: false
+                        Twice {
                             plain: !sure
                             text: sure ? 'Remove it from the list?' : 'Remove'
                             enabled: !page.working
                             onVisibleChanged: sure = false
-                            onClicked: { if (sure) page.list.remove(row.modelData.id); else sure = true }
+                            onAgreed: page.list.remove(row.modelData.id)
                         }
                     }
                     Text {

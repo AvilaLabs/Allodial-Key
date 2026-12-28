@@ -169,8 +169,10 @@ class Page(D.Page):
         self.click('Keep the old one')
         self.ready()
         self.click('Remove')
-        V.wait(60)
-        self.assertEqual(len(self.page.sites), 1)       # asked first
+        self.click('Remove it from the list?')
+        V.wait(700)
+        self.ready()
+        self.assertEqual(len(self.page.sites), 1)       # not with a double click
         self.click('Remove it from the list?')
         self.ready()
         self.assertEqual(self.page.sites, [])
@@ -198,11 +200,30 @@ class Page(D.Page):
             self.picture('passwords-passkey' + ('-old' if entry == old else ''))
             for word in 'Copy', 'Show', 'Change password', 'Make it device only', 'The site won\'t accept it':
                 self.assertEqual(pills(word), word == 'Copy', word)       # the one of the password
-            self.click('Remove')
-            V.wait(60)
-            self.click('Remove it from the list?')
+            self.twice('Remove', 'Remove it from the list?')
             self.ready()
         self.assertEqual([e['kind'] for e in self.page.sites], ['everyday'])
+
+    def test_keys_do_not_reach_what_a_question_covers(self):
+        self.start()
+        self.add('shop.example', 'me')
+        (change,) = [b for b in self.shown('text', 'Change password') if b.property('plain') is not None]
+        self.bring(change)
+        change.forceActiveFocus()
+        asked = self.approvals._desk.ask({'action': 'signin', 'context': 'evil.example', 'challenge': '00' * 32,
+                                          'return': 'https://evil.example/', 'address': ''})
+        asked.watched = 1
+        V.wait(900)
+        self.assertTrue(self.approvals.asking)
+        at = []
+        for i in range(5):
+            V.QTest.keyClick(self.win, V.Qt.Key_Space if i == 0 else V.Qt.Key_Tab)
+            V.wait(30)
+            at.append(self.win.activeFocusItem().property('text'))
+        self.ready()
+        self.assertEqual((self.page.sites[0]['due'], self.approvals.asking), ('', True))
+        self.assertLessEqual(set(at), {None, 'Approve', 'Deny'})
+        self.assertIn('Approve', at)
 
     def test_what_is_typed_wrong(self):
         self.start()

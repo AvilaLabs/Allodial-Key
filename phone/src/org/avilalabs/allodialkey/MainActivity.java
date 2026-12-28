@@ -1,6 +1,5 @@
 package org.avilalabs.allodialkey;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -23,7 +22,7 @@ import org.avilalabs.allodialkey.core.Trouble;
 import org.avilalabs.allodialkey.core.Trouble.What;
 
 /** The app's window: a stack of pages, and what they share. */
-public final class MainActivity extends Activity {
+public final class MainActivity extends Front {
     private static final int SAVE = 1, OPEN = 2, CAMERA = 3;
     static final int FILL = 4;
     private final Deque<Page> pages = new ArrayDeque<>();
@@ -82,6 +81,11 @@ public final class MainActivity extends Activity {
         } else {
             pages.peek().note(getText(R.string.fill_not_set_up));
         }
+    }
+
+    @Override public void onWindowFocusChanged(boolean has) {
+        super.onWindowFocusChanged(has);
+        if (has) Clip.sweep(this);
     }
 
     @Override protected void onStart() {
@@ -261,10 +265,10 @@ public final class MainActivity extends Activity {
         if (how != RESULT_OK || data == null || data.getData() == null) return;
         Uri at = data.getData();
         try {
-            if (what == SAVE && copy != null) {
-                try (OutputStream out = getContentResolver().openOutputStream(at, "wt")) { out.write(copy); }
-                copy = null;
-                pages.peek().note(getText(R.string.copy_saved));
+            if (what == SAVE) {
+                // Android may have stopped the app meanwhile, and the file is there already, with nothing in it
+                if (copy != null || Vault.keep != null) writeCopy(at);
+                else afterUnlock = () -> writeCopy(at);
             } else if (what == OPEN) {
                 byte[] raw = read(at);
                 Runnable take = () -> Take.list(this, pages.peek(), raw);
@@ -274,6 +278,19 @@ public final class MainActivity extends Activity {
         } catch (IOException | RuntimeException e) {
             pages.peek().trouble(new Trouble(What.FILE));
         }
+    }
+
+    private void writeCopy(Uri at) {
+        try {
+            if (copy == null) copy = Vault.keep.sealedList();
+            try (OutputStream out = getContentResolver().openOutputStream(at, "wt")) { out.write(copy); }
+            pages.peek().note(getText(R.string.copy_saved));
+        } catch (Trouble t) {
+            pages.peek().trouble(t);
+        } catch (IOException | RuntimeException e) {
+            pages.peek().trouble(new Trouble(What.FILE));
+        }
+        copy = null;
     }
 
     private byte[] read(Uri at) throws IOException {

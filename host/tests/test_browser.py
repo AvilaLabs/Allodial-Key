@@ -256,7 +256,7 @@ class Helper(Talking):
         b = self.sites.add('bank.example', now(), 'me')['id']
         self.save()
         self.assertEqual(self.ask('look', 'www.shop.example'), {'is': 'accounts', 'name': 'shop.example', 'accounts': [
-            {'id': a, 'site': 'shop.example', 'login': 'me', 'kind': 'everyday', 'changing': False}]})
+            {'id': a, 'site': 'shop.example', 'login': 'me', 'signs_in': 'me', 'kind': 'everyday', 'changing': False}]})
         self.assertEqual(self.password(a), {'is': 'password', 'password': everyday('shop.example')})
         self.assertEqual(self.ask('look', 'evil.example'), {'is': 'accounts', 'name': 'evil.example', 'accounts': []})
         for entry, host in ((b, 'shop.example'), (a, 'evil.example'), ('0' * 16, 'shop.example')):

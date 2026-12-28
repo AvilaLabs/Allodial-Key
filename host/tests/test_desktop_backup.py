@@ -305,6 +305,17 @@ class Paper(unittest.TestCase):
             with self.assertRaisesRegex(paper.PaperError, says):
                 paper.read([self.path(name)])
 
+    def test_what_would_never_end(self):
+        with open(self.path('a.jpg'), 'w') as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>')
+        with self.assertRaisesRegex(paper.PaperError, 'can be read'):
+            paper.read([self.path('a.jpg')])
+        os.mkfifo(self.path('b.jpg'))
+        with self.assertRaisesRegex(OSError, 'not a file'):
+            paper.content(self.path('b.jpg'), 9)
+        with self.assertRaises((paper.PaperError, OSError)):
+            paper.read([self.path('b.jpg')])
+
     def test_a_pdf_made_to_take_long(self):
         with open(self.path('a.pdf'), 'wb') as f:
             f.write(b'%PDF-1.4\n' + b'stream\n' * (paper.FILE_MAX // 7 - 10))
@@ -371,6 +382,29 @@ class Page(T.Page):
         self.page.saveCopy(self.url('/proc/nowhere/x.sealed'))
         self.ready()
         self.assertIn('cannot be used', self.page.error)
+
+    def test_a_copy_in_place_of_a_damaged_list(self):
+        self.start()
+        self.add('a.example')
+        copy, path = os.path.join(self.home, 'copy.sealed'), os.path.join(self.home, S.NAME)
+        self.page.saveCopy(self.url(copy))
+        self.ready()
+        os.truncate(path, 200)
+        self.page.look()
+        self.ready()
+        self.picture('passwords-damaged')
+        self.page.add('b.example', '', False)
+        self.ready()
+        self.assertEqual((bool(self.page.error), os.path.getsize(path)), (True, 200))       # nothing is written over it
+        os.mkfifo(os.path.join(self.home, 'pipe'))
+        for bad in 'pipe', S.NAME, 'nowhere':
+            self.page.openCopy([self.url(os.path.join(self.home, bad))])
+            self.ready()
+            self.assertEqual((bool(self.page.error), os.path.getsize(path)), (True, 200), bad)
+        self.page.openCopy([self.url(copy)])
+        self.ready()
+        self.assertEqual((self.page.error, [e['site'] for e in self.page.sites]), ('', ['a.example']))
+        self.assertEqual(os.path.getsize(os.path.join(self.home, 'sites.damaged')), 200)
 
     def test_paper_opens_on_another_computer(self):
         self.start()

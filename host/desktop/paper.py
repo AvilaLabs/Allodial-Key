@@ -5,8 +5,11 @@ as it is.
 A page has room for 8 codes, which is about 100 sites."""
 
 import base64
+import errno
 import hashlib
+import os
 import re
+import stat
 import time
 import zlib
 
@@ -116,10 +119,18 @@ class Pieces:
         return min((n - len(parts) for (_, n), parts in self.found.items()), default=0)
 
 
+def content(path: str, most: int) -> bytes:
+    """Of a file that the person picked, and one byte more if it is longer.  From a pipe something might never come."""
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        raise OSError(errno.EINVAL, 'It is not a file')
+    with open(path, 'rb') as f:
+        return f.read(most + 1)
+
+
 def _photo(path: str) -> QImage:
     r = QImageReader(path)
     r.setAutoTransform(True)
-    image = r.read()
+    image = r.read() if bytes(r.format()) in (b'jpeg', b'png') else QImage()      # a drawing can take for ever
     if image.isNull():
         raise PaperError('That is not a list of sites, or a picture that can be read. Pictures have to be JPEG or PNG files.')
     return image
@@ -161,8 +172,7 @@ def read(paths: list) -> bytes:
     """What a copy holds, from its file, or from pictures of its pages: the sealed list as in the file, or packed."""
     pieces, pictures = Pieces(), 0
     for path in paths:
-        with open(path, 'rb') as f:
-            raw = f.read(FILE_MAX + 1)
+        raw = content(path, FILE_MAX)
         if len(raw) > FILE_MAX:
             raise PaperError('That file is too large to be a copy.')
         if raw.lstrip()[:1] == b'{':

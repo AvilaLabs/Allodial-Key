@@ -7,6 +7,7 @@ something."""
 import hashlib
 import json
 import os
+import re
 
 from authority import protocol as P
 from authority import sites as S
@@ -35,7 +36,9 @@ def _last(home: str) -> dict:
     try:
         with open(os.path.join(home, NAME), encoding='utf-8') as f:
             d = json.load(f)
-        return {'state': str(d['state']), 'device': str(d['device']), 'file': str(d['file']), 'number': int(d['number']),
+        if not re.fullmatch('([0-9a-f]{64})?', d['device']):
+            raise ValueError('device')
+        return {'state': str(d['state']), 'device': d['device'], 'file': str(d['file']), 'number': int(d['number']),
                 'key': int(d['key'])}
     except (OSError, ValueError, KeyError, TypeError):
         return {'state': NEVER, 'device': '', 'file': '', 'number': 0, 'key': -1}
@@ -158,7 +161,15 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
         return 0
     with S.locked(home):
         file = S.read(home)
-        ours, n = _opened(file, store), 0
+        try:
+            ours, n = _opened(file, store), 0
+        except S.NewerApp:
+            raise
+        except S.SitesError:        # what the device carries is all there is
+            if not theirs or theirs.empty():
+                raise
+            replace.set_aside(home)
+            file, ours, n = None, S.Sites(), 0
         if theirs:
             before = ours.inside()
             n = ours.take(theirs, earlier=made_with < now)
@@ -179,11 +190,7 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
                 raise
             _note(home, state=LATER)        # it still has the list it had, and the next sync tries again
             return n
-    with replace.STATE:
-        book = Book(home)
-        if book.generation != now:      # it was stopped while the key was replaced, or computers.json is damaged
-            book.generation = now
-            book.save()
+    replace.heal(home, store)
     _note(home, state=SAME, device=digest.hex(), file=_hash(file), key=now)
     return n
 

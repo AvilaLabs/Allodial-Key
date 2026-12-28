@@ -51,8 +51,12 @@ the phone's lock with a finger, a face or its code. The list of sites is encrypt
 key, as it is on a computer, and has no passwords in it. None of this goes into Android's backups.
 
 The app won't run on a phone that has no screen lock. It locks itself after a minute in the
-background and as soon as the screen goes off, and it doesn't show up in screenshots. From Android
-12 on, other apps can't draw over it. If you copy a password, it's taken back after 30 seconds.
+background and as soon as the screen goes off, and it doesn't show up in screenshots. If you copy a
+password, it's taken back after 30 seconds, or when the screen goes off.
+
+Another app could try to get you to tap something here without knowing it, by drawing over the app or
+by opening it right under your finger. From Android 12 on, other apps can't draw over it. A tap also
+doesn't count until the app has been in front of you for a moment, or while anything covers it.
 
 For a device-only password you need the cable and an approval every time. You can look at it or copy
 it in the app, but it isn't filled in for you.

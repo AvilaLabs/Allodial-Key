@@ -75,7 +75,10 @@ public final class Keep {
     /** The everyday key the computer told of, if this phone has none so new.  -1 if it has. */
     public int missing() { return wanted > generation ? wanted : -1; }
 
-    public Sites sites() { return sites; }
+    public Sites sites() {
+        if (sites != null) sites.generation = Math.max(sites.generation, generation);
+        return sites;
+    }
 
     public Map<String, String> apps() { return apps; }
 
@@ -362,7 +365,6 @@ public final class Keep {
         boolean use = k.generation >= generation;
         put(k, d, use);
         if (!use) return;
-        if (k.generation > generation && sites != null) sites.settle();
         generation = k.generation;
         seeds = new ArrayList<>(k.marks.now.subList(0, Math.min(k.key.size(), k.marks.now.size())));
         now = null;

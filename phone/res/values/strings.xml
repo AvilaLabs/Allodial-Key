@@ -261,6 +261,8 @@
     <string name="trouble_not_synced">The list was not synced. %1$s</string>
     <string name="trouble_have_key">This phone has that key already.</string>
     <string name="trouble_no_screen_lock">This phone has no screen lock. The lock is what keeps the passwords safe if someone else picks the phone up, so turn one on in Android\'s settings first.</string>
+    <string name="covered_by">Something of another app is over this one. Close that first.</string>
+    <string name="fill_needs_key">This password was made with an earlier everyday key. Open Allodial Key and show the password there once. The device then gives this phone that key again, and after that it can be filled in here.</string>
     <string name="trouble_key_lost">Android no longer has the key that sealed what this app kept. That happens when the screen lock of the phone is removed.</string>
     <string name="trouble_not_kept">It could not be kept on this phone. %1$s</string>
     <string name="trouble_file">That file could not be read or written.</string>

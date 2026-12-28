@@ -68,7 +68,7 @@ final class Scan extends Page implements SurfaceHolder.Callback {
         parts = new Parts(on);
         add(parts, 16);
         heard = say(on.getText(R.string.scan_none), R.color.ink, 10);
-        heard.setKeepScreenOn(true);
+        keepOn(heard);
         pill(Look.Pill.PLAIN, R.string.cancel, 6, () -> on.leave(this));
     }
 

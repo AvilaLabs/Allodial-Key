@@ -189,7 +189,7 @@ def make(d: str):
         pool = [rng.randbytes(32) for _ in range(5)]
         base = some(S.Sites())
         left, right = some(base), some(base)
-        for one, when in ((left, 1 << 53), (right, 1_800_000_100), (right, 4_102_444_800)):     # and times that cannot be
+        for one, when in ((left, 2 << S.CLOCK | S.ENDLESS), (right, 1_800_000_100), (right, 1 << S.CLOCK | S.ENDLESS)):     # and the last times there are
             if one.entries and i % 3 == 0:
                 e = rng.choice(list(one.entries.values()))
                 one.entries[e['id']] = dict(e, changed=when)
