@@ -386,7 +386,9 @@ ones. We empty it at 32 now, and messages also carry a checksum both ways (`main
 - **`sum`** is the first entry of a message's map: the text `sum`, then the first 4 bytes of the
   double SHA-256 of the message as it would be without that entry. Bitcoin's own network messages
   carry the same checksum. A request without one is still taken; one that does not match is rejected
-  as unreadable, and the computer sends it again.
+  as unreadable, and the computer sends it again. After something damaged the computer takes only a
+  reply that carries the checksum, because a piece of the damaged one can look like a whole reply
+  without it.
 - **`repeat {id}`** asks for the reply to that request once more. The computer sends it when
   something arrives that is not a whole message. The device keeps its last reply for 10 seconds, no
   longer because it may hold a secret, and answers `false` if it has none. That way nothing is done

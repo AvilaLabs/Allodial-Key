@@ -186,6 +186,21 @@ class DamagedReplies(unittest.TestCase):
                     self.assertLess(at, 6)
                     self.assertEqual((msg['id'], msg['result']), ('1', {'n': 1, 'key': bytes(range(32))}))
 
+    def test_a_checksum_that_looks_like_a_message(self):
+        """Its last byte can be the head of a map, of one entry or of two: a piece of the reply is not the reply."""
+        for head in (0xa1, 0xa2):
+            n = next(n for n in range(1 << 16) if framed({'id': '1', 'result': n})[9] == head)
+            whole = framed({'id': '1', 'result': n})
+            for name, hurt in (('the head', flip(0, 0x66)), ('cut short', lambda d: d[:-1]), ('the name', flip(1, 0x80))):
+                with self.subTest(head=head, hurt=name):
+                    dev = Device(None)
+                    dev.buf = hurt(whole)
+                    while dev.buf:
+                        self.assertIsNone(dev._take())
+                        dev.buf, dev.hurt = dev.buf[1:], True       # as after a silence
+                    dev.buf = whole                                 # and the whole one is taken when it comes again
+                    self.assertEqual(dev._take(), {'id': '1', 'result': n})
+
     def test_gives_up(self):
         board = Answers()
         with self.assertRaisesRegex(DeviceError, 'answer was damaged'):

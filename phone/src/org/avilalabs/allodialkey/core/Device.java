@@ -105,7 +105,10 @@ public final class Device implements AutoCloseable {
                 hurt = true;
                 continue;
             }
-            boolean whole = m.get("id") instanceof String && sumOk(Arrays.copyOf(buffer, r.at));
+            // Behind something damaged only a checksum tells a message from a piece of one: the bytes of the damaged
+            // one's own checksum can look like the head of a shorter message that has none.
+            boolean whole = m.get("id") instanceof String && sumOk(Arrays.copyOf(buffer, r.at))
+                && (m.containsKey("sum") || !hurt);
             drop(r.at);
             if (whole) return m;
             if (!m.containsKey("log")) hurt = true;     // a damaged reply, or a piece of one

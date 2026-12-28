@@ -744,6 +744,16 @@ public final class Main {
             ((Map<?, ?>) m.get("params")).get("id"), "result", 8)}
             : new Object[] {Arrays.copyOf(Device.framed(map("id", m.get("id"), "result", new byte[100])), 60)});
         same(new Device(f).call("x", null, 5000), 8L, "half an answer");
+        // cut short, and the last byte of its checksum looks like the head of a message with one entry
+        f = new Fake(m -> {
+            if (m.get("method").equals("repeat"))
+                return new Object[] {map("id", ((Map<?, ?>) m.get("params")).get("id"), "result", 8)};
+            for (int i = 1000; ; i++) {
+                byte[] b = Device.framed(map("id", m.get("id"), "result", i));
+                if ((b[9] & 0xff) == 0xa1) return new Object[] {Arrays.copyOf(b, b.length - 1)};
+            }
+        });
+        same(new Device(f).call("x", null, 5000), 8L, "a checksum that looks like a message");
         // a length that says more than ever comes
         f = new Fake(m -> new Object[] {unhex("a1626964"), unhex("5a0000ffff"), map("id", m.get("id"), "result", 9)});
         same(new Device(f).call("x", null, 5000), 9L, "a false length");

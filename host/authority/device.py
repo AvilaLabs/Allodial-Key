@@ -307,7 +307,9 @@ class Device:
             raw, self.buf = self.buf[:used], self.buf[used:]
             if not isinstance(msg, dict):
                 continue
-            if 'id' in msg and sum_ok(raw):
+            # Behind something damaged only a checksum tells a message from a piece of one: the bytes of the damaged
+            # one's own checksum can look like the head of a shorter message that has none.
+            if 'id' in msg and sum_ok(raw) and ('sum' in msg or not self.hurt):
                 msg.pop('sum', None)
                 return msg
             if 'log' in msg and self.on_log:
