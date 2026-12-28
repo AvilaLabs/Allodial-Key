@@ -113,7 +113,7 @@ def keys_asked(request: dict, newest: int, branches_of, given=()) -> list:
         raise P.ProtocolError('that everyday key is newer than the one here')
     numbers = [newest, *(g for g in request['earlier'] if g != newest)]
     keys = keys_for(request['context'], [(g, b) for g in numbers for b in branches_of(g)])
-    return keys + sorted((k for k in given if k not in keys), key=lambda k: -k[0])
+    return keys + sorted((k for k in given if k not in keys), key=lambda k: (k[0] not in request['earlier'], -k[0]))
 
 
 def answer(request: dict, keys: list) -> dict:

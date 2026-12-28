@@ -140,6 +140,7 @@ class Asking(unittest.TestCase):
             given = N.keys_asked({'context': PROGRAM, 'earlier': []}, g, lambda g: [every[g]], given)
         self.assertEqual(len(given), 400)
         first = N.keys_for(PROGRAM, [(0, every[0])])
+        every[0] = [K.everyday_branch(K.bip39_seed('zoo ' * 11 + 'wrong'), 0, 0)]       # replaced: only what was written down is left
         for earlier, there in ([], False), ([0], True):
             r = {'context': PROGRAM, 'to': TO, 'earlier': earlier}
             got = N.open_answer(SECRET, PROGRAM, bytes.fromhex(N.answer(r, N.keys_asked(r, 79, lambda g: [every[g]], given))['answer']))
