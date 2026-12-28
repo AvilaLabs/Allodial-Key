@@ -14,6 +14,7 @@ import time
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 
 from authority import app as A
+from authority import encryption
 from authority.holder import DeviceUnavailable
 from authority.protocol import NO_CONTACT
 from authority.secret_store import make_store
@@ -185,11 +186,14 @@ class Approvals(QObject, Worker):
         if not self._q:
             return ''
         r = self._q.request
+        site = r['context']
+        if encryption.is_program(site):
+            return words.APPROVE['program'][i].replace('{program}', site.partition(':')[2])
         action = 'forget' if r['action'] == 'contact' and r['address'] == NO_CONTACT else r['action']
         text = words.APPROVE[action][i]
         if self._key.hot.owner:
             text = text.replace(words.DEVICE_TOO, words.PASSWORD_TOO)
-        return text.replace('{site}', r['context']).replace('{address}', r.get('address') or '')
+        return text.replace('{site}', site).replace('{address}', r.get('address') or '')
 
     @Slot(str)
     def deny(self, question_id: str):

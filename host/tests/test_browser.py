@@ -384,7 +384,7 @@ class Helper(Talking):
             for host in 'evil.example', 'www.shop.example', 'shop.example:8443', 'shop.example.':
                 self.assertIn('another site', self.ask('sign', host, link=self.link())['text'], host)
             for link in (self.link(app='https://127.0.0.1:47110/authorize'), self.link(app='http://evil.example/authorize'),
-                         self.link(app='http://127.0.0.1:47110/approve'), self.link(action='replace'), 'x', 'http://[',
+                         self.link(app='http://127.0.0.1:47110/approve'), self.link(action='replace'), self.link(action='key', to='02' + '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'), 'x', 'http://[',
                          self.link() + '&context=evil.example', self.link(challenge='07'),
                          self.link(**{'return': 'https://shop.example/x'}), self.link(action='contact', address='a b'),
                          self.link(**{'return': 'https://evil.example/authority/v0/return/signin'})):

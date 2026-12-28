@@ -95,6 +95,7 @@ and one site, so that site's own record is enough.
 | USB and Bluetooth | Built. Tested on the T-Display |
 | QR codes with no cable or radio | Built. Tested on the emulator only |
 | The protocol for sites, with a reference site and a browser flow | Built ([PROTOCOL.md](PROTOCOL.md)) |
+| A key for sites and programs that encrypt what they keep for you | Built. New, and nothing uses it yet ([PROTOCOL.md](PROTOCOL.md) section 12) |
 | A seed on the computer until there's a device, and the move to one | Built. New, and only tested against the reference site |
 | Desktop app | Built. Used on Linux. Tested automatically on macOS and Windows |
 | Passwords from the seed, with a browser extension that also signs in with the key | Built ([PASSWORDS.md](PASSWORDS.md)) |

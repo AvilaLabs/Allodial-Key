@@ -25,18 +25,22 @@ import threading
 import time
 import unittest
 import zipfile
+from unittest import mock
 
 try:
     import fcntl
 except ImportError:
     raise unittest.SkipTest('the browsers are looked for where Linux has them')
 
+from authority import app as holder_app
+from authority import encryption as N
 from authority import sites as S
 from authority import web
 from authority.cli import Home
 from authority.holder import SoftwareHolder
 from authority.secret_store import FileStore, everyday_record, put_everyday
 from browser import helper, install
+from tests import test_encryption as E
 from tests.listed import now, seen
 from tests.test_browser import BRANCH, SEED, Site, device, everyday
 
@@ -599,6 +603,36 @@ class Common(Setup):
         # a link that was followed instead
         self.browser.open('http://127.0.0.1:%d/authorize?x' % self.plain_port)
         self.click('Go back one page')
+
+    def test_a_key_for_a_program(self):
+        """The app's own page (docs/PROTOCOL.md section 12).  The browser brings the answer, and the program's server is sent none of it."""
+        server, port = serve(suffix='')
+        app = holder_app.make_app_server(holder_app.software_app(E.T.MNEMONIC), 0)
+        threading.Thread(target=app.serve_forever, daemon=True).start()
+        for s in (server, app):
+            self.addCleanup(s.server_close)
+            self.addCleanup(s.shutdown)
+        asked, real = [], Handler.do_GET
+        back = f'http://127.0.0.1:{port}/'
+        with mock.patch.object(Handler, 'do_GET', lambda h: (asked.append((h.path, h.headers.get('Referer', ''))), real(h))):
+            self.browser.open(f'http://127.0.0.1:{app.server_address[1]}/authorize?' + E.query(back=back, earlier='0'))
+            self.until_page('document.querySelector("button") && document.querySelector("button").textContent', 'Approve')
+            self.browser.in_page('document.querySelector("button").click()')
+            self.until_page('location.origin + "/"', back)
+            answer = self.browser.in_page('location.hash').removeprefix('#allodial-key=')
+        self.assertEqual(N.open_answer(E.SECRET, E.PROGRAM, bytes.fromhex(answer)), [(0, E.own_key(E.PROGRAM))])
+        self.assertIn('/', [path for path, _ in asked])
+        self.assertNotIn(answer[:16], str(asked))
+
+    def until_page(self, code, want, seconds=15):
+        end, got = time.monotonic() + seconds, None
+        while time.monotonic() < end:
+            with contextlib.suppress(RuntimeError):         # while it goes from one page to the next
+                got = self.browser.in_page(code)
+                if got == want:
+                    return
+            time.sleep(0.1)
+        self.fail(f'{got!r}, not {want!r}')
 
     def test_a_page_that_asks_for_another_site(self):
         self.shop_with_keys()

@@ -3,7 +3,7 @@
 import types
 
 from authority import app as A
-from authority import cli
+from authority import cli, encryption
 from authority import sites as S
 from authority.holder import DeviceUnavailable, HolderError
 from authority.protocol import ProtocolError
@@ -25,6 +25,8 @@ def sign(home: str, store, request: dict, dev=None) -> dict:
     if not get_everyday(store, IDENTITY):
         raise SetupError('Put the everyday key on this computer first, on the Device page of the app.')
     context, action = request['context'], request['action']
+    if action == A.KEY:
+        return _key(store, request, device)
     info = {'context': context, 'challenge': request['challenge'], 'cutoff': None}
     with replace.STATE:
         seed = dev.seed if isinstance(dev, hot.Seed) else None
@@ -45,6 +47,17 @@ def sign(home: str, store, request: dict, dev=None) -> dict:
             raise SetupError(f'It could not be signed: {e}.') from None
         _keep(home, context, dict(holder.known[context], url=A.origin_of(request['return'])))
     return body
+
+
+def _key(store, request: dict, device) -> dict:
+    """The encryption key for a site or a program.  An earlier one that is not on this computer comes from the device."""
+    def branches_of(generation: int) -> list:
+        return replace.keys(store, generation) or [device().get_everyday_branches(generation, IDENTITY)]
+    try:
+        with replace.STATE:
+            return encryption.answer(request, get_everyday(store, IDENTITY)['generation'], branches_of)
+    except ProtocolError as e:
+        raise SetupError(f'It could not be given: {e}.') from None
 
 
 def _again(home: str, context: str, old: dict, new: dict) -> dict:

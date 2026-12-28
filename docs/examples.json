@@ -407,5 +407,75 @@
    "private_key": "5f5d4a2b1a6a8519e8590d7eaa769a482445b5684475d6e58a6ab08f7653f46b",
    "public_key": "did:key:zQ3shnDbCSWEVXhxc6Hqgi9Z6Y8sVLHkJFHTpN6V6rE751WFc"
   }
+ ],
+ "encryption_keys": [
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "identity": 0,
+   "name": "program:allodial-suite",
+   "keys": [
+    [
+     0,
+     "10f3a266dbd13f5a965b05cd8695ea13294cf8b82a8364f9af2c0a97aba7344b"
+    ]
+   ],
+   "asks": {
+    "private_key": "0000000000000000000000000000000000000000000000000000000000000005",
+    "to": "022f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4"
+   },
+   "answers": {
+    "private_key": "0000000000000000000000000000000000000000000000000000000000000007"
+   },
+   "answer": "025cbdf0646e5db4eaa398f365f2ea7a0e3d419b7e0330e39ce92bddedcac4f9bce6774ea139e0871dab6a3280debbe31ab0bfa21a10e94fa3a6ace90bb04e70a7909a0cd139d5041c51f49bc63224b8683e5bec12"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "identity": 0,
+   "name": "shop.example",
+   "keys": [
+    [
+     1,
+     "19cf091581ea8e7a28551f851f9d0315215a089e3d6dc55062ce4e17c4c8b102"
+    ]
+   ],
+   "asks": {
+    "private_key": "0000000000000000000000000000000000000000000000000000000000000005",
+    "to": "022f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4"
+   },
+   "answers": {
+    "private_key": "0000000000000000000000000000000000000000000000000000000000000007"
+   },
+   "answer": "025cbdf0646e5db4eaa398f365f2ea7a0e3d419b7e0330e39ce92bddedcac4f9bcdfaefe4bc81b29b4dfd757dd87903a7f39caa576eb531c96d023fdcba12b5b038108f7d881ab66b165d50717d06cc6fc0f8094d2"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "legal winner thank year wave sausage worth useful legal winner thank yellow"
+   ],
+   "identity": 0,
+   "name": "shop.example",
+   "keys": [
+    [
+     0,
+     "cae357367dfcce5ab9ac54677872ddfc010f58f6d8f9deff800a35021e0c459a"
+    ],
+    [
+     0,
+     "7dba03f3e4552efdc6e75df63ebe9c9100575d19e564782fc115578d2b81d629"
+    ]
+   ],
+   "asks": {
+    "private_key": "0000000000000000000000000000000000000000000000000000000000000005",
+    "to": "022f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4"
+   },
+   "answers": {
+    "private_key": "0000000000000000000000000000000000000000000000000000000000000007"
+   },
+   "answer": "025cbdf0646e5db4eaa398f365f2ea7a0e3d419b7e0330e39ce92bddedcac4f9bcdfaefe4a1b37779723c117fd1669719d5e257b9fcb064cfe35b7e66443ef20165bcc0340315b9d5ff7e622bc1b3c57411352ec24d626fdede630e1ea5b3c03aad15450e9d1fe6a498f0b5157536599d9a82cf4d6e17f3bec"
+  }
  ]
 }

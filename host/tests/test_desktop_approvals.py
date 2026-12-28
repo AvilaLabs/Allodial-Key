@@ -11,6 +11,7 @@ import threading
 import unittest
 import urllib.parse
 
+from authority import encryption as N
 from authority import keys as K
 from authority import protocol as P
 from authority import web
@@ -20,11 +21,13 @@ from authority.holder import SoftwareHolder
 from authority.secret_store import FileStore, StoreHolder, everyday_record, put_everyday
 from tests import test_desktop_key as D
 from tests import test_desktop_window as V
+from tests import test_encryption as E
 from tests import test_web as T
 from tests.test_device import MNEMONIC, connect
 
 try:
     from desktop import approvals as A
+    from desktop import replace
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QKeyEvent
 except ImportError:
@@ -208,6 +211,41 @@ class Page(D.Page):
             self.assertNotIn('{', self.approvals.title)
             self.picture('approve-' + action + more[-1:])
             self.approvals.deny(self.approvals.question)
+
+    def key_link(self, name, back, **more) -> str:
+        return f'{self.app_url}/authorize?' + urllib.parse.urlencode({'action': 'key', 'context': name, 'to': E.TO, 'return': back, **more})
+
+    def key_from(self, out, name) -> list:
+        self.until(lambda: out or self.approvals.error or self.key.error, 30)
+        self.assertEqual((self.approvals.error, self.key.error), ('', ''))
+        back, answer = re.search(r'content="0;url=([^"]+)"', out[0].body)[1].split('#allodial-key=')
+        return back, N.open_answer(E.SECRET, name, bytes.fromhex(answer))
+
+    def test_a_key_for_a_program_and_for_a_site(self):
+        self.begin()
+        store = FileStore(self.home)
+        put_everyday(store, 0, everyday_record(0, 5, [K.everyday_branch(SEED, 0, 5)]))
+        replace.keep(store, 2, [K.everyday_branch(SEED, 0, 2)])
+        for name, back, title in ((E.PROGRAM, E.HERE, 'Give the program allodial-suite its encryption key?'),
+                                  ('shop.example', E.site('shop.example'), 'Give shop.example its encryption key?')):
+            out = self.waits(self.ask(self.key_link(name, back, earlier='2'))[1])
+            self.until(lambda: self.approvals.asking)
+            self.assertEqual(self.approvals.title, title)
+            V.wait(900)
+            self.picture('approve-key-' + name[:4])
+            calls = len(self.dev.calls)
+            self.click('Approve')
+            self.assertEqual(self.key_from(out, name), (back, [(5, E.own_key(name, 5)), (2, E.own_key(name, 2))]))
+            self.assertEqual(len(self.dev.calls), calls)        # both are on this computer
+            self.until(lambda: not self.approvals.asking)
+        # one that is not here comes from the device
+        out = self.waits(self.ask(self.key_link(E.PROGRAM, E.HERE, earlier='3'))[1])
+        self.until(lambda: self.approvals.asking)
+        self.approvals.approve(self.approvals.question)
+        given = self.key_from(out, E.PROGRAM)[1]
+        self.assertEqual([g for g, _ in given], [5, 3])
+        self.assertEqual(given[1][1], N.key_for([(b'c' * 32, b'k' * 32)], E.PROGRAM))
+        self.assertIn(('everyday', 3), self.dev.calls)
 
     @unittest.skipUnless(os.environ.get('DEVICE'), 'DEVICE is not set')
     def test_with_a_device(self):

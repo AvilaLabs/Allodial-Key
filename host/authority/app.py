@@ -27,6 +27,11 @@ names for it, docs/PROTOCOL.md section 9:
 
 Anything else gets an error page and nothing is signed.
 
+A site or a program that encrypts can ask for a key to do that with (encryption.py): action=key and to=PUBLIC KEY
+instead of a challenge, and perhaps earlier=NUMBERS.  A site is answered at /authority/v0/return/key as above.  A
+program on this computer is called program:NAME, and is answered at http://127.0.0.1:PORT/.  The answer is sealed
+for that public key, and the browser carries it behind a "#", which it sends to no server.
+
 Resisting another website.  Every page carries X-Frame-Options: DENY and CSP
 frame-ancestors 'none' (no clickjacking); every request must name this app in
 its Host header (no DNS rebinding); the authorize GET only shows a page and
@@ -67,6 +72,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
+from . import encryption
 from . import keys as K
 from . import protocol as P
 from .browser import Server, another_user
@@ -79,6 +85,8 @@ NONCES_MAX = 1000
 URL_MAX = 2048
 BODY_MAX = 4096
 ACTIONS = ('signin', 'signup', 'contact')
+KEY = 'key'
+ANSWER = '#allodial-key='       # and the answer to KEY in hex, behind the return address
 LOCAL_HOSTS = ('127.0.0.1', 'localhost')
 RETURN_PATH = P.PATH + 'return/'     # /authority/v0/return/
 AUTOSUBMIT = 'document.forms[0].submit()'
@@ -100,14 +108,14 @@ def scheme_for(context: str) -> str:
 
 def return_url(context: str, action: str) -> str:
     """The only address the app answers a site's request to."""
-    if not (context_valid(context) and action in ACTIONS):
+    if not (context_valid(context) and action in (*ACTIONS, KEY)):
         raise ValueError('no return address')
     return f'{scheme_for(context)}://{context}{RETURN_PATH}{action}'
 
 
 def return_allowed(context: str, url: str, action: str) -> bool:
     """The return rule above."""
-    if not (isinstance(context, str) and context_valid(context) and isinstance(url, str) and action in ACTIONS
+    if not (isinstance(context, str) and context_valid(context) and isinstance(url, str) and action in (*ACTIONS, KEY)
             and len(url) <= URL_MAX and all(0x21 <= ord(c) <= 0x7E for c in url)):
         return False
     try:
@@ -142,13 +150,18 @@ def page(title: str, body: str, head: str = '') -> bytes:
             f'<style>{STYLE}</style></head><body>{body}</body></html>').encode()
 
 
-def request_of(query: str) -> dict:
-    """What an authorize link asks for, from the part behind its question mark.  ProtocolError if it may not."""
+def request_of(query: str, keys: bool = False) -> dict:
+    """What an authorize link asks for, from the part behind its question mark.  ProtocolError if it may not.  `keys`: it
+    may ask for an encryption key, which only the app itself gives out and not the browser extension."""
     q = urllib.parse.parse_qs(query, keep_blank_values=True)
     if any(len(v) != 1 for v in q.values()):
         raise P.ProtocolError('repeated parameter')
     q = {k: v[0] for k, v in q.items()}
     context, ret, action = q.get('context'), q.get('return'), q.get('action')
+    if action == KEY and keys:
+        if not (encryption.program_return_allowed(ret) if encryption.is_program(context) else return_allowed(context, ret, KEY)):
+            raise P.ProtocolError('the return address is not the one that asked (the context)')
+        return {'context': context, 'action': KEY, 'return': ret, **encryption.fields(q)}
     if action not in ACTIONS:
         raise P.ProtocolError('unknown action')
     if not return_allowed(context, ret, action):
@@ -195,10 +208,12 @@ class HolderApp:
         return entry[1]
 
     def sign(self, request: dict) -> dict:
-        info = {'context': request['context'], 'challenge': request['challenge'], 'cutoff': None}
+        info = {'context': request['context'], 'challenge': request.get('challenge'), 'cutoff': None}
         with self.signing:
             holder, close = self.make_holder()
             try:
+                if request['action'] == KEY:
+                    return encryption.answer(request, holder.generation, lambda g: [holder._everyday_branches(g)])
                 if request['action'] == 'signup':
                     return holder.signup(info, request['context'])
                 if request['action'] == 'signin':
@@ -210,6 +225,8 @@ class HolderApp:
 
 def describe(request: dict) -> str:
     a = request['action']
+    if a == KEY:
+        return 'give it the key to what it encrypts for you, so that it can open and change all of that'
     if a == 'signin':
         return 'sign in'
     if a == 'signup':
@@ -263,7 +280,7 @@ class _Handler(BaseHTTPRequestHandler):
         if u.path != '/authorize':
             return self._error(404, 'not found')
         try:
-            request = request_of(u.query)
+            request = request_of(u.query, keys=True)
         except P.ProtocolError as e:
             return self._error(400, str(e))
         self._ask(request)
@@ -318,6 +335,11 @@ class _Handler(BaseHTTPRequestHandler):
     def _answer(self, request: dict, body: dict):
         """The page that carries the signed answer to the site."""
         e = html.escape
+        if request['action'] == KEY:
+            url = e(request['return'] + ANSWER + body['answer'], quote=True)
+            return self._send(200, page('Going back', f'<p>Going back to {e(origin_of(request["return"]))}...</p>'
+                                                      f'<p><a href="{url}">Continue</a></p>',
+                                        f'<meta http-equiv="refresh" content="0;url={url}">'))
         csp = security_headers(f"style-src 'unsafe-inline'; script-src {AUTOSUBMIT_HASH}; "
                                f"form-action {origin_of(request['return'])}")
         self._send(200, page('Sending', (

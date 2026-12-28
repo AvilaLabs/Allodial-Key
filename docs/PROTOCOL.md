@@ -534,3 +534,60 @@ TH("authority/v0/hashsig/rdev", sk_prf || commitment || message)[:16]`, the comp
 random bytes, and `R = TH("authority/v0/hashsig/r", rdev || random bytes)[:16]`. A program that
 signs by itself can use 16 random bytes. You don't need to know how `R` was made to check a
 signature.
+
+
+## 12. A key for encryption
+
+A signature shows a site who you are, but a site that encrypts your files before it stores them
+needs a key as well. Any site can ask the app for one, and so can a program on your computer. Each
+gets a key of its own, and you're asked first.
+
+    key_g = TH("authority/v0/encryption-key", k_g)
+
+`k_g` is your everyday key of generation `g` for the name that asks. It never leaves the app, and you
+can't work it out from `key_g`. So whoever gets the encryption key can't sign in with it, and it says
+nothing about the key that another name gets.
+
+1. The one who asks makes a key pair for this one time, and links to the app with the public key as
+   66 hex digits.
+
+   `http://127.0.0.1:47110/authorize?action=key&context=<name>&to=<public key>&return=<address>`
+
+   For a site the name is its context, and the address is exactly
+   `https://<context>/authority/v0/return/key`. That's the rule of section 9, so a page can only get
+   the key of its own site. A program is called `program:` and then up to 40 small letters, digits
+   and hyphens. No site can have a name like that. Its address is `http://127.0.0.1:<port>/`, or the
+   same with `localhost`, with a port from 1024.
+2. The app asks you. If you say yes, it makes a key pair `e`, `E` of its own and seals the answer.
+
+       shared = SHA256(ser(e * to))
+       seal   = TH("authority/v0/key-answer", shared || to || E || name)
+       answer = E || ChaCha20-Poly1305(seal, nonce 0, be32(g) || key_g || ...)
+
+   `ser` writes a point in 33 bytes. The nonce can be zero because each `seal` is used once.
+3. The browser goes back to the address with `#allodial-key=<answer>` behind it, in hex. A browser
+   doesn't send that part to any server, and only the one who asked can open it. The page there takes
+   it out of the address right away. A site must never redirect from that address, because the browser
+   would take the answer along, and somebody else may have put their own public key in the link.
+
+The answer is a row of pairs, a generation in four bytes and its key in 32. The first is the one to
+encrypt with. If you have several seeds, the keys made from only the first of them follow, because
+that's what your key was before you added the others.
+
+After you replace the everyday key, the one who asks has to encrypt everything again with the new
+key. It should store the generation beside whatever it encrypts. If it no longer has an earlier key,
+it adds `&earlier=` and up to eight generations with commas between them. The ones that aren't on
+your computer any more come from your device, and you approve each one there. If you replaced a seed
+since then, the device gives another key for that generation and the old one may be gone. So this
+shouldn't be put off.
+
+**What it doesn't stop.** A signature is good for one sign-in, but this key works until you replace
+the everyday key, and it always opens what was encrypted with it before. Whoever steals your everyday
+key can make it too. If a site's own page is changed to steal the key, it gets it, because the page
+is what asks.
+
+A program can't prove its name to the app. Any program on your computer can say that it's another
+one, and the app tells you so when it asks. It can't pass for a site that way, but approve it only if
+you just started it yourself.
+
+The browser extension doesn't do this. The app has to be open.

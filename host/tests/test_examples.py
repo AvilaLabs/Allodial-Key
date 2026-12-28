@@ -12,6 +12,7 @@ import os
 import sys
 import unittest
 
+from authority import encryption as N
 from authority import hashsig
 from authority import keys as K
 from authority import message as M
@@ -19,7 +20,7 @@ from authority import passkeys as PK
 from authority import passwords as W
 from authority import plc
 from authority import protocol as P
-from authority.secp import schnorr_sign, xonly_pubkey
+from authority.secp import G, point_mul, schnorr_sign, ser_compressed, xonly_pubkey
 from tests import p256
 from tests.test_device import connect
 
@@ -110,6 +111,16 @@ def signatures() -> dict:
     }
 
 
+def encryption_key(words: list, generation: int, name: str) -> dict:
+    """docs/PROTOCOL.md section 12, with fixed key pairs"""
+    keys = N.keys_for(name, [(generation, [K.everyday_branch(K.bip39_seed(w), 0, generation) for w in words])])
+    asks, ours = 5, 7
+    to = ser_compressed(point_mul(G, asks))
+    return {'words': words, 'identity': 0, 'name': name, 'keys': [[g, k.hex()] for g, k in keys],
+            'asks': {'private_key': asks.to_bytes(32, 'big').hex(), 'to': to.hex()}, 'answers': {'private_key': ours.to_bytes(32, 'big').hex()},
+            'answer': N.seal(to, name, keys, ours).hex()}
+
+
 def examples() -> dict:
     return {
         'about': 'Seeds and what they must give, by docs/DESIGN.md (the tree, the signature) and docs/PROTOCOL.md '
@@ -131,6 +142,8 @@ def examples() -> dict:
                      passkey([ABANDON, LEGAL, ZOO], 0, CONTEXT)],
         'public_accounts': [public_account([ABANDON], 0, DID), public_account([ABANDON], 1, 'did:plc:' + 'a' * 24),
                             public_account([ABANDON, LEGAL, ZOO], 0, DID)],
+        'encryption_keys': [encryption_key([ABANDON], 0, 'program:allodial-suite'), encryption_key([ABANDON], 1, CONTEXT),
+                            encryption_key([ABANDON, LEGAL], 0, CONTEXT)],
     }
 
 

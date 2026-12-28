@@ -290,6 +290,11 @@ DEVICE_TOO = 'The device has to approve it too.'
 PASSWORD_TOO = 'It also takes the password of the seed on this computer.'
 APPROVE = {     # what a site asks for: the question, and what it means
     'signin': ('Sign in to {site}?', 'This takes the [[everyday key]] on this computer, and not the device.'),
+    'key': ('Give {site} its encryption key?', 'With it the site can open and change everything it encrypts for you, until you replace the [[everyday key]]. '
+            'It cannot sign in anywhere with it. Say yes only if you chose this there just now.'),
+    'program': ('Give the program {program} its encryption key?', 'With it the program can open and change everything it encrypts for you, until '
+                'you replace the [[everyday key]]. It cannot sign in anywhere with it. Any program on this computer can call itself '
+                '{program}, so say yes only if you started it just now.'),
     'signup': ('Register at {site}?', 'It gets a key made for this site alone, so two sites cannot tell that they know the '
                                       'same person. ' + DEVICE_TOO),
     'contact': ('Give {site} the address {address}?', 'It can then write to that address. ' + DEVICE_TOO),
