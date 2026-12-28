@@ -26,7 +26,7 @@ from . import protocol as P
 PROGRAM = re.compile(r'program:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?')       # no site can have such a name: that is no port
 RETURN = re.compile(r'http://(?:127\.0\.0\.1|localhost):([1-9][0-9]{3,4})/')
 EARLIER_MAX = 8
-KEYS_MAX = 100          # in one answer, which has to fit in an address
+KEYS_MAX = 300          # in one answer, which has to fit in an address
 TAG = 'authority/v0/encryption-key'
 
 
@@ -107,13 +107,17 @@ def open_answer(secret: bytes, name: str, answer: bytes) -> list:
 
 def keys_asked(request: dict, newest: int, branches_of, given=()) -> list:
     """`branches_of(generation)`: every everyday key there is with that number, as its branches.  `given`: the keys this name
-    got before.  It gets them again, as nothing else may be able to make them once a seed was replaced.  Newest first."""
+    got before.  It gets them again, as nothing else may be able to make them once a seed was replaced.  The one to encrypt
+    with comes first, then what matters most: those of now, those asked for, and the rest from the newest on."""
     if any(g > newest for g in request['earlier']):
         raise P.ProtocolError('that everyday key is newer than the one here')
     numbers = [newest, *(g for g in request['earlier'] if g != newest)]
     keys = keys_for(request['context'], [(g, b) for g in numbers for b in branches_of(g)])
-    return sorted(keys + [k for k in given if k not in keys], key=lambda k: -k[0])[:KEYS_MAX]
+    return keys + sorted((k for k in given if k not in keys), key=lambda k: -k[0])
 
 
 def answer(request: dict, keys: list) -> dict:
+    """`keys` of keys_asked"""
+    first, *rest = keys[:KEYS_MAX]
+    keys = [first, *sorted(rest, key=lambda k: -k[0])]
     return {'answer': seal(bytes.fromhex(request['to']), request['context'], keys).hex()}

@@ -284,7 +284,7 @@ def shows_request(request: dict, generation: int) -> list:
     """What a site asks for (authority/app.py)."""
     site = request['context']
     if request['action'] == 'key':
-        return [('Give an encryption key to', site), *(('Generation', f'#{g}') for g in [generation, *request['earlier']])]
+        return [('Give an encryption key to', site), *(('Generation', f'#{g}') for g in dict.fromkeys([generation, *request['earlier']]))]
     if request['action'] == 'signup':
         return [('Create an account at', site), ('Everyday key', f'generation #{generation}'),
                 ('Challenge', request['challenge'])]

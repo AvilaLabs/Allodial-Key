@@ -356,6 +356,13 @@ class MoveTests(FileStoreBase):
         self.assertEqual(held.read(), bytes(len(EVERYDAY)))
         held.close()
 
+    def test_erase_takes_what_a_crash_left(self):
+        for kind in S.KINDS:
+            with open(os.path.join(self.dir, f'.{kind}-x.json.1234'), 'wb') as f:
+                f.write(SECRET)
+        S.move_to_keyring(self.fs, MemoryStore(), lambda m: None)
+        self.assertEqual(self.files(), ['watchonly-0.json'])
+
     def test_conflict_refuses_and_deletes_nothing(self):
         kr = MemoryStore()
         kr.d[('everyday', '1')] = b'something else'

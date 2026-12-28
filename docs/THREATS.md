@@ -135,7 +135,9 @@ by email, someone who gets into your email can get in anyway.
 There's a problem with sign-in links that we haven't solved. The link sends your browser to the app,
 at an address on your computer that's always the same. If you share the computer, somebody else's
 program could be waiting there and get the request. It can't sign it, but it can see where you're
-signing in, or show you a page of its own. The browser extension doesn't use that address, so it's
+signing in, or show you a page of its own. When a site or a program asks for an encryption key, it could
+also answer with one of its own, and it could then read what gets encrypted with it. The one who asks
+has to check for that ([PROTOCOL.md](PROTOCOL.md) section 12). The browser extension doesn't use that address, so it's
 the better choice on a shared computer. When the app opens a site for you, the address is also in
 the list of running programs for a moment, where other users of the computer can read it. The
 extension does rely on the browser, and a browser that's been taken over could sign you in without

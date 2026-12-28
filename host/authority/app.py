@@ -30,7 +30,8 @@ Anything else gets an error page and nothing is signed.
 A site or a program that encrypts can ask for a key to do that with (encryption.py): action=key and to=PUBLIC KEY
 instead of a challenge, and perhaps earlier=NUMBERS.  A site is answered at /authority/v0/return/key as above.  A
 program on this computer is called program:NAME, and is answered at http://127.0.0.1:PORT/.  The answer is sealed
-for that public key, and the browser carries it behind a "#", which it sends to no server.
+for that public key, and the browser carries it behind a "#", which it sends to no server.  Unlike the desktop app, this
+one does not write down what it gave.
 
 Resisting another website.  Every page carries X-Frame-Options: DENY and CSP
 frame-ancestors 'none' (no clickjacking); every request must name this app in

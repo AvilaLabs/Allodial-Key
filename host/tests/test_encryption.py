@@ -7,6 +7,7 @@ import hashlib
 import html
 import re
 import tempfile
+import types
 import unittest
 import urllib.parse
 from unittest import mock
@@ -113,12 +114,36 @@ class Asking(unittest.TestCase):
             self.assertEqual(ask('shop.example'), [(1, own_key('shop.example', 1, [new]))])      # and nobody else gets them
             with self.assertRaises(DeviceUnavailable):
                 ask('shop.example', earlier='0')
-            (name, other) = sorted(store.names('given'), key=lambda n: -len(store.get('given', n)))
+            # one that has all that are here with a number, and still asks for it, wants the key of another computer
+            other_seed = types.SimpleNamespace(get_everyday_branches=lambda g, i: [K.everyday_branch(SEED, i, g)])
+            self.assertEqual(ask('shop.example', other_seed, earlier='1'),
+                             [(1, own_key('shop.example', 1, [new])), (1, own_key('shop.example', 1))])
+            # with a lower number than one before, the key of now is still the first
+            put_everyday(store, 0, everyday_record(0, 0, [K.everyday_branch(new, 0, 0)]))
+            self.assertEqual(ask('a.example'), [(0, own_key('a.example', 0, [new]))])
+            self.assertEqual(ask(PROGRAM)[0], (0, own_key(PROGRAM, 0, [new])))
+            put_everyday(store, 0, everyday_record(0, 1, [K.everyday_branch(new, 0, 1)]))
+            name, other = (hashlib.sha256(n.encode()).hexdigest()[:32] for n in (PROGRAM, 'shop.example'))
             store.put('given', name, b'{')
             self.assertEqual(ask(PROGRAM), now[:1])
+            self.assertIn(b'{', [store.get('given', n) for n in store.names('given')])       # set aside
             with mock.patch.object(store, 'put', side_effect=OSError), self.assertRaises(OSError):      # not written down, not given
                 store.delete('given', other)
                 ask('shop.example')
+
+
+    def test_none_is_lost_when_there_are_many(self):
+        seeds = [K.bip39_seed(T.MNEMONIC, str(i)) for i in range(5)]
+        every = {g: [K.everyday_branch(s, 0, g) for s in seeds] for g in range(80)}
+        given = []
+        for g in every:
+            given = N.keys_asked({'context': PROGRAM, 'earlier': []}, g, lambda g: [every[g]], given)
+        self.assertEqual(len(given), 400)
+        first = N.keys_for(PROGRAM, [(0, every[0])])
+        for earlier, there in ([], False), ([0], True):
+            r = {'context': PROGRAM, 'to': TO, 'earlier': earlier}
+            got = N.open_answer(SECRET, PROGRAM, bytes.fromhex(N.answer(r, N.keys_asked(r, 79, lambda g: [every[g]], given))['answer']))
+            self.assertEqual((len(got), got[0], set(first) <= set(got)), (N.KEYS_MAX, N.keys_for(PROGRAM, [(79, every[79])])[0], there))
 
 
 class Page(T.WebCase):

@@ -290,10 +290,10 @@ DEVICE_TOO = 'The device has to approve it too.'
 PASSWORD_TOO = 'It also takes the password of the seed on this computer.'
 APPROVE = {     # what a site asks for: the question, and what it means
     'signin': ('Sign in to {site}?', 'This takes the [[everyday key]] on this computer, and not the device.'),
-    'key': ('Give {site} its encryption key?', 'With it the site can open and change everything it encrypts for you, until you replace the [[everyday key]]. '
-            'It cannot sign in anywhere with it. Say yes only if you chose this there just now.'),
-    'program': ('Give the program {program} its encryption key?', 'With it the program can open and change everything it encrypts for you, until '
-                'you replace the [[everyday key]]. It cannot sign in anywhere with it. Any program on this computer can call itself '
+    'key': ('Give {site} its encryption key?', 'With it the site can open and change everything it encrypts for you, now and later. If you replace the '
+            '[[everyday key]], that protects only what it encrypts with the new one. It cannot sign in anywhere with it. Say yes only if you chose this there just now.'),
+    'program': ('Give the program {program} its encryption key?', 'With it the program can open and change everything it encrypts for you, now '
+                'and later. If you replace the [[everyday key]], that protects only what it encrypts with the new one. It cannot sign in anywhere with it. Any program on this computer can call itself '
                 '{program}, so say yes only if you started it just now.'),
     'signup': ('Register at {site}?', 'It gets a key made for this site alone, so two sites cannot tell that they know the '
                                       'same person. ' + DEVICE_TOO),
@@ -301,6 +301,8 @@ APPROVE = {     # what a site asks for: the question, and what it means
     'forget': ('Take back the address from {site}?', 'It then has none to write to. ' + DEVICE_TOO),
 }
 GIVEN = ('A program that encrypts with a key from here goes on with the old one until you give it the new one. Do that soon after.')
+GIVEN_HERE = (' Programs that encrypt with a key from here go on with the old one until you give them the new one. Do that soon, and before you '
+              'give this computer away, because the device can no longer make the old ones.')
 REPLACE = ('This is for when a computer that had the [[everyday key]] was lost or broken into. The device makes a new one '
            'for this computer. Each place that takes the key is then told, and the passwords made with the old one are '
            'marked for changing. ' + GIVEN)
@@ -316,12 +318,12 @@ SPREAD = ('If somebody may have the old key, give them all the new one now. Othe
           'way, and each place takes the old key until it is told.')
 SEED_REPLACED = ('A [[seed]] was replaced on the device. This computer still uses a key made from the old one. Continue here for a '
                  'new [[everyday key]], and for the list of what else has to change. The old seed stays on the device '
-                 'until that is done.')
+                 'until that is done.' + GIVEN_HERE)
 OTHER_SEED = ('This device has another [[seed]] than the one this computer knew. If a word or the [[passphrase]] was entered '
               'wrongly, set the device up again with the right ones. If the seed is new on purpose, continue here, and '
-              'the passwords made with the old one are marked for changing.')
+              'the passwords made with the old one are marked for changing.' + GIVEN_HERE)
 SEEDS_ADDED = ('[[Seeds|seed]] were added on the device. Continue here for a new [[everyday key]] from all of them. Then each place is '
-               'told to take the new seeds too, and until it is, the first ones alone still act for the account there.')
+               'told to take the new seeds too, and until it is, the first ones alone still act for the account there. ' + GIVEN)
 HOT_WARNING = ('The keys are on this computer. Whoever breaks into it can take every account for good, and nobody can give '
                'them back. A device is strongly recommended.')
 HOT_EVERYDAY = 'The [[everyday key]] lets this computer sign in without the password of the seed, and makes the passwords.'

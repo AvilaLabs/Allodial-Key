@@ -404,6 +404,8 @@ that takes that port before your app does, or while your app isn't running, and 
 gets the sign-in links. It would see the context, the challenge and the action, and it could show
 you an Approve page of its own for something you didn't ask for. It can't sign anything, because it
 doesn't have the keys, and a signed answer is only ever posted to the site's own return address.
+But it could answer a request for an encryption key with a key of its own, and section 12 says how to
+notice that.
 
 So on a shared computer, start the app yourself, in your own session, before you use a site that
 needs it. A different port, or a socket that only you can reach, would be better. Version 0 doesn't
@@ -574,20 +576,32 @@ nothing about the key that another name gets.
    one who asked should only stop waiting and let you ask again.
 
 The answer is a row of pairs, a generation in four bytes and its key in 32. The first is the one to
-encrypt with. If you have several seeds, the keys made from only the first of them follow, because
-that's what your key was before you added the others. After them come the keys this name got from this
-computer before. The app writes down each key it gives, because after you replace a seed nothing else
-could make the old one. Newer generations come first.
+encrypt with. The others are for opening what was encrypted before. If you have several seeds, there
+are also the keys made from only the first of them, because that's what your key was before you added
+the others. And there are the keys this name got from this computer before. The desktop app writes
+down each key it gives, because after you replace a seed nothing else could make the old one.
+
+Several keys can have the same generation. That happens when you add a seed, or when two computers
+take the same number before they hear of each other. So the one who asks should store a short hash of
+the key beside whatever it encrypts, or try every key of that generation. To see if there's a new
+key it has to compare the keys, not the numbers.
 
 After you replace the everyday key, the one who asks has to encrypt everything again with the new
-key. It should store the generation beside whatever it encrypts. If it no longer has an earlier key,
-it adds `&earlier=` and up to eight generations with commas between them. The ones that aren't on
-your computer any more come from your device, and you approve each one there. If you replaced a seed
-since then, the device gives another key for that generation, and only a computer that gave the old
-one before still has it.
+key. If it doesn't get an earlier key that it needs, it asks again with `&earlier=` and up to eight
+generations with commas between them. The ones that aren't on your computer come from your device, and
+you approve each one there. If you replaced a seed since then, the device gives another key for that
+generation, and only a computer that gave the old one before still has it.
 
 The one who asks isn't told when you replace the everyday key. If it keeps its key, it should ask
 again now and then, because until it does, it goes on with a key that somebody may have stolen.
+
+**Check the answer before you use it.** The answer doesn't say who made it. Somebody who shares your
+computer could take the port of the app first (section 9), and then they see the public key and can
+answer with a key of their own. If the one who asked encrypted with that, they could read it. So if
+it has a key already, that key has to be somewhere in the new answer. If it has no key but there are
+files, one of the keys has to open them. If neither is so, it must not encrypt anything with the
+answer before you've said that the key really is yours. The first key of all can't be checked like
+this. On a computer you share, start the app yourself before you ask for one.
 
 **What it doesn't stop.** A signature is good for one sign-in, but this key works until you replace
 the everyday key, and it always opens what was encrypted with it before. Whoever steals your everyday

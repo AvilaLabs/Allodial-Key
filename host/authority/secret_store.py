@@ -739,7 +739,7 @@ class FileStore:
 
     def erase(self):
         """Overwrite every secret file with zeros, fsync, unlink, fsync the directory."""
-        begun = [self._file(n) for n in os.listdir(self.dir) if n.startswith(('.everyday-', '.earlier-', '.seed-', '.holder-'))]
+        begun = [self._file(n) for n in os.listdir(self.dir) if n.startswith(('.everyday-', '.earlier-', '.seed-', '.given-', '.holder-'))]
         for path in self.secret_files() + begun:        # those that a crash left half written too (system.write)
             self._zero(path)
             os.unlink(path)
