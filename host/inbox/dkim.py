@@ -46,9 +46,10 @@ _RSA_ALGORITHM = bytes.fromhex('300d06092a864886f70d0101010500')
 
 class Policy(policy.EmailPolicy):
     """How headers are taken apart, here and when a message is shown.  Only so much of one is looked at: the library
-    takes the square of its length in time and memory."""
+    takes the square of its length in time and memory.  White space counts once, as in a signature: whoever passes the
+    message on can add more, and would push out what comes after it."""
     def header_fetch_parse(self, name, value):
-        return super().header_fetch_parse(name, value[:HEADER_MAX])
+        return super().header_fetch_parse(name, re.sub(r'\s+', ' ', value)[:HEADER_MAX])
 
 
 class NotProven(ValueError):
@@ -360,11 +361,11 @@ def _laid_out(fields, body: bytes, signed: list) -> bool:
     head = message_from_bytes(b''.join(f + b'\r\n' for n, f in fields if n.startswith('content-')) + b'\r\n', policy=Policy())
     if 'content-type' in names and 'content-type' not in signed:
         if head.get_content_maintype() == 'multipart':
-            if head.get_content_subtype() not in ('mixed', 'alternative', 'related'):
+            if head.get_content_subtype() not in ('mixed', 'alternative', 'related', 'signed', 'report'):
                 return False        # in a digest, say, the first lines of a part are headers of something else
             # the first line and the last are its boundary's: there is nothing before the parts, nor after
             line, text = b'--' + (head.get_boundary() or '').encode(), body.strip(b'\r\n')
-            text = text.removeprefix(b'This is a multi-part message in MIME format.').lstrip(b'\r\n')
+            text = re.sub(rb'\AThis is a multi-?part message in MIME format\.\r\n', b'', text).lstrip(b'\r\n')
             return text.partition(b'\r\n')[0].rstrip(b' \t') == line and text.rpartition(b'\r\n')[2].rstrip(b' \t') == line + b'--'
         if head.get_content_type() != 'text/plain' or not re.fullmatch(
                 r'us-ascii|utf-8|iso-8859-[0-9]{1,2}|windows-125[0-9]', head.get_content_charset('utf-8')):
@@ -376,7 +377,9 @@ def _laid_out(fields, body: bytes, signed: list) -> bool:
         if how == 'base64':
             return re.search(rb'[^A-Za-z0-9+/=\r\n]', body) is None
         if how == 'quoted-printable':
-            # nor is anything encoded that needs it not: in plain text, the =31 of "to=31415926" would become a 1
+            # nor is anything encoded that needs it not: in plain text, the =31 of "to=31415926" would become a 1.  Many
+            # programs do it to a line that begins with From or a dot, which servers used to change
+            body = re.sub(rb'(?:\A|(?<=\r\n))=(?:46rom |2E)', b'', body)
             return re.search(rb'[^\x00-\x7f]|=(?![0-9A-Fa-f]{2}|[ \t]*\r\n|[ \t]*\Z)|'
                              rb'=(?!3[Dd]|(?:20|09)[ \t]*(?:=?\r\n|\Z))(?:[2-6][0-9A-Fa-f]|7[0-9A-Ea-e])', body) is None
         return how in ('7bit', '8bit', 'binary')        # the standard library knows others, and decodes them

@@ -5,6 +5,7 @@ once that has returned.  It never sends or relays anything, offers no login, and
 connected: the address a message came from goes into the message's own trace line, which is sealed with it.
 """
 
+import collections
 import hashlib
 import ipaddress
 import os
@@ -119,7 +120,7 @@ class Session:
         self.tls = False
         self.network = network(peer)
         self.taken = 0          # of the server's memory
-        self.began = self.came = 0      # the message now coming: since when, and how much of it
+        self.began = self.came = self.pace = 0      # the message now coming: since when, how much, and how fast
         self.helo = None
         self.errors = 0
         self.end = time.monotonic() + SESSION_MAX
@@ -260,7 +261,7 @@ class Session:
             self.reset()
             return self.reply(452, 'enough for today')
         self.reply(354, 'end with a line holding one dot')
-        self.began, self.came, wasted = time.monotonic(), 0, True
+        self.began, self.came, self.pace, wasted = time.monotonic(), 0, 0, True
         try:
             body, prepared = self._read_message()
             if body is None:
@@ -291,8 +292,9 @@ class Session:
         self.taken = 0
 
     def speed(self) -> float:
-        """Bytes a second of the message now coming"""
-        return self.came / max(time.monotonic() - self.began, 0.1)
+        """Bytes a second of the message now coming, as of late: having been fast once keeps no memory"""
+        now = time.monotonic()
+        return 0 if now - self.useful > QUIET else self.pace or self.came / max(now - self.began, 0.1)
 
     def _read_message(self):
         """(the message with dots unstuffed, what `prepare` made of its head), or if it was refused and answered (None,
@@ -326,7 +328,9 @@ class Session:
             self.came += len(more)
             step += len(more)
             if step >= STEP and not over:       # a byte now and then does not keep its place
-                step, self.useful = 0, time.monotonic()
+                now = time.monotonic()
+                self.pace = step / max(now - max(self.useful, self.began), 0.1)
+                step, self.useful = 0, now
         if not over and end > self.server.size_max:
             over, why = True, (552, 'message too big')
         if over:
@@ -445,9 +449,16 @@ class SmtpServer:
             pass
 
     def _make_room(self) -> bool:
-        """End the connection that has gone longest without getting anywhere.  Holds the lock."""
-        idle = [s for s in self.sessions if not s.whole and not s.ended and time.monotonic() - s.useful > QUIET]
-        if not idle or len(self.sessions) > self.connections + 20:      # those that were ended are not all gone yet
+        """End the connection that has gone longest without getting anywhere.  If all of them just did, one of the network
+        that has the most: naming somebody again and again would do to keep them all.  Holds the lock."""
+        if len(self.sessions) > self.connections + 20:      # those that were ended are not all gone yet
+            return False
+        found = [s for s in self.sessions if not s.whole and not s.ended]
+        idle = [s for s in found if time.monotonic() - s.useful > QUIET]
+        if not idle:
+            lines = collections.Counter(s.network for s in found)
+            idle = [s for s in found if lines[s.network] == max(lines.values()) > 1]
+        if not idle:
             return False
         self._end(min(idle, key=lambda s: s.useful))
         return True

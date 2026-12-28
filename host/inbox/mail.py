@@ -3,7 +3,7 @@
 import html.parser
 import re
 import unicodedata
-from email import message_from_bytes
+from email import message_from_bytes, policy
 from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
 
@@ -13,7 +13,8 @@ HTML_MAX = 2 << 20              # of a page that is turned into words
 PARTS_MAX = 1000
 LINES_MAX = 20000               # that could each be a header or a part's edge, which take much more memory than they are long
 
-_SKIP = {'script', 'style', 'head', 'title', 'template'}
+_AS_IT_CAME = policy.compat32.clone(linesep='\r\n', max_line_length=None, mangle_from_=False)
+_SKIP = {'script', 'style', 'title', 'template'}     # not the head, whose end may be left out
 _BREAK = {'p', 'div', 'br', 'tr', 'li', 'h1', 'h2', 'h3', 'h4', 'table', 'blockquote'}
 
 
@@ -76,6 +77,9 @@ def parse(raw: bytes):
         for edge in (rb'--', rb'[!-9;-~]+:'):       # after either end of a line, as the library has it
             if sum(1 for _ in re.finditer(rb'(?:\A|(?<=[\r\n]))' + edge, raw)) > LINES_MAX:
                 raise ValueError('too many parts')
+        # a space on an empty line changes no signature, and the library would take what comes after for a header
+        head, end, text = raw.partition(b'\r\n\r\n')
+        raw = head + end + re.sub(rb'(?:\A|(?<=[\r\n]))[ \t]+(?=\r\n)', b'', text)
         msg = message_from_bytes(raw, policy=dkim.Policy())
         for i, part in enumerate(msg.walk()):
             if i > PARTS_MAX:
@@ -111,6 +115,26 @@ def origin(s: dict) -> str:
     return f'really from {s["proven"]}' if s['proven'] else f'not proven: {s["why"]}'
 
 
+def _parts(raw: bytes):
+    """Each part that holds no others.  A message within the message is one: its words are somebody else's."""
+    left = [parse(raw)]
+    while left:
+        part = left.pop()
+        if part.is_multipart() and part.get_content_maintype() != 'message':
+            left += reversed(part.get_payload())
+        else:
+            yield part
+
+
+def _bytes(part) -> bytes:
+    if part.is_multipart():
+        try:
+            return b'\r\n'.join(p.as_bytes(policy=_AS_IT_CAME) for p in part.get_payload())
+        except Exception:       # as with a header
+            return b'This one could not be taken out. It is in the message as it came.\r\n'
+    return part.get_payload(decode=True) or b''
+
+
 def _content(part) -> str:
     try:
         text = part.get_content()
@@ -122,15 +146,14 @@ def _content(part) -> str:
 def attachments(raw: bytes) -> list:
     """[(name, type, bytes)]"""
     out = []
-    for part in parse(raw).walk():
+    for part in _parts(raw):
         try:
             name = part.get_filename()
         except Exception:
             name = None
-        if part.is_multipart() or not (name or part.get_content_disposition() == 'attachment'):
-            continue
-        out.append((line(name) or f'attachment-{len(out) + 1}', part.get_content_type(),
-                    part.get_payload(decode=True) or b''))
+        message = part.get_content_maintype() == 'message'
+        if name or message or part.get_content_disposition() == 'attachment':
+            out.append((line(name) or f'attachment-{len(out) + 1}' + '.eml' * message, part.get_content_type(), _bytes(part)))
     return out
 
 
@@ -143,8 +166,8 @@ def headers(raw: bytes) -> list:
 def _bodies(raw: bytes) -> tuple:
     """([plain texts], [pages as they came])"""
     plain, pages = [], []
-    for part in parse(raw).walk():
-        if part.is_multipart() or part.get_content_disposition() == 'attachment':
+    for part in _parts(raw):
+        if part.get_content_disposition() == 'attachment':
             continue
         if part.get_content_type() == 'text/plain':
             plain.append(_content(part))

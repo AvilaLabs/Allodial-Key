@@ -166,6 +166,38 @@ class Checking(unittest.TestCase):
         self.proven(m)
         self.refused(m.replace(b'/mixed', b'/digest'), 'laid out')
 
+    def test_white_space_added_on_the_way(self):
+        """It changes no signature, so it must change nothing that is shown."""
+        def shown(m):
+            self.proven(m)
+            s = mail.summary(kept(m))
+            return s['subject'], s['date'], mail.body(kept(m)), mail.attachments(kept(m))
+        many, how = b' ' * 3000, 'From:To:Subject:Date:Content-Type'
+        m = signed(HEAD.replace(b'[GitHub]', b'Not paid: $900'), BODY)
+        for a, b in ((b'$900', b'$900' + many), (b'$900', b'$900\r\n ' + many), (b'Date:', b'Date:' + many)):
+            self.assertEqual(shown(m.replace(a, b, 1)), shown(m))
+        parts = (b'--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nWarning: not from us.\r\n\r\nPay here.\r\n--b\r\n'
+                 b'Content-Type: text/plain\r\nContent-Disposition: attachment; filename=x.txt\r\n\r\nNot ours.\r\n--b--\r\n')
+        m = signed(HEAD + b'Content-Type: multipart/mixed; boundary=b\r\n', parts, h=how)
+        self.assertEqual((shown(m)[2], len(shown(m)[3])), ('Warning: not from us.\n\nPay here.', 1))
+        for a, b in ((b'utf-8\r\n\r\n', b'utf-8\r\n \t\r\n'), (b'Disposition: att', b'Disposition: ' + many + b'att'),
+                     (b'x.txt\r\n\r\n', b'x.txt\r\n \r\n'), (b'us.\r\n\r\n', b'us.\r\n  \r\n'), (b'--b\r\n', b'--b  \r\n')):
+            self.assertIn(a, m)
+            self.assertEqual(shown(m.replace(a, b)), shown(m), a)
+        odd = signed(HEAD + b'Content-Type: multipart/mixed; boundary=b\r\n', parts.replace(b'utf-8\r\n', b'utf-8\n'), h=how)
+        self.assertEqual(shown(odd.replace(b'utf-8\n\r\n', b'utf-8\n \r\n')), shown(odd))
+
+    def test_what_ordinary_programs_write(self):
+        qp = HEAD + b'Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n'
+        self.proven(signed(qp, b'=46rom now on\r\n=2E\r\n=2Eprofile caf=C3=A9\r\n=46rom us\r\n'))
+        for body in (b'=46or\r\n', b'x =46rom us\r\n', b'a=2Eb\r\n', b'=2F\r\n'):
+            self.refused(signed(qp, body), 'laid out')
+        for first in (b'This is a multi-part message in MIME format.', b'This is a multipart message in MIME format.'):
+            for kind in (b'mixed', b'alternative', b'related', b'signed', b'report'):
+                head = HEAD + b'Content-Type: multipart/' + kind + b'; boundary=b\r\n'
+                self.proven(signed(head, first + b'\r\n\r\n--b\r\n\r\nx\r\n--b--\r\n'))
+            self.refused(signed(head, first + b' Pay me.\r\n\r\n--b\r\n\r\nx\r\n--b--\r\n'), 'laid out')
+
     def test_changing_any_signed_part(self):
         for c in ('relaxed/relaxed', 'simple/simple'):
             m = signed(HEAD, BODY, c, extra='t=1799999000; x=1800001000; i=@github.com;')

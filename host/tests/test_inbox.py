@@ -660,6 +660,34 @@ class Door(Running):
             self.assertEqual(self.in_two(self.started()), 250)
             self.assertEqual(sum(not s.ended for s in self.smtp.sessions if s.taken), 3)
 
+    def test_having_been_fast_keeps_no_memory(self):
+        busy = [self.started(f'127.0.0.{2 + i // 2}') for i in range(4)]
+        for c in busy:
+            c[0].sendall(b'x' * 900000)
+        time.sleep(0.3)
+        now = time.monotonic
+        with mock.patch('inbox.smtp.time.monotonic', lambda: now() + 6):       # much of it, a while ago
+            self.assertEqual(self.in_two(self.started()), 250)
+        busy.append(self.started('127.0.0.2'))
+        with self.smtp.lock:
+            for s in self.smtp.sessions:        # or a little now and then
+                s.began, s.useful = s.began - 100, s.useful - 4
+        for c in busy:
+            c[0].sendall(b'x' * 20000)
+        time.sleep(0.3)
+        self.assertLess(max(s.speed() for s in self.smtp.sessions if s.taken), 20000)
+
+    def test_naming_somebody_again_and_again_keeps_no_line(self):
+        lines = [self.dial(f'127.0.0.{2 + i // 10}') for i in range(self.smtp.connections - 1)] + [self.dial('127.0.0.77')]
+        for c in lines:
+            self.assertEqual([self.say(c, x) for x in ('EHLO x', 'MAIL FROM:<>', f'RCPT TO:<me@{DOMAIN}>')], [250] * 3)
+        self.dial('127.0.0.78')
+        time.sleep(0.2)
+        self.assertEqual(self.say(lines[-1], 'NOOP'), 250)          # the one that is alone in its network stays
+        with self.smtp.lock:
+            self.smtp.sessions = {s for s in self.smtp.sessions if s.network in ('127.0.0.77', '127.0.0.78')}
+            self.assertFalse(self.smtp._make_room())
+
     def test_what_is_refused_costs_memory_no_more_and_counts(self):
         c = self.started()
         c[0].sendall(b'x' * (1 << 20) + b'y' * 70000)
@@ -820,6 +848,21 @@ class Showing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             files = client.save_files(long.as_bytes(), 'id', d)
             self.assertTrue(files[1].endswith('\u00e9.txt') and len(os.path.basename(files[1]).encode()) <= client.NAME_MAX)
+
+    def test_a_message_in_the_message_is_a_file(self):
+        inner = (b'From: "J" <c@evil.example>\r\nX: ' + b'x' * 300 + b'\r\nContent-Type: multipart/mixed; boundary="q"\r\n\r\n--q\r\n'
+                 b'Content-Type: text/plain; charset=utf-8\r\n\r\nFrom here \xc3\xa9: sign in at evil.example\r\n--q--\r\n')
+        raw = (b'Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nA customer sent this.\r\n--b\r\n'
+               b'Content-Type: message/rfc822\r\n\r\n' + inner + b'\r\n--b--\r\n')
+        self.assertEqual((mail.body(raw), mail.attachments(raw)),
+                         ('A customer sent this.', [('attachment-1.eml', 'message/rfc822', inner)]))
+        self.assertIn('[attachment: attachment-1.eml', mail.text(raw))
+        for n in (5, 900):
+            deep = b'Content-Type: message/rfc822\r\n\r\n' * n + b'Subject: x\r\n\r\nhi\r\n'
+            self.assertIn('[attachment: ', mail.text(deep))
+
+    def test_a_page_whose_head_has_no_end(self):
+        self.assertIn('Hello', mail.text(b'Content-Type: text/html\r\n\r\n<html><head><title>t</title><style>x{}</style><body><p>Hello</html>'))
 
     def test_attachments_stay_in_their_folder(self):
         m = EmailMessage()
