@@ -110,7 +110,7 @@ class Handler(A._Handler):
         if q.state == SIGNED:
             return self._answer(q.request, q.body)
         if q.state == DENIED:
-            return self._send(200, A.page('Denied', '<h1>Denied</h1><p>Nothing was signed. This tab can be closed.</p>'))
+            return self._denied(q.request)
         return self._waiting(q)
 
     def do_POST(self):

@@ -6,8 +6,10 @@
 import hashlib
 import html
 import re
+import tempfile
 import unittest
 import urllib.parse
+from unittest import mock
 
 from authority import aead
 from authority import app as A
@@ -15,6 +17,10 @@ from authority import encryption as N
 from authority import keys as K
 from authority import protocol as P
 from authority import secp
+from authority import sites as S
+from authority.holder import DeviceUnavailable
+from authority.secret_store import FileStore, everyday_record, put_everyday
+from desktop import replace, signing
 from tests import test_web as T
 
 PROGRAM = 'program:allodial-suite'
@@ -85,7 +91,34 @@ class Asking(unittest.TestCase):
         everyday = K.everyday_seckey_from_branches(branches, 'shop.example')
         self.assertNotIn(everyday, [k for _, k in N.keys_for('shop.example', [(4, branches)])])
         with self.assertRaises(P.ProtocolError):
-            N.answer({'context': PROGRAM, 'to': TO, 'earlier': [2]}, 1, lambda g: [])
+            N.keys_asked({'context': PROGRAM, 'to': TO, 'earlier': [2]}, 1, lambda g: [])
+
+    def test_what_was_given_stays(self):
+        """The seed is replaced and no password needs the old key: only what was written down opens the old files."""
+        def ask(name, dev=None, **more) -> list:
+            r = A.request_of(query(name, HERE if name == PROGRAM else site(name), **more), keys=True)
+            return N.open_answer(SECRET, name, bytes.fromhex(signing.sign(home, store, r, dev)['answer']))
+        new = K.bip39_seed('zoo ' * 11 + 'wrong')
+        with tempfile.TemporaryDirectory() as home:
+            store = FileStore(home)
+            put_everyday(store, 0, everyday_record(0, 0, [K.everyday_branch(SEED, 0, 0)]))
+            old = [(0, own_key(PROGRAM))]
+            self.assertEqual([ask(PROGRAM), ask(PROGRAM)], [old, old])
+            replace.keep(store, 0, [K.everyday_branch(SEED, 0, 0)])
+            put_everyday(store, 0, everyday_record(0, 1, [K.everyday_branch(new, 0, 1)]))
+            replace.prune(store, S.Sites())
+            self.assertEqual(replace.keys(store, 0), [])
+            now = [(1, own_key(PROGRAM, 1, [new])), *old]
+            self.assertEqual([ask(PROGRAM), ask(PROGRAM)], [now, now])
+            self.assertEqual(ask('shop.example'), [(1, own_key('shop.example', 1, [new]))])      # and nobody else gets them
+            with self.assertRaises(DeviceUnavailable):
+                ask('shop.example', earlier='0')
+            (name, other) = sorted(store.names('given'), key=lambda n: -len(store.get('given', n)))
+            store.put('given', name, b'{')
+            self.assertEqual(ask(PROGRAM), now[:1])
+            with mock.patch.object(store, 'put', side_effect=OSError), self.assertRaises(OSError):      # not written down, not given
+                store.delete('given', other)
+                ask('shop.example')
 
 
 class Page(T.WebCase):
@@ -108,7 +141,7 @@ class Page(T.WebCase):
         r = self.b.get(f'{self.app_url}/authorize?{query()}')
         self.assertNotIn('allodial-key=', r.body)
         denied = self.b.post(self.app_url + '/deny', {'nonce': T.nonce(r.body)}, {'Origin': self.app_url})
-        self.assertNotIn('allodial-key=', denied.body)
+        self.assertIn(f'content="0;url={HERE}#allodial-key=denied"', denied.body)
         self.assertEqual(self.approve(r).status, 403)
         self.assertEqual(self.b.get(f'{self.app_url}/authorize?{query(back=site("shop.example"))}').status, 400)
         self.assertEqual(self.approve(self.approval(f'{self.app_url}/authorize?{query(earlier="7")}')).status, 500)      # there is no such key yet

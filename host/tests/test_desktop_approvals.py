@@ -238,12 +238,17 @@ class Page(D.Page):
             self.assertEqual(self.key_from(out, name), (back, [(5, E.own_key(name, 5)), (2, E.own_key(name, 2))]))
             self.assertEqual(len(self.dev.calls), calls)        # both are on this computer
             self.until(lambda: not self.approvals.asking)
+        out = self.waits(self.ask(self.key_link(E.PROGRAM, E.HERE))[1])
+        self.until(lambda: self.approvals.asking)
+        self.approvals.deny(self.approvals.question)
+        self.until(lambda: out)
+        self.assertIn(f'content="0;url={E.HERE}#allodial-key=denied"', out[0].body)
         # one that is not here comes from the device
         out = self.waits(self.ask(self.key_link(E.PROGRAM, E.HERE, earlier='3'))[1])
         self.until(lambda: self.approvals.asking)
         self.approvals.approve(self.approvals.question)
         given = self.key_from(out, E.PROGRAM)[1]
-        self.assertEqual([g for g, _ in given], [5, 3])
+        self.assertEqual([g for g, _ in given], [5, 3, 2])      # and what it had before
         self.assertEqual(given[1][1], N.key_for([(b'c' * 32, b'k' * 32)], E.PROGRAM))
         self.assertIn(('everyday', 3), self.dev.calls)
 

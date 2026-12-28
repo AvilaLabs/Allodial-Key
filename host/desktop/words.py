@@ -300,14 +300,15 @@ APPROVE = {     # what a site asks for: the question, and what it means
     'contact': ('Give {site} the address {address}?', 'It can then write to that address. ' + DEVICE_TOO),
     'forget': ('Take back the address from {site}?', 'It then has none to write to. ' + DEVICE_TOO),
 }
+GIVEN = ('A program that encrypts with a key from here goes on with the old one until you give it the new one. Do that soon after.')
 REPLACE = ('This is for when a computer that had the [[everyday key]] was lost or broken into. The device makes a new one '
            'for this computer. Each place that takes the key is then told, and the passwords made with the old one are '
-           'marked for changing.')
+           'marked for changing. ' + GIVEN)
 REPLACE_FAR = (' This app never learned the number of the key on the computer you had before. So the new one skips to number 17, which is '
                'past any that one is likely to have had.')
 HOT_REPLACE = ('This is for when somebody may have the [[everyday key]] and not the [[seed]]. If this computer was broken into, the '
                'seed may be gone too: move to a device then, without delay. Each place that takes the key is told of the '
-               'new one, and the passwords made with the old one are marked for changing.')
+               'new one, and the passwords made with the old one are marked for changing. ' + GIVEN)
 TELL_TOR = 'Go through [[Tor]]'
 TELL_OTHER_WAY = 'Whether to go through Tor was changed in another window. Nothing was sent. Look at it, then try again.'
 SPREAD = ('If somebody may have the old key, give them all the new one now. Otherwise spread it. Places told on the same '

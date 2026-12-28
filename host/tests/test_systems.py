@@ -297,16 +297,17 @@ class Store:
         s.put('everyday', '0-3', b'{}')
         s.put('earlier', '0-1-0123456789ab', b'\0\xff')
         s.put('seed', '0', b'{"sealed"')
+        s.put('given', HID, b'[]')
         for kind, name, data in (('holder', HID, SECRET), ('everyday', '0', big), ('everyday', '0-3', b'{}'),
-                                 ('earlier', '0-1-0123456789ab', b'\0\xff'), ('seed', '0', b'{"sealed"')):
+                                 ('earlier', '0-1-0123456789ab', b'\0\xff'), ('seed', '0', b'{"sealed"'), ('given', HID, b'[]')):
             self.assertEqual(s.get(kind, name), data)
-        self.assertEqual([s.names(k) for k in S.KINDS], [['0', '0-3'], [HID], ['0-1-0123456789ab'], ['0']])
+        self.assertEqual([s.names(k) for k in S.KINDS], [['0', '0-3'], [HID], ['0-1-0123456789ab'], ['0'], [HID]])
         s.delete('seed', '0')
         self.assertIsNone(s.get('seed', '0'))
         s.delete('everyday', '0')
         s.delete('everyday', '0')           # deleting nothing is fine
         self.assertEqual((s.get('everyday', '0'), s.names('everyday')), (None, ['0-3']))
-        for kind, name in (('other', '0'), ('holder', '../x'), ('earlier', '0-1')):
+        for kind, name in (('other', '0'), ('holder', '../x'), ('earlier', '0-1'), ('given', '0')):
             with self.assertRaises(S.SecretStoreError):
                 s.get(kind, name)
         with self.assertRaises(S.SecretStoreError):

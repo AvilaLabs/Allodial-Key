@@ -86,7 +86,8 @@ URL_MAX = 2048
 BODY_MAX = 4096
 ACTIONS = ('signin', 'signup', 'contact')
 KEY = 'key'
-ANSWER = '#allodial-key='       # and the answer to KEY in hex, behind the return address
+ANSWER = '#allodial-key='       # and the answer to KEY in hex, or NO, behind the return address
+NO = 'denied'
 LOCAL_HOSTS = ('127.0.0.1', 'localhost')
 RETURN_PATH = P.PATH + 'return/'     # /authority/v0/return/
 AUTOSUBMIT = 'document.forms[0].submit()'
@@ -213,7 +214,7 @@ class HolderApp:
             holder, close = self.make_holder()
             try:
                 if request['action'] == KEY:
-                    return encryption.answer(request, holder.generation, lambda g: [holder._everyday_branches(g)])
+                    return encryption.answer(request, encryption.keys_asked(request, holder.generation, lambda g: [holder._everyday_branches(g)]))
                 if request['action'] == 'signup':
                     return holder.signup(info, request['context'])
                 if request['action'] == 'signin':
@@ -323,7 +324,7 @@ class _Handler(BaseHTTPRequestHandler):
         if request is None:
             return self._error(403, 'missing, used or expired approval: start again from the site')
         if self.path == '/deny':
-            return self._send(200, page('Denied', '<h1>Denied</h1><p>Nothing was signed. You can close this tab.</p>'))
+            return self._denied(request)
         try:
             body = self.app.sign(request)
         except DeviceUnavailable:
@@ -332,14 +333,24 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(500, f'could not sign: {e}')
         self._answer(request, body)
 
+    def _denied(self, request: dict):
+        if request['action'] == KEY:
+            return self._back(request, NO)
+        self._send(200, page('Denied', '<h1>Denied</h1><p>Nothing was signed. You can close this tab.</p>'))
+
+    def _back(self, request: dict, answer: str):
+        """The page that carries the answer to KEY.  A program waits for it, so it hears of a no as well."""
+        e = html.escape
+        url = e(request['return'] + ANSWER + answer, quote=True)
+        self._send(200, page('Going back', f'<p>Going back to {e(origin_of(request["return"]))}...</p>'
+                                           f'<p><a href="{url}">Continue</a></p>',
+                             f'<meta http-equiv="refresh" content="0;url={url}">'))
+
     def _answer(self, request: dict, body: dict):
         """The page that carries the signed answer to the site."""
         e = html.escape
         if request['action'] == KEY:
-            url = e(request['return'] + ANSWER + body['answer'], quote=True)
-            return self._send(200, page('Going back', f'<p>Going back to {e(origin_of(request["return"]))}...</p>'
-                                                      f'<p><a href="{url}">Continue</a></p>',
-                                        f'<meta http-equiv="refresh" content="0;url={url}">'))
+            return self._back(request, body['answer'])
         csp = security_headers(f"style-src 'unsafe-inline'; script-src {AUTOSUBMIT_HASH}; "
                                f"form-action {origin_of(request['return'])}")
         self._send(200, page('Sending', (

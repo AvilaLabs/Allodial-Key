@@ -304,6 +304,7 @@ class Rules(Somewhere, unittest.TestCase):
     def test_and_the_seed_replaced_since(self):
         for keeps_it in (True, False):
             with self.subTest(keeps_it):
+                self.doCleanups()       # a device talks to one at a time
                 self.setUp()
                 key = self.protect()
                 self.new_seed()

@@ -570,16 +570,24 @@ nothing about the key that another name gets.
    it out of the address right away. A site must never redirect from that address, because the browser
    would take the answer along, and somebody else may have put their own public key in the link.
 
+   If you said no, it's `#allodial-key=denied`. Anybody could send you to the address with that, so the
+   one who asked should only stop waiting and let you ask again.
+
 The answer is a row of pairs, a generation in four bytes and its key in 32. The first is the one to
 encrypt with. If you have several seeds, the keys made from only the first of them follow, because
-that's what your key was before you added the others.
+that's what your key was before you added the others. After them come the keys this name got from this
+computer before. The app writes down each key it gives, because after you replace a seed nothing else
+could make the old one. Newer generations come first.
 
 After you replace the everyday key, the one who asks has to encrypt everything again with the new
 key. It should store the generation beside whatever it encrypts. If it no longer has an earlier key,
 it adds `&earlier=` and up to eight generations with commas between them. The ones that aren't on
 your computer any more come from your device, and you approve each one there. If you replaced a seed
-since then, the device gives another key for that generation and the old one may be gone. So this
-shouldn't be put off.
+since then, the device gives another key for that generation, and only a computer that gave the old
+one before still has it.
+
+The one who asks isn't told when you replace the everyday key. If it keeps its key, it should ask
+again now and then, because until it does, it goes on with a key that somebody may have stolen.
 
 **What it doesn't stop.** A signature is good for one sign-in, but this key works until you replace
 the everyday key, and it always opens what was encrypted with it before. Whoever steals your everyday

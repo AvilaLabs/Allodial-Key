@@ -1,5 +1,8 @@
 """Signing what a site asks for, for the app's window and for the browser's helper, which are two programs."""
 
+import contextlib
+import hashlib
+import json
 import types
 
 from authority import app as A
@@ -50,12 +53,20 @@ def sign(home: str, store, request: dict, dev=None) -> dict:
 
 
 def _key(store, request: dict, device) -> dict:
-    """The encryption key for a site or a program.  An earlier one that is not on this computer comes from the device."""
+    """The encryption key for a site or a program.  An earlier one that is not on this computer comes from the device.  What is
+    given is written down first: the everyday key it is made from goes away once no password needs it (replace.prune), and
+    after a seed was replaced the device cannot make it either."""
+    name, given = hashlib.sha256(request['context'].encode()).hexdigest()[:32], []
     def branches_of(generation: int) -> list:
         return replace.keys(store, generation) or [device().get_everyday_branches(generation, IDENTITY)]
     try:
         with replace.STATE:
-            return encryption.answer(request, get_everyday(store, IDENTITY)['generation'], branches_of)
+            with contextlib.suppress(ValueError, TypeError):        # one that was damaged is gone
+                given = [(int(g), bytes.fromhex(k)) for g, k in json.loads(store.get('given', name) or b'[]')]
+            keys = encryption.keys_asked(request, get_everyday(store, IDENTITY)['generation'], branches_of, given)
+            if keys != given:
+                store.put('given', name, json.dumps([(g, k.hex()) for g, k in keys]).encode())
+            return encryption.answer(request, keys)
     except ProtocolError as e:
         raise SetupError(f'It could not be given: {e}.') from None
 
