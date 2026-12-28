@@ -5,6 +5,7 @@ out, so it is kept in telling.json and sent when its time comes, with no device:
 so that places that compare notes do not see the same evening everywhere.  A place has the old key until it is told, and
 sign-ins there go on with that one."""
 
+import contextlib
 import random
 import time
 
@@ -49,8 +50,15 @@ def _save(home: str, d: dict):
     cli.Home(home).save(NAME, d)
 
 
+@contextlib.contextmanager
+def _held(home: str):
+    """From reading the file to writing it, as two windows may be open."""
+    with replace.STATE, S.locked(home, NAME):
+        yield
+
+
 def set_tor(home: str, tor: bool):
-    with replace.STATE:
+    with _held(home):
         _save(home, load(home) | {'tor': bool(tor)})
 
 
@@ -70,15 +78,16 @@ def sign(dev, home: str, store, context: str, seed=None):
                     holder.swap_applied(context, body)      # as it will be when the next step gets there
         except (HolderError, ValueError) as e:
             raise SetupError(f'{context}: {e}.') from None
-        d = load(home)
-        d['waiting'][context] = {'url': url, 'generation': holder.generation, 'steps': steps, 'refused': ''}
-        _save(home, d)
+        with _held(home):
+            d = load(home)
+            d['waiting'][context] = {'url': url, 'generation': holder.generation, 'steps': steps, 'refused': ''}
+            _save(home, d)
 
 
 def spread(home: str, now: float = None):
     """Send what waits over the next week."""
     now = time.time() if now is None else now
-    with replace.STATE:
+    with _held(home):
         d = load(home)
         d['gap'] = WEEK / max(1, len(_ready(d)))
         d['next'] = now + _random.uniform(0, d['gap'])
@@ -92,7 +101,7 @@ def _ready(d: dict) -> list:
 def opened(home: str, now: float = None):
     """The app was started.  What came due while it was closed goes out a little later, and still one at a time."""
     now = time.time() if now is None else now
-    with replace.STATE:
+    with _held(home):
         d = load(home)
         if _ready(d):
             soonest, latest = now + _random.uniform(*SOON), now + 1.5 * max(d['gap'], AGAIN)
@@ -108,7 +117,7 @@ def due(home: str, now: float = None) -> bool:
 def send_due(home: str, store, now: float = None) -> bool:
     """Send one, if it is time, and set the time for the next.  True if a place was told."""
     now = time.time() if now is None else now
-    with replace.STATE:
+    with _held(home):
         d = load(home)
         ready = _ready(d)
         if not ready or now < d['next']:
@@ -120,7 +129,7 @@ def send_due(home: str, store, now: float = None) -> bool:
         send(home, store, context)
         return True
     except NoTor:
-        with replace.STATE:
+        with _held(home):
             _save(home, load(home) | {'next': now + _random.uniform(*SOON)})
     except SetupError:
         pass        # kept: tried again, or shown as refused
@@ -168,7 +177,7 @@ def send(home: str, store, context: str):
             took = replace.there(place, _record(home, context), name, body)
         if not took:
             why = replace.plain(reply.get('error', 'no reason given')) if isinstance(reply, dict) else 'no reason given'
-            with replace.STATE:
+            with _held(home):
                 d = load(home)
                 if context in d['waiting']:
                     d['waiting'][context]['refused'] = why
@@ -201,16 +210,17 @@ def _taken(home: str, store, context: str, step: list, body: dict):
     """The place has accepted a step: it is written down with the account, `body` as the place has it, then the step is
     forgotten."""
     with replace.STATE, S.locked(home):
-        holder, save = replace._holder(None, home, store)
+        holder, save = replace._holder(None, home, store, held=True)
         replace.applied(holder, context, step[0], body)
         save()
-        d = load(home)
-        w = d['waiting'].get(context)
-        if w and step in w['steps']:
-            w['steps'].remove(step)
-            if not w['steps']:
-                del d['waiting'][context]
-            _save(home, d)
+        with _held(home):
+            d = load(home)
+            w = d['waiting'].get(context)
+            if w and step in w['steps']:
+                w['steps'].remove(step)
+                if not w['steps']:
+                    del d['waiting'][context]
+                _save(home, d)
 
 
 def waiting(home: str) -> dict:

@@ -357,6 +357,15 @@ class Key(QObject, Worker):
                 'This needs the device. Plug it in, then try again.'
             self.changed.emit()
 
+    def _other_way(self) -> bool:
+        """Whether another window has changed the way to the places.  Then nothing goes out before that is seen here."""
+        tor = bool(telling.load(self._home)['tor'])
+        if self._busy or tor == self._through_tor:
+            return False
+        self._through_tor, self._error = tor, words.TELL_OTHER_WAY
+        self.changed.emit()
+        return True
+
     def _ask_places(self, contexts: list, act):
         """The same for telling places.  `act` also gets the seed on this computer, opened, if accounts move from it."""
         old = [c for c in contexts if c in [*self.hot.left, *self.hot.behind]] if self.hot.moving else []
@@ -505,12 +514,15 @@ class Key(QObject, Worker):
             telling.sign(dev, self._home, self._store(), context, seed)
             self.heard.emit('send', 0)
             telling.send(self._home, self._store(), context)
-        self._ask_places([context], act)
+        if not self._other_way():
+            self._ask_places([context], act)
 
     @Slot(bool)
     def tellAll(self, spread: bool):
         """Every place but the inbox, which its own page looks after."""
         todo = [p['name'] for p in self.places if p['due'] == 'here' and not p['inbox']]
+        if self._other_way():
+            return
 
         def act(dev, seed):
             telling.ready(self._home)
@@ -543,7 +555,8 @@ class Key(QObject, Worker):
                 telling.send(self._home, self._store(), context)
             finally:
                 self.told.emit()
-        self._work(work, 'send')
+        if not self._other_way():
+            self._work(work, 'send')
 
     @Slot(bool)
     def setTor(self, on: bool):
@@ -779,6 +792,7 @@ class Key(QObject, Worker):
     def _on_seen(self, text: str):
         out = json.loads(text)
         self._state, self._info = out['state'], out
+        self._through_tor = bool(telling.load(self._home)['tor'])
         if 'hot' in out:
             self.hot.stands(out['hot'])
         if 'version' in out and not (self._news and 'file' in self._news and release.newer(self._news['version'], out['version'])):

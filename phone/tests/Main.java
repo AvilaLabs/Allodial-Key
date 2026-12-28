@@ -438,8 +438,9 @@ public final class Main {
             s.change(b.id, now(1), true, Style.LONG);
             s.done(b.id);
         }
-        trouble(What.TOO_MANY, () -> s.change(b.id, now(1), true, Style.LONG));
         same(s.get(b.id).now.number, 1023, "the last number");
+        check(s.change(b.id, now(1), true, Style.LONG).now.number < 1023, "then any that is free");
+        s.done(b.id);
 
         // a seed is replaced.  What was made with it is known by its mark, whoever hears of it first
         Sites pc = new Sites();

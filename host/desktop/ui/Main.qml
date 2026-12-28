@@ -202,7 +202,7 @@ ApplicationWindow {
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom }
         z: 3        // also over what a site asks for: the password may have been forgotten there
     }
-    Approve { asked: win.approvals; key: win.key; here: win.hot.here; anchors.fill: parent; z: 2 }
+    Approve { asked: win.approvals; key: win.key; here: win.hot.here; enabled: win.hot.step === ''; anchors.fill: parent; z: 2 }
     HotAsk { hot: win.hot; anchors.fill: parent; z: 4 }
 
     // -- the step

@@ -405,6 +405,13 @@ class Page(T.Page):
         self.ready()
         self.assertEqual((self.page.error, [e['site'] for e in self.page.sites]), ('', ['a.example']))
         self.assertEqual(os.path.getsize(os.path.join(self.home, 'sites.damaged')), 200)
+        V.wait(80)
+        self.picture('passwords-aside')
+        self.click('Delete that file')
+        V.wait(700)
+        self.click('Delete it for good')
+        V.wait(80)
+        self.assertEqual((self.page.aside, os.path.exists(os.path.join(self.home, 'sites.damaged'))), (False, False))
 
     def test_paper_opens_on_another_computer(self):
         self.start()

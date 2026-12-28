@@ -25,6 +25,8 @@ from tests.test_device import MNEMONIC, connect
 
 try:
     from desktop import approvals as A
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
 except ImportError:
     A = None
 SEED = K.bip39_seed(MNEMONIC)
@@ -125,6 +127,33 @@ class Page(D.Page):
         self.approvals.approve(first)
         self.until(lambda: self.approvals.question not in ('', first))
         self.until(lambda: outs[0])
+        self.assertEqual(outs[1], [])
+        self.approvals.deny(self.approvals.question)
+        self.until(lambda: outs[1])
+
+    def test_a_key_held_down_answers_nothing(self):
+        """Some systems send a release and a press for each repeat."""
+        def key(kind, again):
+            V.window.QGuiApplication.sendEvent(self.win, QKeyEvent(kind, Qt.Key_Space, Qt.NoModifier, ' ', again))
+        self.begin()
+        self.registered()
+        outs = [self.waits(self.ask()[1]) for _ in range(2)]
+        self.until(lambda: self.approvals.asking)
+        first = self.approvals.question
+        V.wait(800)
+        (button,) = [b for b in self.shown('text', 'Approve') if b.property('plain') is not None]
+        button.forceActiveFocus()
+        key(QEvent.KeyPress, False)
+        for _ in range(20):
+            key(QEvent.KeyRelease, True), key(QEvent.KeyPress, True)
+            V.wait(20)
+        self.assertEqual(self.approvals.question, first)
+        key(QEvent.KeyRelease, False)
+        self.until(lambda: self.approvals.question not in ('', first))
+        V.wait(800)
+        self.assertFalse(button.hasActiveFocus())
+        V.QTest.keyClick(self.win, Qt.Key_Space)
+        V.wait(200)
         self.assertEqual(outs[1], [])
         self.approvals.deny(self.approvals.question)
         self.until(lambda: outs[1])

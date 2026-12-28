@@ -131,7 +131,8 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
     if made_with is not None and now < made_with <= now + P.REPLACE_STEP:
         _note(home, state=NEWER_KEY, number=made_with + 1)
         return 0
-    opened = over or not raw or digest.hex() == last['device']      # nothing is in it that is not here
+    # nothing is in it that is not here
+    opened = over or not raw or digest.hex() == last['device'] and file is not None and _opens(file, store)
     if made_with is not None and made_with <= now:
         keys = replace.keys(store, made_with)
         if not keys and not opened:
@@ -258,6 +259,16 @@ def _opened(raw, store) -> S.Sites:
     if sites is None:
         raise SetupError('Open the passwords page first: the list there needs an earlier key.')
     return sites
+
+
+def _opens(raw: bytes, store) -> bool:
+    try:
+        replace.open_list(store, raw)
+        return True
+    except S.NewerApp:
+        return True
+    except S.SitesError:
+        return False
 
 
 def _generation(raw: bytes):

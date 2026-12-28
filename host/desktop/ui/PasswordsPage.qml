@@ -124,6 +124,8 @@ Item {
                text: (page.list.due === 1 ? 'One site still has' : page.list.due + ' sites still have') + ' a password or passkey from a key that was replaced.' }
         Said { visible: page.wait !== ''; text: page.wait; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
         Said { visible: page.list.note !== ''; text: page.list.note; color: Theme.ink; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
+        Said { visible: page.list.aside; text: page.list.asideText; color: Theme.copper; Layout.topMargin: 14 }
+        Twice { visible: page.list.aside; plain: true; text: sure ? 'Delete it for good' : 'Delete that file'; enabled: !page.working; Layout.leftMargin: -18; onAgreed: { sure = false; page.list.deleteAside() } }
         Said { visible: text !== ''; text: page.list.error || page.key.error; color: Theme.red; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
         GoOn { key: page.key; visible: page.list.state === 'nokey' && page.key.closedList; enabled: !page.working }
 

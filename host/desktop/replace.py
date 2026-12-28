@@ -9,6 +9,8 @@ the passwords that the device makes are due as well.  Until all is done the devi
 An account can also move to other keys altogether, another number of them maybe: from the seed on this computer to a
 device (hot.py), or on a device to the seeds that were added to its first ones."""
 
+import contextlib
+import copy
 import os
 import threading
 import types
@@ -46,8 +48,12 @@ def heal(home: str, store):
             marks = _seeds(record['marks'])
         except (KeyError, ValueError, TypeError):
             marks = book.seeds
-        if (book.generation, book.seeds) != (record['generation'], marks):
-            book.generation, book.seeds = record['generation'], marks
+            if marks:       # one from before they were written there
+                put_everyday(store, IDENTITY, dict(record, marks=marks, unsure=book.unsure))
+        unsure = record['unsure'] is True if 'unsure' in record else book.unsure
+        if (book.generation, book.seeds, book.unsure) != (record['generation'], marks, unsure):
+            book.heard = book.known
+            book.generation, book.seeds, book.unsure = record['generation'], marks, unsure
             book.save()
 
 
@@ -132,14 +138,37 @@ def set_aside(home: str):
     os.rename(os.path.join(home, S.NAME), path)
 
 
-def _holder(dev, home: str, store, **beside_key):
+def _holder(dev, home: str, store, held: bool = False, **beside_key):
+    """`held`: the caller has S.locked already."""
     seed = dev.seed if isinstance(dev, hot.Seed) else None
     a = types.SimpleNamespace(wallet=IDENTITY, software_seed=None, home=home, open_device=lambda: dev, hot_seed=seed,
                               beside_key=beside_key)
     holder, save = cli.open_holder(a, cli.Home(home), lambda: store)
     from . import telling
     holder.signed = {w['generation'] for w in telling.load(home)['waiting'].values()}
-    return holder, save
+    was = copy.deepcopy(holder.known)
+
+    def keep_changes():
+        """Of the accounts only what changed here, as another window may have written meanwhile."""
+        with contextlib.nullcontext() if held else S.locked(home):
+            there = cli.Home(home).load_optional(f'protocol-{IDENTITY}.json').get('recognizers', {})
+            for c in {*was, *there}:
+                if holder.known.get(c) == was.get(c):
+                    holder.known.pop(c, None)
+                    if c in there:
+                        holder.known[c] = there[c]
+            save()
+            was.clear()
+            was.update(copy.deepcopy(holder.known))
+    return holder, keep_changes
+
+
+def aside(home: str) -> list:
+    """The files that set_aside() made."""
+    try:
+        return sorted(os.path.join(home, n) for n in os.listdir(home) if n.startswith('sites.damaged'))
+    except OSError:
+        return []
 
 
 def following(store, book: Book, now: int) -> int:
@@ -163,14 +192,26 @@ def move(dev, home: str, store, generation: int = None, branches=None, unsure: b
     if not isinstance(dev, hot.Seed):
         hot.refuse_twin(home, store, seeds, old)
     branches = branches or dev.get_everyday_branches(generation, IDENTITY)
+    raw = S.read(home)
+    with contextlib.suppress(S.SitesError):
+        g = S.Sites.head(raw)['generation'] if raw and not record else generation
+        if g != generation and not keys(store, g):      # the key was lost and the list was not
+            keep(store, g, S.fitted(dev.get_everyday_branches(g, IDENTITY), lambda b: S.Sites.open(raw, b, IDENTITY, g))[0])
     seeds = seeds[:len(branches)]       # fewer, if that key is from before some were added.  The next one is due then
     with STATE, S.locked(home):
-        raw = S.read(home)
-        g = S.Sites.head(raw)['generation'] if raw else -1
-        have = keys(store, g) + ([branches] if g == generation else [])
-        if raw and not have:
-            raise SetupError('Open the passwords page first: the list there needs an earlier key.')
-        sites = S.opened_by(have, lambda b: S.Sites.open(raw, b, IDENTITY, g))[1] if raw else None
+        raw, sites = S.read(home), None
+        try:
+            g = S.Sites.head(raw)['generation'] if raw else -1
+            have = keys(store, g) + ([branches] if g == generation else [])
+            if raw and not have:
+                raise SetupError('Open the passwords page first: the list there needs an earlier key.')
+            sites = S.opened_by(have, lambda b: S.Sites.open(raw, b, IDENTITY, g))[1] if raw else None
+        except S.NewerApp:
+            raise
+        except S.SitesError:        # a list nobody can read is no reason to go on with a key that somebody else may have
+            if not record:          # but a first key that does not open it may be of a mistyped passphrase
+                raise
+            set_aside(home)
         if theirs[1]:
             sites = sites or S.Sites()
             sites.take(theirs[1], earlier=theirs[0] < now)
@@ -178,11 +219,11 @@ def move(dev, home: str, store, generation: int = None, branches=None, unsure: b
                 S.write(os.path.join(home, S.NAME), sites.seal(record_branches(record), IDENTITY, now))
         if record:      # stopped anywhere from here on, it can be begun again: whatever opens or made something is kept
             keep(store, now, record_branches(record))
-            holder, save = _holder(dev, home, store, marks=seeds)
+            holder, save = _holder(dev, home, store, held=True, marks=seeds, unsure=unsure)
             holder.move_to(generation, branches)
             save()
         else:
-            put_everyday(store, IDENTITY, dict(everyday_record(IDENTITY, generation, branches), marks=seeds))
+            put_everyday(store, IDENTITY, dict(everyday_record(IDENTITY, generation, branches), marks=seeds, unsure=unsure))
         if sites:
             S.write(os.path.join(home, S.NAME), sites.seal(branches, IDENTITY, generation))
         book.generation, book.seeds, book.unsure = generation, seeds, unsure

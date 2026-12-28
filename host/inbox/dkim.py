@@ -352,16 +352,23 @@ def _public_key(record: str, s: _Signature):
     return _rsa_key(_base64(t['p']))
 
 
+_PART_TYPE = re.compile(rb'(?i)(?:\A|(?<=[\r\n]))content-type[ \t]*:[^\r\n]*(?:(?:\r\n|\r|\n)[ \t][^\r\n]*)*')
+_LOOSE_BOUNDARY = re.compile(rb'(?i)boundary[^=\r\n]{0,20}=\s*(?:"(?:[^"]{0,70}[ \t]|[^"]{71})|[^";\s]{1,70}[ \t]+[^;\s]|[^";\s]{71})')
+
+
 def _laid_out(fields, body: bytes, signed: list) -> bool:
     """Whether the message can be read in one way only.  Its layout is told by two fields that many senders leave
     unsigned.  Changed on the way, they could make a stranger's words, quoted somewhere in the text, all that is
     shown.  So unsigned they are believed if the text bears them out."""
     names = [n for n, _ in fields]
-    # white space may be added inside one on the way, and then it is not the line between the parts any more
-    if re.search(rb'(?i)boundary[^=\r\n]{0,20}=\s*(?:"[^"]*[ \t]|[^";\s]+[ \t]+[^;\s])', b'\r\n'.join([*(f for _, f in fields), body])):
-        return False
     # taken apart as it will be when it is shown (mail.py)
     head = message_from_bytes(b''.join(f + b'\r\n' for n, f in fields if n.startswith('content-')) + b'\r\n', policy=Policy())
+    if head.get_content_maintype() in ('multipart', 'message'):
+        # white space may be added inside a boundary on the way, and then it is not the line between the parts any more.  Nor may
+        # one be longer than 70 letters
+        for field in [f for n, f in fields if n == 'content-type'] + _PART_TYPE.findall(body):
+            if _LOOSE_BOUNDARY.search(field):
+                return False
     if 'content-type' in names and 'content-type' not in signed:
         if head.get_content_maintype() == 'multipart':
             if head.get_content_subtype() not in ('mixed', 'alternative', 'related', 'signed', 'report'):

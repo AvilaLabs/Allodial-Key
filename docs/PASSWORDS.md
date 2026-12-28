@@ -133,7 +133,15 @@ be wrong too, so a change is always dated later than the version it replaces, wh
 says.
 
 If the list on your computer is damaged, the app doesn't write over it. It takes the list from the
-device, or from a copy you open, and puts the damaged file aside as `sites.damaged`.
+device, or from a copy you open, and puts the damaged file aside as `sites.damaged`. It tells you
+so, because whatever you changed after that list was made is missing. If you replace your everyday
+key while the list is damaged, the app does the same. You may be replacing it because somebody has
+it, and that can't wait for a file.
+
+Somebody who has the everyday key you use now can change the whole list, and what they did to it
+stays when you replace the key. They could remove your sites, or write in so many removed ones that
+the device has no room for the rest. A copy you made before has your sites, and since they are only
+names, you can also add them again.
 
 If you add the same site separately on two computers, the two entries become one when the lists
 meet. After that, a copy from before can bring the site back once you've removed it. We haven't

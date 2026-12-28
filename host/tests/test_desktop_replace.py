@@ -156,6 +156,86 @@ class Keeping(unittest.TestCase):
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), raw[:100])
 
+    def test_a_damaged_list_does_not_keep_the_key(self):
+        replace.move(self.dev, self.home, self.store)
+        path = os.path.join(self.home, S.NAME)
+        S.write(path, b'half of it')
+        self.dev.carried = b''
+        carry.renew(self.dev, self.home, self.store)
+        self.assertEqual((self.now.generation, S.read(self.home), len(replace.aside(self.home))), (1, None, 1))
+        sites = S.Sites()
+        sites.add('a.example', self.now)
+        self.keep(sites)
+        carry.sync(self.dev, self.home, self.store)
+        S.write(path, b'half of it')
+        carry.renew(self.dev, self.home, self.store)        # the device had it
+        self.assertEqual((self.now.generation, [e['site'] for e in self.list().shown()]), (2, ['a.example']))
+
+    def test_the_file_is_lost_and_the_device_has_it_with_an_earlier_key(self):
+        replace.move(self.dev, self.home, self.store)
+        sites = S.Sites()
+        e = sites.add('a.example', self.now, kind=S.DEVICE)
+        self.keep(sites)
+        self.dev.carried = b''
+        carry.sync(self.dev, self.home, self.store)
+        replace.move(self.dev, self.home, self.store)       # and the cable came out
+        replace.prune(self.store, self.list())
+        self.assertEqual(replace.kept(self.store), [])
+        os.unlink(os.path.join(self.home, S.NAME))
+        asked = []
+        carry.sync(self.dev, self.home, self.store, ask=lambda: asked.append(1))
+        self.assertEqual((asked, list(self.list().entries)), ([1], [e['id']]))
+
+    def test_the_key_is_lost_and_the_list_is_not(self):
+        replace.move(self.dev, self.home, self.store)
+        sites = S.Sites()
+        sites.add('a.example', self.now)
+        self.keep(sites)
+        self.store.delete('everyday', '0')
+        with mock.patch.object(self.dev, 'get_everyday_branches', lambda g, wallet=0: [K.everyday_branch(SEEDS[1], wallet, g)]):
+            for g in (0, 1):        # a mistyped passphrase
+                with self.assertRaises((setup.SetupError, S.SitesError)):
+                    replace.move(self.dev, self.home, self.store, g)
+        self.assertEqual((get_everyday(self.store, 0), replace.aside(self.home), replace.kept(self.store)), (None, [], []))
+        replace.move(self.dev, self.home, self.store, 1)
+        self.assertEqual((self.now.generation, [e['site'] for e in self.list().shown()]), (1, ['a.example']))
+
+    def test_how_far_the_others_got_stays_unknown(self):
+        """Whatever becomes of computers.json, the next key is past all that a lost computer can have had."""
+        replace.move(self.dev, self.home, self.store, unsure=True)
+        path = os.path.join(self.home, computers.NAME)
+        for left in '', '{"names": {}, "generation": 0, "seeds": []}':
+            with open(path, 'w') as f:
+                f.write(left)
+            replace.heal(self.home, self.store)
+            self.assertEqual(replace.following(self.store, computers.Book(self.home), 0), replace.UNSURE)
+        record = get_everyday(self.store, 0)        # one from before it was written there
+        del record['unsure'], record['marks']
+        put_everyday(self.store, 0, record)
+        replace.heal(self.home, self.store)
+        os.unlink(path)
+        replace.heal(self.home, self.store)
+        book = computers.Book(self.home)
+        self.assertEqual((book.unsure, book.seeds), (True, MARKS[:1]))
+        replace.move(self.dev, self.home, self.store)
+        replace.heal(self.home, self.store)
+        self.assertEqual((self.now.generation, computers.Book(self.home).unsure), (replace.UNSURE, False))
+
+    def test_another_window_writes_down_an_account_meanwhile(self):
+        replace.move(self.dev, self.home, self.store)
+        files, name = replace.cli.Home(self.home), 'protocol-0.json'
+        known = {c: {'generation': 0, 'keys': []} for c in ('a.example', 'b.example', 'c.example')}
+        files.save(name, {'chains': {}, 'recognizers': known})
+        holder, save = replace._holder(self.dev, self.home, self.store)
+        now = {c: dict(r) for c, r in known.items() if c != 'c.example'}
+        now['b.example']['url'] = now['a.example']['url'] = 'https://else'
+        files.save(name, {'chains': {}, 'recognizers': dict(now, new={'generation': 0, 'keys': []})})
+        for url in 'https://one', 'https://two':
+            holder.known['a.example']['url'] = url
+            save()
+            got = files.load(name)['recognizers']
+            self.assertEqual({c: r.get('url') for c, r in got.items()}, {'a.example': url, 'b.example': 'https://else', 'new': None})
+
     def test_which_seeds(self):
         book = computers.Book(self.home)
         self.assertEqual(replace.compare(book, MARKS[:1], {}), replace.SAME)        # nothing seen before

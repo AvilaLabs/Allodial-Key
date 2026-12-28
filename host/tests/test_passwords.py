@@ -282,6 +282,40 @@ class Listing(unittest.TestCase):
         self.assertEqual((a.merge(theirs), a.merge(theirs, earlier=True)), (0, 0))
         self.assertEqual(S.Sites.open(a.seal(branches(1), 0, 1), branches(1), 0, 1).entries, a.entries)
 
+    def test_the_last_number_is_no_end(self):
+        a = S.Sites()
+        e = a.add('a.example', now(), 'me')
+        a.entries['f' * 16] = dict(S._used('a.example', W.NUMBER_MAX), id='f' * 16)
+        seen = {0}
+        for _ in range(3):
+            n = a.change(e['id'], now())['now']['number']
+            self.assertTrue(n < W.NUMBER_MAX and n not in (a.entries[e['id']]['before']['number'], *seen - {n}), n)
+            a.done(e['id'])
+        for n in range(1, W.NUMBER_MAX):
+            u = S._used('a.example', n)
+            a.entries[u['id']] = u
+        a.entries[e['id']] = e
+        with self.assertRaisesRegex(S.SitesError, 'too many'):
+            a.change(e['id'], now())
+
+    def test_the_one_that_is_left_has_the_plain_name(self):
+        a = S.Sites()
+        e = a.add('a.example', now(), 'me')
+        b = S._beside(dict(e, now=dict(e['now'], number=1)))
+        a.entries[b['id']] = b
+        other = a.add('b.example', now(), 'me (2)')
+        a.remove(e['id'])
+        self.assertEqual([(x['id'], x['login']) for x in a.shown()], [(b['id'], 'me'), (other['id'], 'me (2)')])
+        a.merge(S.Sites([e, b]))
+        self.assertEqual([x['login'] for x in a.shown()], ['me', 'me (2)'])
+
+    def test_an_id_that_is_none(self):
+        e = S.Sites().add('a.example', now())
+        for bad in '\ud800' * 16, 'A' * 16, 'a' * 14, 'a' * 18, 'g' * 16, 7, None:
+            with self.assertRaises(ValueError):
+                S._entry(dict(e, id=bad))
+        S._entry(e)
+
     def test_a_name_reads_the_same_everywhere(self):
         """Python and Java each know other characters.  The list says itself which ones do not print."""
         for c in '\U00013439', '\U0001345f', '\xad', '\u202e', '\ue000', '\ud800':

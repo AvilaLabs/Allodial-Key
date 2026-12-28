@@ -23,8 +23,9 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
-from . import qr
+from . import cbor, qr
 from .browser import OwnServer, open_browser
+from .device import UNREAD_ID
 
 PORT = 47112                    # always the same, so that the browser remembers it may use the camera
 IMAGE_MAX = 1920 * 1080
@@ -60,6 +61,13 @@ def _parts(text: str) -> int:
         return 1
 
 
+def _id(message: bytes):
+    try:
+        return cbor.decode(message).get('id')
+    except (ValueError, EOFError, AttributeError):
+        return None
+
+
 class Exchange:
     """The state between the program, which sends and waits, and the page, which shows and looks."""
 
@@ -68,7 +76,8 @@ class Exchange:
         self.reading = threading.Lock()         # one picture at a time
         self.serial = 0                 # counts changes of what the page shows
         self.phase = 'idle'             # idle, ask (our code is up), read (the answer has begun), press (it is in)
-        self.frames = []
+        self.frames = self.request = []
+        self.rid = None                 # the id that the answer has to have
         self.ours, self.old = set(), set()      # codes that are no answer: the request, and answers already read
         self.seen, self.total = set(), 0
         self.decoder = None
@@ -86,8 +95,15 @@ class Exchange:
         frames = qr.encode(data)
         ours = _texts(frames)           # the device's screen has its camera's picture on it, our code included
         with self.cond:
-            self.frames, self.ours = frames, ours
+            self.frames = self.request = frames
+            self.rid, self.ours = _id(data), ours
             self.decoder, self.seen, self.total, self.answers = None, set(), 0, []
+            self._show('ask')
+
+    def _again(self):
+        """That was no answer: the request is shown again."""
+        self.frames, self.decoder, self.seen, self.total = self.request, None, set(), 0
+        if self.phase != 'ask':
             self._show('ask')
 
     def answer(self, timeout: float) -> bytes:
@@ -122,14 +138,14 @@ class Exchange:
             text = qr.decode_gray(gray, width, height)
             done = None
             with self.cond:
-                if text is None or self.phase not in ('ask', 'read') or qr._ur_part(text) is None \
+                if text is None or self.phase not in ('ask', 'read') or not text.lower().startswith(f'ur:{qr.UR_TYPE}/') \
                         or text in self.ours or text in self.old or text in self.seen:
                     return
                 if self.decoder is None:
                     self.decoder = qr.UrDecoder()
                 state = self.decoder.receive(text)
                 if state not in (qr.UR_OK, qr.UR_PROCESSING):       # not of one message: begin again
-                    self.decoder, self.seen, self.total = None, set(), 0
+                    self._again()
                     return
                 self.seen.add(text)
                 self.total = max(self.total, _parts(text))
@@ -137,18 +153,24 @@ class Exchange:
                     self.frames, self.press = [], False
                     self._show('read')
                 if self.decoder.complete:
-                    done, self.decoder = self.decoder.result(), None
+                    try:
+                        done = self.decoder.result()[1]
+                    except ValueError:
+                        self._again()
+                        return
+                    self.decoder = None
             if done is None:
                 return
             # the device goes on showing it until its button is pressed: not to be taken for the next answer
-            old = _all_texts(done[1])
+            old = _all_texts(done)
             with self.cond:
                 self.old |= old | self.seen
-                if done[0] != qr.UR_TYPE:
-                    self.seen, self.total = set(), 0
+                self.press = True
+                if _id(done) not in (self.rid, UNREAD_ID):      # the answer to an earlier request, still on the device's screen
+                    self._again()
                     return
-                self.answers.append(done[1])
-                self.count, self.press = self.count + 1, True
+                self.answers.append(done)
+                self.count += 1
                 self._show('press')
 
 

@@ -236,7 +236,8 @@ class Device:
     def __init__(self, transport, on_log=None, on_noise=None):
         self.t = transport
         self.buf = b''
-        self.next_id = 0
+        # Not from 1: over QR the device goes on showing its last answer, and the next program must not take it for its own
+        self.next_id = int.from_bytes(os.urandom(6), 'big')
         self.hurt = False       # something arrived that was no message
         self.heard = 0.0        # when anything last arrived
         self.waiting = None     # the id of the request whose reply is due, and its length
@@ -389,7 +390,7 @@ class Device:
                         raise DeviceError(-32600, 'the request was damaged on its way to the device: try again') \
                             from None
                     raise
-                if reply.get('id') == UNREAD_ID and 'error' in reply:
+                if reply.get('id') == UNREAD_ID and isinstance(reply.get('error'), dict):
                     # Bytes the device could not read as a request: the serial line has no checksum, and has been seen
                     # to change one.  If they are exactly ours then nothing was done with them, and they can be sent
                     # again.
@@ -404,7 +405,7 @@ class Device:
                 if reply.get('id') != rid:
                     continue  # stale reply to an earlier, abandoned request
                 if 'error' in reply:
-                    e = reply['error']
+                    e = reply['error'] if isinstance(reply['error'], dict) else {}
                     # nobody reads the words of one that has yet to prove that it is ours: they may be a look-alike's
                     known = self.holder is None or self.proved or self.by_hand
                     raise DeviceError(e.get('code'), e.get('message') if known else 'no reason given', e.get('data'))

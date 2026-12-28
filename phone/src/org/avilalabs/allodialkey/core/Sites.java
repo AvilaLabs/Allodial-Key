@@ -134,7 +134,7 @@ public final class Sites {
         static Entry read(Object o) throws Json.Bad {
             Map<?, ?> d = map(o, "id", "site", "login", "now", "before", "changed", "gone");
             String id = text(d.get("id")), site = text(d.get("site")), login = text(d.get("login"));
-            if (id.codePointCount(0, id.length()) != 16 || !Passwords.nameValid(site)
+            if (!id.matches("[0-9a-f]{16}") || !Passwords.nameValid(site)
                 || !login.equals(cleanLogin(login))) {
                 throw new Json.Bad("entry");
             }
@@ -195,7 +195,7 @@ public final class Sites {
         /** Whether this version, which has lost to the other, has a password that the other tells nothing of, set later on a
          * computer that did not have the newer everyday key yet. */
         private boolean untoldBy(Entry won) {
-            return won.changed >> CLOCK > changed >> CLOCK && (won.changed & ENDLESS) < (changed & ENDLESS) && !gone && !won.has(this);
+            return won.changed >> CLOCK > changed >> CLOCK && (won.changed & ENDLESS) < (changed & ENDLESS) && !gone && (won.gone || !won.has(this));
         }
 
         /** Whether it has the password that the other one says is the site's, or is to be. */
@@ -305,15 +305,21 @@ public final class Sites {
         return e;
     }
 
-    /** The lowest number never used at this site, whatever it was used for. */
+    /** The lowest number never used at this site, whatever it was used for.  Nobody changes a password so often that the last
+     * one is reached, but somebody with the everyday key could write it into the list.  Then it is any that is free. */
     private int nextNumber(String site) throws Trouble {
         int n = 0;
+        List<Integer> free = new ArrayList<>();
+        for (int i = 0; i < Passwords.NUMBER_MAX; i++) free.add(i);
         for (Entry e : entries.values()) {
-            for (How h : new How[] {e.now, e.before}) if (e.site.equals(site) && h != null)
+            for (How h : new How[] {e.now, e.before}) if (e.site.equals(site) && h != null) {
                 n = Math.max(n, h.number + 1);
+                free.remove((Integer) h.number);
+            }
         }
-        if (n > Passwords.NUMBER_MAX) throw new Trouble(What.TOO_MANY);
-        return n;
+        if (n <= Passwords.NUMBER_MAX) return n;
+        if (free.isEmpty()) throw new Trouble(What.TOO_MANY);
+        return free.get(new SecureRandom().nextInt(free.size()));
     }
 
     private static String newId() {
@@ -358,6 +364,8 @@ public final class Sites {
     public void remove(String id) throws Trouble {
         Entry e = need(id);
         put(e, "", e.now, null, true);
+        for (Entry o : shown())     // one that stood beside it stands alone now
+            if (!o.login.equals(e.login) && o.signsIn(Arrays.asList(e)).equals(e.login)) put(o, e.login, o.now, o.before, false);
     }
 
     /** Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
@@ -406,7 +414,7 @@ public final class Sites {
         for (Entry e : untold) if (entries.size() < SITES_MAX && entries.putIfAbsent(e.id, e) == null) n++;
         for (Entry e : new ArrayList<>(entries.values())) {     // what was put beside it for safety is of no more use once the entry itself has it
             Entry b = entries.get(e.beside().id);
-            if (b != null && !b.gone && e.has(b)) entries.put(b.id, new Entry(b.id, b.site, "", b.now, null, Math.min(b.changed + 1, b.changed | ENDLESS), true));
+            if (b != null && !b.gone && !e.gone && e.has(b)) entries.put(b.id, new Entry(b.id, b.site, "", b.now, null, Math.min(b.changed + 1, b.changed | ENDLESS), true));
         }
         for (Passkey e : other.passkeys.values()) {
             Passkey mine = passkeys.get(e.id);

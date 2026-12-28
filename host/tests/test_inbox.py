@@ -11,6 +11,7 @@ import http.client
 import io
 import json
 import os
+import re
 import smtplib
 import socket
 import ssl
@@ -31,7 +32,7 @@ from authority import protocol as P
 from authority.holder import DeviceHolder, HolderError, SoftwareHolder
 from authority.secp import N, xonly_pubkey
 from authority import transport
-from inbox import app, client, mail, rules, seal, watch
+from inbox import app, client, dkim, mail, rules, seal, watch
 from inbox.server import Certificate, Inbox, http_server
 from inbox.smtp import SmtpServer
 from inbox.store import KEEP_DELETED, Full, MailStore, clean_domain
@@ -379,14 +380,21 @@ class Holding(Running):
             client.fetch(self.conn, self.local)
         self.assertEqual(len(self.local.ids()), 2)
 
-    def test_a_message_that_ends_the_program_does_so_once(self):
+    def test_a_message_that_ends_the_program_does_so_twice(self):
         self.claimed(me='open')
         self.send(text='words\r\n' * 2000)
         self.send(text='small')
         client.fetch(self.conn, self.local)
-        with mock.patch.object(client, 'BIG', 9000), mock.patch.object(mail, 'summary', side_effect=MemoryError), self.assertRaises(MemoryError):
-            self.local.index()
-        self.assertEqual([s['from'] for s in self.local.index().values()], ['(damaged)', 'bob@friend.example'])
+        def summary(raw, whole=mail.summary):
+            if b'words' in raw:
+                raise MemoryError
+            return whole(raw)
+        with mock.patch.object(mail, 'summary', summary):
+            for _ in range(2):          # twice, as it may have been closed by its user
+                with self.assertRaises(MemoryError):
+                    self.local.index()
+            for _ in range(2):
+                self.assertEqual([s['from'] for s in self.local.index().values()], ['(damaged)', 'bob@friend.example'])
 
     def test_mail_to_a_held_and_an_open_address_is_held(self):
         self.claimed(me='open', keys='held')
@@ -883,6 +891,34 @@ class Showing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             files = client.save_files(long.as_bytes(), 'id', d)
             self.assertTrue(files[1].endswith('\u00e9.txt') and len(os.path.basename(files[1]).encode()) <= client.NAME_MAX)
+
+    def test_words_beside_a_page_are_all_shown(self):
+        """As a mailing list does it that puts its own words under a mail that is only a page"""
+        def part(kind, text, *more):
+            return b'\r\n'.join([b'--b', b'Content-Type: ' + kind, *more, b'', text, b''])
+        def mixed(kind, *parts):
+            return b'Content-Type: multipart/' + kind + b'; boundary=b\r\n\r\n' + b''.join(parts) + b'--b--\r\n'
+        page, foot = part(b'text/html', b'<p>Your code is 7</p>'), part(b'text/plain', b'the <list>')
+        raw = mixed(b'mixed', page, foot)
+        self.assertEqual(mail.body(raw), 'Your code is 7\n\nthe <list>')
+        self.assertEqual(re.sub(r'\s', '', mail.page(raw)), '<p>Yourcodeis7</p><hr><pre>the&lt;list&gt;</pre>')
+        raw = mixed(b'alternative', foot, page)
+        self.assertEqual((mail.body(raw), mail.page(raw).strip()), ('the <list>', '<p>Your code is 7</p>'))
+        raw = mixed(b'alternative', part(b'text/plain', b' '), page)
+        self.assertEqual((mail.body(raw), mail.attachments(raw)), ('Your code is 7', []))
+        raw = mixed(b'mixed', foot, part(b'text/calendar', b'BEGIN:VCALENDAR'))
+        self.assertEqual([(n, t) for n, t, _ in mail.attachments(raw)], [('attachment-1', 'text/calendar')])
+        self.assertEqual((mail.page(raw), mail.body(b'Content-Type: text/calendar\r\n\r\nx')), ('', ''))
+
+    def test_long_runs_take_no_time(self):
+        t = time.process_time()
+        for text in (b' ' * 400000 + b'x', b'\t ' * 200000 + b'x', b'boundary=' * 50000, b'boundary="' * 50000, b'boundary= ' * 50000,
+                     b'content-type:' * 50000, b'content-type:\r\n ' * 19000):
+            for head in (b'text/plain', b'multipart/mixed; boundary=b'):
+                raw = b'Content-Type: ' + head + b'\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n' + text
+                mail.summary(raw), mail.body(raw)
+                dkim._laid_out(*dkim._split(raw), [])
+        self.assertLess(time.process_time() - t, 20)
 
     def test_a_message_in_the_message_is_a_file(self):
         inner = (b'From: "J" <c@evil.example>\r\nX: ' + b'x' * 300 + b'\r\nContent-Type: multipart/mixed; boundary="q"\r\n\r\n--q\r\n'

@@ -30,6 +30,7 @@ With --proxy tor (or socks5://HOST:PORT) everything goes through it, from then o
 """
 
 import argparse
+import contextlib
 import http.client
 import json
 import os
@@ -54,7 +55,6 @@ from . import mail, rules, seal, upkeep, watch
 from .store import ID_RE
 
 COPIES_KEPT = 10
-BIG = 1 << 20
 ANSWER_MAX, ANSWER_TIME = 64 << 20, 1800      # a server that never ends its answer does not fill the memory here
 NAME_MAX = 200                  # bytes; most disks take 255
 COPY_RE = re.compile(r'server-([0-9]{7})-([0-9a-f]{12})\.sealed')      # its sequence, when it was made
@@ -300,17 +300,27 @@ class LocalMail:
             fresh = seal.generation_of(sealed) == self._generation()
         except (FileNotFoundError, ValueError):     # missing or damaged: made again from the messages
             fresh = False
-        now = {}
+        now, reading = {}, os.path.join(self.path, 'reading')
+        try:        # one that keeps ending the program, or never ends, is left alone the third time
+            with open(reading, 'r') as f:
+                stuck, times = f.read().split()
+        except (OSError, ValueError):
+            stuck, times = '', '0'
         for mid in self.ids():
             if 'proven' in had.get(mid, ()):        # an index from before senders were checked is made again too
                 now[mid] = had[mid]
                 continue
-            if os.path.getsize(self._file(mid)) > BIG:
-                # if this one ends the program, it is not taken apart again at the next start
-                self._write(path, self._seal(json.dumps(had | now | {mid: _unread('reading it did not end well')}).encode()))
+            tried = int(times) if mid == stuck and times.isdigit() else 0
+            if tried >= 2:
+                now[mid] = _unread('reading it did not end well')
+                continue
+            with open(reading, 'w') as f:
+                f.write(f'{mid} {tried + 1}')
             now[mid] = self._summary(mid)
         if now != had or not fresh:
             self._write(path, self._seal(json.dumps(now).encode()))
+        with contextlib.suppress(OSError):
+            os.unlink(reading)
         return now
 
 

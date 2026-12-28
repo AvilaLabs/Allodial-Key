@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 import time
 import zlib
@@ -103,10 +104,10 @@ def clean_login(text: str) -> str:
 
 
 def _entry(d) -> dict:
-    if set(d) != {'id', 'site', 'login', 'now', 'before', 'changed', 'gone'} or not isinstance(d['id'], str) \
-            or len(d['id']) != 16 or not context_valid(d['site']) or clean_login(d['login']) != d['login'] \
+    if set(d) != {'id', 'site', 'login', 'now', 'before', 'changed', 'gone'} or not context_valid(d['site']) or clean_login(d['login']) != d['login'] \
             or not isinstance(d['gone'], bool):
         raise ValueError('entry')
+    _hex(d['id'], 8, 8)
     _int(d['changed'], P.GENERATION_MAX << CLOCK | ENDLESS)
     return dict(d, now=_how(d['now']), before=None if d['before'] is None else _how(d['before']))
 
@@ -237,7 +238,7 @@ def _untold(won: dict, lost: dict) -> bool:
     """Whether the version that lost has a password that the other tells nothing of, set later on a computer that did not have
     the newer everyday key yet."""
     return won['changed'] >> CLOCK > lost['changed'] >> CLOCK and won['changed'] & ENDLESS < lost['changed'] & ENDLESS \
-        and not lost['gone'] and not _has(won, lost)
+        and not lost['gone'] and (won['gone'] or not _has(won, lost))
 
 
 def _numbers(entries, most: int = passwords.NUMBER_MAX) -> dict:
@@ -287,12 +288,16 @@ class Sites:
         return e['before'] is not None or now.is_old(e['now'], e['now']['kind'])
 
     def _next(self, site: str) -> int:
-        """The lowest number never used at this site, whatever it was used for."""
-        used = [h['number'] for e in self.entries.values() if e['site'] == site for h in (e['now'], e['before']) if h]
+        """The lowest number never used at this site, whatever it was used for.  Nobody changes a password so often that the last
+        one is reached, but somebody with the everyday key could write it into the list.  Then it is any that is free."""
+        used = {h['number'] for e in self.entries.values() if e['site'] == site for h in (e['now'], e['before']) if h}
         n = max(used, default=-1) + 1
-        if n > passwords.NUMBER_MAX:
+        if n <= passwords.NUMBER_MAX:
+            return n
+        free = sorted(set(range(passwords.NUMBER_MAX)) - used)
+        if not free:
             raise SitesError('This site has had too many passwords.')
-        return n
+        return secrets.choice(free)
 
     def shown_passkeys(self) -> list:
         return sorted((e for e in self.passkeys.values() if not e['gone']), key=lambda e: (e['site'], e['login'], e['id']))
@@ -360,7 +365,12 @@ class Sites:
         return self._put(self.entries[entry_id], login=clean_login(login))
 
     def remove(self, entry_id: str) -> dict:
-        return self._put(self.entries[entry_id], gone=True, before=None, login='')
+        e = self.entries[entry_id]
+        out = self._put(e, gone=True, before=None, login='')
+        for o in self.shown():      # one that stood beside it (_beside) stands alone now
+            if o['login'] != e['login'] and signs_in(o, [e]) == e['login']:
+                self._put(o, login=e['login'])
+        return out
 
     def merge(self, other: 'Sites', earlier: bool = False) -> int:
         """Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
@@ -405,7 +415,7 @@ class Sites:
                 n += 1
         for e in list(self.entries.values()):       # what was put beside it for safety is of no more use once the entry itself has it
             b = self.entries.get(_beside(e)['id'])
-            if b and not b['gone'] and _has(e, b):
+            if b and not b['gone'] and not e['gone'] and _has(e, b):
                 self.entries[b['id']] = dict(b, gone=True, before=None, login='', changed=min(b['changed'] + 1, b['changed'] | ENDLESS))
         for i, e in other.passkeys.items():
             mine = self.passkeys.get(i)

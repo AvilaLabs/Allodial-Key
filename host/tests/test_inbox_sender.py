@@ -166,6 +166,15 @@ class Checking(unittest.TestCase):
         self.proven(m)
         self.refused(m.replace(b'/mixed', b'/digest'), 'laid out')
 
+    def test_words_about_a_boundary(self):
+        words = b'boundary=foo and not boundary="foo bar"\r\n'
+        self.proven(signed(HEAD + b'Content-Type: text/plain\r\n', words, h='From:To:Subject:Date:Content-Type'))
+        self.proven(signed(HEAD, words))
+        for n, inner in enumerate((b'boundary=c', b'boundary="c d"', b'boundary=c d', b'\r\n\tboundary="c d"', b'boundary=' + b'c' * 71)):
+            m = signed(HEAD + b'Content-Type: multipart/mixed; boundary=b\r\n', b'--b\r\n\r\n' + words + b'--b\r\nContent-Type: multipart/mixed; '
+                       + inner + b'\r\n\r\n--c\r\n\r\nx\r\n--c--\r\n--b--\r\n', h='From:To:Subject:Date:Content-Type')
+            (self.refused(m, 'laid out') if n else self.proven(m))
+
     def test_white_space_added_on_the_way(self):
         """It changes no signature, so it must change nothing that is shown."""
         def shown(m):

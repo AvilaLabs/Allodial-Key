@@ -16,7 +16,7 @@ from authority import passwords as W
 from authority import sites as S
 from authority import system
 from authority.device import DeviceError
-from authority.secret_store import FileStore, get_everyday
+from authority.secret_store import FileStore, get_everyday, put_everyday
 from desktop import carry, computers, replace, setup, words
 from tests import test_examples as E
 
@@ -187,6 +187,7 @@ class Told(Two):
         book = computers.Book(a.home)
         book.unsure = True
         book.save()
+        put_everyday(a.store, 0, dict(get_everyday(a.store, 0), unsure=True))
         shop = a.edit(lambda s, now: s.add('shop.example', now, 'me', kind=S.DEVICE))['id']
         a.sync(), b.sync()
         b.new_key()
@@ -204,6 +205,20 @@ class Told(Two):
         for c in (b, a):
             self.assertEqual(c.sync(), carry.SAME)
             self.assertEqual([(e['login'], c.password('shop.example', e['now'])) for e in c.sites().shown()], [('me', site)])
+
+    def test_removed_with_the_new_key_and_confirmed_later_without_it(self):
+        _, a, b = self.two()
+        i = a.edit(lambda s, now: s.add('shop.example', now, 'me'))['id']
+        a.edit(lambda s, now: s.change(i, now))
+        a.sync(), b.sync()
+        a.new_key()
+        a.edit(lambda s, now: s.remove(i))
+        self.clock += 60
+        b.edit(lambda s, now: s.done(i))
+        for c in (a, b, a, b):
+            c.sync()
+        for c in (a, b):
+            self.assertEqual([(e['login'], e['now']['number']) for e in c.sites().shown()], [('me (2)', 1)])
 
     def test_a_key_that_the_device_does_not_know_of(self):
         """With no site in the list either.  Another computer could give its number to another key."""

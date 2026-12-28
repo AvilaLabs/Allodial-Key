@@ -3,6 +3,7 @@
 The list is opened with the everyday key, which stays in this computer's keyring and is read anew for each thing done.
 A device-only password, or one from an everyday key this computer no longer has, is asked of the device."""
 
+import contextlib
 import json
 import os
 
@@ -303,6 +304,16 @@ class Passwords(QObject, Worker):
         except S.SitesError:
             pass
         return []       # its export can be read again
+
+    aside = Property(bool, lambda self: bool(replace.aside(self._home)), notify=changed)
+    asideText = Property(str, lambda self: words.LIST_ASIDE, constant=True)
+
+    @Slot()
+    def deleteAside(self):
+        for path in replace.aside(self._home):
+            with contextlib.suppress(OSError):
+                os.remove(path)
+        self.changed.emit()
 
     carried = Property(str, lambda self: self._carried[0], notify=changed)
     carriedText = Property(str, lambda self: words.CARRIED[self._carried[0]].format(self._carried[1]), notify=changed)

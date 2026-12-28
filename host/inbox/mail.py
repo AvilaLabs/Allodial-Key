@@ -1,5 +1,6 @@
 """Showing a message as plain text in a terminal.  Nothing in it is run, fetched or trusted."""
 
+import html
 import html.parser
 import re
 import unicodedata
@@ -87,7 +88,7 @@ def parse(raw: bytes):
             part.get_content_type(), part.get_content_disposition()
             if not part.is_multipart() and str(part['content-transfer-encoding']).strip().lower() == 'quoted-printable':
                 # white space at the end of a line was added on the way (RFC 2045 section 6.7), and hides a line that goes on
-                part._payload = re.sub(r'[ \t]+(?=\r?\n|\Z)', '', part._payload)
+                part._payload = re.sub(r'(?<![ \t])[ \t]+(?=\r?\n|\Z)', '', part._payload)
         return msg
     except Exception:
         whole = EmailMessage(policy=dkim.Policy())
@@ -155,7 +156,7 @@ def attachments(raw: bytes) -> list:
         except Exception:
             name = None
         message = part.get_content_maintype() == 'message'
-        if name or message or part.get_content_disposition() == 'attachment':
+        if name or not _is_words(part):
             out.append((line(name) or f'attachment-{len(out) + 1}' + '.eml' * message, part.get_content_type(), _bytes(part)))
     return out
 
@@ -166,30 +167,36 @@ def headers(raw: bytes) -> list:
     return [(n, _header(msg, n)) for n in ('From', 'To', 'Delivered-To', 'Date', 'Subject')]
 
 
-def _bodies(raw: bytes) -> tuple:
-    """([plain texts], [pages as they came])"""
-    plain, pages = [], []
-    for part in _parts(raw):
-        if part.get_content_disposition() == 'attachment':
-            continue
-        if part.get_content_type() == 'text/plain':
-            plain.append(_content(part))
-        elif part.get_content_type() == 'text/html':
-            pages.append(_content(part))
-    return plain, pages
+def _is_words(part) -> bool:
+    return part.get_content_type() in ('text/plain', 'text/html') and part.get_content_disposition() != 'attachment'
+
+
+def _bodies(part, as_page: bool) -> list:
+    """[(whether it is a page, its text)] of what the message says, in its order.  Only what the sender calls the same thing
+    twice is shown once: as a page, or in plain text if that has any words."""
+    if not part.is_multipart() or part.get_content_maintype() == 'message':
+        return [(part.get_content_type() == 'text/html', _content(part))] if _is_words(part) else []
+    ways = [_bodies(p, as_page) for p in part.get_payload()]
+    if part.get_content_subtype() == 'alternative':
+        ways = [w for w in ways if any(text.strip() for _, text in w)]
+        ways = ([w for w in ways if as_page == any(page for page, _ in w)] or ways)[:1]
+    return sum(ways, [])
 
 
 def body(raw: bytes) -> str:
-    """The words of the message: its plain text, or its page as text if it has none."""
-    plain, pages = _bodies(raw)
-    return safe('\n\n'.join(plain if any(p.strip() for p in plain) else map(html_text, pages))).strip()
+    """The words of the message."""
+    return safe('\n\n'.join(html_text(text) if page else text for page, text in _bodies(parse(raw), False))).strip()
 
 
 def page(raw: bytes) -> str:
     """The message's own HTML, or '' if it has none.  Unsafe: show it only where nothing runs and nothing is
     fetched.  What a browser may look up or connect to whatever the page's policy says is renamed, and so is what
     holds another page."""
-    return re.sub('<(?=link|meta|i?frame|object|embed|portal|fencedframe)', '<x-', '\n<hr>\n'.join(_bodies(raw)[1]), flags=re.IGNORECASE)
+    parts = _bodies(parse(raw), True)
+    if not any(page for page, _ in parts):
+        return ''
+    whole = '\n<hr>\n'.join(text if page else f'<pre>{html.escape(text)}</pre>' for page, text in parts if page or text.strip())
+    return re.sub('<(?=link|meta|i?frame|object|embed|portal|fencedframe)', '<x-', whole, flags=re.IGNORECASE)
 
 
 def text(raw: bytes) -> str:

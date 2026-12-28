@@ -215,6 +215,8 @@ PASSWORDS = {   # the passwords page, by its state
     'earlier': ('Passwords', 'This list was [[sealed]] with an earlier [[everyday key]]. The device can give it again.'),
     'damaged': ('Passwords', 'The list on this computer cannot be opened.'),
 }
+LIST_ASIDE = ('The list on this computer could not be read, so the app went on without it. What the device or a copy had is here again. '
+              'What you changed after that is missing. The old file is still in the app\'s folder, as sites.damaged.')
 BACKUP = 'Your [[seed]] words bring back every key, but not this list. Keep a copy of it. It is encrypted and your words open it, so it can lie anywhere.'
 BACKUP_FOLDER = 'Pick a folder, such as one on a USB stick or one that syncs. The app saves a new copy there after every change. Whoever runs that folder sees that it is from this app, its size, when it changes and how often you replaced your [[everyday key]], but no site.'
 BACKUP_PAPER = 'Print it and keep it with your words. It has the list as it is today, so print it again after a while.'
@@ -301,6 +303,7 @@ HOT_REPLACE = ('This is for when somebody may have the [[everyday key]] and not 
                'seed may be gone too: move to a device then, without delay. Each place that takes the key is told of the '
                'new one, and the passwords made with the old one are marked for changing.')
 TELL_TOR = 'Go through [[Tor]]'
+TELL_OTHER_WAY = 'Whether to go through Tor was changed in another window. Nothing was sent. Look at it, then try again.'
 SPREAD = ('If somebody may have the old key, give them all the new one now. Otherwise spread it. Places told on the same '
           'evening could work out that one person has an account at each. The device signs for all of them at once either '
           'way, and each place takes the old key until it is told.')

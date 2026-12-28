@@ -260,6 +260,8 @@ def may_erase(home: str, store) -> bool:
 def erase(home: str, store):
     """The seed, once no account needs it.  What was left behind stays written down."""
     with S.locked(home):
+        if store.get('seed', NAME) is None:
+            return
         if not may_erase(home, store):
             raise SetupError('Some places still need the seed on this computer. Nothing was erased.')
         store.delete('seed', NAME)

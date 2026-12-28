@@ -24,6 +24,7 @@ from tests import test_desktop_inbox as N
 from tests import test_desktop_key as D
 from tests import test_desktop_replace as R
 from tests import test_desktop_window as V
+from desktop import words as telling_words
 from tests.test_inbox import REAL_LOOKUP, Socks
 
 DAY = 86400
@@ -409,6 +410,13 @@ class Page(R.Page, Sites):
         self.bring(box)
         V.QTest.mouseClick(self.win, V.Qt.LeftButton, V.Qt.NoModifier, self.middle(box))
         self.assertTrue(self.key.throughTor and telling.load(self.home)['tor'])
+        telling.set_tor(self.home, False)       # in another window
+        self.key.tellAll(False)
+        self.assertEqual((self.key.throughTor, self.key.error, self.key.working), (False, telling_words.TELL_OTHER_WAY, False))
+        telling.set_tor(self.home, True)
+        self.key.look()
+        self.settle()
+        self.assertTrue(self.key.throughTor)
         with mock.patch.object(transport, 'TOR_PORTS', (9,)):
             self.key.tellAll(False)
             self.settle()

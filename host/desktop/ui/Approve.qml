@@ -11,7 +11,9 @@ Rectangle {
     property string ready: ''       // the question that has been in view long enough to be read
     readonly property bool working: asked.busy || key.working
     visible: asked.asking
-    onVisibleChanged: if (visible) forceActiveFocus()
+    onVisibleChanged: if (visible && enabled) forceActiveFocus()
+    onEnabledChanged: if (visible && enabled) begin()       // something else was in front of it
+    function begin() { ready = ''; pause.restart(); forceActiveFocus() }
     color: Theme.main
 
     Timer { id: pause; interval: 700; onTriggered: page.ready = page.asked.question }
@@ -22,7 +24,7 @@ Rectangle {
             if (page.asked.question === last) return
             last = page.asked.question
             page.ready = ''
-            if (last) pause.restart()
+            if (last && page.enabled) page.begin()
         }
     }
     MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
