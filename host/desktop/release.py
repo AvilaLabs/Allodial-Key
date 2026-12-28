@@ -23,7 +23,7 @@ from .bundle import Bundle, BundleError
 KIND = 'allodial-key firmware 1'
 CONTEXT = 'allodial-key.release'
 KEY = None          # (curve key, hash-based key) in hex: none yet, so nothing is offered from the network
-URL = 'https://github.com/Connoravila1/Allodial-Key/releases/latest/download/'
+URL = 'https://github.com/AvilaLabs/Allodial-Key/releases/latest/download/'
 NAME = 'firmware.json'
 LIST_MAX, FILE_MAX = 100_000, 8 << 20
 

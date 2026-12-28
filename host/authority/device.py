@@ -20,8 +20,8 @@ import time
 from typing import NamedTuple
 
 from . import cbor
-from .secp import ae_host_commit, ae_host_verify, is_xonly_pubkey, parse_compressed
-from . import hashsig, passkeys, passwords, screen
+from .secp import ae_host_commit, ae_host_verify, ecdsa_host_commit, ecdsa_host_verify, is_xonly_pubkey, parse_compressed
+from . import hashsig, passkeys, passwords, plc, screen
 from . import protocol as P
 from .holder_store import HolderFileError, NotOurDevice, masked, proof
 from .keys import INDEX_MAX, key_set, replace_hash
@@ -717,6 +717,46 @@ class Device:
         if not isinstance(r, dict) or not isinstance(r.get('id'), bytes) or len(r['id']) != passkeys.ID:
             raise DeviceError(0, 'bad passkey reply')
         return r
+
+    def get_plc_key(self, did: str, wallet: int = 0) -> str:
+        """This device's key for a public account (docs/PUBLIC.md), as the account's record writes it."""
+        if not plc.did_valid(did):
+            raise MessageError('invalid account number')
+        r = self.call('authority_get_plc_key', dict(self._base(wallet), did=did))
+        try:
+            return plc.did_key(r['pubkey'])
+        except (TypeError, KeyError, ValueError):
+            raise DeviceError(0, 'bad key reply') from None
+
+    def sign_plc(self, did: str, now: dict, new: dict, wallet: int = 0) -> dict:
+        """The operation `new`, signed by this device's key in `now`, which is the one before it.  The signature is checked
+        in the same way as an owner's: over this operation, by a key of `now`, and with our entropy in its nonce."""
+        if not plc.did_valid(did):
+            raise MessageError('invalid account number')
+        plc.check(now), plc.check(new)
+        raw, rho = plc.encode(new), os.urandom(32)
+        ident = hashlib.sha256(raw).digest()
+        r = self.call('authority_sign_plc', {**self._base(wallet), 'did': did, 'from': plc.encode(now), 'to': raw,
+                                             'ae_host_commitment': ecdsa_host_commit(rho)})
+        try:
+            if not isinstance(r, dict) or r.get('id') != ident:
+                raise DeviceError(0, 'device is signing something else')
+            pubkey, commitment = r.get('pubkey'), r.get('signer_commitment')
+            try:
+                known = plc.did_key(pubkey) in now['rotationKeys']
+                parse_compressed(commitment)
+            except (TypeError, ValueError):
+                raise DeviceError(0, 'bad commitment reply') from None
+            if not known:
+                raise DeviceError(0, 'device is signing with another key')
+            out = self.call('authority_signature', {'ae_host_entropy': rho})
+            sig = out.get('signature') if isinstance(out, dict) else None
+            if not isinstance(sig, bytes) or not ecdsa_host_verify(ident, pubkey, sig, rho, commitment):
+                raise DeviceError(0, 'device returned a bad signature')
+        except BaseException:
+            self._abort_exchange()
+            raise
+        return plc.signed(new, sig)
 
     def get_list(self, unless: bytes = None):
         """The sealed list of sites the device carries, and its hash: (hash, bytes), without the bytes if the hash is

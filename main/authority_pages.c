@@ -224,6 +224,171 @@ static void emit_old_keys(walk_t* w, const char* title, const auth_request_t* r)
     put_page(w, title, body, (size_t)len);
 }
 
+// Page after page of a text of the record's
+static void emit_text(walk_t* w, const char* title, const char* head, const auth_text_t* t)
+{
+    emit_value(w, title, head, t->s, t->len);
+}
+
+// A new entry of a list, with its place there
+static void emit_nth(walk_t* w, const char* title, const char* what, const size_t i, const auth_text_t* t)
+{
+    char head[40];
+    snprintf(head, sizeof(head), "New %s, #%u", what, (unsigned)(i + 1));
+    emit_text(w, title, head, t);
+}
+
+static size_t text_index(const auth_text_t* list, const size_t n, const auth_text_t* t)
+{
+    size_t i = 0;
+    while (i < n && !auth_text_same(&list[i], t)) {
+        ++i;
+    }
+    return i;
+}
+
+// Whether the ones that are in both lists stand in another order
+static bool text_order_differs(const auth_text_t* a, const size_t na, const auth_text_t* b, const size_t nb)
+{
+    size_t last = 0;
+    for (size_t i = 0; i < na; ++i) {
+        const size_t at = text_index(b, nb, &a[i]);
+        if (at < nb) {
+            if (at < last) {
+                return true;
+            }
+            last = at;
+        }
+    }
+    return false;
+}
+
+static bool text_is(const auth_text_t* t, const char* word) { return t->len == strlen(word) && !memcmp(t->s, word, t->len); }
+
+// What changes in the record of a public account, each thing on pages of its own
+static void emit_plc_changes(walk_t* w, const auth_request_t* r)
+{
+    static const char title[] = "Change";
+    const auth_plc_op_t* const a = r->plc_from;
+    const auth_plc_op_t* const b = r->plc_to;
+    const size_t first = w->n;
+
+    for (size_t i = 0; i < b->n_services; ++i) {
+        const auth_plc_service_t* const s = &b->services[i];
+        size_t j = 0;
+        while (j < a->n_services && !auth_text_same(&a->services[j].name, &s->name)) {
+            ++j;
+        }
+        if (j < a->n_services && auth_text_same(&a->services[j].type, &s->type)
+            && auth_text_same(&a->services[j].endpoint, &s->endpoint)) {
+            continue;
+        }
+        if (text_is(&s->name, "atproto_pds") && text_is(&s->type, "AtprotoPersonalDataServer")) {
+            emit_text(w, title, "New server", &s->endpoint);
+        } else {
+            emit_text(w, title, "Service", &s->name);
+            emit_text(w, title, "Its type", &s->type);
+            emit_text(w, title, "Its address", &s->endpoint);
+        }
+    }
+    for (size_t i = 0; i < a->n_services; ++i) {
+        size_t j = 0;
+        while (j < b->n_services && !auth_text_same(&b->services[j].name, &a->services[i].name)) {
+            ++j;
+        }
+        if (j == b->n_services) {
+            emit_text(w, title, "Without service", &a->services[i].name);
+        }
+    }
+
+    for (size_t i = 0; i < b->n_names; ++i) {
+        if (text_index(a->names, a->n_names, &b->names[i]) == a->n_names) {
+            emit_nth(w, title, "name", i, &b->names[i]);
+        }
+    }
+    for (size_t i = 0; i < a->n_names; ++i) {
+        if (text_index(b->names, b->n_names, &a->names[i]) == b->n_names) {
+            emit_text(w, title, "Without name", &a->names[i]);
+        }
+    }
+    if (text_order_differs(a->names, a->n_names, b->names, b->n_names)) {
+        emit(w, title, "Its names come in\nanother order");
+    }
+
+    for (size_t i = 0; i < b->n_methods; ++i) {
+        const auth_plc_method_t* const m = &b->methods[i];
+        size_t j = 0;
+        while (j < a->n_methods && !auth_text_same(&a->methods[j].name, &m->name)) {
+            ++j;
+        }
+        if (j < a->n_methods && auth_text_same(&a->methods[j].key, &m->key)) {
+            continue;
+        }
+        if (text_is(&m->name, "atproto")) {
+            emit_text(w, title, "New key for posts", &m->key);
+        } else {
+            emit_text(w, title, "Key for", &m->name);
+            emit_text(w, title, "It is", &m->key);
+        }
+    }
+    for (size_t i = 0; i < a->n_methods; ++i) {
+        size_t j = 0;
+        while (j < b->n_methods && !auth_text_same(&b->methods[j].name, &a->methods[i].name)) {
+            ++j;
+        }
+        if (j == b->n_methods) {
+            emit_text(w, title, "Without key for", &a->methods[i].name);
+        }
+    }
+
+    // The keys in control.  This device's comes first in what it signs, whatever it was, and if a seed was replaced
+    // it is another one
+    if (!auth_text_same(&r->plc_key_from, &r->plc_key_to)) {
+        emit(w, title, "This device\nreplaces its old key");
+    }
+    if (!auth_text_same(&a->keys[0], &r->plc_key_from)) {
+        emit(w, title, "This device comes\nbefore the other\nkeys in control");
+    }
+    for (size_t i = 0; i < b->n_keys; ++i) {
+        if (!auth_text_same(&b->keys[i], &r->plc_key_to) && text_index(a->keys, a->n_keys, &b->keys[i]) == a->n_keys) {
+            emit_nth(w, title, "key in control", i, &b->keys[i]);
+        }
+    }
+    for (size_t i = 0; i < a->n_keys; ++i) {
+        if (!auth_text_same(&a->keys[i], &r->plc_key_from) && text_index(b->keys, b->n_keys, &a->keys[i]) == b->n_keys) {
+            emit_text(w, title, "Without key in control", &a->keys[i]);
+        }
+    }
+    // the order of the others among themselves
+    {
+        auth_text_t from[AUTH_PLC_KEYS_MAX], to[AUTH_PLC_KEYS_MAX];
+        size_t nf = 0, nt = 0;
+        for (size_t i = 0; i < a->n_keys; ++i) {
+            if (!auth_text_same(&a->keys[i], &r->plc_key_from) && !auth_text_same(&a->keys[i], &r->plc_key_to)) {
+                from[nf++] = a->keys[i];
+            }
+        }
+        for (size_t i = 0; i < b->n_keys; ++i) {
+            if (!auth_text_same(&b->keys[i], &r->plc_key_from) && !auth_text_same(&b->keys[i], &r->plc_key_to)) {
+                to[nt++] = b->keys[i];
+            }
+        }
+        if (text_order_differs(from, nf, to, nt)) {
+            emit(w, title, "The other keys in\ncontrol come in\nanother order");
+        }
+    }
+
+    if (w->n == first) {
+        // The same record again: that undoes what somebody with a lesser key changed since
+        for (size_t i = 0; i < b->n_services; ++i) {
+            if (text_is(&b->services[i].name, "atproto_pds")) {
+                emit_text(w, "Go Back", "Go back to server", &b->services[i].endpoint);
+            }
+        }
+        emit(w, "Go Back", "What was changed\nsince is undone");
+    }
+}
+
 static void walk(walk_t* w, const auth_request_t* r)
 {
     char id[9] = "00000000";
@@ -362,6 +527,20 @@ static void walk(walk_t* w, const auth_request_t* r)
         }
         emit(w, "Confirm", "Are you signing in\nthere now?");
         return;
+    case AUTH_REQ_PLC_KEY:
+        emit_value(w, "Public Account", "Make a key for", r->context, r->context_len);
+        emit_wallet(w, "Public Account", r->wallet);
+        emit(w, "Confirm", "It can take the\naccount back later.\nShare its public half?");
+        return;
+    case AUTH_REQ_PLC:
+        if (r->plc_from->n_names) {
+            emit_text(w, "Public Account", "Change the account", &r->plc_from->names[0]);
+        }
+        emit_value(w, "Public Account", "Its number (DID)", r->context, r->context_len);
+        emit_wallet(w, "Public Account", r->wallet);
+        emit_plc_changes(w, r);
+        emit(w, "Confirm", "Change the account?\nID %s", id);
+        return;
     }
     w->overflow = true; // unknown kind
 }
@@ -449,7 +628,11 @@ static bool request_ok(const auth_request_t* r)
     case AUTH_REQ_MOVE:
     case AUTH_REQ_PASSKEY_NEW:
     case AUTH_REQ_PASSKEY_USE:
+    case AUTH_REQ_PLC_KEY:
         return r->context != NULL;
+    case AUTH_REQ_PLC:
+        return r->context && r->plc_from && r->plc_to && r->plc_from->n_keys && r->plc_to->n_keys && r->plc_key_from.len
+            && r->plc_key_to.len;
     case AUTH_REQ_SIGNUP:
         return r->context && r->challenge;
     case AUTH_REQ_SWAP:
@@ -470,7 +653,7 @@ size_t auth_pages_count(const auth_request_t* req)
     }
     walk_t w = { .target = SIZE_MAX };
     walk(&w, req);
-    return w.overflow ? 0 : w.n;
+    return w.overflow || w.n > AUTH_PAGES_MAX ? 0 : w.n;
 }
 
 bool auth_page(const auth_request_t* req, const size_t i, char* title, const size_t title_len, char* body,

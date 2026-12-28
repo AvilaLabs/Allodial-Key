@@ -376,5 +376,36 @@
    "private_key": "38777749e8be80b67f19990fa7b43475f48beba57cc902798afd85f213121a85",
    "public_key": "7bdd11e5fdf7c226b6979ad712b9fe18d56b3cdcd5465c7a5f6cfd0a44a8a30ef4906ee8acbc1f104190f3fec8a1677a8e338e0b7a666038ca53c03ce5f115a9"
   }
+ ],
+ "public_accounts": [
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "identity": 0,
+   "did": "did:plc:abcdefghijklmnopqrstuvwx",
+   "private_key": "af58bf3ca1cef5346b9d7c582002673dd367dd7627cc5f4530f7f86f8a284163",
+   "public_key": "did:key:zQ3shigkCGZ4BdLVr58ET2QcJtGDNQJTrGWbDNPtFo4JtGHvv"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "identity": 1,
+   "did": "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa",
+   "private_key": "f9bce8452311b6743ef1b13a56d390bab66e36cb129804f23511627eaa1336de",
+   "public_key": "did:key:zQ3shmj2BQu2vYBa1e4puSfVvsmbsCJ6YhDF9Ligqgc2RGnXG"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+   ],
+   "identity": 0,
+   "did": "did:plc:abcdefghijklmnopqrstuvwx",
+   "private_key": "5f5d4a2b1a6a8519e8590d7eaa769a482445b5684475d6e58a6ab08f7653f46b",
+   "public_key": "did:key:zQ3shnDbCSWEVXhxc6Hqgi9Z6Y8sVLHkJFHTpN6V6rE751WFc"
+  }
  ]
 }

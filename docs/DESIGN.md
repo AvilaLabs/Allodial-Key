@@ -41,7 +41,8 @@ m / P' / w'                                wallet w
          ├── 2'                            owner hash-based keys (section 8)
          │    └── c0' / c1' / c2' / c3'    hash-based owner key for context c (hardened)
          ├── 3'                            passwords only the device makes (PASSWORDS.md)
-         └── 4'                            passkeys, on another curve (PASSKEYS.md)
+         ├── 4'                            passkeys, on another curve (PASSKEYS.md)
+         └── 5'                            Bluesky accounts (PUBLIC.md)
 ```
 
 - **P'** is a purpose number of our own, so that the tree never uses the same keys as a Bitcoin
@@ -130,6 +131,8 @@ device.
 | Device | Nothing, if the PIN holds. | New device, same seed. |
 | Seed (one-seed setup) | Everything. | None, as with a stolen Bitcoin seed. |
 | One seed of a 2-of-3 set | Nothing alone. | The other two swap it out; see below. |
+
+![The device gives a new computer a new everyday key and tells the site to refuse the old one.](drawings/replace.svg)
 
 The replacement: `TH("authority/v0/replace", len(context) || context || be32(g) || new everyday
 key)`, signed by the owner key. The device derives the new everyday key itself, so malware on the
@@ -269,6 +272,8 @@ would have to come from the device, because the hash-based key has no public der
 
 ## 7. What the device does
 
+![A site asks the computer, the computer asks the device, and only the signature goes back.](drawings/approve.svg)
+
 | Request | Shows | Returns |
 |---|---|---|
 | `authority_get_keyset {}` | nothing; it needs an unlocked device and gives no whole key | number of seeds, threshold, which are on the device only, which slots have an old seed, and a mark for each seed and old seed (section 6) |
@@ -284,6 +289,7 @@ would have to come from the device, because the hash-based key has no public der
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
 | `authority_move {wallet, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}` | "Move to this device the account at" the context, how many seeds and how many are needed if there are several, generation, sequence, which seeds sign for the new keys and which for the old, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
 | `authority_new_passkey {wallet, site, exclude}`, `authority_use_passkey {wallet, site, client_hash, ids}` | the site, and that a passkey is made or signs in there | the id and public key, or the id, authenticator data and signature ([PASSKEYS.md](PASSKEYS.md)) |
+| `authority_get_plc_key {wallet, did}`, `authority_sign_plc {wallet, did, from, to, ae_host_commitment}` | the account's number, and that its key is given out; or every difference between the two records | the public key, or a commitment, the public key and the hash, then the signature ([PUBLIC.md](PUBLIC.md)) |
 | `authority_get_list {part}` | nothing; it needs an unlocked device | the sealed list of sites it carries, 2048 bytes at a time, with the size and SHA-256 of the whole |
 | `authority_put_list {was, size, hash, part, data}` | nothing; the same | done, or refused if the list it replaces is no longer the one whose hash is `was`, or if there were too many: 20 at once, then one more every 10 minutes |
 
@@ -540,6 +546,11 @@ the same name, *Allodial Key*. We might take it out altogether.
 
 **One seed for this and a Bitcoin wallet.** You can do that, because the purpose number keeps the
 two trees apart. If you use separate seeds, you lose less when one of them is lost or stolen.
+
+**An old laptop as the device.** One that never goes online again could do the same job with its
+webcam and screen, but the software for that isn't written. You'd want to take out the Wi-Fi card,
+the drive, the microphone and the speakers, and start it from a read-only stick. If the Wi-Fi is
+soldered on, as it is in some laptops, it's no use for this.
 
 
 ## 10. Related work

@@ -6,8 +6,8 @@ MAIN="$HERE/../../../main"
 OUT="${1:-$HERE/../../build}"
 mkdir -p "$OUT"
 CFLAGS="-std=c11 -Wall -Wextra -Werror -Wshadow -Wformat=2 -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
-for t in message_cli fuzz_message statement_cli; do
-    gcc $CFLAGS "$HERE/$t.c" "$MAIN/authority_message.c" "$MAIN/authority_pages.c" -o "$OUT/$t"
+for t in message_cli fuzz_message statement_cli plc_cli; do
+    gcc $CFLAGS "$HERE/$t.c" "$MAIN/authority_message.c" "$MAIN/authority_pages.c" "$MAIN/authority_plc.c" -o "$OUT/$t"
 done
 gcc $CFLAGS "$HERE/hashsig_cli.c" "$MAIN/authority_hashsig.c" -o "$OUT/hashsig_cli"
 gcc $CFLAGS "$HERE/write_limit_cli.c" "$MAIN/write_limit.c" -o "$OUT/write_limit_cli"

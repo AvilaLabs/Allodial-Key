@@ -33,12 +33,15 @@ def main():
     passwords = window.Passwords(a.home, a.store, key)
     approvals = window.Approvals(a.home, a.store, key)
     inbox = window.Inbox(a.home, a.store, key)
-    engine = window.open_window(model, key, passwords, approvals, inbox)
+    accounts = window.Accounts(a.home, a.store, key)
+    engine = window.open_window(model, key, passwords, approvals, inbox, accounts)
     inbox.start()
+    accounts.start()
     key.begin()
     code = app.exec()
     approvals.close()
     inbox.close()
+    accounts.close()
     del engine      # before the models it shows
     sys.exit(code)
 

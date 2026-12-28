@@ -16,6 +16,7 @@ from .font import ADVANCE, XDELTA
 TEXT_WIDTH = 228
 TEXT_LINES = 5
 BODY_MAX = 100  # a page body is shorter than this
+PAGES_MAX = 30
 INF = float('inf')
 
 
@@ -73,6 +74,7 @@ def _value_pages(title: str, head: str, value: str) -> List[Tuple[str, str]]:
 
 
 SHARE_KEY, SIGN, REPLACE, WATCHONLY, EVERYDAY, SIGNUP, CHAIN, CONTACT, SWAP, PASSWORD, MOVE, PASSKEY_NEW, PASSKEY_USE = range(13)
+# 13 and 14 are the ones for a public account, in plc.py
 
 
 def _wallet(wallet: int, title: str):
@@ -215,7 +217,7 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
             return None
     except _Overflow:
         return None
-    return out if all(fits(b) and len(t) <= 20 for t, b in out) else None
+    return out if len(out) <= PAGES_MAX and all(fits(b) and len(t) <= 20 for t, b in out) else None
 
 
 def message_pages(context: str, wallet: int, message: str, hash32: bytes):

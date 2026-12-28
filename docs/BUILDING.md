@@ -32,6 +32,28 @@ those burn fuses in the chip that you can't change back. [THREATS.md](THREATS.md
 say what can happen without them. Don't put a real seed on any board yet.
 
 
+### Which one to buy
+
+The prices are from the makers' own shops in December 2026.
+
+These have a camera, so they can work without a cable or Bluetooth by passing QR codes back and
+forth with your webcam. That's only been tested on the emulator so far.
+
+- LilyGO T-Display S3 Pro, with the GC0308 camera ($47)
+- M5Stack CoreS3, but not the SE, which has no camera ($49)
+- Waveshare ESP32-S3-Touch-LCD-2, with camera ($24)
+- Waveshare ESP32-S3-Touch-LCD-3.5, with camera and case ($35)
+
+These connect by USB or Bluetooth.
+
+- LilyGO T-Display, the tested one ($8, or $12 with a case)
+- LilyGO T-Display S3 ($9, or $13 with a case)
+- M5Stack StickS3 ($22)
+- M5Stack Basic ($40)
+- LilyGO T-Watch S3 ($43)
+- M5Stack Fire ($50)
+
+
 ## The firmware
 
 You need Espressif's toolchain, ESP-IDF v5.5.5 ([their

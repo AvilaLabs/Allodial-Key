@@ -9,6 +9,7 @@ ApplicationWindow {
     required property var passwords
     required property var approvals
     required property var inbox
+    required property var accounts
     required property var hot
     required property var browsers
     property string tab: 'device'
@@ -47,7 +48,7 @@ ApplicationWindow {
         Text { textFormat: Text.PlainText; text: 'Allodial Key'; color: Theme.ink; font.pixelSize: 14; font.weight: 500 }
         Item { implicitWidth: 14 }
         Repeater {
-            model: win.setup || win.hot.step !== '' ? [] : [['device', 'Device'], ['passwords', 'Passwords'], ...(win.inbox.added || win.tab === 'inbox' ? [['inbox', 'Inbox']] : [])]
+            model: win.setup || win.hot.step !== '' ? [] : [['device', 'Device'], ['passwords', 'Passwords'], ...(win.accounts.some || win.tab === 'accounts' ? [['accounts', 'Accounts']] : []), ...(win.inbox.added || win.tab === 'inbox' ? [['inbox', 'Inbox']] : [])]
             AbstractButton {
                 id: tabButton
                 required property var modelData
@@ -107,7 +108,7 @@ ApplicationWindow {
                         width: parent.width
                         spacing: 4
                         Repeater {
-                            model: win.hot.step !== '' ? win.hot.help : win.setup ? win.model.help : win.tab === 'passwords' ? win.passwords.help : win.tab === 'inbox' ? win.inbox.help : win.hot.here ? win.hot.help : win.key.help
+                            model: win.hot.step !== '' ? win.hot.help : win.setup ? win.model.help : win.tab === 'passwords' ? win.passwords.help : win.tab === 'inbox' ? win.inbox.help : win.tab === 'accounts' ? win.accounts.help : win.hot.here ? win.hot.help : win.key.help
                             ColumnLayout {
                                 required property var modelData
                                 required property int index
@@ -135,6 +136,8 @@ ApplicationWindow {
         onPasswords: win.tab = 'passwords'
         inbox: win.inbox
         onAddInbox: win.tab = 'inbox'
+        accounts: win.accounts
+        onAddAccount: { win.tab = 'accounts'; win.accounts.begin() }
     }
 
     HotPage {
@@ -157,6 +160,14 @@ ApplicationWindow {
         onLeave: win.tab = 'device'
     }
 
+    AccountsPage {
+        key: win.key
+        accounts: win.accounts
+        visible: !win.setup && win.tab === 'accounts'
+        anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
+        onLeave: win.tab = 'device'
+    }
+
     PasswordsPage {
         key: win.key
         here: win.hot.here
@@ -168,6 +179,10 @@ ApplicationWindow {
     Connections {
         target: win.approvals
         function onArrived() { help.close(); win.alert(0); win.raise(); win.requestActivate() }
+    }
+    Connections {
+        target: win.accounts
+        function onAlarm() { win.alert(0); if (!win.setup && win.hot.step === '') win.tab = 'accounts' }
     }
     Connections {
         target: win.hot

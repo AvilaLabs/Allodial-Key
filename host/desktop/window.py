@@ -26,6 +26,7 @@ from .bundle import Bundle, BundleError
 from .hot_page import Hot
 from .inbox_page import Inbox
 from .page import Worker, local_path, shown
+from .public_page import Accounts
 from .sites_page import Passwords
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -319,7 +320,7 @@ class Key(QObject, Worker):
                 self.heard.emit(phase, 0)
             return act(dev)
         cannot = words.HOT_WAITS if self.hot.leaving and phase != 'everyday' else \
-            words.HOT_NEEDS if self.hot.here and phase == 'password' else ''
+            words.HOT_NEEDS if self.hot.here and phase in ('password', 'public') else ''
         if cannot and not self.working:
             self._error = cannot
             self.changed.emit()
@@ -772,10 +773,10 @@ def make_app(argv=()):
     return app
 
 
-def open_window(model: Setup, key: Key, passwords: Passwords, approvals: Approvals, inbox: Inbox) -> QQmlApplicationEngine:
+def open_window(model: Setup, key: Key, passwords: Passwords, approvals: Approvals, inbox: Inbox, accounts: Accounts) -> QQmlApplicationEngine:
     engine = QQmlApplicationEngine()
     engine.setInitialProperties({'model': model, 'key': key, 'passwords': passwords, 'approvals': approvals,
-                                 'inbox': inbox, 'hot': key.hot, 'browsers': key.browsers})
+                                 'inbox': inbox, 'accounts': accounts, 'hot': key.hot, 'browsers': key.browsers})
     engine.load(QUrl.fromLocalFile(os.path.join(UI, 'Main.qml')))
     if not engine.rootObjects():
         raise SystemExit('the window could not be made')

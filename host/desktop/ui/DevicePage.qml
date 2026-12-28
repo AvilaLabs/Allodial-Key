@@ -14,6 +14,8 @@ Item {
     signal passwords()
     required property var inbox
     signal addInbox()
+    required property var accounts
+    signal addAccount()
     property bool adding: false
     property bool phone: false          // what is being added
     property bool replacing: false
@@ -375,7 +377,7 @@ Item {
                     }
                     Said {
                         visible: page.key.oldSeed && !page.key.seedReplaced && page.key.everyday
-                        text: page.key.due !== 0 || page.key.places.some(p => p.due) ? 'Leave the old seed on the device until all of this is done.'
+                        text: page.key.due !== 0 || page.key.places.some(p => p.due) || page.accounts.behind ? 'Leave the old seed on the device until all of this is done.'
                             : 'Nothing on this computer needs the old seed any more. Once that is so on the others too, remove it on the device, under Options.'
                         color: Theme.ink; Layout.topMargin: 12
                     }
@@ -398,6 +400,15 @@ Item {
                         onClicked: page.key.lookForUpdate()
                     }
                     Line {}
+                    ColumnLayout {
+                        visible: !page.accounts.some
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Head { text: 'Bluesky accounts' }
+                        Words { words: page.accounts.offer; Layout.fillWidth: true; Layout.topMargin: 6 }
+                        Pill { soft: true; text: 'Protect an account'; enabled: !page.working; Layout.topMargin: 12; onClicked: page.addAccount() }
+                        Line {}
+                    }
                     ColumnLayout {
                         visible: !page.inbox.added
                         Layout.fillWidth: true

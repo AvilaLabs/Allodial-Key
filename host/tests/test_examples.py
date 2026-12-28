@@ -17,6 +17,7 @@ from authority import keys as K
 from authority import message as M
 from authority import passkeys as PK
 from authority import passwords as W
+from authority import plc
 from authority import protocol as P
 from authority.secp import schnorr_sign, xonly_pubkey
 from tests import p256
@@ -28,6 +29,7 @@ LEGAL = 'legal winner thank year wave sausage worth useful legal winner thank ye
 ZOO = 'zoo ' * 11 + 'wrong'
 LONG = 'abandon ' * 23 + 'art'
 CONTEXT = 'shop.example'
+DID = 'did:plc:abcdefghijklmnopqrstuvwx'
 CHALLENGE = bytes(range(16))
 AUX, RANDOMIZER, SALT = bytes(32), bytes(16), bytes(range(16))      # fixed here so that signatures repeat; never fixed in use
 
@@ -90,6 +92,11 @@ def passkey(words: list, identity: int, site: str) -> dict:
             'private_key': key.to_bytes(32, 'big').hex(), 'public_key': p256.public(key).hex()}
 
 
+def public_account(words: list, identity: int, did: str) -> dict:
+    key = plc.secret([K.bip39_seed(w) for w in words], identity, did)
+    return {'words': words, 'identity': identity, 'did': did, 'private_key': key.hex(), 'public_key': plc.did_key(plc.public(key))}
+
+
 def signatures() -> dict:
     seed = K.bip39_seed(ABANDON)
     key, digest = K.owner_hash_key(seed, 0, CONTEXT), M.message_hash(CONTEXT, 'hello')
@@ -121,6 +128,8 @@ def examples() -> dict:
                       password([ABANDON, LEGAL, ZOO], 0, 0, CONTEXT, 0)],
         'passkeys': [passkey([ABANDON], 0, CONTEXT), passkey([ABANDON], 1, 'mail.example'),
                      passkey([ABANDON, LEGAL, ZOO], 0, CONTEXT)],
+        'public_accounts': [public_account([ABANDON], 0, DID), public_account([ABANDON], 1, 'did:plc:' + 'a' * 24),
+                            public_account([ABANDON, LEGAL, ZOO], 0, DID)],
     }
 
 
@@ -165,6 +174,9 @@ class Examples(unittest.TestCase):
                 got, data, sig = dev.use_passkey(e['site'], [passkey_id], client, e['identity'])
                 self.assertEqual(got, passkey_id)
                 self.assertTrue(p256.verify(bytes.fromhex(e['public_key']), hashlib.sha256(data + client).digest(), sig))
+            for e in self.file['public_accounts']:
+                seeds(e['words'])
+                self.assertEqual(dev.get_plc_key(e['did'], e['identity']), e['public_key'])
             for e in self.file['passwords']:
                 seeds(e['words'])
                 key = dev.get_password_key(e['site'], e['number'], e['identity'])

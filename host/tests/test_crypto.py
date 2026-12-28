@@ -99,7 +99,8 @@ class AntiExfilVectors(unittest.TestCase):
     def setUp(self):
         import json
         with open(os.path.join(HERE, 'vectors', 'anti_exfil.json')) as f:
-            self.v = json.load(f)['bip340']
+            v = json.load(f)
+        self.v, self.ecdsa = v['bip340'], v['ecdsa']
 
     def test_valid(self):
         self.assertGreater(len(self.v['valid']), 5)
@@ -120,6 +121,21 @@ class AntiExfilVectors(unittest.TestCase):
                 ok = secp.ae_host_verify(bytes.fromhex(c['m']), bytes.fromhex(c['pk']), bytes.fromhex(c['sig']),
                                          bytes.fromhex(c['rho']), bytes.fromhex(c['R0_bytes']))
                 self.assertFalse(ok)
+
+
+    def test_ecdsa(self):
+        """What the host checks of a signature for the places that take ECDSA only (plc.py)"""
+        for kind, least in (('valid', 5), ('reject', 20)):
+            self.assertGreater(len(self.ecdsa[kind]), least)
+            for c in self.ecdsa[kind]:
+                m, pk, rho, sig, r0 = (bytes.fromhex(c[k]) for k in ('m', 'pk', 'rho', 'sig', 'R0_bytes'))
+                with self.subTest(id=c['id']):
+                    self.assertEqual(secp.ecdsa_host_verify(m, pk, sig, rho, r0), kind == 'valid')
+                    if kind == 'valid':
+                        self.assertEqual(secp.ecdsa_host_commit(rho).hex(), c['hc'])
+                        self.assertTrue(secp.ecdsa_verify(m, pk, sig))
+                        high = sig[:32] + (secp.N - int.from_bytes(sig[32:], 'big')).to_bytes(32, 'big')
+                        self.assertFalse(secp.ecdsa_verify(m, pk, high))
 
 
 class Bip32(unittest.TestCase):

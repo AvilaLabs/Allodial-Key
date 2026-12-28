@@ -262,13 +262,14 @@ class Words(unittest.TestCase):
                 used |= {m[2] or m[1] for m in words.MARK.finditer(t)}
         for t in (words.EVERYDAY, words.ADD[1], words.DEVICE_ONLY, words.CHANGE, words.REPLACE, words.SEED_REPLACED,
                   words.OTHER_SEED, words.INBOX_OFFER, words.INBOX_TOR, words.PHONE, words.PHONE_NEXT,
-                  words.SEEDS_ADDED, words.PASSKEY, words.PASSKEY_OLD, *(getattr(words, n) for n in dir(words) if n.startswith('HOT_')),
+                  words.SEEDS_ADDED, words.PASSKEY, words.PASSKEY_OLD, words.ACCOUNTS_OFFER, *words.ACCOUNTS.values(),
+                  *(getattr(words, n) for n in dir(words) if n.startswith('HOT_')),
                   *(text for _, text in words.APPROVE.values()),
                   *(text for page in (words.DEVICE, words.PASSWORDS, words.INBOX) for _, text in page.values())):
             self.assertNotIn('[[', ''.join(shown for shown, _ in words.pieces(t)))
             used |= {m[2] or m[1] for m in words.MARK.finditer(t)}
         self.assertEqual(set(words.TERMS), used)
-        self.assertEqual(set(words.HELP), set(words.STEPS) | {'device', 'passwords', 'inbox', 'hot'})
+        self.assertEqual(set(words.HELP), set(words.STEPS) | {'device', 'passwords', 'accounts', 'inbox', 'hot'})
 
     def test_pieces(self):
         self.assertEqual(words.pieces('A [[seed]], and [[words|seed words]].'),

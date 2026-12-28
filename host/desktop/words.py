@@ -20,6 +20,10 @@ TERMS = {
     'passkey': 'A key for one site, which the site asks for in place of a password. The device makes it and signs with it.',
     'everyday key': 'A key this computer keeps for ordinary sign-ins, so the device can stay in a drawer. It can be '
                     'replaced at any time with the device.',
+    'public record': 'A public list that says which server an account is at and which keys control it. Every change to it is '
+                     'signed, and stays visible to everyone.',
+    'server': 'The computer that has the account and its posts, such as one of Bluesky\'s. It holds keys to the account too, so '
+              'that it can work for you from day to day.',
     'keyring': "The computer's own locked store for passwords. It opens when you log in.",
     'pairing file': 'A small file with the unlock secret made for the other computer. It works once, and is erased when '
                     'the other computer opens it.',
@@ -105,6 +109,19 @@ HELP = {
                                                 'domain only. That limits what a fault in it can do. It is no wall against '
                                                 'a program that has taken over this computer.'),
         ('Can I send mail?', 'Not yet. This is for receiving, such as the messages sites send at sign-up.'),
+    ],
+    'accounts': [
+        ('What does this protect from?', 'From losing the account. If its server shuts you out, is broken into or closes, the '
+                                         'device can still say where the account is and which keys control it.'),
+        ('What does it not do?', 'It does not stop the server from posting as you, and it does not save the posts. It also does not '
+                                 'sign you in. Bluesky goes on with the password it has.'),
+        ('How long do I have?', 'A change the server makes can be undone for 72 hours. This app looks every few hours while it is '
+                                'open, so open it now and then.'),
+        ('Why does it need my password?', 'Only once. The server has to sign the first change, and it asks for the password and '
+                                          'for a code that it sends by email. Neither is kept.'),
+        ('Who can see it?', 'The record is public. Anyone can see that the account has another key in control, but not that it is '
+                            'yours, or what else that device has keys for.'),
+        ('Moving to another server', 'The device can sign that. This app cannot carry the posts over yet.'),
     ],
     'welcome': [
         ('What is this for?', 'Signing in and proving who you are, without a password and without a company in '
@@ -216,6 +233,29 @@ INBOX = {       # the inbox's page, by its state
     'starting': ('{domain}', 'Starting.'),
     'running': ('{domain}', 'It opens in the browser, and fetches new mail for as long as this app is open.'),
     'stopped': ('{domain}', 'It is not running.'),
+}
+ACCOUNTS_OFFER = ('A Bluesky account belongs to its [[server]] as much as to you. With a key of this device in its [[public record]], '
+                  'you can take it back from there.')
+ACCOUNTS = {    # the page for public accounts: with nothing going on, and by the step of protecting one
+    '': 'The device has a key to each of these that ranks above the [[server|server]]\'s. You only need it if something goes wrong.',
+    'name': 'Its name at Bluesky, or at another service that works with it.',
+    'key': 'The device makes a key for {name} alone. Approve it there.',
+    'password': 'Now the [[server]] has to put that key in the [[public record]], and asks for the account\'s main password. It goes to '
+                '{server} and is not kept here.',
+    'step': 'This account has a second step. {server} has sent a code for it by email.',
+    'code': '{server} has sent a code by email. With it the device\'s key goes in the [[public record]], above all others.',
+}
+CHANGES = {     # what is not as its owner left it
+    'services': 'It is at another server now, {server}.', 'alsoKnownAs': 'Its name is {name} now.',
+    'rotationKeys': 'Other keys control it now.', 'verificationMethods': 'Its posts are signed with another key now.',
+    'closed': 'It was closed.', 'written': 'Its record was written again with nothing changed.',
+}
+CAN_UNDO = 'If that was not you, the device can undo it until {until}.'
+CANNOT_UNDO = 'If that was not you, it is too late to undo it with this device.'
+STANDS = {
+    'below': 'Another key ranks above the device\'s, so whoever has that one can undo what you do.',
+    'out': 'The device\'s key is not in the record any more, and this no longer protects the account.',
+    'closed': 'It was closed.',
 }
 DEVICE_ONLY = 'Make it [[device only]], for a bank and the like'
 CHANGE = 'Set the new password at the site, where it may ask for the old one too. Then come back and say it is done.'

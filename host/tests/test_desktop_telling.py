@@ -40,7 +40,7 @@ class Device(N.SoftDevice):
 class Sites:
     """Some places with an account each, and what reached them: [(place, request)]"""
 
-    def accounts(self, home, store, dev, *names):
+    def sign_ups(self, home, store, dev, *names):
         self.home, self.store, self.dev, self.sites, self.came, self.deaf = home, store, dev, {}, [], set()
         for name in names:
             rec = Recognizer(name)
@@ -88,7 +88,7 @@ class Telling(unittest.TestCase, Sites):
         self.addCleanup(tmp.cleanup)
         store, dev = FileStore(tmp.name), Device([D.A])
         replace.move(dev, tmp.name, store)
-        self.accounts(tmp.name, store, dev, *self.NAMES)
+        self.sign_ups(tmp.name, store, dev, *self.NAMES)
         replace.move(dev, tmp.name, store)
 
     def sign(self, *names):
@@ -352,7 +352,7 @@ class Page(R.Page, Sites):
         super().setUp()
         self.device = Device([D.A])
         self.start(self.device)
-        self.accounts(self.home, self.store, self.device, *self.NAMES)
+        self.sign_ups(self.home, self.store, self.device, *self.NAMES)
         self.click('Device')
         self.key.replaceEveryday()
         self.settle('unlocked')

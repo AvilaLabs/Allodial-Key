@@ -312,7 +312,7 @@ class Life(unittest.TestCase, T.Sites):
         self.seed = hot.keep(self.home, self.store, OLD, PASSWORD)
         self.seed.approved = []
         replace.move(self.seed, self.home, self.store)
-        self.accounts(self.home, self.store, self.seed, *names)
+        self.sign_ups(self.home, self.store, self.seed, *names)
         self.dev = Target()
 
     def state(self):
@@ -636,7 +636,7 @@ class Life(unittest.TestCase, T.Sites):
         self.addCleanup(tmp.cleanup)
         home, store, dev = tmp.name, FileStore(tmp.name), Target()
         replace.move(dev, home, store)
-        self.accounts(home, store, dev, *NAMES)
+        self.sign_ups(home, store, dev, *NAMES)
         self.dev, dev.seeds, dev.m = dev, NEW[:3], 2
         book = computers.Book(home)
         self.assertEqual(replace.compare(book, *dev.seed_marks()), replace.GROWN)
@@ -728,7 +728,7 @@ class WithAnInbox(N.Program):
 class Page(A.Page):
     locals().update({k: None for k in dir(A.Page) if k.startswith('test_')})
     NAMES = NAMES
-    accounts, heard, signs_in, generation = T.Sites.accounts, T.Sites.heard, T.Sites.signs_in, T.Sites.generation
+    sign_ups, heard, signs_in, generation = T.Sites.sign_ups, T.Sites.heard, T.Sites.signs_in, T.Sites.generation
 
     def start(self):
         self.device, self.store = Target(), FileStore(self.home)
@@ -739,7 +739,7 @@ class Page(A.Page):
         seed = hot.keep(self.home, FileStore(self.home), OLD, PASSWORD)
         seed.approved = []
         replace.move(seed, self.home, FileStore(self.home))
-        self.accounts(self.home, FileStore(self.home), seed, *names)
+        self.sign_ups(self.home, FileStore(self.home), seed, *names)
         self.start()
         self.key.show()
         self.settle('here')
@@ -1103,7 +1103,7 @@ class Page(A.Page):
     def test_more_seeds_on_the_device(self):
         store, self.device = FileStore(self.home), Target()
         replace.move(self.device, self.home, store)
-        self.accounts(self.home, store, self.device, *NAMES)
+        self.sign_ups(self.home, store, self.device, *NAMES)
         dev = self.device
         self.start()
         self.device, dev.seeds, dev.m = dev, NEW[:3], 2
@@ -1155,7 +1155,7 @@ class WithADevice(unittest.TestCase, T.Sites):
         seed = hot.keep(self.home, self.store, OLD, PASSWORD)
         seed.approved = []
         replace.move(seed, self.home, self.store)
-        self.accounts(self.home, self.store, seed, *NAMES)
+        self.sign_ups(self.home, self.store, seed, *NAMES)
         self.set_up(E.ZOO)
         with connect() as dev:
             with self.assertRaises(setup.SetupError):

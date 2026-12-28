@@ -116,6 +116,10 @@ The Passwords page makes a password when you ask for it and keeps the encrypted 
 ([PASSWORDS.md](../docs/PASSWORDS.md)). The Inbox page is only there if you've added an inbox
 ([INBOX.md](../docs/INBOX.md)).
 
+The Accounts page puts a key of the device at the top of a Bluesky account. While the app is open it
+looks at the public record every six hours and tells you if anything has changed
+([PUBLIC.md](../docs/PUBLIC.md)).
+
 The app looks at the device when you move a cable, when you come back to its window and after each
 thing you do. It doesn't check on a timer, because the device counts any message as use, and then it
 would never lock itself.
@@ -204,6 +208,7 @@ DEVICE=ble:AA:BB:CC:DD:EE:FF/public python3 -m unittest tests.test_device
 | `test_write_limit` | how often the list may be rewritten. Restart a board before this one, and before `test_device_list` and `test_device_hostile` |
 | `test_qr_airgap`, `test_webcam` | the QR codes, on an emulator built with `--camera` |
 | `test_passwords`, `test_browser`, `test_browser_real` | passwords, passkeys, the list of sites, both extensions |
+| `test_plc`, `test_device_plc`, `test_desktop_public` | Bluesky accounts, with made-up ones |
 | `test_inbox`, `test_inbox_*` | the inbox |
 | `test_desktop`, `test_desktop_*` | the app and its window |
 
