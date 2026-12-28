@@ -684,19 +684,26 @@ class Door(Running):
 
     def test_having_been_fast_keeps_no_memory(self):
         busy = [self.started(f'127.0.0.{2 + i // 2}') for i in range(4)]
+        def came(size):
+            for _ in range(200):
+                if all(s.came >= size for s in self.smtp.sessions if s.taken):
+                    return time.sleep(0.05)
+                time.sleep(0.05)
+            self.fail('it did not come')
         for c in busy:
             c[0].sendall(b'x' * 900000)
-        time.sleep(0.3)
+        came(900000)
         now = time.monotonic
         with mock.patch('inbox.smtp.time.monotonic', lambda: now() + 6):       # much of it, a while ago
             self.assertEqual(self.in_two(self.started()), 250)
         busy.append(self.started('127.0.0.2'))
+        time.sleep(0.2)     # it is told to go on just before its time begins
         with self.smtp.lock:
             for s in self.smtp.sessions:        # or a little now and then
                 s.began, s.useful = s.began - 100, s.useful - 4
         for c in busy:
             c[0].sendall(b'x' * 20000)
-        time.sleep(0.3)
+        came(20000)
         self.assertLess(max(s.speed() for s in self.smtp.sessions if s.taken), 20000)
 
     def test_naming_somebody_again_and_again_keeps_no_line(self):
