@@ -521,6 +521,27 @@ class Attacks(Running):
             c.close()
 
 
+class Answers(unittest.TestCase):
+    def test_an_error_that_does_not_end(self):
+        with socket.create_server(('127.0.0.1', 0)) as s:
+            sent = []
+
+            def serve():
+                c, _ = s.accept()
+                with c, contextlib.suppress(OSError):
+                    c.recv(65536)
+                    c.sendall(b'HTTP/1.0 400 no\r\nContent-Type: application/json\r\n\r\n')
+                    for _ in range(100):
+                        c.sendall(b' ' * (1 << 20))
+                        sent.append(1)
+            t = threading.Thread(target=serve)
+            t.start()
+            with self.assertRaisesRegex(client.InboxError, '400'):
+                client.Connection(None, DOMAIN, 'http://127.0.0.1:%d' % s.getsockname()[1]).call('list', signed_in=False)
+            t.join(10)
+        self.assertLess(len(sent), 30)          # what the system itself holds for a connection
+
+
 class Door(Running):
     """The SMTP side by hand."""
 

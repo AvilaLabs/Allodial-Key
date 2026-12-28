@@ -106,6 +106,8 @@ PAGES = {
         </script>''',
     '/readonly': '<form><input name=user><input name=pass type=password readonly onfocus="this.readOnly=false"></form>',
     '/swap3': '<form><input name=user><input name=pass type=password onfocus="this.type=`text`"></form>',
+    '/again': '''<script>(async () => { for (;;) await navigator.credentials.get({publicKey: {rpId: location.hostname,
+        challenge: new Uint8Array(16)}}).catch(() => {}) })()</script>''',
     '/leave': SIGN_IN + '''<script>
         document.querySelector('[name=user]').addEventListener('input', () => {
           location = 'https://evil.example%s/login' })
@@ -156,7 +158,7 @@ class Chromium:
     suffix = ''     # the port in an address: 443 leads to the server here
 
     def __init__(self, path, home, folder, port, extension=install.EXTENSION):
-        self.n, self.buf, self.popup = 0, b'', None
+        self.n, self.buf, self.popup, self.sessions = 0, b'', None, {}
         ours, theirs = os.pipe(), os.pipe()
         high = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 20) for fd in (ours[0], theirs[1])]
         self.w, self.r = ours[1], theirs[0]
@@ -204,7 +206,15 @@ class Chromium:
         return self.call('Target.getTargets', filter=[{'type': kind}])['targetInfos']
 
     def attach(self, target):
-        return self.call('Target.attachToTarget', targetId=target, flatten=True)['sessionId']
+        session = self.call('Target.attachToTarget', targetId=target, flatten=True)['sessionId']
+        self.sessions.setdefault(target, []).append(session)
+        return session
+
+    def let_go(self, kind):
+        """The browser puts nothing to sleep that is attached."""
+        for t in self.targets(kind):
+            for session in self.sessions.pop(t['targetId'], []):
+                self.call('Target.detachFromTarget', sessionId=session)
 
     def evaluate(self, session, code):
         out = self.call('Runtime.evaluate', session, expression=code, returnByValue=True, awaitPromise=True, userGesture=True)
@@ -796,6 +806,7 @@ class WithPasskeys(Setup):
         self.fake_device()
         self.set_off(False)
         self.browser.close_popup()
+        self.worker('noes.clear()')
         self.site = Site(self.url(''))
         self.open(self.url('/'))
 
@@ -903,6 +914,7 @@ class WithPasskeys(Setup):
         self.browser.close_popup()
         self.assertIn('NotAllowedError', self.out())
         # a page that says it is another
+        self.worker('noes.clear()')
         forged = {'extensions': {'remoteDesktopClientOverride': {'origin': 'https://shop.example', 'sameOriginWithAncestors': True}}}
         self.get(site='evil.example', more=forged)
         end, said = time.monotonic() + 15, None
@@ -922,6 +934,7 @@ class WithPasskeys(Setup):
                 self.picture('passkey-error')
             self.assertEqual(self.out(), 'NotAllowedError: ' + NOT_ALLOWED)
             os.unlink(os.path.join(self.home, name))
+            self.worker('noes.clear()')
         self.make()         # and a window that still says so is in nobody's way
 
     def test_a_kind_that_is_not_made_here(self):
@@ -995,6 +1008,47 @@ class WithPasskeys(Setup):
         self.assertIn('shop.example', self.until('Make a passkey?'))
         os.unlink(os.path.join(self.home, 'slow'))
         self.site.made(self.out())
+
+    def test_a_page_that_asks_all_the_time(self):
+        """In another tab.  It keeps nobody else from signing in, and a no holds for longer each time."""
+        b = self.browser
+        there = b.call('Target.createTarget', url=self.url('/again', 'evil.example'), background=True)['targetId']
+        self.addCleanup(b.call, 'Target.closeTarget', targetId=there)
+        self.until('evil.example')
+        b.call('Target.activateTarget', targetId=b.tab)
+        b.popup = None
+        self.make()
+        b.call('Target.activateTarget', targetId=b.tab)
+        for n in range(2, 4):
+            self.until('evil.example')
+            b.close_popup()
+            time.sleep(0.5)
+            self.assertEqual(self.worker("[noes.get('https://evil.example%s').times, noes.size]" % b.suffix), [n, 1])
+        time.sleep(3)
+        self.assertIsNone(b.in_popup('document.title'))
+        self.make(user='AQM')
+
+    def test_trying_again_after_a_no(self):
+        self.flag('slow')
+        self.create()
+        self.until('Make a passkey?')
+        self.browser.close_popup()
+        self.out()
+        os.unlink(os.path.join(self.home, 'slow'))
+        self.create()
+        self.assertEqual(self.out(2), 'NotAllowedError: ' + NOT_ALLOWED)         # nobody is that quick
+        time.sleep(2)
+        self.make()
+        self.assertEqual(self.worker('noes.size'), 0)
+
+    def test_a_window_that_is_left_open(self):
+        """The browser would stop the extension after half a minute, and the page would hear nothing any more."""
+        self.create(more={'pubKeyCredParams': [{'type': 'public-key', 'alg': -257}], 'timeout': 600000})
+        self.until('does not make')
+        self.browser.let_go('service_worker')
+        time.sleep(45)
+        self.browser.close_popup()
+        self.assertEqual(self.out(), 'NotAllowedError: ' + NOT_ALLOWED)
 
     def test_not_connected(self):
         self.helper('#!/bin/sh\nexit 1\n')

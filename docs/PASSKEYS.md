@@ -98,6 +98,9 @@ It can't see the pages. The browser gives it the request and the real address of
 passes both to a helper on your computer. The helper checks that the site belongs to that address,
 by the same rules as for passwords ([PASSWORDS.md](PASSWORDS.md) section 6), and asks the device. A
 small window tells you which site it is and what to do. If you close the window, the site gets a no.
+A page that asks again right after that gets a no without a window, for two seconds the first time
+and longer each time after. Otherwise a page in some other tab could ask all day and leave no room
+for the one you want to sign in to.
 
 Sometimes you'll want to use a passkey from your phone or a USB key. **Use something else** gets the
 extension out of the way for two minutes, and clicking its button turns it off until you click

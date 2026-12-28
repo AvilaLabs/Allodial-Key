@@ -30,6 +30,7 @@ With --proxy tor (or socks5://HOST:PORT) everything goes through it, from then o
 """
 
 import argparse
+import http.client
 import json
 import os
 import random
@@ -109,8 +110,8 @@ class Connection:
                 return raw if r.headers.get_content_type() == 'application/octet-stream' else json.loads(raw)
         except urllib.error.HTTPError as e:
             try:
-                why = json.load(e).get('error')
-            except (ValueError, AttributeError):
+                why = json.loads(transport.body(e, 1 << 16, ANSWER_TIME)).get('error')
+            except (OSError, http.client.HTTPException, ValueError, AttributeError):
                 why = f'http {e.code}'
             raise InboxError(refusal(why))
 

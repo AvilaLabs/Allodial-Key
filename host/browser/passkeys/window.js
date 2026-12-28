@@ -1,6 +1,7 @@
 // The window that is there while a page waits for a passkey.  It says what worker.js tells it, and closing it is a no.
 const main = document.getElementById('page')
-const worker = chrome.runtime.connect()
+const worker = chrome.runtime.connect({ name: location.hash.slice(1) })
+setInterval(() => worker.postMessage({ do: 'here' }), 20000)       // or the browser stops worker.js, and nobody answers the page
 const element = (tag, text = '', set = {}) => Object.assign(document.createElement(tag), { textContent: text }, set)
 const button = (text, act, soft = '') => element('button', text, { type: 'button', className: soft, onclick: () => {
   main.querySelectorAll('button').forEach(b => { b.disabled = true })
