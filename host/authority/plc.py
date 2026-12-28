@@ -306,9 +306,9 @@ def after(op: dict, **changes) -> dict:
     return check(dict(unsigned(check(modern(op))), prev=cid(op), **changes))
 
 
-def with_first(op: dict, key: str, instead: str = None) -> list:
-    """The keys of the record with this one before the others, and `instead` gone."""
-    keys = [key] + [k for k in keys_of(op) if k not in (key, instead)]
+def with_first(op: dict, key: str, *instead) -> list:
+    """The keys of the record with this one before the others, and those it is there `instead` of gone."""
+    keys = [key] + [k for k in keys_of(op) if k not in (key, *instead)]
     if len(keys) > KEYS_MAX:
         raise PlcError('This account has five keys in control already, which is as many as there can be.')
     return keys

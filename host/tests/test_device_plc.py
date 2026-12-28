@@ -177,6 +177,25 @@ class PublicAccount(unittest.TestCase):
         self.dev.debug_set_mnemonic(words)
         self.refused(now, plc.after(now, rotationKeys=[mine]), says='no key')
 
+    def test_which_keys_in_the_record_were_its_own(self):
+        words, before = [fixed_words(i) for i in range(3)], [fixed_words(20 + i) for i in range(2)]
+        new, old = [K.bip39_seed(w) for w in words], [K.bip39_seed(w) for w in before]
+        self.dev.debug_set_mnemonic(words[0], mnemonics=words[1:], threshold=2, old=[(1, before[0]), (2, before[1])])
+        mine, both, first, grown = key(new), key(old), key([old[0], new[1]]), key(new[:2])
+        now = self.record(first, other_key(1), mine, grown, both)       # one with fewer seeds, and one of two replaced
+        found = self.dev.get_plc_keys(DID, now)
+        self.assertEqual((found[0], set(found[1])), (mine, {first, grown, both}))
+        self.assertEqual(self.dev.get_plc_keys(DID, self.record(mine, other_key(1))), (mine, []))
+        self.assertEqual(self.dev.get_plc_keys(DID, self.record(other_key(1))), (mine, []))
+        # and none of them may stay
+        self.dev.sign_plc(DID, now, plc.after(now, rotationKeys=[mine, other_key(1)]))
+        for stays in (first, grown, both):
+            self.refused(now, plc.after(now, rotationKeys=[mine, other_key(1), stays]), says='stay')
+        for wrong in (b'', b'\xa0', plc.encode(now)[:-1], bytes(7501), 1):
+            with self.assertRaises(DeviceError) as cm:
+                self.dev.call('authority_get_plc_key', {'did': DID, 'from': wrong})
+            self.assertEqual(cm.exception.code, BAD_PARAMETERS)
+
     def test_seeds_replaced_one_after_the_other(self):
         words, before = [fixed_words(i) for i in range(3)], [fixed_words(20 + i) for i in range(2)]
         new, old = [K.bip39_seed(w) for w in words], [K.bip39_seed(w) for w in before]

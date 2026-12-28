@@ -30,9 +30,9 @@ record. Then there's no deadline, and the device can sign the move whenever you'
 
 The directory is run by one organization today. It can't make up a change to a Bluesky account,
 since every change is signed and the app checks them all from the first one on. But it could refuse
-to take yours, or hide a new one from you. The app keeps the hash of
-the newest entry it was ever shown, and warns you if that one is missing later. Some other servers sign with P-256, and the app doesn't check those signatures.
-It tells you about the change all the same.
+to take yours, or hide a new one from you. The app keeps the hash of the newest entry it was ever
+shown, and warns you if that one is missing later. Some other servers sign with P-256, and the app
+doesn't check those signatures. It tells you about the change all the same.
 
 Everyone can read the record. They can see that your account has another key at the top and when it
 was put there. They can't tell what kind of device it's on, and the key says nothing about your
@@ -41,6 +41,9 @@ other keys.
 If you have several accounts, the directory could still work out that they're yours, because the
 same address asks about all of them. The app can go through Tor to avoid that. It then takes another
 way for each account and doesn't ask about them all at the same moment, unless you press Look now.
+Someone who watches the directory for long enough could still guess it from the timing, because the
+app starts and stops asking about all of them when you open and close it. On your own computer, the
+file that says which accounts you protect isn't encrypted.
 When you enter a name that ends in `.bsky.social`, the app looks it up at Bluesky. For a name at a
 domain of your own it asks the domain first, so your internet provider can see that domain if you
 don't use Tor.
@@ -69,7 +72,8 @@ If you have several seeds, all of them go into it and all of them have to be on 
 one key as far as the directory knows, so a set where two of three seeds are enough doesn't work
 that way here. The device still knows its key from before you added a seed or replaced one, for as
 long as it has the old seed. That's also so if you replaced two or three, one after the other. The
-app then asks you to put the new key in the old one's place.
+app then asks you to put the new key in the old one's place. The device looks for all of its old
+keys in the record and they all go, even if this computer never knew about them.
 
 [examples.json](examples.json) has examples with one seed and with three.
 
@@ -103,7 +107,9 @@ but not whether the first one is still the latest. If a computer with malware on
 device an older one, your change also undoes what the server did in the last 72 hours. The app
 always asks the directory first.
 
-`authority_get_plc_key` takes the account's number and returns the public key after you approve.
+`authority_get_plc_key` takes the account's number and returns the public key after you approve. If
+the computer also gives it the record, as `from`, it returns which of the keys in there are its own
+from before, as `earlier`.
 
 `authority_sign_plc` takes the number, the two operations as `from` and `to`, and a commitment to
 the computer's random number. After you approve it returns its own commitment, the public key and

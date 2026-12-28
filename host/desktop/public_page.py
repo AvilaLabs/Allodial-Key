@@ -155,6 +155,11 @@ class Accounts(QObject, Worker):
         self.changed.emit()
 
     def _ask_key(self):
+        if self._step != 'key':
+            return
+        if self._busy:          # the work that found the account is over in a moment
+            QTimer.singleShot(50, self._ask_key)
+            return
         did = self._found['did']
 
         def act(dev):

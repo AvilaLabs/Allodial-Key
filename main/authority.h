@@ -138,10 +138,11 @@ typedef struct {
 } auth_plc_origin_t;
 bool authority_plc_pubkey(const auth_plc_origin_t* origin, uint32_t wallet, const char* did, size_t did_len,
     uint8_t pubkey[AUTH_EC_PUBKEY_LEN], char text[AUTH_PLC_KEY_MAX + 1]);
-// Which of this device's keys is in the record: the newest of them.  It looks for those from before all the seeds were
-// replaced that have been, before each one was, and between two that were replaced one after the other.  False if none is
-bool authority_plc_find(
-    const auth_plc_op_t* op, uint32_t wallet, const char* did, size_t did_len, auth_plc_origin_t* origin);
+// Which of this device's keys are in the record: how many, where each one is there, the newest first, and what that one is
+// from.  It looks for those from before all the seeds were replaced that have been, before each one was, between two that
+// were replaced one after the other, and from before seeds were added.  0 if none is
+uint8_t authority_plc_find(const auth_plc_op_t* op, uint32_t wallet, const char* did, size_t did_len,
+    auth_plc_origin_t* origin, uint8_t at[AUTH_PLC_KEYS_MAX]);
 // Anti-exfil as above, by the ECDSA part of the same standard: first the commitment to the nonce, then the
 // signature, r || s with the low s
 bool authority_plc_commit(const auth_plc_origin_t* origin, uint32_t wallet, const char* did, size_t did_len,

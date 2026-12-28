@@ -627,52 +627,79 @@ bool authority_plc_pubkey(const auth_plc_origin_t* origin, const uint32_t wallet
     return ok;
 }
 
-static bool plc_is_there(const auth_plc_op_t* op, const uint8_t seeds, const uint16_t old, const uint32_t wallet,
-    const char* did, const size_t did_len, auth_plc_origin_t* origin)
+// The keys this device may have had, the newest first.  A set may have grown between two replacements, so each way of
+// having replaced its seeds is tried with fewer of them too.  Where there are more ways than this, the unlikely ones are left out
+#define PLC_ORIGINS_MAX 64
+
+typedef struct {
+    auth_plc_origin_t all[PLC_ORIGINS_MAX];
+    uint8_t n;
+} plc_origins_t;
+
+static void plc_add_origin(plc_origins_t* origins, const uint8_t seeds, const uint16_t old)
 {
-    uint8_t pubkey[AUTH_EC_PUBKEY_LEN];
-    char text[AUTH_PLC_KEY_MAX + 1];
-    const auth_plc_origin_t o = { .seeds = seeds, .old = old };
-    if (!authority_plc_pubkey(&o, wallet, did, did_len, pubkey, text)) {
-        return false;
+    const auth_plc_origin_t o = { .seeds = seeds, .old = old & ((1 << seeds) - 1) };
+    for (uint8_t i = 0; i < origins->n; ++i) {
+        if (origins->all[i].seeds == o.seeds && origins->all[i].old == o.old) {
+            return;
+        }
     }
-    const auth_text_t key = { .s = text, .len = strlen(text) };
-    if (auth_plc_key_index(op, &key) >= op->n_keys) {
-        return false;
+    if (origins->n < PLC_ORIGINS_MAX) {
+        origins->all[origins->n++] = o;
     }
-    *origin = o;
-    return true;
 }
 
-bool authority_plc_find(const auth_plc_op_t* op, const uint32_t wallet, const char* did, const size_t did_len,
-    auth_plc_origin_t* origin)
+static void plc_origins(plc_origins_t* origins)
 {
-    JADE_ASSERT(op);
-    JADE_ASSERT(origin);
     const uint8_t n = keychain_slot_count();
     uint16_t olds = 0;
     for (uint8_t slot = 1; slot <= n; ++slot) {
         olds |= keychain_slot_has_old(slot) ? 1 << (slot - 1) : 0;
     }
+    origins->n = 0;
     for (uint8_t seeds = n; seeds >= 1; --seeds) {
-        if (plc_is_there(op, seeds, 0, wallet, did, did_len, origin)) {
-            return true;
+        plc_add_origin(origins, seeds, 0);
+    }
+    for (uint8_t seeds = n; seeds >= 1; --seeds) {
+        plc_add_origin(origins, seeds, olds);
+    }
+    for (uint8_t seeds = n; seeds >= 1; --seeds) {
+        for (uint8_t slot = 1; slot <= seeds; ++slot) {
+            const uint16_t one = 1 << (slot - 1);
+            if (olds & one) {
+                plc_add_origin(origins, seeds, one);
+                plc_add_origin(origins, seeds, olds & ~one);
+            }
         }
     }
-    for (uint8_t seeds = n; olds && seeds >= 1; --seeds) {
-        if (plc_is_there(op, seeds, olds, wallet, did, did_len, origin)) {
-            return true;
+}
+
+uint8_t authority_plc_find(const auth_plc_op_t* op, const uint32_t wallet, const char* did, const size_t did_len,
+    auth_plc_origin_t* origin, uint8_t at[AUTH_PLC_KEYS_MAX])
+{
+    JADE_ASSERT(op);
+    JADE_ASSERT(op->n_keys <= AUTH_PLC_KEYS_MAX);
+    JADE_ASSERT(origin);
+    JADE_ASSERT(at);
+    plc_origins_t origins;
+    plc_origins(&origins);
+    uint8_t found = 0;
+    for (uint8_t i = 0; i < origins.n && found < op->n_keys; ++i) {
+        uint8_t pubkey[AUTH_EC_PUBKEY_LEN];
+        char text[AUTH_PLC_KEY_MAX + 1];
+        if (!authority_plc_pubkey(&origins.all[i], wallet, did, did_len, pubkey, text)) {
+            continue;
+        }
+        const auth_text_t key = { .s = text, .len = strlen(text) };
+        const uint8_t index = auth_plc_key_index(op, &key);
+        if (index < op->n_keys) {
+            if (!found) {
+                *origin = origins.all[i];
+            }
+            at[found++] = index;
         }
     }
-    for (uint8_t slot = 1; slot <= n; ++slot) {
-        const uint16_t one = 1 << (slot - 1);
-        if ((olds & one) && olds != one
-            && (plc_is_there(op, n, one, wallet, did, did_len, origin)
-                || plc_is_there(op, n, olds & ~one, wallet, did, did_len, origin))) {
-            return true;
-        }
-    }
-    return false;
+    return found;
 }
 
 bool authority_plc_commit(const auth_plc_origin_t* origin, const uint32_t wallet, const char* did, const size_t did_len,

@@ -728,6 +728,21 @@ class Device:
         except (TypeError, KeyError, ValueError):
             raise DeviceError(0, 'bad key reply') from None
 
+    def get_plc_keys(self, did: str, now: dict, wallet: int = 0) -> tuple:
+        """The same, and those keys in the record `now` that are this device's too, from seeds that were replaced since or from
+        before some were added: (key, [earlier ones])."""
+        if not plc.did_valid(did):
+            raise MessageError('invalid account number')
+        plc.check(now)
+        r = self.call('authority_get_plc_key', dict(self._base(wallet), did=did, **{'from': plc.encode(now)}))
+        try:
+            key, earlier = plc.did_key(r['pubkey']), r['earlier']
+            if not isinstance(earlier, list) or not all(isinstance(k, str) and k != key and k in plc.keys_of(now) for k in earlier):
+                raise ValueError('earlier')
+            return key, earlier
+        except (TypeError, KeyError, ValueError):
+            raise DeviceError(0, 'bad key reply') from None
+
     def sign_plc(self, did: str, now: dict, new: dict, wallet: int = 0) -> dict:
         """The operation `new`, signed by this device's key in `now`, which is the one before it.  The signature is checked
         in the same way as an owner's: over this operation, by a key of `now`, and with our entropy in its nonce."""

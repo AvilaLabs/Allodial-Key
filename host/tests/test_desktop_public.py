@@ -56,6 +56,10 @@ class SoftDevice(D.FakeDevice):
             raise self.no
         return self._key(self.seed, did)
 
+    def get_plc_keys(self, did, now, wallet=0):
+        plc.check(now)
+        return self.get_plc_key(did), [k for k in (self._key(self.old, did),) if k in now['rotationKeys']] if self.old else []
+
     def sign_plc(self, did, now, new, wallet=0):
         if self.no:
             raise self.no
@@ -208,6 +212,19 @@ class Rules(Somewhere, unittest.TestCase):
         self.assertNotEqual(key, was)
         self.assertEqual((self.keys, self.look()['state']), ([key, other_key(2), other_key(1)], 'same'))
         self.assertFalse(public.behind(self.home, public.load(self.home)[self.did]))
+
+    def test_another_seed_and_a_computer_that_never_heard_of_the_account(self):
+        """The old key goes there too: whoever has that seed could take the account with it."""
+        was = self.protect()
+        self.new_seed()
+        self.later(hours=100)
+        for there in ([was, other_key(2), other_key(1)], [self.dev.get_plc_key(self.did), was, other_key(2), other_key(1)]):
+            self.world.by_server(rotationKeys=there)
+            self.later(hours=100)
+            public.forget(self.home, self.did)
+            self.assertIsNone(public.take_over(self.dev, self.home, self.way(), self.did))
+            self.assertEqual((self.keys, self.look()['state']),
+                             ([self.dev.get_plc_key(self.did), other_key(2), other_key(1)], 'same'))
 
     def test_on_a_second_computer(self):
         key, first = self.protect(), self.home

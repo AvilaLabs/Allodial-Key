@@ -94,9 +94,14 @@ def _history(way: Way, did: str) -> plc.History:
 
 # -- with the device
 
-def device_key(dev, did: str) -> tuple:
-    """(its key for the account, the marks of the seeds that is made from)"""
-    return dev.get_plc_key(did), dev.seed_marks()[0]
+def device_key(dev, did: str, op: dict) -> tuple:
+    """(its key for the account, those in this version of the record that it had before, the marks of the seeds the first is
+    made from).  This computer may never have heard of one from before, and whoever has that seed could go on with it."""
+    try:
+        key, earlier = dev.get_plc_keys(did, op)
+    except PlcError:            # a version that the device cannot read
+        key, earlier = dev.get_plc_key(did), []
+    return key, earlier, dev.seed_marks()[0]
 
 
 def _put(dev, home: str, way: Way, did: str, now: dict, new: dict, key: str, seeds: list, cid: str = None) -> plc.History:
@@ -172,8 +177,8 @@ def take_over(dev, home: str, way: Way, did: str):
     one of the seeds before, or one that another key was put above.  Nothing is signed on top of a change that the owner has
     not seen: it is kept for the page to show.  Returns None, or if no key of the device is there and the account's server has
     to sign, (its key, the seeds, whether one was there before)."""
-    key, seeds = device_key(dev, did)
     a, h = load(home).get(did), _history(way, did)
+    key, earlier, seeds = device_key(dev, did, h.now)
     if a:
         if _seen(h, a).news:
             raise Unseen()
@@ -184,15 +189,16 @@ def take_over(dev, home: str, way: Way, did: str):
             return None
     if h.closed:
         raise SetupError('This account is closed.')
-    keys, was = plc.keys_of(h.now), a and a['key']
-    if keys[0] == key and (was == key or was not in keys):
+    keys = plc.keys_of(h.now)
+    was = {k for k in (*earlier, a and a['key']) if k in keys} - {key}
+    if keys[0] == key and not was:
         kept(home, h, key, seeds)
-    elif key in keys or was in keys:
+    elif key in keys or was:
         with online('The directory'):
-            new = plc.after(h.now, rotationKeys=plc.with_first(h.now, key, was))
+            new = plc.after(h.now, rotationKeys=plc.with_first(h.now, key, *was))
         _put(dev, home, way, did, h.now, new, key, seeds)
     else:
-        return key, seeds, any(key in plc.keys_of(x.op) or was in plc.keys_of(x.op) for x in h.live)
+        return key, seeds, any({key, a and a['key']} & {*plc.keys_of(x.op)} for x in h.live)
     return None
 
 
@@ -203,11 +209,10 @@ def undo(dev, home: str, way: Way, did: str):
     seen = _seen(h, a)
     if not seen.back:
         raise SetupError('There is nothing left that this device could undo.')
-    key, seeds = device_key(dev, did)
     back = seen.back[0]
+    key, earlier, seeds = device_key(dev, did, back.op)
     with online('The directory'):
-        first = plc.with_first(back.op, key, next((k for k in seen.own if k != key and k in plc.keys_of(back.op)), None))
-        new = plc.after(back.op, rotationKeys=first)
+        new = plc.after(back.op, rotationKeys=plc.with_first(back.op, key, *earlier, *seen.own))
     # what stays of the changes goes on being told
     _put(dev, home, way, did, back.op, new, key, seeds, None if back.cid == seen.last.cid else seen.last.cid)
 
