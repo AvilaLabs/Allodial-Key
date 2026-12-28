@@ -239,7 +239,7 @@ Item {
                         Pill {
                             visible: !row.passkey
                             plain: true
-                            text: 'The site refuses it'
+                            text: 'The site won\'t accept it'
                             enabled: !page.working
                             onClicked: actions.styles = true
                         }

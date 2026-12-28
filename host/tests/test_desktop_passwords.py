@@ -160,7 +160,7 @@ class Page(D.Page):
         self.assertEqual(self.text_copied(), everyday('shop.example', 1))
         self.click('The site has the new one')
         self.ready()
-        self.click('The site refuses it')
+        self.click('The site won\'t accept it')
         V.wait(80)
         self.picture('passwords-styles')
         self.click('16 with a symbol')
@@ -199,7 +199,7 @@ class Page(D.Page):
             self.page.choose(entry)
             V.wait(80)
             self.picture('passwords-passkey' + ('-old' if entry == old else ''))
-            for word in 'Copy', 'Show', 'Change password', 'Make it device only', 'The site refuses it':
+            for word in 'Copy', 'Show', 'Change password', 'Make it device only', 'The site won\'t accept it':
                 self.assertEqual(pills(word), word == 'Copy', word)       # the one of the password
             self.click('Remove')
             V.wait(60)

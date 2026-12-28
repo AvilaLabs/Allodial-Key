@@ -91,7 +91,7 @@ HELP = {
         ('Can a false site get a password?', 'Yes, if it is pasted there, and then only the password of the site it was '
                                              'copied for. The browser extension fills in at the right address only. '
                                              'The Device page has it, under In the browser.'),
-        ('A site refuses the password', 'Some allow no dashes, or no more than 16 characters. Choose The site refuses it, '
+        ('A site refuses the password', 'Some allow no dashes, or no more than 16 characters. Choose The site won\'t accept it, '
                                         'and then a kind that it takes.'),
         ('Two accounts at one site', 'Add the site twice, with a different name to sign in with. Each gets its own '
                                      'password.'),
