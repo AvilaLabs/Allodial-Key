@@ -184,6 +184,18 @@ public final class Keep {
         fileKey = isOfNow(raw) ? Passwords.keyId(key()) : "";
     }
 
+    /** To the list as it is kept, or null if none is. */
+    public void goBack(byte[] raw) throws Trouble {
+        if (raw != null) {
+            load(raw);
+            return;
+        }
+        sites = new Sites();
+        good = null;
+        file = text = null;
+        fileKey = "";
+    }
+
     /** Whether a key this phone has opens this list. */
     public boolean opens(byte[] raw) {
         try {

@@ -66,9 +66,9 @@ class App:
         try:
             with open(self.marks_file) as f:
                 marks = json.load(f)
-        except (OSError, ValueError):
-            marks = {}
-        self.read, self.trash = set(marks.get('read', [])), set(marks.get('trash', []))
+            self.read, self.trash = set(marks['read']), set(marks['trash'])
+        except (OSError, ValueError, KeyError, TypeError):
+            self.read, self.trash = set(), set()
 
     def _mark(self):
         here = set(self.account.local.ids())

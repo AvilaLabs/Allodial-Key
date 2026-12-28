@@ -189,11 +189,15 @@ final class Vault {
         }
     }
 
-    /** Keep a change to the list. */
+    /** Keep a change to the list.  If that fails there was none: what is shown is what is kept. */
     static void saveList(Context c) throws Trouble {
         try {
             write(file(c, "list"), keep.sealedList());
         } catch (IOException e) {
+            try {
+                keep.goBack(list(c, keep));
+            } catch (IOException x) {       // nor can it be read now
+            }
             throw new Trouble(What.NOT_KEPT, e.toString());
         }
     }

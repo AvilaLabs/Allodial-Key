@@ -29,6 +29,7 @@ from .device import UNREAD_ID
 
 PORT = 47112                    # always the same, so that the browser remembers it may use the camera
 IMAGE_MAX = 1920 * 1080
+PAUSE = 5                       # seconds with no new code, and perhaps the device shows its answer no more
 VERSIONS = (6, 9, 12)           # what a device draws its codes at, by its screen and the message's length
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'webcam_ui')
 FILES = {'/': ('index.html', 'text/html; charset=utf-8'), '/page.js': ('page.js', 'text/javascript; charset=utf-8'),
@@ -84,6 +85,7 @@ class Exchange:
         self.answers = []
         self.count = 0                  # answers read
         self.press = False              # an answer was read, so the device waits for its button before anything else
+        self.part_at = 0.0              # when the last new code of an answer was read
         self.looked = 0.0               # when the page last asked
 
     def _show(self, phase: str):
@@ -100,9 +102,11 @@ class Exchange:
             self.decoder, self.seen, self.total, self.answers = None, set(), 0, []
             self._show('ask')
 
-    def _again(self):
-        """That was no answer: the request is shown again."""
-        self.frames, self.decoder, self.seen, self.total = self.request, None, set(), 0
+    def _again(self, going_on: bool = False):
+        """That was no answer: the request is shown again.  `going_on`: what was read of one is kept, in case the rest comes."""
+        self.frames = self.request
+        if not going_on:
+            self.decoder, self.seen, self.total = None, set(), 0
         if self.phase != 'ask':
             self._show('ask')
 
@@ -119,6 +123,8 @@ class Exchange:
     def state(self) -> dict:
         with self.cond:
             self.looked = time.monotonic()
+            if self.phase == 'read' and self.looked - self.part_at > PAUSE:
+                self._again(going_on=True)
             return {'serial': self.serial, 'phase': self.phase, 'press': self.press, 'count': self.count,
                     'have': len(self.seen), 'total': self.total}
 
@@ -148,6 +154,7 @@ class Exchange:
                     self._again()
                     return
                 self.seen.add(text)
+                self.part_at = time.monotonic()
                 self.total = max(self.total, _parts(text))
                 if self.phase == 'ask':
                     self.frames, self.press = [], False

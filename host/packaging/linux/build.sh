@@ -21,6 +21,7 @@ for part in authority browser desktop inbox; do
     (cd "$ROOT/host" && find $part -type f -not -path '*/__pycache__/*' -print0 | xargs -0 cp --parents -t "$APP/host")
 done
 cp "$ROOT/phone/assets/public_suffix_list.dat" "$APP/phone/assets/"
+ln -s ../../../phone/assets/public_suffix_list.dat "$APP/host/browser/passkeys/"
 cp "$ROOT/phone/res/font/inter.ttf" "$APP/phone/res/font/"
 rm -rf "$APP/host/desktop/firmware"
 if [ -n "$FIRMWARE" ]; then

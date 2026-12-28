@@ -167,6 +167,18 @@ class Pages(unittest.TestCase):
             self.show(message('7', 900))
         self.assertEqual((self.t.read(0), self.t.read(0)), (message('7', 900), b''))
 
+    def test_an_answer_that_stops_half_way(self):
+        """Its button was pressed too early, or it was an earlier one"""
+        self.t.write(b'a short request')
+        frames = qr.encode(os.urandom(900))
+        self.b.look(qr.camera_image(frames[0]))
+        self.assertEqual((self.b.state()['phase'], self.b.frames()), ('read', []))
+        self.page.exchange.part_at -= webcam.PAUSE
+        self.assertEqual((self.b.state()['phase'], len(self.b.frames()) > 0), ('ask', True))
+        for f in frames[1:]:
+            self.b.look(qr.camera_image(f))
+        self.assertEqual(len(self.t.read(0)), 900)
+
     def test_no_two_programs_begin_with_the_same_number(self):
         self.assertEqual(len({Device(None).next_id for _ in range(20)}), 20)
 

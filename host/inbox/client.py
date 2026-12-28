@@ -192,13 +192,18 @@ def _unread(why: str) -> dict:
     return {'from': '(damaged)', 'to': '', 'subject': '', 'date': '', 'proven': '', 'why': why}
 
 
+def _closed(why: str) -> dict:
+    """The same of a file that does not open.  It is tried again each time."""
+    return dict(_unread(why), closed=True)
+
+
 class LocalMail:
     """The messages on this computer, sealed as they came; an index of who wrote what and copies of the server's
     settings, sealed too."""
 
     def __init__(self, path: str, holder, domain: str):
         self.path, self.holder, self.domain = path, holder, domain
-        self._keys = {}
+        self._keys, self.closed = {}, set()     # `closed`: messages whose files were found not to open
         os.makedirs(path, mode=0o700, exist_ok=True)
 
     def _key(self, generation: int):
@@ -246,6 +251,7 @@ class LocalMail:
         older one.  Returns it opened."""
         raw = self.open(sealed)
         self._write(self._file(mid), sealed if seal.generation_of(sealed) == self._generation() else self._seal(raw))
+        self.closed.discard(mid)
         return raw
 
     def forget(self, mid: str):
@@ -257,8 +263,11 @@ class LocalMail:
         for mid in self.ids():
             with open(self._file(mid), 'rb') as f:
                 sealed = f.read()
-            if seal.generation_of(sealed) != self._generation():
-                self._write(self._file(mid), self._seal(self.open(sealed)))
+            try:
+                if seal.generation_of(sealed) != self._generation():
+                    self._write(self._file(mid), self._seal(self.open(sealed)))
+            except seal.SealError:      # no reason to leave the others to the old key.  The server may have it still
+                self.closed.add(mid)
         for name, copy in self.copies():
             self._write(os.path.join(self.path, name), self._seal(json.dumps(copy).encode()))
         self.index()
@@ -287,7 +296,10 @@ class LocalMail:
     def _summary(self, mid: str) -> dict:
         try:
             return mail.summary(self.read(mid))
-        except ValueError as e:         # this file is damaged, and no reason to lose the others
+        except seal.SealError as e:     # this file is damaged, and no reason to lose the others
+            self.closed.add(mid)
+            return _closed(mail.line(e))
+        except ValueError as e:
             return _unread(mail.line(e))
 
     def index(self) -> dict:
@@ -303,19 +315,18 @@ class LocalMail:
         now, reading = {}, os.path.join(self.path, 'reading')
         try:        # one that keeps ending the program, or never ends, is left alone the third time
             with open(reading, 'r') as f:
-                stuck, times = f.read().split()
+                tried = {mid: int(n) for mid, n in (line.split() for line in f)}
         except (OSError, ValueError):
-            stuck, times = '', '0'
+            tried = {}
         for mid in self.ids():
-            if 'proven' in had.get(mid, ()):        # an index from before senders were checked is made again too
+            if 'proven' in had.get(mid, ()) and 'closed' not in had[mid]:       # an index from before senders were checked is made again too
                 now[mid] = had[mid]
                 continue
-            tried = int(times) if mid == stuck and times.isdigit() else 0
-            if tried >= 2:
+            if tried.get(mid, 0) >= 2:
                 now[mid] = _unread('reading it did not end well')
                 continue
             with open(reading, 'w') as f:
-                f.write(f'{mid} {tried + 1}')
+                f.writelines(f'{m} {n}\n' for m, n in {**tried, mid: tried.get(mid, 0) + 1}.items())
             now[mid] = self._summary(mid)
         if now != had or not fresh:
             self._write(path, self._seal(json.dumps(now).encode()))
@@ -366,7 +377,7 @@ def secrets(a):
 
 def fetch(conn: Connection, local: LocalMail, remove: bool = False) -> tuple:
     """(ids that are new here, held messages on the server)"""
-    messages, new, have, closed = conn.look()['messages'], [], set(local.ids()), None
+    messages, new, have, closed = conn.look()['messages'], [], set(local.ids()) - local.closed, None
     for m in messages:
         if m['state'] != 'open':
             continue

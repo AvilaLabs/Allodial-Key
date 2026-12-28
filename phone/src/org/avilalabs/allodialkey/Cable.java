@@ -62,7 +62,9 @@ final class Cable extends Page {
         if (failed != null) {
             say(on.words(failed), R.color.red,
                 24).setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            boolean seed = failed.what == What.OTHER_SEED, list = failed.what == What.OTHER_LIST || failed.what == What.NEWER_APP;
+            boolean seed = failed.what == What.OTHER_SEED, list = (failed.what == What.OTHER_LIST || failed.what == What.NEWER_APP)
+                && Vault.keep.sites() != null && !Vault.keep.sites().shown().isEmpty();       // or nothing would take its place
+            if (list) say(on.getText(R.string.list_over_why), R.color.red, 10);
             if (seed || list) {
                 pill(Look.Pill.SOFT, seed ? R.string.seed_on_purpose : R.string.list_over, 24, () -> {
                     otherSeed |= seed;

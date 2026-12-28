@@ -259,9 +259,11 @@ def _used(site: str, number: int) -> dict:
 
 
 def _later(e: dict, generation: int, **changes) -> dict:
-    """A new version of an entry, later than the one it replaces whatever the clock says."""
-    was, key = e.get('changed', 0), generation << CLOCK
-    return dict(e, **changes, changed=min(max(key | max(0, min(int(time.time()), ENDLESS)), was + 1), max(key, was) | ENDLESS))
+    """A new version of an entry, later than the one it replaces whatever the clock says.  Its seconds are later too, also with
+    a newer key: _untold() goes by them, and the clock may have been ahead before."""
+    was, key = e.get('changed', -1), generation << CLOCK
+    seconds = min(max(0, int(time.time()), (was & ENDLESS) + 1 if was >= 0 else 0), ENDLESS)
+    return dict(e, **changes, changed=min(max(key | seconds, was + 1), max(key, was) | ENDLESS))
 
 
 class Sites:
@@ -289,7 +291,8 @@ class Sites:
 
     def _next(self, site: str) -> int:
         """The lowest number never used at this site, whatever it was used for.  Nobody changes a password so often that the last
-        one is reached, but somebody with the everyday key could write it into the list.  Then it is any that is free."""
+        one is reached, but somebody with the everyday key could write it into the list.  Then it is any free one, past what the
+        site has now if there is one: those that the list tells of no more were lower."""
         used = {h['number'] for e in self.entries.values() if e['site'] == site for h in (e['now'], e['before']) if h}
         n = max(used, default=-1) + 1
         if n <= passwords.NUMBER_MAX:
@@ -297,7 +300,14 @@ class Sites:
         free = sorted(set(range(passwords.NUMBER_MAX)) - used)
         if not free:
             raise SitesError('This site has had too many passwords.')
-        return secrets.choice(free)
+        most = max((e['now']['number'] for e in self.shown() if e['site'] == site), default=0)
+        return secrets.choice([n for n in free if n > most] or free)
+
+    def _dropped(self, site: str, how: dict):
+        """A number that no entry has any more.  The highest one tells that it was used, unless that is the last there is."""
+        if _numbers(self.entries.values()).get(site) == passwords.NUMBER_MAX and len(self.entries) < SITES_MAX:
+            e = _used(site, how['number'])
+            self.entries.setdefault(e['id'], e)
 
     def shown_passkeys(self) -> list:
         return sorted((e for e in self.passkeys.values() if not e['gone']), key=lambda e: (e['site'], e['login'], e['id']))
@@ -350,7 +360,10 @@ class Sites:
         return self._put(e, now=_how(new), before=e['now'])
 
     def done(self, entry_id: str) -> dict:
-        return self._put(self.entries[entry_id], before=None)
+        e = self.entries[entry_id]
+        if e['before']:
+            self._dropped(e['site'], e['before'])
+        return self._put(e, before=None)
 
     def undo(self, entry_id: str) -> dict:
         """Back to the password it had.  Somebody may have seen the new one, so its number stays used up."""
@@ -359,6 +372,7 @@ class Sites:
             return e
         if e['now']['number'] > e['before']['number'] and len(self.entries) < SITES_MAX:
             self._put(dict(e, id=os.urandom(8).hex()), gone=True, before=None, login='')
+        self._dropped(e['site'], e['now'])
         return self._put(e, now=e['before'], before=None)
 
     def rename(self, entry_id: str, login: str) -> dict:

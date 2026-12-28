@@ -199,6 +199,10 @@ class Keeping(unittest.TestCase):
         self.assertEqual((get_everyday(self.store, 0), replace.aside(self.home), replace.kept(self.store)), (None, [], []))
         replace.move(self.dev, self.home, self.store, 1)
         self.assertEqual((self.now.generation, [e['site'] for e in self.list().shown()]), (1, ['a.example']))
+        self.store.delete('everyday', '0')
+        os.unlink(os.path.join(self.home, computers.NAME))      # nor is the number known
+        replace.move(self.dev, self.home, self.store)
+        self.assertEqual((self.now.generation, [e['site'] for e in self.list().shown()]), (1, ['a.example']))
 
     def test_how_far_the_others_got_stays_unknown(self):
         """Whatever becomes of computers.json, the next key is past all that a lost computer can have had."""

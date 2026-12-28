@@ -254,10 +254,11 @@
     <string name="trouble_seed_replaced">A seed was replaced on the device, or this is another device. Do what the computer says about it first, then sync here again.</string>
     <string name="trouble_other_seed">This device has another seed than the one this phone knew. If a word or the passphrase was entered wrongly, set the device up again with the right ones. If the seed is new on purpose, continue, and the passwords made with the old one are marked for changing.</string>
     <string name="trouble_old_software">The device\'s software is too old to carry the list.</string>
-    <string name="trouble_newer_app">The list on the device is from a newer version of this app, so update this one. If that does not help, the list on this phone can take that one\'s place.</string>
+    <string name="trouble_newer_app">The list on the device is from a newer version of this app, so update this one.</string>
+    <string name="list_over_why">If you go on, the list on this phone takes that one\'s place.</string>
     <string name="trouble_too_long">The list is too long for the device to carry.</string>
     <string name="trouble_later">The device takes no more changes to its list for now. Nothing is lost. Sync again in ten minutes.</string>
-    <string name="trouble_other_list">The device has a list of sites that doesn\'t open with its key. It may be from other seed words, or a word or the passphrase was entered wrongly on the device this time. If you use a passphrase, enter it again there. If you go on, the list on this phone takes that one\'s place.</string>
+    <string name="trouble_other_list">The device has a list of sites that doesn\'t open with its key. It may be from other seed words, or a word or the passphrase was entered wrongly on the device this time. If you use a passphrase, enter it again there.</string>
     <string name="trouble_not_synced">The list was not synced. %1$s</string>
     <string name="trouble_have_key">This phone has that key already.</string>
     <string name="trouble_no_screen_lock">This phone has no screen lock. The lock is what keeps the passwords safe if someone else picks the phone up, so turn one on in Android\'s settings first.</string>

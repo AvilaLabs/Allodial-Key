@@ -410,7 +410,7 @@ Item {
                         Line {}
                     }
                     ColumnLayout {
-                        visible: !page.inbox.added
+                        visible: !page.inbox.added && !page.inbox.damaged
                         Layout.fillWidth: true
                         spacing: 0
                         Head { text: 'Email inbox' }

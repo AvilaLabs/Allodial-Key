@@ -298,7 +298,9 @@ public final class Sites {
 
     private Entry put(Entry e, String login, How now, How before, boolean gone) {
         // later than what it replaces, whatever the clock
-        long key = (long) generation << CLOCK, clock = Math.max(0, Math.min(System.currentTimeMillis() / 1000, ENDLESS));
+        // the seconds are later too, also with a newer key: untoldBy() goes by them, and the clock may have been ahead before
+        long key = (long) generation << CLOCK;
+        long clock = Math.min(Math.max(Math.max(0, System.currentTimeMillis() / 1000), (e.changed & ENDLESS) + 1), ENDLESS);
         long at = Math.min(Math.max(key | clock, e.changed + 1), Math.max(key, e.changed) | ENDLESS);
         e = new Entry(e.id, e.site, login, now, before, at, gone);
         entries.put(e.id, e);
@@ -306,7 +308,8 @@ public final class Sites {
     }
 
     /** The lowest number never used at this site, whatever it was used for.  Nobody changes a password so often that the last
-     * one is reached, but somebody with the everyday key could write it into the list.  Then it is any that is free. */
+     * one is reached, but somebody with the everyday key could write it into the list.  Then it is any free one, past what
+     * the site has now if there is one: those that the list tells of no more were lower. */
     private int nextNumber(String site) throws Trouble {
         int n = 0;
         List<Integer> free = new ArrayList<>();
@@ -319,7 +322,19 @@ public final class Sites {
         }
         if (n <= Passwords.NUMBER_MAX) return n;
         if (free.isEmpty()) throw new Trouble(What.TOO_MANY);
+        int most = 0;
+        for (Entry e : shown()) if (e.site.equals(site)) most = Math.max(most, e.now.number);
+        List<Integer> past = new ArrayList<>();
+        for (int i : free) if (i > most) past.add(i);
+        if (!past.isEmpty()) free = past;
         return free.get(new SecureRandom().nextInt(free.size()));
+    }
+
+    /** A number that no entry has any more.  The highest one tells that it was used, unless that is the last there is. */
+    private void dropped(String site, How how) {
+        if (numbers(Passwords.NUMBER_MAX).getOrDefault(site, -1) != Passwords.NUMBER_MAX || entries.size() >= SITES_MAX) return;
+        Entry e = used(site, how.number);
+        entries.putIfAbsent(e.id, e);
     }
 
     private static String newId() {
@@ -349,6 +364,7 @@ public final class Sites {
 
     public Entry done(String id) throws Trouble {
         Entry e = need(id);
+        if (e.before != null) dropped(e.site, e.before);
         return put(e, e.login, e.now, null, false);
     }
 
@@ -357,6 +373,7 @@ public final class Sites {
         if (e.before == null) return e;
         // somebody may have seen the new one, so its number stays used up
         if (e.now.number > e.before.number && entries.size() < SITES_MAX) put(e.named(newId()), "", e.now, null, true);
+        dropped(e.site, e.now);
         return put(e, e.login, e.before, null, false);
     }
 

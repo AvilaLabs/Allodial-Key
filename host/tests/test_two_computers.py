@@ -220,6 +220,18 @@ class Told(Two):
         for c in (a, b):
             self.assertEqual([(e['login'], e['now']['number']) for e in c.sites().shown()], [('me (2)', 1)])
 
+    def test_removed_with_the_new_key_after_the_clock_was_ahead(self):
+        _, a, b = self.two()
+        self.clock += 86400
+        i = a.edit(lambda s, now: s.add('shop.example', now, 'me'))['id']
+        a.sync(), b.sync()
+        self.clock -= 86400
+        a.new_key()
+        a.edit(lambda s, now: s.remove(i))
+        for c in (a, b, a, b):
+            c.sync()
+            self.assertEqual(c.sites().shown(), [])
+
     def test_a_key_that_the_device_does_not_know_of(self):
         """With no site in the list either.  Another computer could give its number to another key."""
         dev, a, _ = self.two(both=False)

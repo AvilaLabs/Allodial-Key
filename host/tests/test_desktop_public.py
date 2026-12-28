@@ -633,9 +633,9 @@ class Page(Somewhere, V.Window):
         with open(os.path.join(self.home, public.NAME), 'w') as f:
             f.write('{')
         self.show()
-        self.accounts.start()
-        self.win.setProperty('tab', 'accounts')
+        self.accounts.start()       # nobody looks after them, so it comes up by itself
         V.wait(80)
+        self.assertEqual(self.win.property('tab'), 'accounts')
         self.assertIn('damaged', self.accounts.trouble)
         self.click('Remove the list')
         V.wait(80)

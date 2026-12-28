@@ -1498,6 +1498,13 @@ public final class Main {
         robbed.change(ID, false, Style.LONG);
         same(show(restarted(robbed)), "bank.example everyday 2 1; ", "the new one counts");
         robbed.sites().done(ID);
+        same(robbed.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, last, false)))), 0, "nor comes back");
+        // written only after the key was replaced, it cannot be told from a change made on another computer
+        robbed = ready(1);
+        robbed.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, one | 5, false))));
+        move(robbed, device(1, null, asked), 2, false);
+        robbed.change(ID, false, Style.LONG);
+        robbed.sites().done(ID);
         robbed.merge(copy(keyOf(1), 1, list(entry(ID, "bank.example", "", false, 1, 0, last, false))));
         Sites.Entry second = robbed.sites().shown().get(1);
         check(robbed.sites().get(ID).now.number == 1 && second.login.equals("(2)") && second.signsIn(robbed.sites().shown()).isEmpty(),

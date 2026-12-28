@@ -196,7 +196,11 @@ def move(dev, home: str, store, generation: int = None, branches=None, unsure: b
     with contextlib.suppress(S.SitesError):
         g = S.Sites.head(raw)['generation'] if raw and not record else generation
         if g != generation and not keys(store, g):      # the key was lost and the list was not
-            keep(store, g, S.fitted(dev.get_everyday_branches(g, IDENTITY), lambda b: S.Sites.open(raw, b, IDENTITY, g))[0])
+            theirs_too = S.fitted(dev.get_everyday_branches(g, IDENTITY), lambda b: S.Sites.open(raw, b, IDENTITY, g))[0]
+            if g > generation:
+                generation, branches = g, theirs_too
+            else:
+                keep(store, g, theirs_too)
     seeds = seeds[:len(branches)]       # fewer, if that key is from before some were added.  The next one is due then
     with STATE, S.locked(home):
         raw, sites = S.read(home), None

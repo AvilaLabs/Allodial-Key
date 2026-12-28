@@ -23,7 +23,7 @@ class Accounts(QObject, Worker):
     heard = Signal(str, float)
     finished = Signal(str, str)
     got = Signal(str)           # JSON: what came of something, for the window's own thread
-    alarm = Signal()            # a record is not as its owner left it
+    alarm = Signal()            # a record is not as its owner left it, or that cannot be told
     busy = Property(bool, lambda self: self._busy, notify=changed)
     phase = Property(str, lambda self: self._phase, notify=changed)
     error = Property(str, lambda self: self._error, notify=changed)
@@ -49,7 +49,7 @@ class Accounts(QObject, Worker):
     offer = Property('QVariantList', lambda self: shown(words.ACCOUNTS_OFFER), constant=True)
     help = Property('QVariantList', lambda self: [{'ask': a, 'answer': b} for a, b in words.HELP['accounts']], constant=True)
     accounts = Property('QVariantList', lambda self: self._shown(), notify=changed)
-    some = Property(bool, lambda self: bool(self._listed()), notify=changed)
+    some = Property(bool, lambda self: bool(self._listed()) or self.damaged, notify=changed)     # a list that cannot be read has some
     behind = Property(bool, lambda self: any(public.behind(self._home, a) for a in self._listed().values()), notify=changed)
     trouble = Property(str, lambda self: self._damaged() or next(iter(self._troubles.values()), ''), notify=changed)
     wrong = Property(bool, lambda self: any(s['state'] not in (public.SAME, public.CLOSED) for s in self._stands.values()), notify=changed)
@@ -203,6 +203,8 @@ class Accounts(QObject, Worker):
     def start(self):
         """The app was opened."""
         self._clock.start()
+        if self.damaged:
+            self.alarm.emit()       # nobody looks after them now
         names = list(self._listed())
         random.shuffle(names)
         # through Tor not all in one go, or the directory sees which belong together.  Without it the address says so anyway

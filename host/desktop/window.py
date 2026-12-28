@@ -810,7 +810,7 @@ class Key(QObject, Worker):
         if kind == 'strange' and self._state == 'locked':
             self._state = 'strange'
         if self._state == 'looking':
-            self._state = 'silent'
+            self._state = 'stuck' if text else 'silent'
         if not self._next:
             self.changed.emit()
         else:

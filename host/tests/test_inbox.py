@@ -380,21 +380,41 @@ class Holding(Running):
             client.fetch(self.conn, self.local)
         self.assertEqual(len(self.local.ids()), 2)
 
+    def test_a_file_that_was_damaged_here_is_fetched_again(self):
+        self.claimed(me='open')
+        for i in range(3):
+            self.send(text=f'number {i}')
+        client.fetch(self.conn, self.local)
+        self.assertNotIn('(damaged)', [s['from'] for s in self.local.index().values()])
+        first, second, _ = self.local.ids()
+        for mid, data in ((first, b''), (second, b'xxxx' * 50)):
+            with open(self.local._file(mid), 'wb') as f:
+                f.write(data)
+        os.unlink(os.path.join(self.local.path, 'index'))
+        self.local.renew()
+        self.assertEqual([s['from'] for s in self.local.index().values()], ['(damaged)', '(damaged)', 'bob@friend.example'])
+        again = client.LocalMail(self.local.path, self.local.holder, self.local.domain)     # the app was started again
+        again.index()
+        self.assertEqual(client.fetch(self.conn, again)[0], [first, second])
+        self.assertEqual([s['from'] for s in again.index().values()], ['bob@friend.example'] * 3)
+        self.assertEqual(client.fetch(self.conn, again)[0], [])
+
     def test_a_message_that_ends_the_program_does_so_twice(self):
         self.claimed(me='open')
-        self.send(text='words\r\n' * 2000)
-        self.send(text='small')
+        for text in ('words 1', 'words 2', 'small'):
+            self.send(text=text)
         client.fetch(self.conn, self.local)
+
         def summary(raw, whole=mail.summary):
             if b'words' in raw:
                 raise MemoryError
             return whole(raw)
         with mock.patch.object(mail, 'summary', summary):
-            for _ in range(2):          # twice, as it may have been closed by its user
+            for _ in range(4):          # each twice, as it may have been closed by its user
                 with self.assertRaises(MemoryError):
                     self.local.index()
             for _ in range(2):
-                self.assertEqual([s['from'] for s in self.local.index().values()], ['(damaged)', 'bob@friend.example'])
+                self.assertEqual([s['from'] for s in self.local.index().values()], ['(damaged)', '(damaged)', 'bob@friend.example'])
 
     def test_mail_to_a_held_and_an_open_address_is_held(self):
         self.claimed(me='open', keys='held')
@@ -904,6 +924,9 @@ class Showing(unittest.TestCase):
         self.assertEqual(re.sub(r'\s', '', mail.page(raw)), '<p>Yourcodeis7</p><hr><pre>the&lt;list&gt;</pre>')
         raw = mixed(b'alternative', foot, page)
         self.assertEqual((mail.body(raw), mail.page(raw).strip()), ('the <list>', '<p>Your code is 7</p>'))
+        for a, b in ((foot, foot), (page, foot), (page, page)):     # these are no two ways to say the same, whatever it is called
+            raw = mixed(b'alternative', a, b)
+            self.assertEqual((mail.body(raw), mail.page(raw)), (mail.body(raw.replace(b'alternative', b'mixed')), mail.page(raw.replace(b'alternative', b'mixed'))))
         raw = mixed(b'alternative', part(b'text/plain', b' '), page)
         self.assertEqual((mail.body(raw), mail.attachments(raw)), ('Your code is 7', []))
         raw = mixed(b'mixed', foot, part(b'text/calendar', b'BEGIN:VCALENDAR'))

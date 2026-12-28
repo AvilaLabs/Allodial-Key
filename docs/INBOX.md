@@ -155,7 +155,10 @@ part of the text, or has expired doesn't, and neither does a message with two se
 senders don't sign the headers that say how the text is laid out, and whoever passes such a message
 on could change those and make it show different words. So the headers only count if they're
 ordinary ones and the text itself agrees with them. If it doesn't, the message is `Not proven` and
-it tells you that's why.
+it tells you that's why. One thing is left that this can't catch. A message can say the same thing
+twice, as text and as a page, and then you only see one of them. If somebody else's page was sent
+along inside a message, it can be passed on so that its layout shows only that page. The text still
+shows what the sender wrote, so go by the text.
 
 These signatures use RSA, and nothing else here does. We only check them, and none of our own keys
 depend on RSA.

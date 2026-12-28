@@ -152,7 +152,7 @@ Item {
                 Layout.topMargin: 28
                 spacing: 8
                 Pill { visible: !page.accounts.damaged; text: page.accounts.some ? 'Protect another' : 'Protect an account'; soft: page.accounts.some; enabled: !page.working; onClicked: page.accounts.begin() }
-                Pill { visible: page.accounts.some; plain: true; text: page.accounts.phase === 'look' ? 'Looking' : 'Look now'; enabled: !page.working; onClicked: page.accounts.look() }
+                Pill { visible: page.accounts.some && !page.accounts.damaged; plain: true; text: page.accounts.phase === 'look' ? 'Looking' : 'Look now'; enabled: !page.working; onClicked: page.accounts.look() }
                 Pill { visible: page.accounts.damaged; soft: true; text: 'Remove the list'; enabled: !page.working; onClicked: page.accounts.startOver() }
             }
             Item { implicitHeight: 12 }

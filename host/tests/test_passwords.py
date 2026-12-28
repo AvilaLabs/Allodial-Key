@@ -252,6 +252,9 @@ class Listing(unittest.TestCase):
         a.done(e['id'])
         a.generation = 1
         a.rename(e['id'], 'mine'), a.remove_passkey(p['id'])
+        self.assertEqual((a.merge(thief, earlier=True), [(x['login'], x['now']['number']) for x in a.shown()]), (0, [('mine', 1)]))
+        # written only after the key was replaced, it cannot be told from a change made on another computer
+        a.entries[e['id']]['changed'] = 1 << S.CLOCK | int(time.time())
         self.assertEqual(a.merge(thief, earlier=True), 1)
         self.assertEqual([(x['login'], x['now']['number'], S.signs_in(x, a.shown())) for x in a.shown()], [('me (2)', 0, 'me (2)'), ('mine', 1, 'mine')])
         a.remove(next(x['id'] for x in a.shown() if x['now']['number'] == 0))
@@ -287,10 +290,11 @@ class Listing(unittest.TestCase):
         e = a.add('a.example', now(), 'me')
         a.entries['f' * 16] = dict(S._used('a.example', W.NUMBER_MAX), id='f' * 16)
         seen = {0}
-        for _ in range(3):
+        for i in range(30):
             n = a.change(e['id'], now())['now']['number']
-            self.assertTrue(n < W.NUMBER_MAX and n not in (a.entries[e['id']]['before']['number'], *seen - {n}), n)
-            a.done(e['id'])
+            self.assertTrue(n < W.NUMBER_MAX and n not in seen, (n, seen))
+            seen.add(n)
+            a.done(e['id']) if i % 3 else a.undo(e['id'])
         for n in range(1, W.NUMBER_MAX):
             u = S._used('a.example', n)
             a.entries[u['id']] = u

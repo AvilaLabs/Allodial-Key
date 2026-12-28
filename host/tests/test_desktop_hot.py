@@ -551,10 +551,15 @@ class Life(unittest.TestCase, T.Sites):
         self.tell()
         path = os.path.join(self.home, hot.MOVING)
         good = open(path).read()
-        for bad in ('', '[]', '{}', 'null', '{"places": 3, "behind": []}', '{"places": {}}'):
+        for bad in ('', '[]', '{}', 'null', '{"places": 3, "behind": []}', '{"places": [], "behind": []}', '{"places": {}}', '{"places": {}, "behind": [[]]}'):
             with open(path, 'w') as f:
                 f.write(bad)
             self.assertFalse(hot.may_erase(self.home, self.store), bad)
+            for context in 'a.example', 'b.example', 'c.example':       # none counts as moved, and there is a way on
+                self.assertIn(context, hot.left(self.home)[0], bad)
+                hot.leave_behind(self.home, context)
+            self.assertEqual(hot.left(self.home), ([], ['a.example', 'b.example', 'c.example']), bad)
+            self.assertTrue(hot.may_erase(self.home, self.store), bad)
         os.unlink(path)
         self.assertFalse(hot.may_erase(self.home, self.store))
         with open(path, 'w') as f:

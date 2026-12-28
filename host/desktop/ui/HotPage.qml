@@ -135,9 +135,10 @@ Item {
             Head { text: 'Phones and other computers' }
             Said { text: 'To use the key on more than one, and for passwords that only a device can make, move to a device.'; color: Theme.mid; Layout.topMargin: 6 }
 
-            Line { visible: !page.inbox.added }
+            Line { visible: offer.visible }
             ColumnLayout {
-                visible: !page.inbox.added
+                id: offer
+                visible: !page.inbox.added && !page.inbox.damaged
                 Layout.fillWidth: true
                 spacing: 0
                 Head { text: 'Email inbox' }

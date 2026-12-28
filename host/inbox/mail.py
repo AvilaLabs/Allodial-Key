@@ -173,13 +173,15 @@ def _is_words(part) -> bool:
 
 def _bodies(part, as_page: bool) -> list:
     """[(whether it is a page, its text)] of what the message says, in its order.  Only what the sender calls the same thing
-    twice is shown once: as a page, or in plain text if that has any words."""
+    twice is shown once: as a page, or in plain text if that has any words.  Unless it is that, first plain and then as a page, all of
+    it is shown: what a message is called may have been changed on the way (dkim.py)."""
     if not part.is_multipart() or part.get_content_maintype() == 'message':
         return [(part.get_content_type() == 'text/html', _content(part))] if _is_words(part) else []
     ways = [_bodies(p, as_page) for p in part.get_payload()]
     if part.get_content_subtype() == 'alternative':
-        ways = [w for w in ways if any(text.strip() for _, text in w)]
-        ways = ([w for w in ways if as_page == any(page for page, _ in w)] or ways)[:1]
+        told = [w for w in ways if any(text.strip() for _, text in w)]
+        if [any(page for page, _ in w) for w in told] == [False, True]:
+            ways = [told[as_page]]
     return sum(ways, [])
 
 

@@ -196,6 +196,7 @@ DEVICE = {      # the device's page, by what it finds
                'again.'),
     'silent': ('The device does not answer', 'It may not have the software on it yet, or it may need to be unplugged '
                                              'and plugged in again.'),
+    'stuck': ('The device could not be looked at', ''),        # why is said below, and it may be something on this computer
     'blank': ('This device has no key yet', 'Set it up to make a [[seed]], or to restore one from its '
                                             '[[seed words]].'),
     'strange': ('This computer does not know the device',

@@ -228,18 +228,25 @@ def _known(home: str) -> dict:
     return cli.Home(home).load_optional(f'protocol-{IDENTITY}.json').get('recognizers', {})
 
 
+def _moving(home: str) -> tuple:
+    """(places, behind) of MOVING.  ValueError if it is not as it was written."""
+    d = cli.Home(home).load_optional(MOVING)
+    places, behind = d.get('places'), d.get('behind')
+    if not isinstance(places, dict) or not isinstance(behind, list) or not all(isinstance(c, str) for c in behind):
+        raise ValueError('places')
+    return places, behind
+
+
 def left(home: str) -> tuple:
     """([the places whose accounts still answer to the seed on this computer], [those of them the person gave up]), once a
     move has begun."""
     known = _known(home)
     try:
-        d = cli.Home(home).load_optional(MOVING)
-        if not isinstance(d['behind'], list):
-            raise ValueError('behind')
+        places, behind = _moving(home)
         # one that is written down no more, or not yet, does not count as moved
-        still = [c for c in sorted({*known, *d['places']})
-                 if c not in known or any(k['curve'] == d['places'].get(c) for k in known[c]['keys'])]
-        return [c for c in still if c not in d['behind']], [c for c in still if c in d['behind']]
+        still = [c for c in sorted({*known, *places})
+                 if c not in known or any(k['curve'] == places.get(c) for k in known[c]['keys'])]
+        return [c for c in still if c not in behind], [c for c in still if c in behind]
     except (ValueError, KeyError, TypeError, AttributeError):
         return sorted(known), []        # not written down any more: then none counts as moved
 
@@ -248,9 +255,11 @@ def leave_behind(home: str, context: str):
     """A place that is no longer there, or never made the account: it no longer holds up erasing the seed."""
     with S.locked(home):
         if context in left(home)[0]:
-            d = cli.Home(home).load_optional(MOVING)
-            if 'behind' in d:
-                cli.Home(home).save(MOVING, dict(d, behind=sorted({*d['behind'], context})))
+            try:
+                places, behind = _moving(home)
+            except ValueError:      # damaged: from here on again, and none counts as moved
+                places, behind = {c: r['keys'][0]['curve'] for c, r in _known(home).items()}, []
+            cli.Home(home).save(MOVING, {'places': places, 'behind': sorted({*behind, context})})
 
 
 def may_erase(home: str, store) -> bool:

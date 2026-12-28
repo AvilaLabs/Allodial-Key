@@ -1066,6 +1066,14 @@ class WithPasskeys(Setup):
         os.unlink(os.path.join(self.home, 'slow'))
         self.site.made(self.out())
 
+    def test_whose_page_it_is(self):
+        """By the long list of names that anybody can have a page below, the one address.py goes by"""
+        for name, want in {'a.b.evil.example': 'evil.example', 'x1.abc.example': 'abc.example', 'www.ab.io': 'ab.io', 'me.github.io': 'me.github.io',
+                           'x.me.github.io': 'me.github.io', 'www.shop.co.uk': 'shop.co.uk', 'a.shop.com.pl': 'shop.com.pl', 'a.b.shop.ck': 'b.shop.ck',
+                           'x.www.ck': 'www.ck', 'a.xn--55qx5d.cn': 'a.xn--55qx5d.cn', '127.0.0.1': '127.0.0.1', 'localhost': 'localhost'}.items():
+            self.assertEqual(self.worker(f"ready.then(() => owner('https://{name}:8443'))"), want, name)
+        self.assertGreater(self.worker('ready.then(() => shared.size)'), 5000)
+
     def test_trying_again_after_a_no(self):
         self.flag('slow')
         self.create()

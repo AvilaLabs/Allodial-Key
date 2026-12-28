@@ -15,8 +15,9 @@ AbstractButton {
     font.weight: plain ? 400 : 500
     opacity: enabled ? 1 : 0.35
     // a key held down is one press, also where the keyboard says otherwise.  It would agree to a question before it was read
-    Keys.onPressed: (e) => { e.accepted = e.isAutoRepeat && e.key === Qt.Key_Space }
-    Keys.onReleased: (e) => { e.accepted = e.isAutoRepeat && e.key === Qt.Key_Space }
+    function isHeld(e) { return e.isAutoRepeat && [Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Select].includes(e.key) }
+    Keys.onPressed: (e) => { e.accepted = isHeld(e) }
+    Keys.onReleased: (e) => { e.accepted = isHeld(e) }
     HoverHandler { cursorShape: Qt.PointingHandCursor }
     contentItem: Text {
         textFormat: Text.PlainText

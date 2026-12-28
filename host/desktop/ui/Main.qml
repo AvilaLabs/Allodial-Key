@@ -50,7 +50,7 @@ ApplicationWindow {
         Text { textFormat: Text.PlainText; text: 'Allodial Key'; color: Theme.ink; font.pixelSize: 14; font.weight: 500 }
         Item { implicitWidth: 14 }
         Repeater {
-            model: win.setup || win.hot.step !== '' ? [] : [['device', 'Device'], ['passwords', 'Passwords'], ...(win.accounts.some || win.tab === 'accounts' ? [['accounts', 'Accounts']] : []), ...(win.inbox.added || win.tab === 'inbox' ? [['inbox', 'Inbox']] : [])]
+            model: win.setup || win.hot.step !== '' ? [] : [['device', 'Device'], ['passwords', 'Passwords'], ...(win.accounts.some || win.tab === 'accounts' ? [['accounts', 'Accounts']] : []), ...(win.inbox.added || win.inbox.damaged || win.tab === 'inbox' ? [['inbox', 'Inbox']] : [])]
             AbstractButton {
                 id: tabButton
                 required property var modelData

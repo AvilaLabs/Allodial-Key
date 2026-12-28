@@ -23,11 +23,29 @@ const held = new Map()  // request: timer, of those that hear something later
 const noes = new Map()      // site: { times, at }, of the last minutes
 const MINUTES = 5
 const LONGEST = 8000        // more than this nobody would wait for
-const ready = chrome.storage.session.get('noes').then(d => { for (const [site, no] of d.noes ?? []) noes.set(site, no) }).catch(() => {})
-/** Whose page it is, near enough: names below one name are often one's own. */
+// the names that anybody can have a page below, as address.py reads them
+const shared = new Set(['co.uk', 'com.au', 'co.jp', 'com.br', 'co.in', 'github.io'])
+async function readShared() {
+  const text = await (await fetch(chrome.runtime.getURL('public_suffix_list.dat'))).text()
+  for (const line of text.split('\n')) {
+    const [, mark, name] = /^(!|\*\.)?([^\s/!*]+)\s*$/.exec(line) ?? []
+    try { if (name) shared.add((mark ?? '') + (/^[\x21-\x7e]+$/.test(name) ? name : new URL('https://' + name).hostname)) } catch {}
+  }
+}
+const ready = Promise.all([
+  chrome.storage.session.get('noes').then(d => { for (const [site, no] of d.noes ?? []) noes.set(site, no) }).catch(() => {}),
+  readShared().catch(() => {}),
+])
+/** Whose page it is: all names below the one that somebody can have are that somebody's. */
 function owner(origin) {
-  const name = new URL(origin).hostname, parts = name.split('.')
-  return /^[\d.]+$|:/.test(name) ? name : parts.slice(parts.at(-2)?.length <= 3 ? -3 : -2).join('.')
+  const name = new URL(origin).hostname.replace(/\.$/, ''), parts = name.split('.')
+  if (/^[\d.]+$|:/.test(name)) return name
+  for (let i = 0; i < parts.length - 1; i++) {
+    const below = parts.slice(i + 1).join('.'), here = parts.slice(i).join('.')
+    if (shared.has('!' + here)) return here
+    if (!shared.has('!' + below) && (shared.has(below) || shared.has('*.' + parts.slice(i + 2).join('.')))) return here
+  }
+  return parts.slice(-2).join('.')
 }
 const often = who => {
   const { times = 0, at = 0 } = noes.get(who) ?? {}
@@ -92,7 +110,9 @@ function arrive(which) {
   same.forEach(refuseLater)
   if (others.length > 20) refuseLater(others.shift())
   say(now.says)
-  if (now.window) void chrome.windows.update(now.window, { focused: true, height: 460 }).catch(() => {})
+  // one that asks over and over does not bring the window to the front each time
+  which.at = Date.now()
+  if (now.window && !same.some(o => which.at - o.at < 5000)) void chrome.windows.update(now.window, { focused: true, height: 460 }).catch(() => {})
 }
 
 function start(which) {

@@ -203,7 +203,9 @@ password halfway through a change uses up a number too.
 When you change a password, the app makes the one for the next number and keeps the old one handy
 until you've put the new one in at the site. It never uses a number twice for a site, even if you
 go back to the old password, or remove the site from the list and add it again. When two lists are
-merged, the highest number that either of them ever used counts.
+merged, the highest number that either of them ever used counts. Numbers go up to 1023. You won't get
+there, but somebody with your everyday key could write that number into the list, and then the app
+picks any that is free.
 
 Some changes to your keys mean that you have to change passwords too. If you replace the everyday
 key because it was stolen, whoever has it can still make all the old everyday passwords. The list
