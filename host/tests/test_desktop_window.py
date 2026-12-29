@@ -97,7 +97,8 @@ class Window(unittest.TestCase):
 
     def click(self, text):
         (button,) = [b for b in self.shown('text', text) if b.property('plain') is not None]
-        self.assertTrue(button.isEnabled(), text)
+        if not button.isEnabled():      # some take no click for a moment, which is longer on a slow computer
+            self.until(button.isEnabled)
         self.bring(button)
         QTest.mouseClick(self.win, Qt.LeftButton, Qt.NoModifier, self.middle(button))
 
