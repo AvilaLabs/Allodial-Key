@@ -6,6 +6,7 @@ import json
 import os
 import struct
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -205,12 +206,15 @@ class Page(D.Page):
     locals().update({k: None for k in dir(D.Page) if k.startswith('test_')})
 
     def begin(self, file=None, **kw):
-        self.kept = []
+        self.kept, self.go_on = [], threading.Event()
+        self.go_on.set()
 
         def put(port, b, say, erase_key=False, keep=False):
             for phase, share in (('connect', 0), ('write', 0.4), ('write', 1), ('check', 1), ('start', 1)):
                 say(phase, share)
                 V.time.sleep(0.1)
+                if phase == 'write':
+                    self.go_on.wait(60)
             if self.install_error:
                 raise self.install_error
             self.kept.append((b.version, keep))
@@ -237,11 +241,13 @@ class Page(D.Page):
         flick.setProperty('contentY', flick.property('contentHeight') - flick.height())
         V.wait(100)
         self.picture('key-newer')
+        self.go_on.clear()          # until the window was told to close, however slow the computer is
         self.click('Install it')
         self.until(lambda: self.key.phase == 'write')
         self.assertTrue(self.key.updating)
         self.picture('key-updating')
         self.assertFalse(self.win.close())
+        self.go_on.set()
         self.settle('locked')
         self.assertEqual((self.kept, self.key.error, self.key.newVersion), ([('1.3.0', True)], '', ''))
         self.assertIn('1.3.0 now', self.key.note)
