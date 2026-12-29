@@ -11,7 +11,8 @@ import time
 
 from authority import cli, transport
 from authority import sites as S
-from authority.holder import HolderError
+from authority import keys as K
+from authority.holder import Holder, HolderError
 from authority.server import Client
 
 from . import replace
@@ -22,6 +23,7 @@ WEEK = 7 * 86400
 AGAIN = 3600            # seconds until another try, about, when nothing is spread
 SOON = (60, 300)        # after the app was opened, and when Tor was not there
 NO_TOR = 'Tor is not running on this computer. Start it, or open Tor Browser, and try again. Nothing was sent.'
+UNPROVED = 'signed by an earlier version of this app, for a key that is not on this computer any more'
 _random = random.SystemRandom()
 
 
@@ -166,7 +168,8 @@ def send(home: str, store, context: str):
     if not w:
         return
     place = _way(home, w['url'])
-    for name, body in list(w['steps']):
+    for step in list(w['steps']):
+        name, body = step[0], _proved(home, store, context, *step)
         try:
             reply = place.post(name, body)
         except (OSError, ValueError):
@@ -177,13 +180,32 @@ def send(home: str, store, context: str):
             took = replace.there(place, _record(home, context), name, body)
         if not took:
             why = replace.plain(reply.get('error', 'no reason given')) if isinstance(reply, dict) else 'no reason given'
-            with _held(home):
-                d = load(home)
-                if context in d['waiting']:
-                    d['waiting'][context]['refused'] = why
-                    _save(home, d)
+            _refused(home, context, why)
             raise SetupError(f'{context} did not take the new key: {why}.')
-        _taken(home, store, context, [name, body], took)
+        _taken(home, store, context, step, took)
+
+
+def _refused(home: str, context: str, why: str):
+    """It is not sent again by itself, and the page offers to have it signed anew."""
+    with _held(home):
+        d = load(home)
+        if context in d['waiting']:
+            d['waiting'][context]['refused'] = why
+            _save(home, d)
+
+
+def _proved(home: str, store, context: str, name: str, body: dict) -> dict:
+    """The body as places want it.  An earlier version of this app kept it without the signature by the new everyday key
+    (docs/PROTOCOL.md section 5).  That key is here, so nobody has to approve anything again."""
+    if name == 'swap' or 'everyday_sig' in body:
+        return body
+    record = _record(home, context)
+    for branches in replace.keys(store, body['generation']):
+        with contextlib.suppress(HolderError, ValueError, KeyError):
+            return Holder.prove(context, branches[:len((body if name == 'move' else record)['keys'])], body,
+                                K.key_set_of(record) if name == 'move' else None)
+    _refused(home, context, UNPROVED)
+    raise SetupError(f'What waits for {context} was {UNPROVED}. The device has to sign it again.')
 
 
 def send_all(home: str, store):

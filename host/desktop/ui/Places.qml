@@ -26,7 +26,8 @@ ColumnLayout {
             Text { text: place.modelData.name; color: Theme.ink; font.pixelSize: 15; textFormat: Text.PlainText; elide: Text.ElideMiddle; Layout.maximumWidth: 260 }
             Text {
                 textFormat: Text.PlainText
-                text: place.modelData.refused !== '' && place.modelData.due ? 'refused the new one'
+                text: place.modelData.again && place.modelData.due ? 'has to be signed again'
+                    : place.modelData.refused !== '' && place.modelData.due ? 'refused the new one'
                     : ({ here: 'has the old one', waiting: 'signed, not sent yet', elsewhere: 'an inbox, not in this app', lost: 'left with the old seed' })[place.modelData.due] ?? 'up to date'
                 color: place.modelData.due ? Theme.copper : Theme.dim; font.pixelSize: 13
             }
@@ -46,6 +47,12 @@ ColumnLayout {
         visible: key.places.some(p => p.fewer)
         text: 'Seeds were added, and ' + (key.places.filter(p => p.fewer).length > 1 ? 'some places know' : 'one place knows')
               + ' only the first ones. Finish these before a seed on the device is replaced: after that they could not be told any more.'
+        color: Theme.ink; Layout.topMargin: 6
+    }
+    Said {
+        visible: places.key.places.some(p => p.again && p.due)
+        text: 'What was signed for ' + (places.key.places.filter(p => p.again && p.due).length > 1 ? 'some places' : 'one place')
+              + ' came from an earlier version of this app, and the key it was for is not on this computer any more. So the device has to sign it again.'
         color: Theme.ink; Layout.topMargin: 6
     }
     Said {
