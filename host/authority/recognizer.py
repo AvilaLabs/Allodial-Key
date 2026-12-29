@@ -156,6 +156,14 @@ class Recognizer:
             raise Refuse('an account has that everyday key already')
 
     @staticmethod
+    def _generation(body) -> int:
+        """The generation that a replacement or a move brings.  No device signs a higher one, and it bounds _past."""
+        generation = P.int_field(body.get('generation'), 0, INDEX_MAX, 'generation')
+        if generation > P.GENERATION_MAX:
+            raise Refuse(f'{P.GENERATION_MAX} is the last everyday key generation an account can have')
+        return generation
+
+    @staticmethod
     def _past(acct) -> list:
         return [*acct.get('past', ()), acct['everyday']]
 
@@ -290,7 +298,7 @@ class Recognizer:
 
     def _replace(self, body):
         account, acct = self._account(body)
-        generation = P.int_field(body.get('generation'), 0, INDEX_MAX, 'generation')
+        generation = self._generation(body)
         everyday = P.hex_field(body.get('everyday'), 32, 'everyday key')
         if generation <= acct['generation']:
             raise Refuse('generation must grow')
@@ -378,7 +386,7 @@ class Recognizer:
         account, acct = self._account(body)
         pairs, threshold = self._new_keys(body)
         everyday = P.hex_field(body.get('everyday'), 32, 'everyday key')
-        generation = P.int_field(body.get('generation'), 0, INDEX_MAX, 'generation')
+        generation = self._generation(body)
         sequence = P.int_field(body.get('sequence'), 0, SEQUENCE_MAX, 'sequence')
         if not acct['generation'] < generation <= acct['generation'] + P.REPLACE_STEP:
             raise Refuse(f'generation must grow by at most {P.REPLACE_STEP}')

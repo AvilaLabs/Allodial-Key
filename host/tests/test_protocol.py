@@ -751,6 +751,29 @@ class Counters(Base):
     """Counters move in bounded steps, so none can be pushed to its ceiling to freeze the account
     (the reviewed attacks, turned around: the attack is refused and the owner can still act)."""
 
+    def test_no_account_gets_a_generation_above_1023(self):
+        h = SoftwareHolder(SEED, 0, 1000)
+        account = self.rec.signup(h.signup(self.info(), CTX))['account']
+        def replace(g):
+            new = K.everyday_pubkey_from_seeds([SEED], 0, g, CTX)
+            body = {'account': account, 'generation': g, 'everyday': new.hex(),
+                    'sigs': h._sigs(h._sign_hash(CTX, [1], K.replace_hash(CTX, g, new)))}
+            return h.prove(CTX, SoftwareHolder(SEED, 0, g)._everyday_branches(), body)
+        def move(g):
+            to = SoftwareHolder(b'\x07' * 64, 0, g)
+            pairs, new = to._all_keys(CTX), K.everyday_pubkey_from_seeds(to.seeds, 0, g, CTX)
+            old = K.key_set_of(self.rec.accounts[account])
+            st = P.move_statement(old, K.key_set(pairs, 1), new, g, 1)
+            body = {'account': account, 'keys': [{'curve': c.hex(), 'hash': k.hex()} for c, k in pairs], 'threshold': 1,
+                    'generation': g, 'sequence': 1, 'everyday': new.hex(), 'sigs': h._sigs(h._owner_sign(CTX, [1], st)),
+                    'new_sigs': to._sigs(to._owner_sign(CTX, [1], st))}
+            return to.prove(CTX, to._everyday_branches(), body, old)
+        for r in (self.rec.replace(replace(1024)), self.rec.move(move(1024))):
+            self.assertEqual(r, {'ok': False, 'error': '1023 is the last everyday key generation an account can have'})
+        self.assertEqual(self.rec.replace(replace(1022)), {'ok': True})
+        self.assertEqual(self.rec.move(move(1023)), {'ok': True})
+        self.assertLessEqual(len(self.rec.accounts[account]['past']), 1023)
+
     def test_signup_generation_must_be_below_1024(self):
         self.assertEqual(P.SIGNUP_GENERATION_MAX, 1023)
         h = SoftwareHolder(SEED, 0, K.INDEX_MAX)            # the reviewed attack: sign up at 2^31 - 1
@@ -770,7 +793,7 @@ class Counters(Base):
             owner = SoftwareHolder(SEED)
             body = (owner.replace(self.info(), CTX, g) if g <= P.GENERATION_MAX
                     else dict(owner.replace(self.info(), CTX, 1), generation=g))
-            self.refused(self.rec.replace(body), 'generation must grow')
+            self.refused(self.rec.replace(body), 'generation must grow' if g <= P.GENERATION_MAX else '1023 is the last')
         self.assertEqual(self.acct()['generation'], 0)
         self.assertTrue(self.rec.replace(SoftwareHolder(SEED).replace(self.info(), CTX, 64))['ok'])
         self.assertTrue(self.rec.replace(SoftwareHolder(SEED, 0, 64).replace(self.info(), CTX, 128))['ok'])
