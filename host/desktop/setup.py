@@ -43,6 +43,11 @@ def ports(sys_tty: str = '/sys/class/tty') -> list:
     return found
 
 
+def no_ports() -> list:
+    """For an app that was started without devices"""
+    return []
+
+
 def _mac_ports(dev: str = '/dev') -> list:
     """The USB serial ports, whatever their chip.  Beside its own driver a Mac may have the chip maker's, and then one
     board has two ports with the same ending: that driver's is taken."""

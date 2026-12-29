@@ -66,6 +66,7 @@ class Setup(QObject, Worker):
     # -- what the page shows
 
     name = Property(str, lambda self: ORDER[self._step], notify=changed)
+    looks = Property(bool, lambda self: self._find is not setup.no_ports, constant=True)
     number = Property(int, lambda self: self._step + 1, notify=changed)
     count = Property(int, lambda self: len(ORDER), constant=True)
     title = Property(str, lambda self: words.STEPS[ORDER[self._step]][0], notify=changed)
@@ -213,8 +214,8 @@ class Key(QObject, Worker):
     working = Property(bool, lambda self: self._busy and (self._phase not in QUIET or self._next is not None) or
                        self.hot.asking, notify=changed)
     state = Property(str, lambda self: self._state, notify=changed)
-    title = Property(str, lambda self: words.DEVICE[self._state][0], notify=changed)
-    text = Property('QVariantList', lambda self: shown(words.DEVICE[self._state][1]), notify=changed)
+    title = Property(str, lambda self: self._words()[0], notify=changed)
+    text = Property('QVariantList', lambda self: shown(self._words()[1]), notify=changed)
     help = Property('QVariantList', lambda self: [{'ask': a, 'answer': b} for a, b in words.HELP['device']],
                     constant=True)
     ports = Property('QVariantList', lambda self: self._ports, notify=changed)
@@ -252,6 +253,9 @@ class Key(QObject, Worker):
     phoneNext = Property('QVariantList', lambda self: shown(words.PHONE_NEXT), constant=True)
     addTitle = Property(str, lambda self: words.ADD[0], constant=True)
     addText = Property('QVariantList', lambda self: shown(words.ADD[1]), constant=True)
+
+    def _words(self) -> tuple:
+        return words.DEVICE['off' if self._state == 'none' and self._find is setup.no_ports else self._state]
 
     def connected_before(self) -> bool:
         """Whether this computer has a device's secret, to open on this page instead of the setup."""
@@ -354,6 +358,7 @@ class Key(QObject, Worker):
             self._do(phase, work)
         elif not self._busy:
             self._error = 'Several devices are plugged in. Leave only one.' if self._ports else \
+                'This needs the device, and the app was started without devices.' if self._find is setup.no_ports else \
                 'This needs the device. Plug it in, then try again.'
             self.changed.emit()
 

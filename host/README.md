@@ -93,7 +93,7 @@ supports the LilyGO T-Display.
 pip install PySide6-Essentials
 python3 -m desktop.bundle ../build tdisplay fw.zip     # a firmware build as one file
 python3 -m desktop --firmware fw.zip
-python3 -m desktop --home DIR --store files --port 0  # a second one, to try things, that leaves yours alone
+python3 -m desktop --home DIR --store files --port 0 --no-device  # a second one, to try things, that leaves yours alone
 ```
 
 [BUILDING.md](../docs/BUILDING.md) says how to make a package that can be installed.

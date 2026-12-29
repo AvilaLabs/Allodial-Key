@@ -189,6 +189,7 @@ STEPS = {
 
 DEVICE = {      # the device's page, by what it finds
     'none': ('Plug in the device', 'Connect the Allodial Key to this computer with its USB cable.'),
+    'off': ('Started without devices', 'This copy of the app was started with --no-device, so it does not look for one, whatever is plugged in.'),
     'choose': ('Which device?', 'More than one is plugged in.'),
     'looking': ('Looking at the device', ''),
     'updating': ('Installing the new version', 'The key and the settings stay on the device.'),

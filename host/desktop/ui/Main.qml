@@ -295,7 +295,8 @@ ApplicationWindow {
                     Text {
                         textFormat: Text.PlainText
                         Layout.topMargin: 14
-                        text: win.model.ports.length === 0 ? 'Waiting for it to be plugged in'
+                        text: !win.model.looks ? 'This app was started without devices, so it does not look for one.'
+                            : win.model.ports.length === 0 ? 'Waiting for it to be plugged in'
                             : win.model.ports.length === 1 ? 'Found, at ' + win.model.port : 'More than one is plugged in. Which one?'
                         color: win.model.ports.length === 1 ? Theme.ink : Theme.dim
                         font.pixelSize: 15

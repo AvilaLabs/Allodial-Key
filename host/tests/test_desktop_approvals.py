@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import unittest
 import urllib.parse
 
@@ -30,7 +31,7 @@ from tests.test_device import MNEMONIC, connect
 
 try:
     from desktop import approvals as A
-    from desktop import replace
+    from desktop import replace, setup
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QKeyEvent
 except ImportError:
@@ -210,12 +211,15 @@ class Page(D.Page):
             A.Approvals(self.home, 'files', self.key)
 
     def test_the_program_with_another_port(self):
-        """The whole program, with a home of its own and nothing of the person's.  It finds no board, whatever is plugged in."""
-        begin = 'from desktop import setup; setup.ports = lambda: []; from desktop.__main__ import main; main()'
+        """The whole program, with a home of its own and nothing of the person's.  It looks for no board, whatever is plugged in."""
+        begin = ('from desktop import setup\ndef ports(): raise SystemExit("it looked for a board")\nsetup.ports = ports\n'
+                 'from desktop.__main__ import main\nmain()')
         env = {k: v for k, v in os.environ.items() if not k.startswith('XDG_')} | {'HOME': self.home, 'QT_QPA_PLATFORM': 'offscreen'}
 
-        def start(*more):
-            p = subprocess.Popen([sys.executable, '-c', begin, '--home', os.path.join(self.home, 'second'), '--store', 'files', *more],
+        own = '--home', os.path.join(self.home, 'second'), '--store', 'files'
+
+        def start(*more, own=own):
+            p = subprocess.Popen([sys.executable, '-c', begin, '--no-device', *own, *more],
                                  cwd=os.path.dirname(os.path.dirname(os.path.abspath(A.__file__))), env=env, text=True,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.addCleanup(p.communicate)
@@ -231,6 +235,28 @@ class Page(D.Page):
             p = start('--port', wrong)
             self.assertIn(why, p.communicate(timeout=120)[1])
             self.assertNotEqual(p.returncode, 0)
+        time.sleep(2)           # it would have looked by now, more than once
+        self.assertIsNone(first.poll())
+        usual = subprocess.run([sys.executable, '-c', 'from authority.system import data_folder; print(data_folder())'], env=env, text=True,
+                               cwd=os.path.dirname(os.path.dirname(os.path.abspath(A.__file__))), capture_output=True).stdout.strip()
+        self.assertTrue(usual.startswith(self.home))
+        for few in ((), own[:2], own[2:], ('--home', usual, *own[2:]), (*own[:2], '--store', 'keyring')):
+            p = start('--port', '0', own=few)
+            self.assertIn('a --home of its own', ' '.join(p.communicate(timeout=120)[1].split()))
+            self.assertNotEqual(p.returncode, 0)
+            self.assertFalse(os.path.exists(usual))
+
+    def test_started_without_devices(self):
+        self.found = ['/dev/ttyACM0']
+        self.open()
+        for thing in (self.key, self.model):
+            thing._find = setup.no_ports
+        self.key.show()
+        V.wait(900)
+        self.assertEqual((self.key.state, self.key.title), ('none', 'Started without devices'))
+        self.picture('device-off')
+        self.key.ask('site', lambda dev: self.fail('asked'), [])        # as for something that a site wants signed
+        self.assertIn('started without devices', self.key.error)
 
     def test_questions(self):
         """Every question has its words, pictures of the longest."""
