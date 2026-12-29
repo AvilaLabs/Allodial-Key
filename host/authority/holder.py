@@ -138,6 +138,23 @@ class Holder:
         """[(slot, sig, hash_sig)]"""
         return self._owner_sign(context, slots, P.swap_statement(slot, curve, hash_pk, sequence))
 
+    @staticmethod
+    def prove(context: str, branches, body: dict, old: bytes = None) -> dict:
+        """The body of a sign-up, a replacement or a move with the signature by the everyday key that it names
+        (keys.proof_hash), which these branches have to give.  `old`: the key set that a move leaves."""
+        seckey = K.everyday_seckey_from_branches(branches, context)
+        everyday, generation = bytes.fromhex(body['everyday']), body['generation']
+        if xonly_pubkey(seckey) != everyday:
+            raise HolderError('this computer does not have the everyday key that was signed for')
+        if 'keys' in body:
+            keys = K.key_set_of(body)
+            h = message_hash(context, P.signup_statement(keys, everyday, generation, bytes.fromhex(body['challenge'])) if old is None
+                             else P.move_statement(old, keys, everyday, generation, body['sequence']))
+        else:
+            keys, h = None, K.replace_hash(context, generation, everyday)
+        account = bytes.fromhex(body['account']) if 'account' in body else keys
+        return {**body, 'everyday_sig': schnorr_sign(K.proof_hash(account, h), seckey, os.urandom(32)).hex()}
+
     # shared -------------------------------------------------------------------
     def _branches_at(self, context: str, generation: int):
         """The everyday branches of a generation that the key at this recognizer is made of: the first ones, for an
@@ -218,8 +235,9 @@ class Holder:
         keys = [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs]
         self.known[context] = {'account': K.key_set(pairs, self.threshold).hex(), 'threshold': self.threshold, 'keys': keys,
                                'swap_sequence': 0, 'generation': self.generation}
-        return {'keys': keys, 'threshold': self.threshold, 'everyday': everyday.hex(), 'generation': self.generation,
-                'challenge': challenge.hex(), 'sigs': self._sigs(sigs)}
+        return self.prove(context, self._everyday_branches(), {
+            'keys': keys, 'threshold': self.threshold, 'everyday': everyday.hex(), 'generation': self.generation,
+            'challenge': challenge.hex(), 'sigs': self._sigs(sigs)})
 
     def signin(self, info, expect: str) -> dict:
         """With the everyday key alone.  An account that was made on another computer is named by that key."""
@@ -249,6 +267,7 @@ class Holder:
             self.known[context]['generation'] = new_generation
         if xonly_pubkey(self._everyday_seckey(context)) != new:
             raise HolderError('the new everyday branch does not match the replacement')
+        body = self.prove(context, self._branches_at(context, new_generation), body)
         self.replaced(context, new_generation)
         return body
 
@@ -374,10 +393,10 @@ class Holder:
         old = K.key_set_of(rec)
         pairs, everyday, new = to._move_signed(context, old, generation, sequence, list(range(1, to.threshold + 1)))
         statement = P.move_statement(old, K.key_set(pairs, to.threshold), everyday, generation, sequence)
-        return {'account': rec['account'], 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs],
-                'threshold': to.threshold, 'everyday': everyday.hex(), 'generation': generation, 'sequence': sequence,
-                'sigs': self._sigs(self._owner_sign(context, slots, statement)),
-                'new_sigs': self._sigs(new)}
+        return self.prove(context, to._everyday_branches(generation), {
+            'account': rec['account'], 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs],
+            'threshold': to.threshold, 'everyday': everyday.hex(), 'generation': generation, 'sequence': sequence,
+            'sigs': self._sigs(self._owner_sign(context, slots, statement)), 'new_sigs': self._sigs(new)}, old)
 
     def moved(self, context: str, body: dict):
         """Record, in the holder that has the new keys, that the recognizer accepted a body made by move."""
@@ -437,9 +456,10 @@ class Holder:
         if sequence > P.DEVICE_SEQUENCE_MAX:
             raise HolderError(f'the device signs sequences up to {P.DEVICE_SEQUENCE_MAX}')
         pairs, everyday, old, new = self._grow_signed(context, generation, sequence, rec)
-        return {'account': rec['account'], 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs],
-                'threshold': m, 'everyday': everyday.hex(), 'generation': generation, 'sequence': sequence,
-                'sigs': self._sigs(old), 'new_sigs': self._sigs(new)}
+        return self.prove(context, self._everyday_branches(generation), {
+            'account': rec['account'], 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs],
+            'threshold': m, 'everyday': everyday.hex(), 'generation': generation, 'sequence': sequence,
+            'sigs': self._sigs(old), 'new_sigs': self._sigs(new)}, K.key_set_of(rec))
 
     def _grow_signed(self, context: str, generation: int, sequence: int, rec):
         """([(owner key, hash-based owner key)] per slot, everyday key, [(slot, sig, hash_sig)] of the slots the

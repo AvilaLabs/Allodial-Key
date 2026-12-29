@@ -31,6 +31,7 @@ HARDENED = 0x80000000
 INDEX_MAX = HARDENED - 1  # wallets and generations: 0 .. 2^31 - 1
 CONTEXT_TAG = 'authority/v0/context'
 REPLACE_TAG = 'authority/v0/replace'
+PROOF_TAG = 'authority/v0/everyday-proof'
 KEYSET_TAG = 'authority/v0/keyset'
 EVERYDAY_MULTI_TAG = 'authority/v0/everyday-multi'
 SLOTS_MAX = 15            # an account holds 1 to 15 key pairs, one per seed, of which any m sign
@@ -290,6 +291,15 @@ def everyday_pubkey_from_seeds(seeds, wallet: int, generation: int, context: str
 
 
 # -- replacing an everyday key ---------------------------------------------------
+
+def proof_hash(account: bytes, h: bytes) -> bytes:
+    """What a new everyday key signs, beside the owner keys, to say that somebody has it: else anybody could register one
+    that they only saw.  `h` is the hash the owner keys sign in the same request.  That of a replacement names no
+    account, and would fit a stranger's, so the account is in here too."""
+    if len(account) != 32 or len(h) != 32:
+        raise ValueError('bad proof')
+    return tagged_hash(PROOF_TAG, account + h)
+
 
 def replace_hash(context: str, generation: int, everyday_pk: bytes) -> bytes:
     """What the owner key signs to say: from now on, the everyday key for

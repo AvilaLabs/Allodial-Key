@@ -73,6 +73,25 @@ def account(words: list, threshold: int) -> dict:
     }
 
 
+def everyday_proofs(words: list, threshold: int) -> dict:
+    """docs/PROTOCOL.md section 2: what the new everyday key signs in the three requests that bring one.  The key set stays the
+    same here in the move, so that each depends on nothing but the seeds."""
+    seeds = [K.bip39_seed(w) for w in words]
+    name = K.key_set([(K.owner_pubkey(s, 0, CONTEXT), K.owner_hash_key(s, 0, CONTEXT).public) for s in seeds], threshold)
+    secret = K.everyday_seckey_from_branches([K.everyday_branch(s, 0, 1) for s in seeds], CONTEXT)
+    everyday = xonly_pubkey(secret)
+    sign_up, move = P.signup_statement(name, everyday, 1, CHALLENGE), P.move_statement(name, name, everyday, 1, 1)
+    owners = {'sign_up': M.message_hash(CONTEXT, sign_up), 'replace': K.replace_hash(CONTEXT, 1, everyday),
+              'move': M.message_hash(CONTEXT, move)}
+    out = {}
+    for k, h in owners.items():
+        proof = K.proof_hash(name, h)
+        out[k] = {'owners_sign': h.hex(), 'hash': proof.hex(), 'everyday_sig': schnorr_sign(proof, secret, AUX).hex()}
+    out['sign_up']['text'], out['move']['text'] = sign_up, move
+    return {'words': words, 'threshold': threshold, 'context': CONTEXT, 'challenge': CHALLENGE.hex(), 'generation': 1,
+            'account': name.hex(), 'everyday_key': everyday.hex(), **out}
+
+
 def password(words: list, identity: int, generation: int, site: str, number: int) -> dict:
     seeds = [K.bip39_seed(w) for w in words]
     everyday = W.everyday_key([K.everyday_branch(s, identity, generation) for s in seeds], site, number)
@@ -135,6 +154,7 @@ def examples() -> dict:
         ],
         'accounts': [account([ABANDON], 1), account([ABANDON, LEGAL, ZOO], 2)],
         'signatures': signatures(),
+        'everyday_proofs': [everyday_proofs([ABANDON], 1), everyday_proofs([ABANDON, LEGAL, ZOO], 2)],
         'passwords': [password([ABANDON], 0, 0, CONTEXT, 0), password([ABANDON], 0, 0, CONTEXT, 1),
                       password([ABANDON], 0, 1, CONTEXT, 0), password([ABANDON], 1, 0, 'mail.example', 0),
                       password([ABANDON, LEGAL, ZOO], 0, 0, CONTEXT, 0)],

@@ -404,6 +404,7 @@ class Accounts(MoveBase):
         body = {'account': h._account_id(OTHER), 'keys': [{'curve': a.hex(), 'hash': b.hex()} for a, b in r.keys],
                 'threshold': 2, 'everyday': r.everyday.hex(), 'generation': 1, 'sequence': 1,
                 'sigs': h._sigs(h._each((1,), r.signatures[:1])), 'new_sigs': h._sigs(h._each((1, 2), r.signatures))}
+        body = h.prove(OTHER, self.dev.get_everyday_branches(1), body, was)
         self.assertEqual(recs[OTHER].move(body), {'ok': True})
 
 

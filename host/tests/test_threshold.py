@@ -1023,7 +1023,7 @@ class Http(unittest.TestCase):
         c = Client(f'http://127.0.0.1:{srv.server_address[1]}')
         h = SoftwareHolder([new_seed() for _ in range(3)])
         body = h.signup(c.info(), CTX)
-        self.assertEqual(sorted(body), ['challenge', 'everyday', 'generation', 'keys', 'sigs', 'threshold'])
+        self.assertEqual(sorted(body), ['challenge', 'everyday', 'everyday_sig', 'generation', 'keys', 'sigs', 'threshold'])
         self.assertEqual(c.post('signup', body), {'ok': True, 'account': h._account_id(CTX)})
         self.assertTrue(c.post('signin', h.signin(c.info(), CTX))['ok'])
         self.assertEqual(c.post('contact', h.set_contact(c.info(), CTX, 'me@example.org', 1)), {'ok': True})

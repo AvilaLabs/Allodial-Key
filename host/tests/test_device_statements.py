@@ -17,7 +17,7 @@ from authority import hashsig
 from authority import keys as K
 from authority import protocol as P
 from authority.device import DeviceError
-from authority.holder import DeviceHolder, HolderError
+from authority.holder import DeviceHolder, HolderError, SoftwareHolder
 from authority.message import MessageError, message_hash, verify_owner_message
 from authority.recognizer import Recognizer
 from authority.secp import ae_host_commit, xonly_pubkey
@@ -117,6 +117,7 @@ class DeviceStatements(unittest.TestCase):
         body = {'keys': [{'curve': r.owner.hex(), 'hash': r.hash_owner.hex()}], 'threshold': 1,
                 'everyday': r.everyday.hex(), 'generation': 0, 'challenge': info['challenge'],
                 'sigs': [{'slot': 1, 'sig': r.signature.sig.hex(), 'hash_sig': r.signature.hash_sig.hex()}]}
+        body = SoftwareHolder.prove(CTX, [K.everyday_branch(SEED, 0, 0)], body)
         self.assertEqual(self.rec.signup(body), {'ok': True, 'account': ACCOUNT})
         acct = self.rec.accounts[ACCOUNT]
         self.assertEqual(acct['keys'][0]['hash'], OWNER_HASH.hex())

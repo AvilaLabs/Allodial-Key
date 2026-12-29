@@ -1376,7 +1376,8 @@ class InTheBrowser(Running):
             browser.open_browser(self.link, self.tmp.name, 'open.html')
         finally:
             browser.webbrowser.open = old
-        self.assertNotIn('key', seen[0])
+        self.assertNotIn(self.link, seen[0])
+        self.assertNotIn('key', seen[0].removeprefix('file://' + self.tmp.name))
         path = urllib.request.url2pathname(seen[0].removeprefix('file:'))
         self.assertEqual(os.stat(path).st_mode & 0o777, FILE)
         with open(path) as f:
