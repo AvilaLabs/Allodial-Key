@@ -6,12 +6,18 @@ import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.security.keystore.UserNotAuthenticatedException;
 import android.widget.TextView;
 import java.io.IOException;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import org.avilalabs.allodialkey.core.Device;
+import org.avilalabs.allodialkey.core.Errand;
 import org.avilalabs.allodialkey.core.Keep;
 import org.avilalabs.allodialkey.core.Line;
+import org.avilalabs.allodialkey.core.Pairing;
 import org.avilalabs.allodialkey.core.Trouble;
 import org.avilalabs.allodialkey.core.Trouble.What;
 
@@ -24,6 +30,7 @@ final class Cable extends Page {
     private final Work work;        // null: there is only the list to sync
     private final Runnable then;
     private boolean otherSeed, over;        // what the person said to go on with
+    private boolean fresh;          // it is to be set up first
     private boolean due;            // what came is not kept yet
     private Talk talk;
     private Trouble failed, unsynced;
@@ -37,12 +44,13 @@ final class Cable extends Page {
         this.then = then;
     }
 
-    /** Get an everyday key.  `copy`: the saved copy of the list that needs it, if one does. */
-    static Cable key(MainActivity on, int why, Trouble.NeedsKey need, byte[] copy, Runnable then) {
+    /** Get an everyday key, without a device from the words of the seed.  `copy`: the saved copy of the list that needs it,
+     * if one does. */
+    static Page key(MainActivity on, int why, Trouble.NeedsKey need, byte[] copy, Runnable then) {
+        if (!Vault.keep.hasDevice()) return new Without.Words(on, need, copy, then);
         return new Cable(on, why, R.string.approve_key, (k, d, other, over) -> {
             if (!k.lacks(need, copy)) return;       // it came before something failed
-            if (need.how != null) k.fetchKey(d, need.how);
-            else k.fetchKey(d, copy, other);
+            k.fetchKey(d, need, copy, other);
         }, then);
     }
 
@@ -51,6 +59,21 @@ final class Cable extends Page {
         return new Cable(on, why, R.string.approve_key, (k, d, other, over) -> {
             if (k.missing() >= 0) k.fetchPaired(d, other, over);
         }, then);
+    }
+
+    /** Set up a device that has no key yet, and get the first everyday key from it. */
+    static Cable fresh(MainActivity on, Runnable then) {
+        Cable c = new Cable(on, R.string.new_device_why, R.string.approve_key, (k, d, other, over) -> {
+            if (k.missing() >= 0) k.fetchPaired(d, other, over);
+        }, then);
+        c.fresh = true;
+        return c;
+    }
+
+    /** Get the earlier keys that Allodial Drive asks for, without a device from the words of the seed. */
+    static Page given(MainActivity on, Errand errand, Runnable then) {
+        if (!Vault.keep.hasDevice()) return new Without.Words(on, errand, then);
+        return new Cable(on, R.string.hand_earlier_why, R.string.approve_key, (k, d, other, over) -> k.fetchGiven(d, errand, true), then);
     }
 
     static void sync(MainActivity on) { on.go(new Cable(on, R.string.sync_why, 0, null, () -> { })); }
@@ -121,7 +144,7 @@ final class Cable extends Page {
         failed = e == null ? null : Device.spoken(e);
         unsynced = sync == null ? null : Device.spoken(sync);
         came = n;
-        if (Vault.keep.hasKey()) keep();
+        if (Vault.keep != null && Vault.keep.hasKey()) keep();
         else redraw();
     }
 
@@ -170,7 +193,7 @@ final class Cable extends Page {
     private final class Talk extends Thread {
         private final Handler main = new Handler(Looper.getMainLooper());
         private final UsbManager usb = on.getSystemService(UsbManager.class);
-        private final Keep k;
+        private Keep k;
         int step = R.string.plug;
         private volatile boolean stopped, worked;       // worked: only the list is still under way
         private volatile Device device;      // closed under the lock of this
@@ -214,7 +237,8 @@ final class Cable extends Page {
                 device = d;
                 if (stopped) throw new Trouble(What.CANCELLED);
                 step(R.string.waiting);
-                k.unlock(d, () -> step(R.string.enter_pin));
+                if (k == null) setUp(d);
+                else k.unlock(d, () -> step(R.string.enter_pin));
                 if (work != null) {
                     step(approve);
                     work.run(k, d, otherSeed, over);
@@ -237,10 +261,62 @@ final class Cable extends Page {
             main.post(() -> { if (talk == this) ended(e, s, came); });
         }
 
+        private void setUp(Device d) throws Exception {
+            d.setUp(new Device.Steps() {
+                @Override public void words() { step(R.string.new_words); }
+
+                @Override public void pin() { step(R.string.new_pin); }
+
+                @Override public void keep(Pairing p) throws Trouble { k = first(p); }
+            });
+        }
+
+        /** Keep the device's secret on the main thread, where the phone may have to ask who is there. */
+        private Keep first(Pairing p) throws Trouble {
+            BlockingQueue<Object> kept = new ArrayBlockingQueue<>(1);
+            main.post(() -> {
+                if (talk != this || Vault.keep != null) {
+                    kept.offer(new Trouble(What.CANCELLED));
+                    return;
+                }
+                Vault.keep = Keep.of(p);
+                try {
+                    Vault.save(on);
+                    kept.offer(Vault.keep);
+                } catch (UserNotAuthenticatedException e) {
+                    Unlock.ask(on, R.string.unlock_keep, () -> kept.offer(again()), () -> kept.offer(
+                        new Trouble(What.NOT_KEPT, on.getString(R.string.not_unlocked))));
+                } catch (Trouble t) {
+                    kept.offer(t);
+                }
+            });
+            Object end;
+            try {
+                end = kept.poll(3, TimeUnit.MINUTES);
+            } catch (InterruptedException e) {
+                end = null;
+            }
+            if (end instanceof Keep) return (Keep) end;
+            main.post(() -> { if (!Vault.exists(on)) Vault.lock(); });       // nothing is kept, so there is nothing to go on with
+            throw end instanceof Trouble ? (Trouble) end : new Trouble(What.CANCELLED);
+        }
+
+        private Object again() {
+            try {
+                if (Vault.keep == null) return new Trouble(What.CANCELLED);
+                Vault.save(on);
+                return Vault.keep;
+            } catch (UserNotAuthenticatedException e) {
+                return new Trouble(What.NOT_KEPT, on.getString(R.string.not_unlocked));
+            } catch (Trouble t) {
+                return t;
+            }
+        }
+
         void end() {
             stopped = true;
             Device now = device;
-            if (now != null) k.stop(now);       // from here on the thread changes nothing that is kept
+            if (now != null && k != null) k.stop(now);       // from here on the thread changes nothing that is kept
             new Thread(() -> {      // writing to a line that does not answer can take a while
                 synchronized (this) { if (device != null) device.cancel(); }
             }).start();

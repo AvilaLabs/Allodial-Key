@@ -8,6 +8,9 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <queries>
+        <!-- the two apps that may ask this one for something, to see who signed them -->
+        <package android:name="org.avilalabs.allodialsuite" />
+        <package android:name="org.avilalabs.allodialmessages" />
         <!-- to see by which certificate an app is signed before a password goes into it -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -58,6 +61,18 @@
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
             <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/devices" />
+        </activity>
+        <activity
+            android:name=".HandActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <!-- only for the two apps above: it looks at who calls -->
+                <action android:name="org.avilalabs.allodialkey.ASK" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
         <activity
             android:name=".FillActivity"

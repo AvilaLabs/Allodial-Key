@@ -2,6 +2,7 @@ package org.avilalabs.allodialkey;
 
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.hardware.usb.UsbManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.security.keystore.UserNotAuthenticatedException;
@@ -22,7 +23,7 @@ import org.avilalabs.allodialkey.core.Trouble;
 import org.avilalabs.allodialkey.core.Trouble.What;
 
 /** The app's window: a stack of pages, and what they share. */
-public final class MainActivity extends Front {
+public class MainActivity extends Front {
     private static final int SAVE = 1, OPEN = 2, CAMERA = 3;
     static final int FILL = 4;
     private final Deque<Page> pages = new ArrayDeque<>();
@@ -38,6 +39,10 @@ public final class MainActivity extends Front {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Extra.hear(getIntent());
+        if (plugged(getIntent())) {
+            finish();
+            return;
+        }
         root = new FrameLayout(this);
         Look.window(this, root);
         Vault.LOCKED.add(start);
@@ -48,7 +53,14 @@ public final class MainActivity extends Front {
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         Extra.hear(i);
-        asked(i);
+        if (plugged(i)) moveTaskToBack(true);
+        else asked(i);
+    }
+
+    /** Android opens this app when a device is plugged in.  While another app has its question open here, the device is for
+     * that. */
+    private boolean plugged(Intent i) {
+        return UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction()) && HandActivity.isThere();
     }
 
     /** A link on a site's page that asks the key to sign in.  Coming back from the list of recent apps gives it again. */
@@ -126,8 +138,7 @@ public final class MainActivity extends Front {
         tabs = null;
         if (ready) {
             Vault.keep.startEmpty();        // if the app was stopped before a list came
-            tabs = new Tab[] {new ListPage(this), new PhonePage(this)};
-            tab(0);
+            home();
         } else {
             go(!Vault.exists(this) ? new Pages.Start(this) : Vault.keep == null ? new Pages.Unlock(this)
                 : new Pages.FirstKey(this));
@@ -137,6 +148,18 @@ public final class MainActivity extends Front {
             afterUnlock = null;
             next.run();
         }
+    }
+
+    /** Where everything begins once the phone has its key and is unlocked. */
+    void home() {
+        tabs = new Tab[] {new ListPage(this), new PhonePage(this)};
+        tab(0);
+    }
+
+    /** This page and nothing else. */
+    void only(Page p) {
+        clear();
+        go(p);
     }
 
     int tab() { return tab; }

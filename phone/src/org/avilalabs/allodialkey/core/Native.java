@@ -10,6 +10,18 @@ public final class Native {
      * */
     static native boolean tweakAdd(byte[] key, byte[] tweak);
 
+    /** The public key, compressed.  Null if it cannot be made. */
+    static native byte[] point(byte[] key, byte[] random);
+
+    /** SHA-256 of the key times another public key, compressed.  Null if that is none. */
+    static native byte[] shared(byte[] key, byte[] other, byte[] random);
+
+    /** A compressed public key plus the one of `tweak`.  Null if there is no such point. */
+    static native byte[] added(byte[] point, byte[] tweak);
+
+    /** Whether it is BIP340's signature of a 32-byte hash. */
+    static native boolean verify(byte[] key, byte[] hash, byte[] signature);
+
     /** The public key and BIP340's signature of a 32-byte hash, one after the other.  Null if it cannot be made. */
     static native byte[] sign(byte[] key, byte[] hash, byte[] random);
 

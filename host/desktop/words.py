@@ -350,6 +350,12 @@ HOT_WARNING = ('The keys are on this computer. Whoever breaks into it can take e
                'them back. A device is strongly recommended.')
 HOT_EVERYDAY = 'The [[everyday key]] lets this computer sign in without the password of the seed, and makes the passwords.'
 HOT_NEEDS = 'This needs a device.'
+HOT_PHONE = ('A phone can sign you in and make your passwords. It gets the [[everyday key]] from this computer, and the seed stays here. It '
+             'cannot make an account, replace a key or make a password that only a device can make.')
+HOT_PHONE_NEXT = ('Make sure that nobody else can see this screen. On the phone, open the Allodial Key app, choose I have no device and '
+                  'then My computer has the key, and hold it to this code. The code goes away after two minutes.')
+HOT_PHONE_LAST = ('Type these characters on the phone. They open the code it has just read, and nothing else.')
+HOT_PHONE_LONG = (' The list of sites is too long for the code. Save a copy of it on the Passwords page and open that on the phone.')
 HOT_WAITS = 'This has to wait for the move to the device. Finish it on the Device page, or choose Not now there.'
 HOT_MOVE = ('Every account goes over to the keys of this device. Its [[seed]] has to be new and made on the device, because the '
             'words from before have been on a computer. This computer gets a new [[everyday key]] first, and then each place '

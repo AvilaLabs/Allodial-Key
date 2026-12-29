@@ -769,3 +769,96 @@ list too, and so can a program that you gave that key to because it used the nam
 accounts and under which names, but no password. Once you've said yes to the list, it gets it without
 a question. If you gave the key to a program you don't trust, replace the everyday key. Whoever has
 your everyday key can make all of this, and most of your passwords as well.
+
+
+## 14. Two apps on the phone
+
+On Android there's no browser between the programs. Allodial Drive (`org.avilalabs.allodialsuite`) and
+Messages (`org.avilalabs.allodialmessages`) start the action `org.avilalabs.allodialkey.ASK` in the
+app `org.avilalabs.allodialkey` and wait for its result. They should name the app and check its
+certificate first, because another app could offer the same action.
+
+Android says who called. The app answers if that is one of these two names and the installed app is
+signed with exactly the certificates that this app is signed with. If Android doesn't name the caller,
+it gets nothing. This is checked again right before the answer goes out.
+
+The request has the number `version`, which is 1, and the text `action`. The answer is the byte string `answer`, and it
+starts with the byte 01. If you say no, or if anything is wrong, there's a canceled result with nothing
+in it.
+
+After the 01 comes what was asked for. In front of it there are always the marks of the seeds, so that the
+app can tell if they've changed, and behind each mark one byte for where that seed comes from.
+
+    n (1 byte) || n times (mark (8 bytes) || origin (1 byte)) || the rest
+
+| `origin` | Meaning |
+|---|---|
+| 0 | not known. That's so for every seed on a device, since a device doesn't say it yet |
+| 1 | the seed was on a phone or computer. The app says this if it has no device |
+
+A value that an app doesn't know counts as "not known". The byte helps against a mistake, such as moving your files
+to a seed that was on a computer before. It's no proof, since a hacked phone can put in any value.
+
+**Drive** sends the action `key`, `to`, a new public key of 33 bytes, and in `earlier` the numbers of up to 8 earlier
+keys that it needs. It gets the keys of `program:allodial-suite` from section 12, the same ones that a
+computer gives to that name. The part after the 01 is sealed for `to`.
+
+    e       = a new secret key, E = its public key
+    shared  = SHA-256(compressed point e * to)
+    key     = TH("authority/v0/key-answer-1", shared || to || E || "program:allodial-suite")
+    answer  = 01 || E || ChaCha20-Poly1305(key, nonce of zeros, n || marks and origins || pairs)
+
+The pairs are those of section 12, a number of 4 bytes and a key of 32 bytes each. The first one is the
+key to encrypt with. The tag isn't the one of section 12, so neither answer can be taken for the other.
+If an earlier key isn't on the phone, the app gets it from the device, or from the words of the seed if
+there's no device.
+
+examples.json has two of these answers under `phone_answers`.
+
+**Messages** sends the action `device` and `request`, a CBOR map with `method` and `params`. It needs a
+device on the cable, and the device asks you each time as usual. The app takes the request apart and
+makes a new one for the device from the parts it understood. It refuses what it can't read, and every
+request, parameter and wallet that isn't in this table.
+
+| `method` | `params` | Result, in CBOR after the marks and origins |
+|---|---|---|
+| `authority_get_watchonly` | `wallet` 67726584, and `slot` if there are several seeds | `chain_code`, `pubkey` |
+| `authority_get_everyday` | `wallet` 67726584 or 83696576, `generation` | `branches`, a list with the chain code and private key of each seed |
+| `authority_sign` | `wallet` 67726584, `context`, `message`, `entropies`, and `signers` and `old` if there are several seeds | `signatures` |
+| `authority_replace` | `wallet` 67726584, `context`, `generation`, `entropies`, and `signers` and `old` if there are several seeds | `everyday_pubkey`, `signatures` |
+
+Wallet 67726584 has the conversations and 83696576 the key that opens old messages. Nobody else has a
+public key from the second one, so nothing is ever signed with it. Your accounts at sites are in wallet
+0, and no app can reach that one this way.
+
+The last two are signatures of your owner key, for one contact. The `context` has to be
+`chat/<name>/<random>`, or `chat/<random>` if the name has no letters or digits that fit. The name has
+up to 30 small letters and digits, with single hyphens inside it, and the random part has 8 signs out of
+`abcdefghjkmnpqrstuvwxyz023456789`. The only text that can be signed is this one, with up to 200 signs
+of plain ASCII between the quotes and a code of 12 signs.
+
+    Prove that it is you. About: "the new account number". Code 5AAQ-E3WQ-9RLB
+
+The app shows you the contact, what it's about and the code, or that the contact's phone will trust this
+phone from then on, with the number of the new key. The device then shows the same.
+
+A signature is an exchange (DESIGN.md section 8), and only the app has the cable, so it does the steps in
+between. Messages sends `entropies`, a new random number of 32 bytes for each seed that signs, and may
+name those seeds in `signers` and `old`. The app sends the device the commitments to these numbers, waits
+for the device's own, and only then sends the numbers. The result has the owner's public key (32 bytes),
+the device's commitment (33 bytes) and the signature (64 bytes) for each number, in the same order.
+
+The app checks each signature before it gives it to Messages. It has to be over what you were shown, and
+your random number has to be in it. The app can't know if the public key is the right one for that
+contact, because the device only says that it is. So Messages has to compare it with the one it
+works out from the watch-only key, and should check the signature once more.
+
+The app takes a random number for one request only, and remembers that after a restart. The same request
+may come again with the same number, and that's how Messages has to ask if the cable came out halfway.
+With new numbers each time, dishonest software on the device could break off until it likes the result,
+and hide something in that. So Messages should keep the numbers until it has the answer. The number of a
+new everyday key has to be higher than the last one signed for that contact on this phone.
+
+The device also makes a hash-based signature each time, but the app doesn't fetch it. Messages doesn't
+use it, and dishonest software could hide something in a part that nobody checks. If Messages needs it
+one day, the app has to check it as well.

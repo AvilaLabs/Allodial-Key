@@ -14,7 +14,7 @@ We haven't tried syncing the list or filling in passwords there.
 
 ## 1. Connecting it
 
-You have to set the device up on a computer first.
+If you have a device that you set up on a computer, do this.
 
 1. On the computer, go to **Device** and then **Add a phone**. The device asks for its PIN and makes
    an unlock secret for the phone, and the computer shows it as a QR code.
@@ -38,14 +38,38 @@ only gives power to something that identifies itself as a USB-C device, which ta
 resistors on the board, and some boards seem to do that in only one direction. With the LilyGO
 T-Display and a Pixel 10 Pro it stayed dark one way and worked the other.
 
+**A device with nothing on it** can be set up from the phone, if our software is on it already. Plug
+it in and choose **Set up a new device**. It shows you the words of a new seed and asks you for a PIN,
+and then it asks if this phone may have the everyday key. The seed is made on the device and the phone
+never sees it. To put the software on a board you need a computer.
+
+**Without a device** the phone can still sign you in and make your passwords. It can't make an account
+at a site, replace the everyday key or make a device-only password, and nothing carries the list for
+you. The app tells you this before you choose it. There are two ways to do it.
+
+If your seed is on a computer ([DESIGN.md](DESIGN.md) section 4), choose **Connect a phone** there and
+enter the password of the seed. The computer shows a code, for two minutes at most. When the phone has
+read it, say so on the computer, and it takes the code away and shows 12 characters that you type into
+the phone. The code has the everyday key and your list in it, and it only opens with those characters.
+Both are made for this one time.
+
+If no computer has your key, you can type the words of your seed into the phone. It makes the everyday
+key from them and forgets the words. The words can't tell it how often you've replaced that key, so it
+asks if the key is in use anywhere. If you lost the computer it was on, the phone goes on with #16, as
+a new computer does. If you still have the computer, take a code from it. Anyone who gets the words
+can take all of your accounts, and a phone is a worse place to type them than a device, so only do
+this if you have no other way. The app has its own keys for it, so that no keyboard learns the words.
+
 After you change something on the phone or the computer, plug the device in there, and then plug it
 in where the change should go ([PASSWORDS.md](PASSWORDS.md) section 3). The app tells you when the
-device is missing something.
+device is missing something. Without a device, take a new code from the computer to bring its changes
+to the phone. To take changes to the computer, save a copy on the phone and open it there.
 
 
 ## 2. What it keeps
 
-The phone has the unlock secret, the everyday key, and a note of which app belongs to which site.
+The phone has the unlock secret if there's a device, the everyday key, and a note of which app belongs
+to which site. If you use Allodial Drive, it also has the keys it gave to that app.
 These are encrypted with a key in Android's keystore, which can be used for a minute after you open
 the phone's lock with a finger, a face or its code. The list of sites is encrypted with the everyday
 key, as it is on a computer, and has no passwords in it. None of this goes into Android's backups.
@@ -102,7 +126,19 @@ We've tried this in Chrome on the emulator, and not yet in other browsers or on 
 works and what can go wrong is in [PROTOCOL.md](PROTOCOL.md) section 9.
 
 
-## 5. When it goes wrong
+## 5. Allodial Drive and Messages
+
+These two apps can ask this one for something. Drive gets the key it encrypts your files with, the one
+that Allodial Suite gets on a computer, and Messages can have your device sign for a conversation. The
+app shows you who asks and what for, and nothing happens until you say yes.
+
+It only answers an app that has one of their two names and is signed with the same certificate as this
+one. It looks at that before it asks you and again before it gives the answer. Any other app gets
+nothing, and doesn't learn whether there's a key on this phone. What they can ask for is in
+[PROTOCOL.md](PROTOCOL.md) section 14.
+
+
+## 6. When it goes wrong
 
 If you lose the phone, replace the everyday key on the computer, remove the phone there, and change
 the everyday passwords. Until you do, anyone who can open the phone's lock has all of them. That
@@ -121,7 +157,7 @@ Sometimes the app can't open what it keeps, for instance because you removed the
 it offers to start over. Connect it again and it gets the sites back from the device.
 
 
-## 6. Building it
+## 7. Building it
 
 `phone/build.sh` needs Android's build tools, platform 36, the NDK and a JDK. It doesn't use Gradle
 and doesn't download anything. When it's done it checks the permissions, that no class uses the

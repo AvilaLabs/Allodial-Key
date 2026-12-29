@@ -1,12 +1,15 @@
 """The Python half of the tests: `make DIR` writes what the phone's code has to read, `check DIR` reads what it wrote, and
 `computer DIR PORT SEEDS` and later `again DIR PORT SEEDS` are a computer beside the software device at that port."""
 
+import hashlib
 import json
 import os
 import random
 import re
+import shutil
 import struct
 import sys
+import tempfile
 import unittest.mock
 import urllib.parse
 from itertools import islice
@@ -14,12 +17,12 @@ from itertools import islice
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'host')
 sys.path.insert(0, HOST)
 
-from authority import app as APP, cbor, device, keys as K, passwords as W, protocol as P, sites as S     # noqa: E402
+from authority import aead, app as APP, cbor, device, encryption, keys as K, secp, passwords as W, protocol as P, sites as S     # noqa: E402
 from authority.holder import SoftwareHolder     # noqa: E402
 from authority.recognizer import Recognizer     # noqa: E402
 from browser import address     # noqa: E402
-from authority.secret_store import FileStore, StoreHolder     # noqa: E402
-from desktop import carry, computers, hot, qr, replace      # noqa: E402
+from authority.secret_store import FileStore, StoreHolder, everyday_record, put_everyday     # noqa: E402
+from desktop import carry, computers, hot, phone, qr, replace      # noqa: E402
 
 WORDS = ['abandon ' * 11 + 'about', 'legal winner thank year wave sausage worth useful legal winner thank yellow',
          'zoo ' * 11 + 'wrong']
@@ -71,6 +74,38 @@ def gray(rows, scale: int = 4) -> bytes:
             at = ((y + 4) * scale + k) * size * scale
             out[at:at + size * scale] = line
     return struct.pack('>I', size * scale) + bytes(out)
+
+
+def alone(d: str, write):
+    """What a phone without a device gets"""
+    rng = random.Random(4)
+    lines = []      # seeds as somebody types them, and what a device or a computer would give for each
+    for n in (12, 15, 18, 21, 24):
+        for _ in range(6):
+            words = K._entropy_to_words(rng.randbytes(n * 4 // 3))
+            seed = K.bip39_seed(' '.join(words))
+            g = rng.choice([0, 1, 16, 1023])
+            lines.append('|'.join([' '.join(words), str(g), pack([K.everyday_branch(seed, 0, g)]), hot.mark_of(seed)]))
+    write('words.txt', '\n'.join(lines))
+
+    words, home = K._entropy_to_words(rng.randbytes(32)), tempfile.mkdtemp(dir=d)       # a computer that keeps the seed itself
+    seed, store = K.bip39_seed(' '.join(words)), FileStore(home)
+    old, key = [K.everyday_branch(seed, 0, 1)], [K.everyday_branch(seed, 0, 2)]
+    put_everyday(store, '0', everyday_record(0, 2, key))
+    replace.keep(store, 1, old)
+    book = computers.Book(home)
+    book.generation, book.seeds = 2, [hot.mark_of(seed)]
+    book.save()
+    s, now = S.Sites(), S.Now(2, key, book.seeds)
+    s.add('old.example', S.Now(1, old, book.seeds), 'me')
+    s.add('shop.example', now, 'me@mail.example')
+    S.write(os.path.join(home, S.NAME), s.seal(key, 0, 2))
+    text, fits = phone.code(home, store, 'ABCD EFGH 2345')
+    write('brought.json', text)
+    write('brought.txt', '\n'.join([str(fits), ' '.join(words), pack(old), pack(key),
+                                    W.write(W.everyday_key(old, 'old.example', 0)), W.write(W.everyday_key(key, 'shop.example', 0))]))
+    shutil.rmtree(home)
+
 
 
 def make(d: str):
@@ -129,6 +164,8 @@ def make(d: str):
         lines.append(f'allodialkey://authorize?{a}|{what}')
     write('links.txt', '\n'.join(lines))
 
+    alone(d, write)
+    write('marks.txt', '\n'.join(hot.mark_of(s) for s in SEEDS))
     for n in (1, 3):
         s = a_list(rng, 60)
         write(f'list{n}.sealed', s.seal(branches(2, SEEDS[:n]), 0, 2))
@@ -300,6 +337,21 @@ def check(d: str):
             body['challenge'] = 'cd' * 16
             with unittest.mock.patch.object(rec, '_consume', lambda b: bytes.fromhex(b['challenge'])):
                 assert rec.signin(body) == {'ok': False, 'error': 'bad signature'}
+    with open(os.path.join(d, 'errand.txt')) as f:      # what Allodial Drive gets, opened as it would
+        for line in f.read().split('\n'):
+            n, asked, answer = line.split('|')
+            n, asked, raw = int(n), [int(g) for g in asked.split(',') if g], bytes.fromhex(answer)
+            secret = 5
+            to, theirs, name = secp.ser_compressed(secp.point_mul(secp.G, secret)), raw[1:34], 'program:allodial-suite'
+            shared = hashlib.sha256(secp.ser_compressed(secp.point_mul(secp.parse_compressed(theirs), secret))).digest()
+            seal = secp.tagged_hash('authority/v0/key-answer-1', shared + to + theirs + name.encode())
+            plain = aead.decrypt(seal, bytes(12), b'', raw[34:])
+            assert raw[0] == 1 and plain[0] == n and plain[1:1 + 9 * n].hex() == ''.join(hot.mark_of(s) + '00' for s in SEEDS[:n])
+            pairs = plain[1 + 9 * n:]
+            got = [(int.from_bytes(pairs[i:i + 4], 'big'), pairs[i + 4:i + 36]) for i in range(0, len(pairs), 36)]
+            want = [k for g in (2, *sorted(asked, reverse=True)) for k in encryption.keys_for(name, [(g, branches(g, SEEDS[:n]))])]
+            assert got[0] == want[0] and sorted(got) == sorted(want), (n, asked)
+            assert [g for g, _ in got] == sorted((g for g, _ in got), reverse=True)
     print('python reads what the phone wrote')
 
 
@@ -365,5 +417,31 @@ def again(d: str, port: str, seeds: str):
         json.dump(S.Sites.open(S.read(home), branches(2, SEEDS[:n]), 0, 2).inside(), f, separators=(',', ':'))
 
 
+def signed(d: str, seeds: str):
+    """What Messages does with the answers of the device: OnDevice.java had it sign."""
+    n, chat = int(seeds), 67726584
+    with open(os.path.join(d, 'signed.txt')) as f:
+        lines = [[bytes.fromhex(x) for x in line.split()] for line in f]
+    assert len(lines) == (3 if n == 1 else 9)
+    for request, raw in lines:
+        q = cbor.decode(request)
+        p = q['params']
+        assert raw[:2] == bytes([1, n]) and raw[2:2 + 9 * n].hex() == ''.join(hot.mark_of(s) + '00' for s in SEEDS[:n])
+        answer = cbor.decode(raw[2 + 9 * n:])
+        if q['method'] == 'authority_get_watchonly':
+            assert (answer['chain_code'], answer['pubkey']) == K.watchonly_key(SEEDS[p['slot'] - 1], chat)
+            continue
+        assert set(answer) == ({'signatures'} if q['method'] == 'authority_sign' else {'signatures', 'everyday_pubkey'})
+        if q['method'] == 'authority_sign':
+            h = device.message_hash(p['context'], p['message'])
+        else:
+            assert answer['everyday_pubkey'] == K.everyday_pubkey_from_seeds(SEEDS[:n], chat, p['generation'], p['context'])
+            h = K.replace_hash(p['context'], p['generation'], answer['everyday_pubkey'])
+        assert len(p['signers']) == len(answer['signatures'])
+        for slot, rho, (key, commitment, sig) in zip(p['signers'], p['entropies'], answer['signatures']):
+            assert key == K.owner_pubkey(SEEDS[slot - 1], chat, p['context']) and secp.ae_host_verify(h, key, sig, rho, commitment)
+    print('python checks what the device signed for the phone')
+
+
 if __name__ == '__main__':
-    {'make': make, 'check': check, 'computer': computer, 'again': again}[sys.argv[1]](*sys.argv[2:])
+    {'make': make, 'check': check, 'computer': computer, 'again': again, 'signed': signed}[sys.argv[1]](*sys.argv[2:])

@@ -9,7 +9,7 @@ public final class Pairing {
     final byte[] id, secret;
     final int generation;
 
-    private Pairing(byte[] id, byte[] secret, int generation) {
+    Pairing(byte[] id, byte[] secret, int generation) {
         this.id = id;
         this.secret = secret;
         this.generation = generation;

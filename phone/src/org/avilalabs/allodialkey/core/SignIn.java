@@ -69,7 +69,7 @@ public final class SignIn {
 
     /** The address to open in the browser that asked, with the answer in it. */
     String answer(List<Branch> branches) throws Trouble {
-        byte[] key = key(branches), random = new byte[32];
+        byte[] key = key(branches, context), random = new byte[32];
         new SecureRandom().nextBytes(random);
         try {
             byte[] c = Bytes.ascii(context), said = Bytes.ascii("sign in challenge " + challenge);
@@ -84,8 +84,8 @@ public final class SignIn {
         }
     }
 
-    /** The everyday key for this site, from every seed's branch. */
-    private byte[] key(List<Branch> branches) {
+    /** The everyday key for a site or a program, from every seed's branch. */
+    static byte[] key(List<Branch> branches, String context) {
         int[] path = Branch.words(TAG + "context", context);
         byte[][] keys = new byte[branches.size()][];
         for (int i = 0; i < keys.length; i++) keys[i] = branches.get(i).below(path);

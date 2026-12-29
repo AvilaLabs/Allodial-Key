@@ -13,6 +13,8 @@ final class Extra {
 
     static boolean pictures() { return false; }
 
+    static void opened(long millis) { }
+
     static Line line() { return null; }
 
     static byte[][] code(int n) { return null; }

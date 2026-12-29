@@ -10,7 +10,7 @@ KIND="${1:-release}"
 OUT="$HERE/build/$KIND"
 VERSION=0.1.0 NUMBER=1
 rm -rf "$OUT"
-mkdir -p "$OUT"/{gen,classes,dex,apk/lib}
+mkdir -p "$OUT"/{gen,classes,dex,words,apk/lib}
 cd "$OUT"
 
 # the resources, and R.java
@@ -20,8 +20,9 @@ if [ $KIND = debug ]; then
     sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    &|' manifest.xml
     more=(--debug-mode)
 fi
+cp "$HERE/../host/authority/bip39-english.txt" words/
 "$TOOLS/aapt2" compile --dir "$HERE/res" -o res.zip
-"$TOOLS/aapt2" link -o base.apk -I "$PLATFORM" --manifest manifest.xml --java gen -A "$HERE/assets" "${more[@]}" \
+"$TOOLS/aapt2" link -o base.apk -I "$PLATFORM" --manifest manifest.xml --java gen -A "$HERE/assets" -A words "${more[@]}" \
     --min-sdk-version 30 --target-sdk-version 36 --version-code $NUMBER --version-name $VERSION res.zip
 
 # the code

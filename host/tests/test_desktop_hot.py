@@ -6,6 +6,7 @@ PICTURES=dir saves the pages."""
 
 import base64
 import contextlib
+import hashlib
 import json
 import os
 import tempfile
@@ -14,7 +15,7 @@ import types
 import unittest
 from unittest import mock
 
-from authority import cli
+from authority import aead, cli
 from authority import keys as K
 from authority import passwords as W
 from authority import protocol as P
@@ -25,7 +26,7 @@ from authority.holder import SoftwareHolder
 from authority.secret_store import FileStore, StoreHolder, get_everyday
 from authority.server import Client
 from browser import vault
-from desktop import computers, hot, replace, setup, signing, telling
+from desktop import computers, hot, phone, qr, replace, setup, signing, telling
 from tests import test_desktop_approvals as A
 from tests import test_desktop_inbox as N
 from tests import test_desktop_key as D
@@ -982,6 +983,73 @@ class Page(A.Page):
             self.hot._asked = None          # it went away while the password was tried
             self.settle()
         self.assertEqual(done, [])
+
+    def test_a_phone(self):
+        self.begin_hot()
+        store = FileStore(self.home)
+        now, sites = replace.current(self.home, store), S.Sites()
+        sites.add('shop.example', now, 'me@mail.example')
+        S.write(os.path.join(self.home, S.NAME), sites.seal(now.branches, 0, now.generation))
+        shown = []
+        real = qr.pictures
+        with mock.patch.object(qr, 'pictures', lambda text: shown.append(text) or real(text)):
+            self.click('Connect a phone')
+            self.until(lambda: self.hot.asking)
+            self.assertIn('Give a phone\nthe everyday key', self.says())
+            self.click('Cancel')                    # nothing comes without the password
+            self.settle()
+            self.assertEqual((shown, self.hot.codes, self.hot.characters), ([], [], ''))
+            self.click('Connect a phone')
+            self.password()
+            self.until(lambda: self.hot.codes)
+            self.assertEqual(self.hot.characters, '')       # not while the code can be seen
+            kept = self.hot._code['characters']
+            self.nowhere_in_the_window(kept, kept.replace(' ', ''))
+            self.picture('hot-phone-code')
+            self.click('The phone has read it')
+        self.assertEqual(self.hot.codes, [])
+        self.assertEqual(self.hot.characters, kept)
+        self.assertRegex(kept, '^([A-HJ-NP-Z2-9]{4} ){2}[A-HJ-NP-Z2-9]{4}$')
+        self.assertIn(kept, self.says())
+        self.picture('hot-phone-characters')
+        (text,) = shown
+        self.assertNotIn(kept.replace(' ', ''), text)
+        d = json.loads(text)
+        key = hashlib.pbkdf2_hmac('sha512', kept.replace(' ', '').encode(), bytes.fromhex(d['salt']), d['rounds'], 32)
+        carried = base64.b64decode(d['list'])
+        head = '|'.join([d['kind'], d['salt'], str(d['rounds']), d['nonce'], hashlib.sha256(carried).hexdigest()]).encode()
+        inside = json.loads(aead.decrypt(key, bytes.fromhex(d['nonce']), head, base64.b64decode(d['sealed'])))
+        self.assertEqual(inside, {'keys': [[now.generation, [[c.hex(), k.hex()] for c, k in now.branches]]], 'seeds': now.marks})
+        self.assertEqual(S.Sites.carried(carried, now.branches).inside(), sites.inside())
+        self.click('Make a new key')        # somebody may have seen both
+        self.assertEqual(self.hot.characters, '')
+        self.shown('text', 'Make a new one')
+        self.picture('hot-phone-new-key')
+        self.click('Cancel')
+        self.click('Connect a phone')       # another code, other characters, and nobody waits for the first
+        self.password()
+        self.until(lambda: self.hot.codes)
+        self.hot._code_ends.setInterval(1)
+        self.hot._code_ends.start()
+        self.until(lambda: not self.hot.codes)
+        self.assertNotIn(self.hot.characters, ('', kept))
+        self.click('Done')
+        self.assertEqual((self.hot.characters, self.hot._code), ('', {}))
+
+    def test_a_long_list_for_a_phone(self):
+        self.begin_hot()
+        store = FileStore(self.home)
+        now, sites = replace.current(self.home, store), S.Sites()
+        for i in range(1500):
+            sites.add(f'{hashlib.sha256(bytes([i % 256, i >> 8])).hexdigest()[:30]}.example', now, f'{i}@mail.example')
+        S.write(os.path.join(self.home, S.NAME), sites.seal(now.branches, 0, now.generation))
+        text, fits = phone.code(self.home, store, phone.characters())
+        self.assertEqual((fits, json.loads(text)['list']), (False, ''))
+        self.hot._on_coded(json.dumps({'codes': [], 'characters': 'ABCD EFGH 2345', 'fits': fits}))
+        V.wait(80)
+        self.assertIn('too long for the code', self.says())
+        self.picture('hot-phone-long')
+        self.hot.closeCharacters()
 
     def test_passwords_without_a_device(self):
         self.begin_hot()

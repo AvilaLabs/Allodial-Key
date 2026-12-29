@@ -19,6 +19,7 @@ if [ "${1:-}" = device ]; then
         run OnDevice "$OUT/device" "$2" first
         python3 "$HERE/tests/python_side.py" again "$OUT/device" "$2" $seeds
         run OnDevice "$OUT/device" "$2" second
+        python3 "$HERE/tests/python_side.py" signed "$OUT/device" $seeds
     done
     exit
 fi

@@ -6,6 +6,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 
+import org.avilalabs.allodialkey.core.Brought;
 import org.avilalabs.allodialkey.core.Keep;
 import org.avilalabs.allodialkey.core.Pairing;
 import org.avilalabs.allodialkey.core.Passwords;
@@ -26,7 +27,7 @@ final class Pages {
     }
 
     /** Scan what the computer shows to connect a phone. */
-    private static void connect(MainActivity on, Page from) {
+    static void connect(MainActivity on, Page from) {
         if (!Vault.hasScreenLock(on)) {
             from.trouble(new Trouble(What.NO_SCREEN_LOCK));
             return;
@@ -34,6 +35,12 @@ final class Pages {
         on.go(new Scan(on, R.string.scan_connect, R.string.scan_connect_text, (scan, raw) -> {
             Pairing p;
             try {
+                Brought b = Brought.read(raw);
+                if (b != null) {        // of a computer that has the seed itself
+                    on.leave(scan);
+                    on.go(new Without.Characters(on, b));
+                    return;
+                }
                 p = Pairing.read(raw);
             } catch (Trouble t) {
                 on.leave(scan, t);
@@ -66,6 +73,13 @@ final class Pages {
             say(on.getText(R.string.start_text));
             steps(R.string.start_1, R.string.start_2);
             pill(Look.Pill.FULL, R.string.connect, 28, () -> connect(on, this));
+            pill(Look.Pill.SOFT, R.string.start_without, 10, () -> locked(() -> new Without.Choose(on)));
+            pill(Look.Pill.PLAIN, R.string.new_device, 6, () -> locked(() -> new Without.NewDevice(on)));
+        }
+
+        private void locked(java.util.function.Supplier<Page> next) {
+            if (Vault.hasScreenLock(on)) on.go(next.get());
+            else trouble(new Trouble(What.NO_SCREEN_LOCK));
         }
     }
 
@@ -160,13 +174,14 @@ final class Pages {
             mark(this);
             title(on.getText(R.string.ready));
             drawNote();
-            item(R.string.ready_1, R.string.ready_1_text, 22);
+            boolean device = Vault.keep == null || Vault.keep.hasDevice();
+            item(R.string.ready_1, device ? R.string.ready_1_text : R.string.ready_1_without, 22);
             if (Filling.state(on) != Filling.NONE) {
                 item(R.string.ready_2, R.string.ready_2_text, 18);
                 if (Filling.state(on) == Filling.OFF) soft(flow(10), R.string.filling_turn_on,
                     () -> Filling.turnOn(on));
             }
-            item(R.string.ready_3, R.string.ready_3_text, 18);
+            item(device ? R.string.ready_3 : R.string.ready_4, device ? R.string.ready_3_text : R.string.ready_4_text, 18);
             pill(Look.Pill.FULL, R.string.ready_open, 28, () -> on.leave(this));
         }
 
@@ -225,8 +240,10 @@ final class Pages {
             c.setPadding(Look.dp(on, 6), 0, 0, 0);
             c.setMinHeight(Look.dp(on, 48));
             c.setChecked(device);
-            add(c, 10);
-            small(on.getText(R.string.device_only_text), R.color.dim, 0);
+            if (Vault.keep.hasDevice()) {
+                add(c, 10);
+                small(on.getText(R.string.device_only_text), R.color.dim, 0);
+            }
             pill(Look.Pill.FULL, R.string.add_it, 24, () -> {
                 site = a.getText().toString();
                 login = b.getText().toString();
@@ -253,8 +270,9 @@ final class Pages {
         Again(MainActivity on) { super(on); }
 
         @Override void draw() {
-            title(on.getText(R.string.connect_again));
-            say(on.getText(R.string.connect_again_text));
+            boolean device = Vault.keep.hasDevice();
+            title(on.getText(device ? R.string.connect_again : R.string.connect_device));
+            say(on.getText(device ? R.string.connect_again_text : R.string.connect_device_text));
             steps(R.string.start_1, R.string.start_2);
             pill(Look.Pill.FULL, R.string.connect, 28, () -> connect(on, this));
         }

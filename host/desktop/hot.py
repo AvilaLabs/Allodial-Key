@@ -301,6 +301,10 @@ def shows_everyday(generation: int) -> list:
     return [('Give this computer', 'the everyday key'), ('Generation', f'#{generation}')]
 
 
+def shows_phone(generation: int) -> list:
+    return [('Give a phone', 'the everyday key'), ('Generation', f'#{generation}')]
+
+
 def shows_places(contexts: list, generation: int, moving: bool = False) -> list:
     return [*(('Move to the device\'s keys' if moving else 'Replace for', c) for c in contexts),
             ('New everyday key', f'generation #{generation}')]

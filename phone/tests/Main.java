@@ -50,6 +50,15 @@ public final class Main {
         throw new AssertionError("no trouble, but " + what + " was due");
     }
 
+    static Trouble.NeedsKey needs(Act a) throws Exception {
+        try {
+            a.run();
+        } catch (Trouble.NeedsKey k) {
+            return k;
+        }
+        throw new AssertionError("no key was needed");
+    }
+
     static byte[] file(String name) throws IOException { return Files.readAllBytes(files.resolve(name)); }
 
     static List<String> lines(String name) throws IOException { return Files.readAllLines(files.resolve(name)); }
@@ -120,7 +129,26 @@ public final class Main {
             }
             n++;
         }
-        check(n >= 8, "there are examples");
+        for (Object o : (List<?>) all.get("phone_answers")) {
+            Map<?, ?> d = (Map<?, ?>) o;
+            List<Branch> key = new ArrayList<>();
+            for (Object words : (List<?>) d.get("words")) key.add(step(master((String) words), P, 0, 1, ((Long) d.get("generation")).intValue()));
+            List<byte[]> marks = new ArrayList<>();
+            for (Object m : (List<?>) d.get("marks")) marks.add(unhex((String) m));
+            java.io.ByteArrayOutputStream pairs = new java.io.ByteArrayOutputStream();
+            int at = 0;
+            for (Errand.Key k : Errand.keys(((Long) d.get("generation")).intValue(), key)) {
+                List<?> want = (List<?>) ((List<?>) d.get("keys")).get(at++);
+                same((long) k.generation + Bytes.hex(k.key), "" + want.get(0) + want.get(1), "a key for Drive");
+                pairs.write(ByteBuffer.allocate(4).putInt(k.generation).array());
+                pairs.write(k.key);
+            }
+            same(at, ((List<?>) d.get("keys")).size(), "all of them");
+            Errand e = Errand.read(Errand.DRIVE, 1, "key", unhex((String) ((Map<?, ?>) d.get("asks")).get("to")), null, null);
+            same(Bytes.hex(e.seal(Errand.from(((Long) d.get("origin")).intValue(), marks), pairs.toByteArray(), unhex((String) ((Map<?, ?>) d.get("answers")).get("private_key")))), d.get("answer"), "the answer");
+            n++;
+        }
+        check(n >= 10, "there are examples");
     }
 
     /** What released versions wrote, host/tests/test_kept.py. */
@@ -382,7 +410,7 @@ public final class Main {
             }
         }
         for (byte[] bad : new byte[][] {{}, utf8("AKL1"), new byte[36], new byte[2048],
-            Arrays.copyOf(utf8("AKL1"), 28609),
+            Arrays.copyOf(utf8("AKL1"), 44001),
             Bytes.join(utf8("AKL1"), new byte[] {0, 0, 4, 0}, new byte[100]),
             Bytes.join(utf8("AKL1"), new byte[] {-1, 0, 0, 0}, new byte[100])})
             same(Sites.carriedGeneration(bad), -1, "no list");
@@ -562,6 +590,534 @@ public final class Main {
             int at = i;
             trouble(What.INSIDE, () -> Keep.read(Arrays.copyOf(k.secrets(), at)));
         }
+    }
+
+    // -- without a device
+
+    static List<String> list;
+
+    static int[] places(String words) {
+        return java.util.Arrays.stream(words.split(" ")).mapToInt(list::indexOf).toArray();
+    }
+
+    static String packed(List<Branch> key) {
+        StringBuilder s = new StringBuilder();
+        for (Branch b : key) s.append(Bytes.hex(b.chain)).append(Bytes.hex(b.key));
+        return s.toString();
+    }
+
+    static void words(Path file) throws Exception {
+        list = Seed.list(Files.readAllBytes(file));
+        for (String l : lines("words.txt")) {
+            String[] w = l.split("\\|");
+            int[] at = places(w[0]);
+            int g = Integer.parseInt(w[1]);
+            try (Seed s = Seed.of(at, list)) {
+                same(packed(s.everyday(g)), w[2].replaceAll("[^0-9a-f]", ""), "the everyday key of " + w[0]);
+                same(Bytes.hex(s.marks().now.get(0)), w[3], "the mark of " + w[0]);
+                Keep k = Keep.of(s, g);
+                check(k.hasKey() && !k.hasDevice() && k.generation() == g && k.missing() == -1 && k.unkept(), "a phone of its own");
+                k.startEmpty();
+                Keep again = Keep.read(k.secrets());
+                check(Arrays.equals(again.secrets(), k.secrets()) && !again.hasDevice(), "kept");
+                trouble(What.NO_DEVICE, () -> again.unlock(null, () -> { }));
+
+                // Drive hears that this seed was on a phone
+                byte[] five = new byte[32];
+                five[31] = 5;
+                byte[] to = Native.point(five, new byte[32]);
+                byte[] raw = k.answer(Errand.read(Errand.DRIVE, 1, "key", to, null, null)), at33 = Arrays.copyOfRange(raw, 1, 34);
+                byte[] seal = Bytes.tagged("authority/v0/key-answer-1", Native.shared(five, at33, new byte[32]), to, at33, Bytes.ascii(Errand.NAME));
+                byte[] plain = Aead.open(seal, new byte[12], new byte[0], Arrays.copyOfRange(raw, 34, raw.length));
+                same(Bytes.hex(Arrays.copyOf(plain, 10)), "01" + w[3] + "01", "its mark, and where it was");
+            }
+            // any other word in one place, but for the few that fit by chance
+            int fit = 0;
+            for (int i = 0; i < 64; i++) {
+                int[] other = at.clone();
+                other[i % at.length] = (other[i % at.length] + 1 + i) % 2048;
+                if (Seed.fit(other)) fit++;
+            }
+            check(fit < 32, "the check of the words");
+            trouble(What.WORDS_MISSING, () -> Seed.of(Arrays.copyOf(at, at.length - 1), list));
+        }
+        trouble(What.WORDS_MISSING, () -> Seed.of(new int[0], list));
+        trouble(What.WORDS_MISSING, () -> Seed.of(new int[27], list));
+        trouble(What.WORDS_WRONG, () -> Seed.of(new int[12], list));    // "abandon" throughout: the last has to be "about"
+        // an earlier key from the same words, and not from others
+        String[] w = lines("brought.txt").toArray(new String[0]);
+        Keep k = Keep.of(Brought.read(file("brought.json")).open("ABCDEFGH2345"));
+        Sites.How how = k.sites().shown().get(0).now;
+        Keep late;
+        try (Seed s = Seed.of(places(w[1]), list)) {
+            late = Keep.of(s, 2);
+            late.startEmpty();
+            late.merge(k.sealedList());
+            Trouble.NeedsKey need = needs(() -> late.password("old.example", how(late, "old.example")));
+            try (Seed other = Seed.of(places(lines("words.txt").get(0).split("\\|")[0]), list)) {
+                trouble(What.WORDS_OTHER, () -> late.fetchKey(other, need, null));
+            }
+            late.fetchKey(s, need, null);
+        }
+        same(late.password("old.example", how(late, "old.example")), w[4], "with the earlier key");
+        check(how != null && late.generation() == 2, "the one in use stays");
+    }
+
+    static Sites.How how(Keep k, String site) {
+        for (Sites.Entry e : k.sites().shown()) if (e.site.equals(site)) return e.now;
+        throw new IllegalStateException(site);
+    }
+
+    static void brought() throws Exception {
+        String[] w = lines("brought.txt").toArray(new String[0]);
+        String text = new String(file("brought.json"), java.nio.charset.StandardCharsets.UTF_8);
+        same(w[0], "True", "the list is in it");
+        Brought code = Brought.read(file("brought.json"));
+        for (String typed : new String[] {"ABCD EFGH 2345", "abcdefgh2345", " abcd-efgh-2345\n"}) {
+            Keep k = Keep.of(code.open(typed));
+            check(!k.hasDevice() && k.generation() == 2 && k.unkept(), "a phone of its own");
+            same(k.password("old.example", how(k, "old.example")), w[4], "with the earlier key");
+            same(k.password("shop.example", how(k, "shop.example")), w[5], "with the one in use");
+            Keep again = Keep.read(k.secrets());
+            again.load(k.sealedList());
+            same(again.password("old.example", how(again, "old.example")), w[4], "after it was kept");
+            // once more on the same phone: nothing new, and nothing twice
+            byte[] before = k.secrets();
+            same(k.bring(code.open(typed)), 0, "the same list");
+            check(Arrays.equals(before, k.secrets()), "the same keys");
+        }
+        for (String typed : new String[] {"ABCD EFGH 2346", "ABCD EFGH 234", "ABCD EFGH 23455", "", "ABCD EFGH 234I", "ABCD EFGH 2340",
+            "ABCD\u0130EFGH2345"}) trouble(What.CHARACTERS, () -> code.open(typed));
+        check(Brought.read(utf8("{\"kind\":\"allodial-key pairing 1\"}")) == null, "a code of the other kind");
+        check(Brought.read(file("list1.sealed")) == null, "a list is none either");
+        trouble(What.NOT_A_PAIRING, () -> Brought.read(utf8("x")));
+        // nothing outside of the seal can be changed, and no phone is kept busy for hours
+        String salt = text.replaceAll(".*\"salt\":\"([0-9a-f]+)\".*", "$1"), rounds = "\"rounds\":300000";
+        check(text.contains(rounds), "the rounds");
+        for (String[] c : new String[][] {{salt, "00" + salt.substring(2)}, {rounds, "\"rounds\":300001"}, {"\"list\":\"", "\"list\":\"AAAA"}})
+            trouble(What.CHARACTERS, () -> Brought.read(utf8(text.replace(c[0], c[1]))).open("ABCDEFGH2345"));
+        for (String[] c : new String[][] {{salt, salt.substring(2)}, {rounds, "\"rounds\":1"}, {rounds, "\"rounds\":5000001"}, {"\"list\"", "\"x\""}})
+            trouble(What.NOT_A_PAIRING, () -> Brought.read(utf8(text.replace(c[0], c[1]))));
+        // a phone that has another key, or a newer one
+        try (Seed other = Seed.of(places(lines("words.txt").get(0).split("\\|")[0]), list)) {
+            Keep k = Keep.of(other, 0);
+            byte[] before = k.secrets();
+            trouble(What.OTHER_CODE, () -> k.bring(code.open("ABCDEFGH2345")));
+            check(Arrays.equals(before, k.secrets()), "nothing was taken");
+        }
+        try (Seed s = Seed.of(places(w[1]), list)) {
+            trouble(What.OLD_CODE, () -> Keep.of(s, 3).bring(code.open("ABCDEFGH2345")));
+            Keep k = Keep.of(s, 1);
+            k.startEmpty();
+            k.add("mine.example", "", false);
+            check(k.bring(code.open("ABCDEFGH2345")) == 2 && k.generation() == 2 && k.sites().shown().size() == 3, "a newer key");
+            k.password("mine.example", how(k, "mine.example"));
+        }
+    }
+
+    // -- what another app of ours asks
+
+    static byte[] request(String method, Object... params) { return Cbor.encode(map("method", method, "params", map(params))); }
+
+    /** A device with the first n of the seeds that python_side.py has. */
+    static Device real(int n) throws IOException {
+        List<String> keys = lines("list" + n + ".keys");
+        List<Object> marks = new ArrayList<>();
+        for (String m : lines("marks.txt").subList(0, n)) marks.add(unhex(m));
+        Carrier list = new Carrier();
+        return new Device(new Fake(m -> {
+            Object r;
+            if (((String) m.get("method")).endsWith("_list")) return new Object[] {list.reply(m)};
+            if ("authority_get_keyset".equals(m.get("method"))) {
+                r = map("slots", n, "threshold", 1, "marks", marks, "old", List.of(), "old_marks", List.of());
+            } else {
+                List<Object> all = new ArrayList<>();
+                for (Branch b : branches(keys.get(((Long) ((Map<?, ?>) m.get("params")).get("generation")).intValue()))) all.add(List.of(b.chain, b.key));
+                r = map("branches", all);
+            }
+            return new Object[] {map("id", m.get("id"), "result", r)};
+        }));
+    }
+
+    static final java.math.BigInteger N = new java.math.BigInteger("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141", 16);
+
+    static byte[] number(java.math.BigInteger n) {
+        byte[] raw = n.mod(N).toByteArray(), out = new byte[32];
+        int from = Math.max(0, raw.length - 32), length = raw.length - from;
+        System.arraycopy(raw, from, out, 32 - length, length);
+        return out;
+    }
+
+    static byte[] x(byte[] point) { return Arrays.copyOfRange(point, 1, 33); }
+
+    static byte[] pointOf(java.math.BigInteger secret) { return Native.point(number(secret), new byte[32]); }
+
+    /** The way a device can cheat, or fail, in the exchange of a signature. */
+    enum Way { HONEST, OTHER_TEXT, OTHER_HASH, OWN_NONCE, NO_SIGNATURE, BAD_POINT, ONE_SEED_TWICE, FEWER, FEWER_SIGNED, UNPLUGGED }
+
+    /** A device that signs, with one secret for each seed.  Two of these sign unless `seeds` is 1. */
+    static Fake signer(int seeds, Way way) {
+        java.math.BigInteger[] nonces = new java.math.BigInteger[2];
+        byte[][] hash = {null};
+        int need = seeds == 1 ? 1 : 2;
+        return new Fake(m -> {
+            Map<?, ?> p = (Map<?, ?>) m.get("params");
+            Object r;
+            List<Object> signing = new ArrayList<>(), keys = new ArrayList<>(), made = new ArrayList<>();
+            String method = (String) m.get("method");
+            switch (method) {
+                case "authority_get_keyset":
+                    r = map("slots", seeds, "threshold", need, "marks", java.util.Collections.nCopies(seeds, new byte[8]), "old", List.of(), "old_marks", List.of());
+                    break;
+                case "authority_sign": case "authority_replace":
+                    byte[] context = Bytes.ascii((String) p.get("context")), length = {(byte) context.length}, everyday = x(pointOf(java.math.BigInteger.valueOf(99)));
+                    boolean text = method.equals("authority_sign");
+                    hash[0] = text ? Bytes.tagged("authority/v0/message", length, context, Bytes.ascii(way == Way.OTHER_TEXT ? "I owe you" : (String) p.get("message")))
+                        : Bytes.tagged("authority/v0/replace", length, context, java.nio.ByteBuffer.allocate(4).putInt(((Long) p.get("generation")).intValue()).array(), everyday);
+                    for (int i = 0; i < need; i++) {
+                        nonces[i] = java.math.BigInteger.valueOf(1000 + i);
+                        signing.add(List.of(way == Way.BAD_POINT ? new byte[33] : pointOf(nonces[i]), new byte[16]));
+                        keys.add(List.of(x(pointOf(java.math.BigInteger.valueOf(way == Way.ONE_SEED_TWICE ? 7 : 7 + i))), new byte[32]));
+                    }
+                    if (way == Way.FEWER) signing.remove(0);
+                    r = text ? map("signing", signing, "keys", keys, "id", hash[0]) : map("signing", signing, "keys", keys, "id", hash[0], "everyday_pubkey", everyday);
+                    break;
+                case "authority_signature":
+                    if (way == Way.UNPLUGGED) throw new IllegalStateException("unplugged");
+                    if (way == Way.OTHER_HASH) hash[0] = new byte[32];
+                    for (int i = 0; i < need; i++) {
+                        java.math.BigInteger d = java.math.BigInteger.valueOf(7 + i), k = nonces[i];
+                        byte[] own = pointOf(k), random = (byte[]) ((List<?>) p.get("ae_host_entropies")).get(i);
+                        if (way != Way.OWN_NONCE) k = k.add(new java.math.BigInteger(1, Bytes.tagged("s2c/schnorr/point", own, random))).mod(N);
+                        if (pointOf(d)[0] == 3) d = N.subtract(d);
+                        if (pointOf(k)[0] == 3) k = N.subtract(k);
+                        byte[] at = x(pointOf(k)), e = Bytes.tagged("BIP0340/challenge", at, x(pointOf(d)), hash[0]);
+                        made.add(way == Way.NO_SIGNATURE ? new byte[64] : Bytes.join(at, number(k.add(new java.math.BigInteger(1, e).multiply(d)))));
+                    }
+                    if (way == Way.FEWER_SIGNED) made.remove(0);
+                    r = map("signatures", made, "hash_signature_parts", 5);
+                    break;
+                default:        // it waits for the signatures made of hashes to be fetched
+                    return new Object[] {map("id", m.get("id"), "error", map("code", -32001, "message", "Expecting 'authority_hash_signature'"))};
+            }
+            return new Object[] {map("id", m.get("id"), "result", r)};
+        });
+    }
+
+    static List<Object> randoms(int n) {
+        List<Object> out = new ArrayList<>();
+        for (int i = 0; i < n; i++) out.add(Branch.random());
+        return out;
+    }
+
+    static final long CHAT = 67726584;
+    static final String BEN = "chat/ben/3sz27b3v", PROVE = "Prove that it is you. About: \"the new account number\". Code 5AAQ-E3WQ-9RLB";
+
+    static Errand prove(String text, List<Object> randoms) throws Trouble {
+        return Errand.read(Errand.MESSAGES, 1, "device", null, null, request("authority_sign", "wallet", CHAT, "context", BEN, "message", text, "entropies", randoms));
+    }
+
+    static Errand replaced(String context, int generation, List<Object> randoms) throws Trouble {
+        return Errand.read(Errand.MESSAGES, 1, "device", null, null, request("authority_replace", "wallet", CHAT, "context", context, "generation", generation,
+            "entropies", randoms));
+    }
+
+    static boolean heard(Fake line, String method) {
+        for (Map<?, ?> m : line.asked) if (method.equals(m.get("method"))) return true;
+        return false;
+    }
+
+    /** Only what this app can read is signed, and it is what it shows. */
+    static void statements() throws Exception {
+        Errand e = prove(PROVE, randoms(1));
+        same(e.statement.contact + "|" + e.statement.about + "|" + e.statement.code + "|" + e.statement.isReplace(), "ben|the new account number|5AAQ-E3WQ-9RLB|false", "shown");
+        Fake line = signer(1, Way.HONEST);
+        e.ask(new Device(line), new Asked(files.resolve("asked-text").toFile()));
+        Map<?, ?> p = new java.util.HashMap<>((Map<?, ?>) line.asked.get(1).get("params"));
+        check(p.remove("ae_host_commitments") != null, "committed to");
+        same(p, map("wallet", CHAT, "context", BEN, "message", PROVE), "the device gets that and nothing more");
+        prove("Prove that it is you. About: \"\". Code 2222-2222-2222", randoms(1));
+        same(replaced("chat/3sz27b3v", 4, randoms(1)).statement.contact, "chat/3sz27b3v", "without a name");
+        same(replaced(BEN, 4, randoms(1)).statement.generation, 4, "the number");
+        String a = "Prove that it is you. About: \"";
+        for (String text : new String[] {"", "hello", "sign in challenge " + "ab".repeat(16), "sign up keys", "swap slot 1", "move to", "contact none sequence 3", "chain",
+            PROVE + " ", " " + PROVE, PROVE + ".", PROVE + "\n", PROVE.replace("5AAQ", "5AAO"), PROVE.replace("5AAQ", "5aaq"), PROVE.replace("-9RLB", ""), PROVE.replace("the new", "the  new"),
+            PROVE.replace("the new", " the new"), a + "x\". Code 5AAQ-E3WQ-9RLB. About: \"y\". Code 5AAQ-E3WQ-9RLB", a + "\u202e\". Code 5AAQ-E3WQ-9RLB", a + "x".repeat(201) + "\". Code 5AAQ-E3WQ-9RLB",
+            "I owe Ben a thousand. " + PROVE}) trouble(What.NOT_FOR_THIS, () -> prove(text, randoms(1)));
+        prove(a + "x".repeat(200) + "\". Code 5AAQ-E3WQ-9RLB", randoms(1));
+        for (String context : new String[] {"", "chat/", "shop.example", "ssh://me@host", "chat/ben", "chat/ben/", "chat//3sz27b3v", "Chat/ben/3sz27b3v", "chat/Ben/3sz27b3v", "chat/ben/3sz27b3l", "chat/ben/3sz27b31",
+            "chat/ben/3sz27b3", "chat/ben/3sz27b3vv", "chat/ben/x/3sz27b3v", "chat/ben-/3sz27b3v", "chat/be--n/3sz27b3v", "chat/be n/3sz27b3v", "chat/ben/3sz27b3v\n", "xchat/ben/3sz27b3v",
+            "chat/" + "b".repeat(31) + "/3sz27b3v"}) {
+            trouble(What.NOT_FOR_THIS, () -> replaced(context, 4, randoms(1)));
+            trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, request("authority_sign", "wallet", CHAT, "context", context, "message", PROVE,
+                "entropies", randoms(1))));
+        }
+        replaced("chat/" + "b".repeat(30) + "/3sz27b3v", 4, randoms(1));
+    }
+
+    /** What is not what the phone showed, or not signed as it has to be, never gets to Messages. */
+    static void signatures() throws Exception {
+        for (int seeds : new int[] {1, 3}) for (Way way : Way.values()) for (boolean replace : new boolean[] {false, true}) {
+            if (way == Way.OTHER_TEXT && replace || way == Way.ONE_SEED_TWICE && seeds == 1) continue;
+            List<Object> randoms = randoms(seeds == 1 ? 1 : 2);
+            Fake line = signer(seeds, way);
+            Path file = files.resolve("asked-" + seeds + way + replace);
+            Errand e = replace ? replaced(BEN, 4, randoms) : prove(PROVE, randoms);
+            if (way != Way.HONEST) {
+                boolean signature = way == Way.OTHER_TEXT || way == Way.OTHER_HASH || way == Way.OWN_NONCE || way == Way.NO_SIGNATURE;
+                if (way == Way.UNPLUGGED) {
+                    try {
+                        e.ask(new Device(line), new Asked(file.toFile()));
+                        check(false, "it was unplugged");
+                    } catch (IllegalStateException x) {
+                    }
+                } else {
+                    trouble(signature ? What.BAD_SIGNATURE : What.BAD_ANSWER, () -> e.ask(new Device(line), new Asked(file.toFile())));
+                }
+                same(heard(line, "authority_signature"), way != Way.OTHER_TEXT && way != Way.BAD_POINT && way != Way.ONE_SEED_TWICE && way != Way.FEWER, "the random numbers: " + way);
+                same(line.asked.get(line.asked.size() - 1).get("method"), "cancel", "it is told to stop: " + way);
+                if (replace) replaced(BEN, 4, randoms(1)).check(new Asked(file.toFile()));       // it was not signed
+                continue;
+            }
+            byte[] answer = e.ask(new Device(line), new Asked(file.toFile()));
+            Map<?, ?> got = (Map<?, ?>) Cbor.decode(Arrays.copyOfRange(answer, 2 + 9 * seeds, answer.length));
+            same(got.keySet(), replace ? java.util.Set.of("signatures", "everyday_pubkey") : java.util.Set.of("signatures"), "what Messages gets");
+            List<?> all = (List<?>) got.get("signatures");
+            same(all.size(), randoms.size(), "one for each");
+            for (Object one : all) check(((List<?>) one).size() == 3 && ((byte[]) ((List<?>) one).get(0)).length == 32 && ((byte[]) ((List<?>) one).get(1)).length == 33
+                && ((byte[]) ((List<?>) one).get(2)).length == 64, "key, commitment, signature");
+            Map<?, ?> p = (Map<?, ?>) line.asked.get(1).get("params");
+            check(!p.containsKey("entropies") && !p.containsKey("ae_host_entropies"), "the random numbers come later");
+            same(Bytes.hex((byte[]) ((List<?>) p.get("ae_host_commitments")).get(0)), Bytes.hex(Bytes.tagged("s2c/schnorr/data", (byte[]) randoms.get(0))), "committed to");
+            check(!heard(line, "authority_hash_signature"), "what nobody checks is not fetched");
+        }
+    }
+
+    /** A random number is for one request, and an older everyday key never takes the place of a newer one. */
+    static void once() throws Exception {
+        java.io.File file = files.resolve("asked").toFile();
+        List<Object> one = randoms(1), other = randoms(1);
+        String text = PROVE.replace("number", "address");
+        Fake line = signer(1, Way.HONEST);
+        prove(PROVE, one).ask(new Device(line), new Asked(file));
+        int n = line.asked.size();
+        for (Errand e : new Errand[] {prove(text, one), replaced(BEN, 4, one)}) {
+            trouble(What.USED_RANDOM, () -> e.check(new Asked(file)));       // also after the app was closed
+            trouble(What.USED_RANDOM, () -> e.ask(new Device(line), new Asked(file)));
+        }
+        for (Map<?, ?> m : line.asked.subList(n, line.asked.size())) same(m.get("method"), "authority_get_keyset", "the device hears nothing of it");
+        prove(PROVE, one).ask(new Device(signer(1, Way.HONEST)), new Asked(file));       // the same once more
+        prove(text, other).ask(new Device(signer(1, Way.HONEST)), new Asked(file));
+
+        // also if it was never signed: the device has heard the number
+        List<Object> lost = randoms(1);
+        trouble(What.BAD_SIGNATURE, () -> prove(PROVE, lost).ask(new Device(signer(1, Way.OWN_NONCE)), new Asked(file)));
+        trouble(What.USED_RANDOM, () -> prove(text, lost).check(new Asked(file)));
+
+        // one for each seed that signs, all different.  How many sign, the device says
+        List<Object> two = randoms(2), same = List.of(one.get(0), ((byte[]) one.get(0)).clone());
+        for (List<Object> bad : List.of(List.<Object>of(), same, List.<Object>of(new byte[31]), List.<Object>of("x"), randoms(16)))
+            trouble(What.NOT_FOR_THIS, () -> prove(PROVE, bad));
+        for (int seeds : new int[] {1, 3}) for (int k = 1; k < 4; k++) {
+            Fake some = signer(seeds, Way.HONEST);
+            Errand e = prove(PROVE, randoms(k));
+            if (k == (seeds == 1 ? 1 : 2)) {
+                e.ask(new Device(some), new Asked(file));
+            } else {
+                trouble(What.SIGNERS, () -> e.ask(new Device(some), new Asked(file)));
+                same(some.asked.size(), 1, "nothing is asked for");
+            }
+        }
+        trouble(What.USED_RANDOM, () -> prove(PROVE, List.of(two.get(0), one.get(0))).check(new Asked(file)));        // one of them is enough
+
+        // the number of the everyday key goes up only, for each contact
+        List<Object> five = randoms(1);
+        replaced(BEN, 5, five).ask(new Device(signer(1, Way.HONEST)), new Asked(file));
+        for (int g : new int[] {0, 4, 5}) trouble(What.OLD_NUMBER, () -> replaced(BEN, g, randoms(1)).check(new Asked(file)));
+        replaced(BEN, 5, five).ask(new Device(signer(1, Way.HONEST)), new Asked(file));      // the answer was lost on the way
+        replaced("chat/ana/3sz27b3v", 1, randoms(1)).ask(new Device(signer(1, Way.HONEST)), new Asked(file));
+        replaced(BEN, 6, randoms(1)).ask(new Device(signer(1, Way.HONEST)), new Asked(file));
+        trouble(What.OLD_NUMBER, () -> replaced(BEN, 5, five).check(new Asked(file)));
+
+        // the file names nobody, and a line that was cut short takes nothing else with it
+        String all = new String(Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.US_ASCII);
+        check(!all.contains("ben") && !all.contains("chat") && !all.contains("account") && !all.contains(Bytes.hex((byte[]) one.get(0))), "only hashes");
+        Files.write(file.toPath(), Bytes.ascii(all.substring(0, all.length() - 3)));       // the 6 of Ben
+        replaced(BEN, 6, randoms(1)).ask(new Device(signer(1, Way.HONEST)), new Asked(file));
+        trouble(What.OLD_NUMBER, () -> replaced(BEN, 6, randoms(1)).check(new Asked(file)));
+        trouble(What.USED_RANDOM, () -> prove(text, one).check(new Asked(file)));
+        java.io.File folder = files.toFile();
+        trouble(What.INSIDE, () -> new Asked(folder));       // what cannot be read stops it
+    }
+
+    static void errands() throws Exception {
+        java.util.Set<String> ours = java.util.Set.of("aa"), none = java.util.Set.of();
+        for (String app : new String[] {Errand.DRIVE, Errand.MESSAGES}) {
+            check(Errand.isKin(app, ours, java.util.Set.of("aa")), "one of ours");
+            for (java.util.Set<String> other : List.of(java.util.Set.of("bb"), java.util.Set.of("aa", "bb"), none))
+                check(!Errand.isKin(app, ours, other), "another certificate");
+            check(!Errand.isKin(app, none, none), "nothing is known");
+        }
+        for (String app : new String[] {null, "", "org.avilalabs.allodialkey", "org.avilalabs.allodialsuite.x", "Org.avilalabs.allodialsuite"})
+            check(!Errand.isKin(app, ours, ours), "another name");
+
+        // Messages: four requests and nothing else
+        long chat = 67726584, seal = 83696576;
+        List<Object> one32 = List.of(new byte[32]), two = randoms(2);
+        byte[][] fine = {request("authority_get_watchonly", "wallet", chat), request("authority_get_everyday", "wallet", chat, "generation", 0),
+            request("authority_get_everyday", "wallet", seal, "generation", 1023), request("authority_get_watchonly", "wallet", chat, "slot", 2),
+            request("authority_replace", "wallet", chat, "context", BEN, "generation", 3, "entropies", one32),
+            request("authority_sign", "wallet", chat, "context", BEN, "message", PROVE, "entropies", one32),
+            request("authority_sign", "wallet", chat, "context", BEN, "message", PROVE, "signers", List.of(1, 3), "old", List.of(3), "entropies", two)};
+        for (byte[] r : fine) {
+            check(Errand.read(Errand.MESSAGES, 1, "device", null, null, r).isOfDevice(), "allowed");
+            trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.DRIVE, 1, "device", null, null, r));
+            trouble(What.NOT_FOR_THIS, () -> Errand.read(null, 1, "device", null, null, r));
+            trouble(What.NEWER_ASK, () -> Errand.read(Errand.MESSAGES, 2, "device", null, null, r));
+        }
+        byte[][] bad = {request("authority_get_watchonly", "wallet", 0L), request("authority_get_watchonly"),
+            request("authority_get_watchonly", "wallet", seal), request("authority_get_watchonly", "wallet", chat, "slot", 0),
+            request("authority_get_watchonly", "wallet", chat, "slot", "2"), request("authority_get_everyday", "wallet", chat, "generation", 0, "slot", 1),
+            request("authority_get_everyday", "generation", 0), request("authority_get_everyday", "wallet", 0L, "generation", 0),
+            request("authority_get_everyday", "wallet", 1L, "generation", 0), request("authority_get_everyday", "wallet", chat, "generation", 1024),
+            request("authority_get_everyday", "wallet", chat, "generation", -1), request("authority_get_everyday", "wallet", "x", "generation", 0),
+            request("authority_replace", "wallet", 0L, "context", BEN, "generation", 3, "entropies", one32),
+            request("authority_replace", "wallet", seal, "context", BEN, "generation", 3, "entropies", one32),
+            request("authority_replace", "wallet", chat, "context", BEN, "generation", -1, "entropies", one32),
+            request("authority_replace", "wallet", chat, "context", BEN, "generation", 1024, "entropies", one32),
+            request("authority_replace", "wallet", chat, "context", BEN, "generation", 3),
+            request("authority_sign", "wallet", 0L, "context", BEN, "message", PROVE, "entropies", one32),
+            request("authority_sign", "wallet", seal, "context", BEN, "message", PROVE, "entropies", one32),
+            request("authority_sign", "context", BEN, "message", PROVE, "entropies", one32),
+            request("authority_sign", "wallet", chat, "context", BEN, "message", PROVE, "entropies", one32, "old", true),
+            request("authority_sign", "wallet", chat, "context", BEN, "message", PROVE, "entropies", one32, "generation", 3),
+            request("authority_sign", "wallet", chat, "context", BEN, "message", PROVE),
+            request("authority_sign", "wallet", chat, "context", BEN, "message", PROVE, "ae_host_commitment", new byte[32]),
+            request("authority_sign", "wallet", chat, "context", BEN, "message", PROVE, "entropies", one32, "signers", List.of(1, 2)),
+            request("authority_sign", "wallet", chat, "context", BEN, "message", PROVE, "entropies", two, "signers", List.of(1, 1)),
+            request("authority_sign", "wallet", chat, "context", BEN, "message", PROVE, "entropies", one32, "signers", List.of(16)),
+            request("authority_swap", "wallet", chat, "context", BEN), request("authority_move", "wallet", chat, "context", BEN),
+            request("authority_signup", "wallet", chat, "context", BEN), request("authority_get_password", "wallet", chat, "site", "a.example"),
+            request("authority_get_keyset"), request("auth_user", "wallet", chat), Cbor.encode(map("method", "authority_get_watchonly")),
+            Cbor.encode(map("method", "authority_get_watchonly", "params", map("wallet", chat), "id", "1")), Cbor.encode("x"), {}, {1, 2, 3}};
+        for (byte[] r : bad) trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, r));
+        trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, null));
+
+        // keys go back behind the marks, and nothing that was not asked for
+        byte[] point = pointOf(java.math.BigInteger.valueOf(7)), chain = unhex("cd".repeat(32));
+        Asked asked = new Asked(files.resolve("asked-keys").toFile());
+        Object[][] keys = {{0, map("chain_code", chain, "pubkey", point, "more", 1), map("chain_code", chain, "pubkey", point)},
+            {1, map("chain_code", chain, "privkey", chain, "more", 1), map("branches", List.of(List.of(chain, chain)))},
+            {2, map("branches", List.of(List.of(chain, chain), List.of(chain, chain))), map("branches", List.of(List.of(chain, chain), List.of(chain, chain)))},
+            {0, map("chain_code", chain, "pubkey", new byte[33]), null}, {0, map("pubkey", point), null}, {0, "x", null}, {1, map("chain_code", chain, "pubkey", point), null}};
+        for (Object[] k : keys) {
+            Fake line = new Fake(m -> new Object[] {map("id", m.get("id"), "result", "authority_get_keyset".equals(m.get("method"))
+                ? map("slots", 1, "threshold", 1, "marks", List.of(new byte[] {1, 2, 3, 4, 5, 6, 7, 8}), "old", List.of(), "old_marks", List.of()) : k[1])});
+            Errand e = Errand.read(Errand.MESSAGES, 1, "device", null, null, fine[(Integer) k[0]]);
+            if (k[2] == null) {
+                trouble(What.BAD_ANSWER, () -> e.ask(new Device(line), asked));
+                continue;
+            }
+            same(Bytes.hex(e.ask(new Device(line), asked)), "0101010203040506070800" + Bytes.hex(Cbor.encode(k[2])), "the answer");
+            same(line.asked.get(1).get("params"), ((Map<?, ?>) Cbor.decode(fine[(Integer) k[0]])).get("params"), "what the device was asked");
+        }
+
+        // Drive: its key, sealed for it
+        byte[] five = new byte[32];
+        five[31] = 5;
+        byte[] to = Native.point(five, new byte[32]);
+        for (byte[] t : new byte[][] {null, {}, new byte[33], Arrays.copyOf(to, 32), Bytes.join(new byte[] {4}, Arrays.copyOfRange(to, 1, 33))})
+            trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.DRIVE, 1, "key", t, null, null));
+        for (int[] e : new int[][] {{1, 1}, {-1}, {1024}, {0, 1, 2, 3, 4, 5, 6, 7, 8}})
+            trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.DRIVE, 1, "key", to, e, null));
+        trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.MESSAGES, 1, "device", to, null, null));
+        trouble(What.NEWER_ASK, () -> Errand.read(Errand.DRIVE, 0, "key", to, null, null));
+        for (String action : new String[] {null, "", "Key", "device", "sites"})
+            trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.DRIVE, 1, action, to, null, null));
+        List<String> out = new ArrayList<>();
+        for (int n : new int[] {1, 3}) {
+            Keep k = keep(2);
+            k.fetchPaired(real(n), false, false);
+            Errand plain = Errand.read(Errand.DRIVE, 1, "key", to, new int[0], null), more = Errand.read(Errand.DRIVE, 1, "key", to, new int[] {0, 1}, null);
+            check(!k.lacks(plain) && k.lacks(more), "an earlier one is missing");
+            out.add(n + "||" + Bytes.hex(k.answer(plain)));
+            k.kept();
+            k.answer(plain);
+            check(!k.unkept(), "nothing new to keep");
+            k.fetchGiven(real(n), more, true);
+            check(k.unkept() && k.generation() == 2, "to be kept");
+            Keep again = Keep.read(k.secrets());        // the everyday keys of those are not kept, but what was given is
+            out.add(n + "|0,1|" + Bytes.hex(again.answer(more)));
+            again.kept();
+            again.answer(more);
+            check(!again.unkept(), "nothing new to keep");
+            trouble(What.NOT_FOR_THIS, () -> k.answer(Errand.read(Errand.DRIVE, 1, "key", to, new int[] {3}, null)));
+        }
+        Files.write(files.resolve("errand.txt"), Bytes.ascii(String.join("\n", out)));
+        Keep k = keep(2);
+        k.fetchPaired(device(1, null, new ArrayList<>()), false, false);
+        trouble(What.SEED_REPLACED, () -> k.fetchGiven(device(5, 1, new ArrayList<>()), Errand.read(Errand.DRIVE, 1, "key", to, new int[] {0}, null), true));
+    }
+
+    // -- a device without a key
+
+    static final class Told implements Device.Steps {
+        final List<String> all = new ArrayList<>();
+        Pairing got;
+        Trouble full;
+
+        @Override public void words() { all.add("words"); }
+
+        @Override public void pin() { all.add("pin"); }
+
+        @Override public void keep(Pairing p) throws Trouble {
+            all.add("keep");
+            if (full != null) throw full;
+            got = p;
+        }
+    }
+
+    static Fake blank(Object pin, Object end, Object stored) {
+        int[] looks = {0};
+        Object[] setup = {null};
+        return new Fake(m -> {
+            Object id = m.get("id");
+            switch ((String) m.get("method")) {
+                case "auth_user": setup[0] = id; return new Object[0];
+                case "authority_holder": return new Object[] {map("id", id, "result", stored)};
+                case "cancel": return new Object[0];
+                default:
+                    Object now = map("id", id, "result", map("JADE_STATE", looks[0] < 2 ? "UNINIT" : "UNSAVED", "JADE_HAS_PIN", pin));
+                    return looks[0]++ < 3 ? new Object[] {now} : new Object[] {now, end instanceof Map && ((Map<?, ?>) end).containsKey("code")
+                        ? map("id", setup[0], "error", end) : map("id", setup[0], "result", end)};
+            }
+        });
+    }
+
+    static void blankDevice() throws Exception {
+        byte[] id = unhex("ab".repeat(16)), secret = unhex("cd".repeat(32));
+        Object store = map("holder_store", map("id", id, "secret", secret));
+        Told t = new Told();
+        Fake line = blank(false, store, true);
+        new Device(line).setUp(t);
+        same(t.all, List.of("words", "pin", "keep"), "the steps");
+        Map<?, ?> last = line.asked.get(line.asked.size() - 1);
+        same(last.get("method"), "authority_holder", "it is told once it is kept");
+        check(Boolean.TRUE.equals(((Map<?, ?>) last.get("params")).get("stored")) && Arrays.equals(id, (byte[]) ((Map<?, ?>) last.get("params")).get("id")), "its id");
+        Keep k = Keep.of(t.got);
+        check(k.hasDevice() && !k.hasKey() && k.missing() == 0, "the first everyday key is due");
+        trouble(What.HAS_KEY, () -> new Device(blank(true, store, true)).setUp(new Told()));
+        trouble(What.HAS_KEY, () -> new Device(blank(null, store, true)).setUp(new Told()));
+        trouble(What.STOPPED, () -> new Device(blank(false, map("code", -32000, "message", "x"), true)).setUp(new Told()));
+        trouble(What.STOPPED, () -> new Device(blank(false, false, true)).setUp(new Told()));
+        trouble(What.BAD_ANSWER, () -> new Device(blank(false, map("holder_store", map("id", id, "secret", id)), true)).setUp(new Told()));
+        trouble(What.NOT_UNLOCKED, () -> new Device(blank(false, store, false)).setUp(new Told()));
+        Told no = new Told();       // it cannot be kept: the device is not told that it is
+        no.full = new Trouble(What.NOT_KEPT);
+        Fake other = blank(false, store, true);
+        trouble(What.NOT_KEPT, () -> new Device(other).setUp(no));
+        same(other.asked.get(other.asked.size() - 1).get("method"), "cancel", "it hears of that");
+        for (Map<?, ?> m : other.asked) check(!"authority_holder".equals(m.get("method")), "not told");
     }
 
     // -- addresses and forms
@@ -1670,6 +2226,9 @@ public final class Main {
         }
         Path repo = Path.of(args[1]);
         Object[] all = {"examples", (Act) () -> examples(repo.resolve("docs/examples.json")),
+            "words", (Act) () -> words(repo.resolve("host/authority/bip39-english.txt")), "brought", (Act) Main::brought,
+            "errands", (Act) Main::errands, "statements", (Act) Main::statements, "signatures", (Act) Main::signatures,
+            "random numbers once", (Act) Main::once, "a blank device", (Act) Main::blankDevice,
             "kept", (Act) () -> kept(repo.resolve("host/tests/kept")), "names", (Act)
             Main::names, "passwords", (Act) Main::passwords,
             "lists", (Act) Main::lists, "changes", (Act) Main::changes, "codes", (Act) Main::codes, "pairing", (Act)

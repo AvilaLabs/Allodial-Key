@@ -8,7 +8,11 @@ public class Trouble extends Exception {
         NOT_A_LIST, SEALED_OTHERWISE, NEWER_LIST, OTHER_IDENTITY, KEY_GONE,
         LIST_DAMAGED, UNREADABLE,
         // codes from the computer
-        NOT_A_PAIRING, TOO_FAR,
+        NOT_A_PAIRING, TOO_FAR, CHARACTERS, NEWER_CODE, OLD_CODE, OTHER_CODE,
+        // the words of a seed
+        WORDS_MISSING, WORDS_WRONG, WORDS_OTHER, NO_DEVICE, HAS_KEY,
+        // another app of ours
+        NOT_FOR_THIS, NEWER_ASK, SIGNERS, USED_RANDOM, OLD_NUMBER, BAD_SIGNATURE,
         // a link from a site
         NOT_A_LINK, ELSEWHERE, NO_BROWSER,
         // the device

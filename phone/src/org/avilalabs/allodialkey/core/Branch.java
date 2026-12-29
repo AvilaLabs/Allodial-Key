@@ -1,9 +1,11 @@
 package org.avilalabs.allodialkey.core;
 
 import java.nio.ByteBuffer;
+import java.security.SecureRandom;
 import java.util.Arrays;
 
-/** The everyday branch of one seed, m/P'/w'/1'/g' (docs/DESIGN.md section 3), and hardened BIP32 steps below it. */
+/** The everyday branch of one seed, m/P'/w'/1'/g' (docs/DESIGN.md section 3), or any other of BIP32's, and the steps below
+ * it. */
 public final class Branch {
     final byte[] chain, key;
 
@@ -13,19 +15,34 @@ public final class Branch {
         this.key = key;
     }
 
+    static byte[] random() {
+        byte[] r = new byte[32];
+        new SecureRandom().nextBytes(r);
+        return r;
+    }
+
+    /** One step, a hardened one if its highest bit is set. */
+    Branch step(int i) {
+        byte[] from = i < 0 ? Bytes.join(new byte[1], key) : Native.point(key, random()), k = key.clone();
+        byte[] data = ByteBuffer.allocate(37).put(from).putInt(i).array();
+        byte[] out = Bytes.hmacSha512(chain, data), tweak = Arrays.copyOf(out, 32);
+        boolean ok = Native.tweakAdd(k, tweak);
+        Branch next = new Branch(Arrays.copyOfRange(out, 32, 64), k);
+        Bytes.wipe(from, data, out, tweak);
+        if (!ok) throw new IllegalArgumentException("invalid key");
+        return next;
+    }
+
     /** The private key at a path of hardened steps. */
     byte[] below(int... path) {
-        byte[] k = key.clone(), c = chain.clone();
+        Branch b = new Branch(chain.clone(), key.clone());
         for (int i : path) {
-            byte[] data = ByteBuffer.allocate(37).put((byte) 0).put(k).putInt(i | 0x80000000).array();
-            byte[] out = Bytes.hmacSha512(c, data), tweak = Arrays.copyOf(out, 32);
-            boolean ok = Native.tweakAdd(k, tweak);
-            System.arraycopy(out, 32, c, 0, 32);
-            Bytes.wipe(data, out, tweak);
-            if (!ok) throw new IllegalArgumentException("invalid key");
+            Branch next = b.step(i | 0x80000000);
+            b.wipe();
+            b = next;
         }
-        Bytes.wipe(c);
-        return k;
+        Bytes.wipe(b.chain);
+        return b.key;
     }
 
     /** Four path steps from a name. */

@@ -71,7 +71,7 @@ final class SitePage extends Page {
         }
         link(on.getText(R.string.change), () -> change(e.now.device, e.now.style));
         link(on.getText(R.string.does_not_work), this::more);
-        link(on.getText(e.now.device ? R.string.make_here : R.string.make_device),
+        if (e.now.device || Vault.keep.hasDevice()) link(on.getText(e.now.device ? R.string.make_here : R.string.make_device),
             () -> change(!e.now.device, e.now.style));
         link(on.getText(R.string.refused), () -> {
             styles = true;
@@ -167,6 +167,10 @@ final class SitePage extends Page {
 
     /** Make the password here, or have the device make it. */
     static void get(MainActivity on, Page page, String site, Sites.How how, Use use) {
+        if (how.device && !Vault.keep.hasDevice()) {
+            page.trouble(new Trouble(Trouble.What.NO_DEVICE));
+            return;
+        }
         if (how.device) {
             String[] made = {null};
             on.go(new Cable(on, R.string.password_why, R.string.approve_password,

@@ -13,6 +13,7 @@ import sys
 import unittest
 import urllib.parse
 
+from authority import aead
 from authority import asking as Q
 from authority import encryption as N
 from authority import hashsig
@@ -22,7 +23,8 @@ from authority import passkeys as PK
 from authority import passwords as W
 from authority import plc
 from authority import protocol as P
-from authority.secp import G, point_mul, schnorr_sign, ser_compressed, xonly_pubkey
+from authority.secp import G, point_mul, schnorr_sign, ser_compressed, tagged_hash, xonly_pubkey
+from desktop import hot
 from tests import p256
 from tests.test_device import connect
 
@@ -142,6 +144,20 @@ def encryption_key(words: list, generation: int, name: str) -> dict:
             'answer': N.seal(to, name, keys, ours).hex()}
 
 
+def phone_answer(words: list, generation: int, origin: int) -> dict:
+    """docs/PROTOCOL.md section 14, what Allodial Drive gets on a phone, with fixed key pairs"""
+    seeds, name = [K.bip39_seed(w) for w in words], 'program:allodial-suite'
+    keys = N.keys_for(name, [(generation, [K.everyday_branch(s, 0, generation) for s in seeds])])
+    marks, asks, ours = [bytes.fromhex(hot.mark_of(s)) for s in seeds], 5, 7
+    to, at = ser_compressed(point_mul(G, asks)), ser_compressed(point_mul(G, ours))
+    shared = hashlib.sha256(ser_compressed(point_mul(G, asks * ours))).digest()
+    key = tagged_hash('authority/v0/key-answer-1', shared + to + at + name.encode())
+    plain = bytes([len(marks)]) + b''.join(m + bytes([origin]) for m in marks) + b''.join(g.to_bytes(4, 'big') + k for g, k in keys)
+    return {'words': words, 'generation': generation, 'marks': [m.hex() for m in marks], 'origin': origin, 'keys': [[g, k.hex()] for g, k in keys],
+            'asks': {'private_key': asks.to_bytes(32, 'big').hex(), 'to': to.hex()}, 'answers': {'private_key': ours.to_bytes(32, 'big').hex()},
+            'answer': (b'\1' + at + aead.encrypt(key, bytes(12), b'', plain)).hex()}
+
+
 def sites_request(words: list, generation: int) -> dict:
     """docs/PROTOCOL.md section 13, with a fixed key pair, time, random part and nonce.  The list stands for any bytes: only the app
     opens a real one."""
@@ -186,6 +202,7 @@ def examples() -> dict:
                             public_account([ABANDON, LEGAL, ZOO], 0, DID)],
         'encryption_keys': [encryption_key([ABANDON], 0, 'program:allodial-suite'), encryption_key([ABANDON], 1, CONTEXT),
                             encryption_key([ABANDON, LEGAL], 0, CONTEXT)],
+        'phone_answers': [phone_answer([ABANDON], 0, 1), phone_answer([ABANDON, LEGAL], 1, 0)],
         'sites_requests': [sites_request([ABANDON], 0), sites_request([ABANDON, LEGAL], 1)],
     }
 

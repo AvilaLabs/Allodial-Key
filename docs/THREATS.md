@@ -24,6 +24,15 @@ key, and it stops accepting the old one. They can also make the passwords that c
 everyday key, and somebody who has your password to a site can usually change it, so change those as
 soon as you can. It's the same with a phone.
 
+If you connect a phone to a computer that has the seed itself, the everyday key goes across in a code
+on the screen. Somebody could take a picture of it, or a camera in the room could. The code is
+encrypted with 12 characters that the computer only shows once the code is gone. There are 2^60 ways
+to choose them, and each try takes 300,000 rounds of HMAC-SHA512. One RTX 4090 does about 10,000 tries
+a second, going by a published benchmark, so on average it would take 1.8 million years. With a
+million of those cards it's close to two years, and about 7 TWh of electricity. If somebody
+could have seen both the code and the characters, they have the everyday key. The page has a button to
+make a new one.
+
 Even from a locked laptop they can find out which sites you use the key with, which Bluesky accounts
 you protect and what you called your other computers, since those files aren't encrypted. The list
 for your passwords is. A key could also end up on the disk if the app

@@ -19,7 +19,7 @@ native() {
     rm -rf "$tmp"
     mkdir -p "$tmp"
     for f in secp256k1 precomputed_ecmult precomputed_ecmult_gen; do
-        "$cc" "$@" "${common[@]}" -w -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 \
+        "$cc" "$@" "${common[@]}" -w -DENABLE_MODULE_ECDH=1 -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1 \
             -I"$CURVE" -I"$CURVE/include" -I"$CURVE/src" -c "$CURVE/src/$f.c" -o "$tmp/$f.o"
     done
     for f in k_quirc k_quirc_decode k_quirc_identify k_quirc_version; do

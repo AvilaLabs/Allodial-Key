@@ -31,6 +31,7 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.spec.GCMParameterSpec;
 
+import org.avilalabs.allodialkey.core.Asked;
 import org.avilalabs.allodialkey.core.Bytes;
 import org.avilalabs.allodialkey.core.Keep;
 import org.avilalabs.allodialkey.core.Trouble;
@@ -86,6 +87,9 @@ final class Vault {
     // -- the files
 
     private static File file(Context c, String name) { return new File(c.getNoBackupFilesDir(), name); }
+
+    /** What Messages had signed.  It outlasts the lock, and there is nothing in it to seal. */
+    static Asked asked(Context c) throws Trouble { return new Asked(file(c, "asked")); }
 
     static boolean exists(Context c) { return file(c, "secrets").exists(); }
 
@@ -233,7 +237,7 @@ final class Vault {
             throw new Trouble(What.INSIDE, e.toString());
         }
         for (String name : Arrays.asList("secrets", "secrets.next", "list", "list.next", "list.due", "list.due.next",
-            "synced", "synced.next")) file(c, name).delete();
+            "synced", "synced.next", "asked")) file(c, name).delete();
         seen(c).edit().clear().apply();
         lock();
     }

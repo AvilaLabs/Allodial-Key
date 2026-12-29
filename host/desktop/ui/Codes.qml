@@ -8,6 +8,7 @@ Rectangle {
     property var codes: []
     property string title
     property var text: []
+    property string done: 'Done'
     property int at: 0
     signal closed()
     visible: codes.length > 0
@@ -52,6 +53,6 @@ Rectangle {
             color: Theme.dim; font.pixelSize: 14; wrapMode: Text.Wrap
             Layout.fillWidth: true; Layout.topMargin: 10
         }
-        Pill { text: 'Done'; Layout.topMargin: 16; onClicked: page.closed() }
+        Pill { text: page.done; Layout.topMargin: 16; onClicked: page.closed() }
     }
 }

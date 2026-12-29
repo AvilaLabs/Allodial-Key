@@ -2,14 +2,15 @@
 
 The words are in a property only while they are on the screen, and the password in none."""
 
+import json
 import os
 
-from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
+from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 
 from authority.cli import FileDamaged
 from authority.secret_store import SecretStoreError, make_store
 
-from . import hot, replace, words
+from . import hot, phone, qr, replace, words
 from .page import Worker, shown
 from .setup import SetupError
 
@@ -22,6 +23,7 @@ class Hot(QObject, Worker):
     finished = Signal(str, str)
     made = Signal()             # the seed is kept: on to the page
     opened = Signal(object)     # the right password: the seed, and nobody keeps it after what was asked is done
+    coded = Signal(str)         # JSON: the pictures of a code for a phone, and what belongs to them
     busy = Property(bool, lambda self: self._busy, notify=changed)
     error = Property(str, lambda self: self._error, notify=changed)
 
@@ -37,6 +39,9 @@ class Hot(QObject, Worker):
         except (SecretStoreError, FileDamaged, OSError):
             pass                # said when something is done
         self.opened.connect(self._on_opened, Qt.QueuedConnection)
+        self._code = {}
+        self._code_ends = QTimer(self, singleShot=True, interval=1000 * phone.SECONDS, timeout=self.closeCodes)
+        self.coded.connect(self._on_coded, Qt.QueuedConnection)
 
     # -- how it stands
 
@@ -218,6 +223,42 @@ class Hot(QObject, Worker):
             self._asked, self._error = None, ''
             self.changed.emit()
             self._key.drop('Not approved. Nothing was changed.' if say else '')
+
+    # -- a phone, which has no device to get the key from (phone.py)
+
+    phoneText = Property('QVariantList', lambda self: shown(words.HOT_PHONE), constant=True)
+    phoneNext = Property('QVariantList', lambda self: shown(words.HOT_PHONE_NEXT), constant=True)
+    phoneLast = Property('QVariantList', lambda self: shown(words.HOT_PHONE_LAST + ('' if self._code.get('fits', True) else words.HOT_PHONE_LONG)),
+                         notify=changed)
+    codes = Property('QVariantList', lambda self: self._code.get('codes', []), notify=changed)
+    characters = Property(str, lambda self: '' if self._code.get('codes') else self._code.get('characters', ''), notify=changed)
+
+    @Slot()
+    def addPhone(self):
+        def work(seed):
+            typed = phone.characters()
+            text, fits = phone.code(self._home, self._store(), typed)
+            self.coded.emit(json.dumps({'codes': qr.pictures(text), 'characters': typed, 'fits': fits}))
+        if self.state == hot.HERE and not self._code:
+            self._key.ask('phone', work, hot.shows_phone(self._key.everydayNumber))
+
+    @Slot(str)
+    def _on_coded(self, text: str):
+        self._code = json.loads(text)
+        self._code_ends.start()
+        self.changed.emit()
+
+    @Slot()
+    def closeCodes(self):
+        """Only now are there the characters that open it, so that nobody can have both from one look at the screen."""
+        self._code_ends.stop()
+        self._code.pop('codes', None)
+        self.changed.emit()
+
+    @Slot()
+    def closeCharacters(self):
+        self._code = {}
+        self.changed.emit()
 
     # -- moving to a device
 

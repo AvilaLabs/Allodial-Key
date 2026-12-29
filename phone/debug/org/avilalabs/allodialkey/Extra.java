@@ -24,6 +24,9 @@ final class Extra {
 
     static boolean pictures() { return true; }
 
+    /** adb logcat -s allodialkey */
+    static void opened(long millis) { android.util.Log.i("allodialkey", "opening the code of the computer took " + millis + " ms"); }
+
     static Line line() throws IOException {
         if (host == null || host.isEmpty()) return null;
         String[] at = host.split(":");

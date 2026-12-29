@@ -28,6 +28,7 @@ public final class Sites {
     static final String KIND = "allodial-key sites 1";
     public static final int SIZE_MAX = 4_000_000;
     private static final byte[] CARRIED = Bytes.ascii("AKL1");
+    static final int CARRIED_MAX = 44_000;      // from a computer.  The device carries less (Device.LIST_MAX)
     static final int PASSKEYS_MAX = 1000, USER_MAX = 64, PASSKEY_ID = 32;
     static final int SITES_MAX = 5000, LOGIN_MAX = 100, GENERATION_MAX = 1023, IDENTITY = 0;
     static final int CLOCK = 43;
@@ -725,7 +726,7 @@ public final class Sites {
 
     /** Of the everyday key it is sealed with; -1 if it is no such list. */
     static int carriedGeneration(byte[] raw) {
-        if (raw.length < 36 || raw.length > Device.LIST_MAX || !Arrays.equals(Arrays.copyOf(raw, 4), CARRIED))
+        if (raw.length < 36 || raw.length > CARRIED_MAX || !Arrays.equals(Arrays.copyOf(raw, 4), CARRIED))
             return -1;
         int g = ByteBuffer.wrap(raw).getInt(4);
         return g >= 0 && g <= GENERATION_MAX ? g : -1;

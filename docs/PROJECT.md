@@ -101,7 +101,7 @@ and one site, so that site's own record is enough.
 | Passwords from the seed, with a browser extension that also signs in with the key | Built ([PASSWORDS.md](PASSWORDS.md)) |
 | Passkeys on the device, with a second browser extension | Built. New, and only tested against a site made for the test ([PASSKEYS.md](PASSKEYS.md)) |
 | The device as the top key of a Bluesky account | Built. New, and only tested with made-up accounts ([PUBLIC.md](PUBLIC.md)) |
-| Android app | Built, no release yet ([PHONE.md](PHONE.md)) |
+| Android app | Built, no release yet. It also works without a device, and gives Allodial Drive and Messages what they need from the key. New, and only tried with the emulator ([PHONE.md](PHONE.md)) |
 | Email inbox | Experimental ([INBOX.md](INBOX.md)) |
 
 Nobody outside the project has reviewed any of it, so don't put a seed that matters on a board yet.

@@ -122,6 +122,7 @@ final class ListPage extends Tab {
     // -- the device
 
     @Override void above(LinearLayout foot) {
+        if (!Vault.keep.hasDevice()) return;
         Synced.State s = Vault.keep.state();
         LinearLayout row = Look.add(foot, Look.row(on), 0);
         row.setPadding(Look.dp(on, 24), Look.dp(on, 4), Look.dp(on, 24), 0);
