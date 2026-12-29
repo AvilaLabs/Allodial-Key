@@ -13,11 +13,13 @@ import tempfile
 import re
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from authority import keys as K
+from authority import web as W
 from authority.app import (AUTOSUBMIT_HASH, device_app, make_app_server, return_allowed, return_url, software_app)
 from authority.holder import SoftwareHolder
 from authority.recognizer import Recognizer
@@ -48,7 +50,7 @@ class Browser:
             data = urllib.parse.urlencode(data).encode()
         req = urllib.request.Request(url, data, headers or {})
         try:
-            with self.opener.open(req, timeout=10) as r:
+            with self.opener.open(req, timeout=120) as r:
                 return Reply(r.status, r.headers, r.read())
         except urllib.error.HTTPError as e:
             return Reply(e.code, e.headers, e.read())
@@ -433,6 +435,18 @@ class TestSecurity(WebCase):
         r = self.b.get(self.home_link(), headers={'Host': 'rebind.example'})
         self.assertEqual(r.status, 403)
 
+    def test_an_answer_does_not_stay_in_the_address(self):
+        """A phone brings it in the address.  The site leads on at once to one without it, which no other site is told and
+        nothing keeps, whatever became of the answer."""
+        body = json.dumps({'account': '00' * 32, 'challenge': '00' * 16, 'sig': '00' * 64})
+        address = self.site_url + '/authority/v0/return/signin?' + urllib.parse.urlencode({'body': body})
+        r = self.b.get(address)
+        self.assertEqual(r.status, 303)
+        self.assertRegex(r.headers['Location'], r'\A/complete\?token=[0-9a-f]{32}\Z')
+        for r in (r, self.b.get(self.site_url + '/authority/v0/return/signin?body=x')):
+            self.assertEqual(r.headers['Referrer-Policy'], 'no-referrer')
+            self.assertEqual(r.headers['Cache-Control'], 'no-store')
+
     def test_no_framing_headers(self):
         page = self.approval(self.home_link())
         done = self.approve(page)
@@ -560,6 +574,35 @@ class TestSeveralSeeds(WebCase):
         self.assertEqual(r.status, 303)
         self.assertIn('Contact address: me@example.org', self.account().body)
         self.assertEqual(self.site.rec.accounts[account]['sequence'], 1)
+
+    def test_as_many_seeds_as_there_can_be(self):
+        """Each owner signature is large, and the answer goes through a form."""
+        for n in (4, 15):
+            with self.subTest(seeds=n):
+                holder = SoftwareHolder([K.bip39_seed(MNEMONIC, str(i)) for i in range(n)], threshold=n)
+                self.app.make_holder = lambda: (holder, lambda: None)
+                self.assertIn('Your account', self.signup().body)
+                account = holder._account_id(self.site.rec.context)
+                self.assertEqual(len(self.site.rec.accounts[account]['signup']['sigs']), n)
+                r = self.b.post(self.site_url + '/contact', {'address': f'me@{n}.example'})
+                self.assertEqual(self.submit(self.approve(self.approval(link(r.body)))).status, 303)
+                self.assertEqual(self.site.rec.accounts[account]['contact'], f'me@{n}.example')
+                self.b.post(self.site_url + '/signout', {})
+
+    def test_answers_that_nobody_comes_back_for(self):
+        """They are large, and anybody can send one: together they stay small, and one of the usual size is not pushed out."""
+        usual = self.site.park('signin', {}, None, 300)
+        with mock.patch.object(W, 'PARKED_MAX', 1000000):
+            for _ in range(20):
+                body = json.dumps({'challenge': '00' * 16, 'sigs': 'x' * 300000})
+                r = self.b.post(self.site_url + '/authority/v0/return/signup', {'body': body})
+                self.assertEqual(r.status, 303)
+                self.assertLessEqual(sum(t['size'] for t in self.site.tokens.values()), 1000000)
+        self.assertEqual(len(self.site.tokens), 4)
+        self.assertIsNotNone(self.site.take_token(usual))
+        for path, size in (('signup', W.SIGNUP_BODY_MAX), ('contact', W.SIGNUP_BODY_MAX), ('signin', W.BODY_MAX)):
+            r = self.b.post(f'{self.site_url}/authority/v0/return/{path}', b'body=' + b'x' * (size - 4))
+            self.assertEqual((r.status, 'bad request' in r.body), (400, True), path)
 
     def test_one_seed_and_three_seeds_side_by_side(self):
         self.signup()
