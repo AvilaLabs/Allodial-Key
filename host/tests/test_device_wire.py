@@ -325,6 +325,26 @@ class WireTests(unittest.TestCase):
                 self.assertIn('JADE_VERSION', Device(line).call('get_version_info', timeout=15))
                 self.assertEqual(line.asked, ['get_version_info', 'repeat'])
 
+    def test_a_damaged_repeat(self):
+        """The rejection of a repeat does not take the place of the reply that it asked for"""
+        for name, hurt, times, most in (('its end', flip(-1, 1), 1, 2), ('twice', flip(-1, 1), 2, 3),
+                                        # read as two messages, and the second one is a map with the id of the request
+                                        ('a length', flip(13, 1), 1, 3), ('a byte lost', lambda d: d[:9] + d[10:], 1, 3)):
+            if name == 'a byte lost' and os.environ.get('DEVICE', '').startswith('tcp'):
+                continue        # the emulator only gives up on a part when more arrives
+            with self.subTest(name):
+                while self.dev.t.read(0.3):     # a reply that was given twice for the one before
+                    pass
+                line = Line(self.dev.t, [flip(0, 0x66)], [lambda d: d, *[hurt] * times])
+                self.assertIn('JADE_VERSION', Device(line).call('get_version_info', timeout=15))
+                self.assertEqual((line.asked[0], set(line.asked[1:])), ('get_version_info', {'repeat'}))
+                self.assertIn(len(line.asked) - 1, range(times + 1, most + 1))
+        # and when what comes back about it is damaged as well
+        line = Line(self.dev.t, [flip(0, 0x66), flip(0, 0x66)], [lambda d: d, flip(-1, 1)])
+        self.assertIn('JADE_VERSION', Device(line).call('get_version_info', timeout=15))
+        self.assertEqual(line.asked[0], 'get_version_info')
+        self.assertEqual(set(line.asked[1:]), {'repeat'})
+
     def test_repeat(self):
         self.write(framed({'id': 'one', 'method': 'get_version_info'}))
         first = self.read()

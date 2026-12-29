@@ -65,7 +65,7 @@ int main(int argc, char** argv)
         }
         const uint32_t wallet = rnd() % 3 ? (uint32_t)(rnd() % 4) : (uint32_t)(rnd() & AUTH_INDEX_MAX);
         const uint32_t generation = rnd() % 2 ? (uint32_t)(rnd() % 4) : (uint32_t)(rnd() & AUTH_INDEX_MAX);
-        const auth_req_kind_t kind = rnd() % 6 ? (auth_req_kind_t)(rnd() % 5) : AUTH_REQ_MOVE;
+        const auth_req_kind_t kind = rnd() % 6 ? (auth_req_kind_t)(rnd() % 5) : rnd() % 2 ? AUTH_REQ_MOVE : AUTH_REQ_LOCK;
         static const uint8_t hash[32] = { 0xde, 0xad, 0xbe, 0xef };
         // Exact-size heap copies so ASan catches any read past the end
         char* c = malloc(cl ? cl : 1);
@@ -79,7 +79,9 @@ int main(int argc, char** argv)
             .context_len = cl,
             .message = m,
             .message_len = ml,
-            .hash = hash };
+            .hash = hash,
+            .slots = kind == AUTH_REQ_LOCK,
+            .seeds = 1 };
         // Now and then a key set, m of n signers in a random order, some of them (or by mistake other slots) old
         if (rnd() % 3 == 0) {
             const unsigned n = 1 + rnd() % AUTH_SLOTS_MAX;
@@ -104,13 +106,14 @@ int main(int argc, char** argv)
             if (rnd() % 16 == 0) {
                 r.old = (uint16_t)rnd(); // and now and then any slots
             }
+            r.seeds = (uint8_t)(rnd() % 8 ? 1 + rnd() % n : rnd() % 17);
             if (kind == AUTH_REQ_MOVE) {
                 r.old = 0;
                 r.old_keys = (uint16_t)(rnd() % 16 ? rnd() & ((1u << n) - 1) : rnd());
             }
         }
         const int cok = auth_context_valid(c, cl), mok = auth_message_valid(m, ml);
-        if (((kind > AUTH_REQ_REPLACE && kind != AUTH_REQ_MOVE) || cok) && (kind != AUTH_REQ_SIGN || mok)) {
+        if (((kind > AUTH_REQ_REPLACE && kind != AUTH_REQ_MOVE) || cok) && ((kind != AUTH_REQ_SIGN && kind != AUTH_REQ_LOCK) || mok)) {
             ++valid;
             const size_t np = check_pages(&r, 0);
             pages += np;

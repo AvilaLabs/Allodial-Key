@@ -389,6 +389,19 @@ static void emit_plc_changes(walk_t* w, const auth_request_t* r)
     }
 }
 
+// Which seeds a password or the key of a file is made of, if that is not all there are now
+static void emit_origin(walk_t* w, const char* title, const auth_request_t* r)
+{
+    if (r->seeds == 1 && r->slots > 1) {
+        emit(w, title, "The one made with\nthe first seed\nonly");
+    } else if (r->seeds != r->slots) {
+        emit(w, title, "The one made with\nthe first %u seeds\nonly", (unsigned)r->seeds);
+    }
+    if (r->old) {
+        emit(w, title, "The one from before\na seed was\nreplaced");
+    }
+}
+
 static void walk(walk_t* w, const auth_request_t* r)
 {
     char id[9] = "00000000";
@@ -504,15 +517,15 @@ static void walk(walk_t* w, const auth_request_t* r)
         if (r->sequence) {
             emit(w, "Site Password", "Password number:\n#%u", (unsigned)r->sequence);
         }
-        if (r->seeds == 1 && r->slots > 1) {
-            emit(w, "Site Password", "The one made with\nthe first seed\nonly");
-        } else if (r->seeds != r->slots) {
-            emit(w, "Site Password", "The one made with\nthe first %u seeds\nonly", (unsigned)r->seeds);
-        }
-        if (r->old) {
-            emit(w, "Site Password", "The one from before\na seed was\nreplaced");
-        }
+        emit_origin(w, "Site Password", r);
         emit(w, "Confirm", "This computer will\nsee the password.\nGive it?");
+        return;
+    case AUTH_REQ_LOCK:
+        emit_value(w, "Locked File", "Key of a file for", r->context, r->context_len);
+        emit_wallet(w, "Locked File", r->wallet);
+        emit_value(w, "Locked File", "File", r->message, r->message_len);
+        emit_origin(w, "Locked File", r);
+        emit(w, "Confirm", "This computer can\nthen open the file.\nGive the key?");
         return;
     case AUTH_REQ_PASSKEY_NEW:
         emit_value(w, "New Passkey", "Make a passkey for", r->context, r->context_len);
@@ -606,6 +619,7 @@ static bool request_ok(const auth_request_t* r)
         }
         break;
     case AUTH_REQ_PASSWORD:
+    case AUTH_REQ_LOCK:
         if (r->seeds < 1 || r->seeds > r->slots || (r->old >> r->seeds)) {
             return false;
         }
@@ -620,6 +634,7 @@ static bool request_ok(const auth_request_t* r)
     }
     switch (r->kind) {
     case AUTH_REQ_SIGN:
+    case AUTH_REQ_LOCK:
         return r->context && r->message;
     case AUTH_REQ_SHARE_KEY:
     case AUTH_REQ_REPLACE:

@@ -13,6 +13,7 @@
 //   m/P'/w'/1'/g'/s0'/../s3'/n'   the same from the everyday branch, made by the computer (docs/PASSWORDS.md)
 //   m/P'/w'/4'/s0'/s1'/s2'/s3'    what the passkeys of site s are made from, never given away (authority_passkey.h)
 //   m/P'/w'/5'/d0'/d1'/d2'/d3'    this device's key for the public account d, a DID (docs/PUBLIC.md)
+//   m/P'/w'/6'/h0'/h1'/h2'/h3'    what the key of one locked file is made from, given one at a time (docs/LOCKS.md)
 //
 //   ci = be32(h[4i..4i+3]) & 0x7fffffff, h = tagged_hash("authority/v0/context", context)
 //
@@ -34,6 +35,7 @@
 #define AUTH_BRANCH_PASSWORD 3u
 #define AUTH_BRANCH_PASSKEY 4u
 #define AUTH_BRANCH_PLC 5u
+#define AUTH_BRANCH_LOCK 6u
 
 // Domain-separation strings.  Changing any of these changes every key and
 // signature: they carry a version so a later format can live beside this one.
@@ -50,6 +52,9 @@
 #define AUTH_TAG_PASSKEY_MULTI "authority/v0/passkey/multi"
 #define AUTH_TAG_PLC_DID "authority/v0/plc/did"
 #define AUTH_TAG_PLC_MULTI "authority/v0/plc/multi"
+#define AUTH_TAG_LOCK_FILE "authority/v0/lock/file"
+#define AUTH_TAG_LOCK_MULTI "authority/v0/lock/multi"
+#define AUTH_TAG_LOCK_KEY "authority/v0/lock/key"
 #define AUTH_TAG_PASSKEY_ID "authority/v0/passkey/id"
 #define AUTH_TAG_PASSKEY_KEY "authority/v0/passkey/key"
 // Anti-exfil tags: BIP340 part of the Avila Labs anti-exfil standard (0.21.0)
@@ -63,6 +68,8 @@
 #define AUTH_PASSWORD_PATH_LEN 8
 #define AUTH_PASSKEY_PATH_LEN 7
 #define AUTH_PLC_PATH_LEN 7
+#define AUTH_LOCK_PATH_LEN 7
+#define AUTH_LOCK_ID_LEN 16
 #define AUTH_PASSWORD_NUMBER_MAX 1023u
 #define AUTH_PUBKEY_LEN 32
 #define AUTH_SIG_LEN 64
@@ -125,6 +132,13 @@ bool authority_sign(uint8_t slot, bool old, uint32_t wallet, const char* context
 // Caller must SENSITIVE_PUSH the key.
 bool authority_password_key(uint8_t seeds, bool old, uint32_t wallet, const char* site, size_t site_len, uint32_t number,
     uint8_t key[AUTH_PRIVKEY_LEN]);
+
+// The key of one file that a program has locked (docs/LOCKS.md), named by the program, the file's id and the label that
+// the person sees.  It is TH("authority/v0/lock/key", k) with k the key at the path above, or with more than one seed
+// TH("authority/v0/lock/multi", k_1 || ... || k_n).  'seeds' and 'old' as for a password.
+// Caller must SENSITIVE_PUSH the key.
+bool authority_lock_key(uint8_t seeds, bool old, uint32_t wallet, const char* name, size_t name_len,
+    const uint8_t id[AUTH_LOCK_ID_LEN], const char* label, size_t label_len, uint8_t key[AUTH_PRIVKEY_LEN]);
 
 // One seed's part of what a site's passkeys are made from (authority_passkey.h).  Caller must SENSITIVE_PUSH the key.
 bool authority_passkey_slot_key(uint8_t slot, bool old, uint32_t wallet, const char* site, size_t site_len, uint8_t key[AUTH_PRIVKEY_LEN]);

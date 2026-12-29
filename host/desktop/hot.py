@@ -15,7 +15,7 @@ import re
 import secrets
 import unicodedata
 
-from authority import aead, cli
+from authority import aead, cli, locks
 from authority import keys as K
 from authority import sites as S
 from authority.device import DeviceError
@@ -32,6 +32,7 @@ WORDS = 24
 ROUNDS = 1_200_000              # somewhat over half a second on a laptop
 ROUNDS_MAX = 100 * ROUNDS
 PASSWORD_MIN = 12
+BAD_PARAMETERS = -32602         # as a device refuses
 MOVING = 'moving.json'          # {'places': {context: the curve key that the seed here has there}, 'behind': [context]}
 
 
@@ -50,6 +51,12 @@ class Seed:
 
     def get_everyday_branches(self, generation: int, wallet: int = IDENTITY) -> list:
         return [K.everyday_branch(self.seed, wallet, generation)]
+
+    def get_lock_key(self, name: str, file: bytes, label: str, wallet: int = IDENTITY, old: bool = False, seeds: int = None) -> bytes:
+        """`old` makes no difference: there is only this one."""
+        if seeds not in (None, 1):
+            raise DeviceError(BAD_PARAMETERS, 'Invalid seeds')
+        return locks.file_key([self.seed], wallet, name, file, label)
 
     def get_list(self, unless=None):
         raise DeviceError(S.UNKNOWN_METHOD, 'no list is carried here')
@@ -283,6 +290,8 @@ def erase(home: str, store):
 def shows_request(request: dict, generation: int) -> list:
     """What a site asks for (authority/app.py)."""
     site = request['context']
+    if request['action'] == 'lock':
+        return [('Give the key of a file to', site), ('File', request['label'])]
     if request['action'] == 'key':
         return [('Give an encryption key to', site), *(('Generation', f'#{g}') for g in dict.fromkeys([generation, *request['earlier']]))]
     if request['action'] == 'signup':

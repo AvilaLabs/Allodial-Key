@@ -76,9 +76,9 @@ def keys_for(name: str, found) -> list:
     return out
 
 
-def _seal_key(shared_point, to: bytes, mine: bytes, name: str, tag: str) -> bytes:
+def _seal_key(shared_point, to: bytes, mine: bytes, about: bytes, tag: str) -> bytes:
     shared = hashlib.sha256(secp.ser_compressed(shared_point)).digest()
-    return secp.tagged_hash(tag, shared + to + mine + name.encode())
+    return secp.tagged_hash(tag, shared + to + mine + about)
 
 
 def _scalar() -> int:
@@ -89,24 +89,24 @@ def _scalar() -> int:
 
 
 def seal(to: bytes, name: str, keys: list, e: int = None) -> bytes:
-    return seal_plain(to, name, b''.join(g.to_bytes(4, 'big') + k for g, k in keys), ANSWER_TAG, e)
+    return seal_plain(to, name.encode(), b''.join(g.to_bytes(4, 'big') + k for g, k in keys), ANSWER_TAG, e)
 
 
-def seal_plain(to: bytes, name: str, plain: bytes, tag: str, e: int = None) -> bytes:
+def seal_plain(to: bytes, about: bytes, plain: bytes, tag: str, e: int = None) -> bytes:
     e = e or _scalar()
     mine = secp.ser_compressed(secp.point_mul(secp.G, e))
-    return mine + aead.encrypt(_seal_key(secp.point_mul(secp.parse_compressed(to), e), to, mine, name, tag), bytes(12), b'', plain)
+    return mine + aead.encrypt(_seal_key(secp.point_mul(secp.parse_compressed(to), e), to, mine, about, tag), bytes(12), b'', plain)
 
 
-def open_plain(secret: bytes, name: str, answer: bytes, tag: str) -> bytes:
+def open_plain(secret: bytes, about: bytes, answer: bytes, tag: str) -> bytes:
     k = int.from_bytes(secret, 'big')
     to, theirs = secp.ser_compressed(secp.point_mul(secp.G, k)), answer[:33]
-    return aead.decrypt(_seal_key(secp.point_mul(secp.parse_compressed(theirs), k), to, theirs, name, tag), bytes(12), b'', answer[33:])
+    return aead.decrypt(_seal_key(secp.point_mul(secp.parse_compressed(theirs), k), to, theirs, about, tag), bytes(12), b'', answer[33:])
 
 
 def open_answer(secret: bytes, name: str, answer: bytes) -> list:
     """[(generation, key)]: what the one who asked does with an answer.  ValueError if it is not for this secret."""
-    plain = open_plain(secret, name, answer, ANSWER_TAG)
+    plain = open_plain(secret, name.encode(), answer, ANSWER_TAG)
     if not plain or len(plain) % 36:
         raise ValueError('not an answer')
     return [(int.from_bytes(plain[i:i + 4], 'big'), plain[i + 4:i + 36]) for i in range(0, len(plain), 36)]

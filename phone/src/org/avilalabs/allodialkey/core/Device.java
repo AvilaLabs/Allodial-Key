@@ -22,7 +22,7 @@ public final class Device implements Giver, AutoCloseable {
     private static final String UNREAD = "00", AGAIN = "again-";
     private static final int UNREAD_MS = 5000, QUIET_MS = 500, REPEATS_MAX = 5, LIST_MS = 20_000, SETUP_MS = 3_600_000,
         BUFFER_MAX = 1 << 17;
-    static final int WAIT_MS = 600_000;
+    static final int WAIT_MS = 600_000, BAD_PARAMETERS = -32602;
     private static final byte[] SUM = {0x63, 's', 'u', 'm', 0x44};
 
     /** What the device answered instead of a result. */
@@ -151,7 +151,8 @@ public final class Device implements Giver, AutoCloseable {
     private static int rejected(Map<?, ?> m) {
         Object e = m.get("error"), n = e instanceof Map ? ((Map<?, ?>) e).get("data") : null;
         String text = n instanceof byte[] ? new String((byte[]) n, java.nio.charset.StandardCharsets.ISO_8859_1) : "";
-        return UNREAD.equals(m.get("id")) && text.matches("[0-9]{1,8}") ? Integer.parseInt(text) : -1;
+        boolean unread = UNREAD.equals(m.get("id")) || e instanceof Map && Long.valueOf(-32600).equals(((Map<?, ?>) e).get("code"));
+        return unread && text.matches("[0-9]{1,8}") ? Integer.parseInt(text) : -1;
     }
 
     private Map<?, ?> readMessage(long until) throws IOException, Trouble, Silence {
@@ -159,9 +160,9 @@ public final class Device implements Giver, AutoCloseable {
             if (cancelled) throw new Trouble(What.CANCELLED);
             Map<?, ?> m = take();
             if (m != null) {
-                if (repeatSent > 0 && rejected(m) == repeatSent) {
+                if (repeatSent > 0 && rejected(m) >= 0 && rejected(m) != sent) {
                     repeatSent = 0;
-                    askAgain();     // that request was damaged itself
+                    askAgain();     // that request was damaged itself, and this may be about a piece of it
                     continue;
                 }
                 if (((String) m.get("id")).startsWith(AGAIN)) {

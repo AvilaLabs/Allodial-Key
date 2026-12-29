@@ -39,18 +39,23 @@ static void reduce_mod_n(uint8_t x[32])
     memset(diff, 0, sizeof(diff));
 }
 
-static void name_words(const char* tag, const char* context, const size_t context_len, uint32_t words[4])
+static void hash_words(const char* tag, const uint8_t* data, const size_t len, uint32_t words[4])
 {
-    JADE_ASSERT(auth_context_valid(context, context_len)); // a DID is one too
     JADE_ASSERT(words);
 
     uint8_t h[SHA256_LEN];
-    JADE_WALLY_VERIFY(wally_bip340_tagged_hash((const unsigned char*)context, context_len, tag, h, sizeof(h)));
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash(data, len, tag, h, sizeof(h)));
     for (size_t i = 0; i < 4; ++i) {
         const uint32_t v = ((uint32_t)h[4 * i] << 24) | ((uint32_t)h[4 * i + 1] << 16) | ((uint32_t)h[4 * i + 2] << 8)
             | (uint32_t)h[4 * i + 3];
         words[i] = v & AUTH_INDEX_MAX;
     }
+}
+
+static void name_words(const char* tag, const char* context, const size_t context_len, uint32_t words[4])
+{
+    JADE_ASSERT(auth_context_valid(context, context_len)); // a DID is one too
+    hash_words(tag, (const uint8_t*)context, context_len, words);
 }
 
 void authority_context_words(const char* context, const size_t context_len, uint32_t words[4])
@@ -308,6 +313,35 @@ bool authority_chain_anchor(const uint32_t wallet, const uint32_t generation, co
     return ok;
 }
 
+// One key from the first 'seeds' seeds: with one its key at the path, with more the tagged hash of all of them.
+// 'old': each slot that has an old seed uses that one.  Caller has pushed 'key'.
+static bool key_of_seeds(const uint8_t seeds, const bool old, const uint32_t* path, const size_t path_len, const char* multi_tag,
+    uint8_t key[AUTH_PRIVKEY_LEN])
+{
+    JADE_ASSERT(seeds >= 1 && seeds <= keychain_slot_count());
+    JADE_ASSERT(key);
+    struct ext_key derived;
+    SENSITIVE_PUSH(&derived, sizeof(derived));
+    uint8_t keys[KEYCHAIN_SLOTS_MAX * AUTH_PRIVKEY_LEN];
+    SENSITIVE_PUSH(keys, sizeof(keys));
+    bool ok = true;
+    for (uint8_t slot = 1; ok && slot <= seeds; ++slot) {
+        ok = derive_from_master(slot, old && keychain_slot_has_old(slot), path, path_len, &derived);
+        if (ok) {
+            memcpy(keys + (size_t)(slot - 1) * AUTH_PRIVKEY_LEN, derived.priv_key + 1, AUTH_PRIVKEY_LEN);
+        }
+    }
+    if (ok && seeds == 1) {
+        memcpy(key, keys, AUTH_PRIVKEY_LEN);
+    } else if (ok) {
+        ok = wally_bip340_tagged_hash(keys, (size_t)seeds * AUTH_PRIVKEY_LEN, multi_tag, key, AUTH_PRIVKEY_LEN)
+            == WALLY_OK;
+    }
+    SENSITIVE_POP(keys);
+    SENSITIVE_POP(&derived);
+    return ok;
+}
+
 bool authority_password_key(const uint8_t seeds, const bool old, const uint32_t wallet, const char* site,
     const size_t site_len, const uint32_t number, uint8_t key[AUTH_PRIVKEY_LEN])
 {
@@ -325,25 +359,39 @@ bool authority_password_key(const uint8_t seeds, const bool old, const uint32_t 
         path[i] |= BIP32_INITIAL_HARDENED_CHILD;
     }
 
-    struct ext_key derived;
-    SENSITIVE_PUSH(&derived, sizeof(derived));
-    uint8_t keys[KEYCHAIN_SLOTS_MAX * AUTH_PRIVKEY_LEN];
-    SENSITIVE_PUSH(keys, sizeof(keys));
-    bool ok = true;
-    for (uint8_t slot = 1; ok && slot <= seeds; ++slot) {
-        ok = derive_from_master(slot, old && keychain_slot_has_old(slot), path, AUTH_PASSWORD_PATH_LEN, &derived);
-        if (ok) {
-            memcpy(keys + (size_t)(slot - 1) * AUTH_PRIVKEY_LEN, derived.priv_key + 1, AUTH_PRIVKEY_LEN);
-        }
+    return key_of_seeds(seeds, old, path, AUTH_PASSWORD_PATH_LEN, AUTH_TAG_PASSWORD_MULTI, key);
+}
+
+bool authority_lock_key(const uint8_t seeds, const bool old, const uint32_t wallet, const char* name, const size_t name_len,
+    const uint8_t id[AUTH_LOCK_ID_LEN], const char* label, const size_t label_len, uint8_t key[AUTH_PRIVKEY_LEN])
+{
+    JADE_ASSERT(wallet <= AUTH_INDEX_MAX);
+    JADE_ASSERT(auth_context_valid(name, name_len));
+    JADE_ASSERT(id);
+    JADE_ASSERT(auth_label_valid(label, label_len));
+    uint8_t buf[1 + AUTH_CONTEXT_MAX_LEN + AUTH_LOCK_ID_LEN + 1 + AUTH_LABEL_MAX_LEN];
+    size_t n = 0;
+    buf[n++] = (uint8_t)name_len;
+    memcpy(buf + n, name, name_len);
+    n += name_len;
+    memcpy(buf + n, id, AUTH_LOCK_ID_LEN);
+    n += AUTH_LOCK_ID_LEN;
+    buf[n++] = (uint8_t)label_len;
+    memcpy(buf + n, label, label_len);
+    n += label_len;
+    uint32_t path[AUTH_LOCK_PATH_LEN];
+    path[0] = AUTH_PURPOSE;
+    path[1] = wallet;
+    path[2] = AUTH_BRANCH_LOCK;
+    hash_words(AUTH_TAG_LOCK_FILE, buf, n, path + 3);
+    for (size_t i = 0; i < AUTH_LOCK_PATH_LEN; ++i) {
+        path[i] |= BIP32_INITIAL_HARDENED_CHILD;
     }
-    if (ok && seeds == 1) {
-        memcpy(key, keys, AUTH_PRIVKEY_LEN);
-    } else if (ok) {
-        ok = wally_bip340_tagged_hash(keys, (size_t)seeds * AUTH_PRIVKEY_LEN, AUTH_TAG_PASSWORD_MULTI, key, AUTH_PRIVKEY_LEN)
-            == WALLY_OK;
-    }
-    SENSITIVE_POP(keys);
-    SENSITIVE_POP(&derived);
+    uint8_t k[AUTH_PRIVKEY_LEN];
+    SENSITIVE_PUSH(k, sizeof(k));
+    const bool ok = key_of_seeds(seeds, old, path, AUTH_LOCK_PATH_LEN, AUTH_TAG_LOCK_MULTI, k)
+        && wally_bip340_tagged_hash(k, sizeof(k), AUTH_TAG_LOCK_KEY, key, AUTH_PRIVKEY_LEN) == WALLY_OK;
+    SENSITIVE_POP(k);
     return ok;
 }
 

@@ -770,6 +770,9 @@ accounts and under which names, but no password. Once you've said yes to the lis
 a question. If you gave the key to a program you don't trust, replace the everyday key. Whoever has
 your everyday key can make all of this, and most of your passwords as well.
 
+The program can ask for the key of a single locked file in the same way. That one comes from the seed
+and takes your approval every time ([LOCKS.md](LOCKS.md)).
+
 
 ## 14. Two apps on the phone
 
@@ -814,6 +817,10 @@ If an earlier key isn't on the phone, the app gets it from the device, or from t
 there's no device.
 
 examples.json has two of these answers under `phone_answers`.
+
+For the key of one locked file ([LOCKS.md](LOCKS.md)) Drive sends the action `lock`, `to`, `id` (16
+bytes), the text `label`, and if needed the number `seeds` and `old` as true. The answer is 01 and then
+the same as on a computer. It takes the device on the cable.
 
 **Messages** sends the action `device` and `request`, a CBOR map with `method` and `params`. It needs a
 device on the cable, and the device asks you each time as usual. The app takes the request apart and

@@ -302,6 +302,8 @@ APPROVE = {     # what a site asks for: the question, and what it means
     'program': ('Give the program {program} its encryption key?', 'With it the program can open and change everything it encrypts for you, now '
                 'and later. If you replace the [[everyday key]], that protects only what it encrypts with the new one. It cannot sign in anywhere with it. Any program on this computer can call itself '
                 '{program}, so say yes only if you started it just now.'),
+    'lock': ('Give Allodial Suite the key of the file \u201c{label}\u201d?', 'With it this computer can open the file. A key that was given out once '
+             'cannot be taken back. If somebody else may have it, unlock the file there and lock it again. ' + DEVICE_TOO),
     'list': ('Show the program allodial-suite your list of sites?', 'It gets the name of each site, the name you sign in with, when its password '
              'was last changed and whether it is a passkey, and it keeps a sealed copy that only this app can open. It gets no password and '
              'cannot make one. After this it can ask again without a question, until you take that back on the Passwords page or replace the '
@@ -340,7 +342,7 @@ SPREAD = ('If somebody may have the old key, give them all the new one now. Othe
           'way, and each place takes the old key until it is told.')
 SEED_REPLACED = ('A [[seed]] was replaced on the device. This computer still uses a key made from the old one. Continue here for a '
                  'new [[everyday key]], and for the list of what else has to change. The old seed stays on the device '
-                 'until that is done.' + GIVEN_HERE)
+                 'until that is done. If you locked files in Allodial Suite, unlock them there and lock them again before it goes.' + GIVEN_HERE)
 OTHER_SEED = ('This device has another [[seed]] than the one this computer knew. If a word or the [[passphrase]] was entered '
               'wrongly, set the device up again with the right ones. If the seed is new on purpose, continue here, and '
               'the passwords made with the old one are marked for changing.' + GIVEN_HERE)
@@ -365,7 +367,8 @@ HOT_TWIN = ('This device has the same [[seed]] as this computer, where it may ha
 HOT_MOVING = ('Some accounts still answer to the [[seed]] on this computer. Move them soon: a thief who copied that seed earlier '
               'can move them first, and nobody can undo that.')
 HOT_ERASE = ('Every place listed here has moved or was left behind. An account that is not in the list, such as one made before the '
-             'words were entered here, still needs the old [[seed]]. After erasing it, only the words on paper bring it back.')
+             'words were entered here, still needs the old [[seed]]. So does a file that you locked in Allodial Suite before, until you unlock it there and lock it again. '
+             'After erasing the seed, only the words on paper bring it back.')
 HOT = {         # starting without a device: the title, the text and the points of each step
     'warn': ('Start without a device',
              'The [[seed]] is then made and kept on this computer. It costs nothing, and can move to a device later.',
@@ -411,6 +414,9 @@ CONTINUE_FIRST = 'The seeds on the device have changed since this computer last 
 SYNC_LATER = 'The device takes no more changes to its list for now. Nothing is lost. Sync again in ten minutes.'
 KEY_GONE = ('That password was made from a seed that has since been replaced, with a key that neither this computer nor the device '
             'has. Use the site\'s own way to reset it.')
+LOCK_SEEDS = ('This file was locked with seeds that are not here, or no longer here together. If one was replaced, the device needs to still have the '
+              'old one.')
+LOCK_SOFTWARE = 'The software on this device is from before files could be locked. Update it on the Device page.'
 SEEDS_GONE = ('This password was made from seeds that the device does not have, or no longer has together. If you use a passphrase, it '
               'may have been entered wrongly. Otherwise use the site\'s own way to reset the password.')
 NOT_CARRIED = ('This computer has its new key, but the device could not take the list with that number on it. Sync before you '

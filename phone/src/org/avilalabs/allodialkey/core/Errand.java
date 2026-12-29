@@ -13,7 +13,7 @@ import org.avilalabs.allodialkey.core.Trouble.What;
  * is only whether that app may ask for this. */
 public final class Errand {
     public static final String DRIVE = "org.avilalabs.allodialsuite", MESSAGES = "org.avilalabs.allodialmessages";
-    static final String KEY = "key", ASK_DEVICE = "device";     // what may be asked for
+    static final String KEY = "key", ASK_DEVICE = "device", LOCK = "lock", GET_LOCK = "authority_get_lock";     // what may be asked for
     static final String NAME = "program:allodial-suite";
     static final int VERSION = 1, EARLIER_MAX = 8, KEYS_MAX = 300;
     static final long CHAT = 67726584, SEAL = 83696576;     // the two wallets of the messages
@@ -56,6 +56,21 @@ public final class Errand {
         if (MESSAGES.equals(app) && ASK_DEVICE.equals(action) && to == null && earlier == null && request != null)
             return device(request);
         throw new Trouble(What.NOT_FOR_THIS);
+    }
+
+    /** The key of one file that Drive locks (docs/LOCKS.md).  `seeds`: 0 for all there are now. */
+    public static Errand file(String app, int version, byte[] to, byte[] id, String label, int seeds, boolean old) throws Trouble {
+        if (version != VERSION) throw new Trouble(What.NEWER_ASK);
+        if (!DRIVE.equals(app) || !isPoint(to) || id == null || id.length != 16 || seeds < 0 || seeds > Passwords.SEEDS_MAX
+            || label == null || !label.matches("[!-~]( ?[!-~])*") || label.length() > 60) throw new Trouble(What.NOT_FOR_THIS);
+        Map<String, Object> p = new java.util.LinkedHashMap<>();
+        p.put("wallet", 0L);
+        p.put("name", NAME);
+        p.put("id", id.clone());
+        p.put("label", label);
+        if (seeds > 0) p.put("seeds", (long) seeds);
+        if (old) p.put("old", true);
+        return new Errand(to.clone(), null, GET_LOCK, p);
     }
 
     private static boolean isPoint(byte[] to) {
@@ -153,6 +168,9 @@ public final class Errand {
 
     public boolean isOfDevice() { return method != null; }
 
+    /** What the file is called. */
+    public String label() { return (String) params.get("label"); }
+
     /** Whether it is about the key that only opens old messages. */
     public boolean isSeal() { return (Long) params.get("wallet") == SEAL; }
 
@@ -176,6 +194,7 @@ public final class Errand {
     /** What Messages gets.  The person approves it on the device. */
     public byte[] ask(Device d, Asked asked) throws java.io.IOException, Trouble, Device.Refusal {
         Device.Marks seeds = d.marks();
+        if (method.equals(GET_LOCK)) return lock(d, seeds.now.size());
         byte[] result;
         if (statement != null) {
             result = Cbor.encode(signed(d, seeds.threshold, asked));
@@ -268,6 +287,24 @@ public final class Errand {
         return answer;
     }
 
+    /** The same answer as on a computer, behind the version. */
+    private byte[] lock(Device d, int seeds) throws java.io.IOException, Trouble, Device.Refusal {
+        Object r;
+        try {
+            r = d.call(method, params, Device.WAIT_MS);
+        } catch (Device.Refusal e) {
+            if (e.code == Device.BAD_PARAMETERS) throw new Trouble(What.LOCK_SEEDS);
+            throw e;
+        }
+        Object key = r instanceof Map ? ((Map<?, ?>) r).get("key") : null;
+        if (!(key instanceof byte[]) || ((byte[]) key).length != 32) throw new Trouble(What.BAD_ANSWER);
+        byte[] name = Bytes.ascii(NAME), label = Bytes.ascii(label());
+        byte[] h = Bytes.tagged(TAG + "lock/file", new byte[] {(byte) name.length}, name, (byte[]) params.get("id"),
+            new byte[] {(byte) label.length}, label);
+        int n = params.containsKey("seeds") ? ((Long) params.get("seeds")).intValue() : seeds;
+        return sealed("lock-answer", h, Bytes.join(new byte[] {(byte) n}, (byte[]) key), Branch.random());
+    }
+
     /** One encryption key of a program (section 12). */
     static final class Key {
         final int generation;
@@ -307,13 +344,21 @@ public final class Errand {
     }
 
     byte[] seal(List<byte[]> marks, byte[] pairs, byte[] mine) throws Trouble {
+        try {
+            return sealed("key-answer-1", Bytes.ascii(NAME), marked(marks, pairs), mine);
+        } finally {
+            Bytes.wipe(pairs);
+        }
+    }
+
+    private byte[] sealed(String tag, byte[] about, byte[] plain, byte[] mine) throws Trouble {
         byte[] at = Native.point(mine, Branch.random()), shared = Native.shared(mine, to, Branch.random());
         if (at == null || shared == null) throw new Trouble(What.INSIDE, "seal");
-        byte[] key = Bytes.tagged(TAG + "key-answer-1", shared, to, at, Bytes.ascii(NAME)), plain = marked(marks, pairs);
+        byte[] key = Bytes.tagged(TAG + tag, shared, to, at, about);
         try {
             return Bytes.join(new byte[] {VERSION}, at, Aead.seal(key, new byte[12], new byte[0], plain));
         } finally {
-            Bytes.wipe(mine, shared, key, plain, pairs);
+            Bytes.wipe(mine, shared, key, plain);
         }
     }
 }

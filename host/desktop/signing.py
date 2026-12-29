@@ -5,13 +5,14 @@ import json
 import types
 
 from authority import app as A
-from authority import cli, encryption
+from authority import asking, cli, encryption
 from authority import sites as S
+from authority.device import DeviceError
 from authority.holder import DeviceUnavailable, HolderError
 from authority.protocol import ProtocolError
 from authority.secret_store import get_everyday
 
-from . import hot, replace, telling
+from . import hot, replace, telling, words
 from .setup import SetupError
 
 IDENTITY = 0
@@ -27,6 +28,8 @@ def sign(home: str, store, request: dict, dev=None) -> dict:
     if not get_everyday(store, IDENTITY):
         raise SetupError('Put the everyday key on this computer first, on the Device page of the app.')
     context, action = request['context'], request['action']
+    if action == asking.LOCK:
+        return _lock(request, device())
     if action == A.KEY:
         return _key(store, request, device)
     info = {'context': context, 'challenge': request['challenge'], 'cutoff': None}
@@ -77,6 +80,21 @@ def _key(store, request: dict, device) -> dict:
             return encryption.answer(request, keys)
     except ProtocolError as e:
         raise SetupError(f'It could not be given: {e}.') from None
+
+
+def _lock(request: dict, dev) -> dict:
+    """The key of one file.  Only the seed gives it, so it takes the device, or the password of the seed here, each time.  There is
+    nothing in its place: what the everyday key could make, a thief who has that could make too."""
+    try:
+        seeds = request['seeds'] or len(dev.seed_marks()[0])
+        key = dev.get_lock_key(request['context'], bytes.fromhex(request['id']), request['label'], IDENTITY, request['old'], seeds)
+    except DeviceError as e:
+        if e.code == S.UNKNOWN_METHOD:
+            raise SetupError(words.LOCK_SOFTWARE) from None
+        if e.code == hot.BAD_PARAMETERS:
+            raise SetupError(words.LOCK_SEEDS) from None
+        raise
+    return asking.seal_file_key(request, seeds, key)
 
 
 def _again(home: str, context: str, old: dict, new: dict) -> dict:

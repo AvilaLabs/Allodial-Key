@@ -214,6 +214,9 @@ class Approvals(QObject, Worker):
         site = r['context']
         if r['action'] == asking.ACTION:
             return words.APPROVE['list'][i]
+        if r['action'] == asking.LOCK:
+            return words.APPROVE['lock'][i].replace(words.DEVICE_TOO, words.PASSWORD_TOO if self._seed_here(r) else words.DEVICE_TOO) \
+                .replace('{label}', r['label'])
         if encryption.is_program(site):
             return words.APPROVE['program'][i].replace('{program}', site.partition(':')[2])
         action = 'forget' if r['action'] == 'contact' and r['address'] == NO_CONTACT else r['action']
@@ -221,6 +224,11 @@ class Approvals(QObject, Worker):
         if self._key.hot.owner:
             text = text.replace(words.DEVICE_TOO, words.PASSWORD_TOO)
         return text.replace('{site}', site).replace('{address}', r.get('address') or '')
+
+    def _seed_here(self, request: dict) -> bool:
+        """Whether the seed on this computer gives the key of a file: also once accounts have begun to move from it to a device,
+        for a file that was locked before."""
+        return self._key.hot.owner or bool(request.get('old')) and self._key.hot.moving
 
     @Slot(str)
     def deny(self, question_id: str):
@@ -267,7 +275,7 @@ class Approvals(QObject, Worker):
         request = listing.asked(self._home, store, query)
         if request is None:
             return None, None
-        if not listing.allowed(self._home, store):
+        if request['action'] == asking.LOCK or not listing.allowed(self._home, store):       # for a file a person comes first each time
             return request, None
         return request, self._begun(store, request)
 
@@ -303,7 +311,8 @@ class Approvals(QObject, Worker):
     def _on_device(self, question_id: str):
         if self._q and self._q.id == question_id:
             q = self._q
-            self._key.ask('site', lambda dev: self._sign(q, dev), hot.shows_request(q.request, Book(self._home).generation))
+            self._key.ask('site', lambda dev: self._sign(q, dev), hot.shows_request(q.request, Book(self._home).generation),
+                          seed_here=q.request['action'] == asking.LOCK and self._seed_here(q.request))
             self.changed.emit()
 
     @Slot()

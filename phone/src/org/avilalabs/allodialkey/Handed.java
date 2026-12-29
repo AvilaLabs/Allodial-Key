@@ -58,6 +58,7 @@ final class Handed extends Page {
         switch (errand.method) {
             case "authority_get_watchonly": say(on.getText(R.string.hand_watch)); break;
             case "authority_get_everyday": say(on.getText(errand.isSeal() ? R.string.hand_seal : R.string.hand_everyday)); break;
+            case "authority_get_lock": say(on.getString(R.string.hand_lock, errand.label())); break;
             default: signature(errand.statement);
         }
         if (!Vault.keep.hasDevice()) {

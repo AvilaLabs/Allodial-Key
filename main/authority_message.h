@@ -17,6 +17,7 @@
 #define AUTH_CONTEXT_MAX_LEN 64
 #define AUTH_INDEX_MAX 0x7fffffffu // wallets
 #define AUTH_MESSAGE_MAX_LEN 512
+#define AUTH_LABEL_MAX_LEN 60 // of a locked file: a message, but shorter
 
 // Counters the device will sign.  A recognizer refuses a counter that has run
 // to the top of its own range, so the device stays far below any such ceiling:
@@ -31,6 +32,7 @@
 bool auth_is_context_char(char c);
 bool auth_context_valid(const char* context, size_t len);
 bool auth_message_valid(const char* message, size_t len);
+bool auth_label_valid(const char* label, size_t len);
 
 // True if the text begins with the first words of a statement the protocol
 // defines (docs/PROTOCOL.md): 'sign up', 'sign in', 'contact', 'chain', 'swap',

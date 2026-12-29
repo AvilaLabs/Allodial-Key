@@ -12,7 +12,7 @@ public class Trouble extends Exception {
         // the words of a seed
         WORDS_MISSING, WORDS_WRONG, WORDS_OTHER, NO_DEVICE, HAS_KEY,
         // another app of ours
-        NOT_FOR_THIS, NEWER_ASK, SIGNERS, USED_RANDOM, OLD_NUMBER, BAD_SIGNATURE,
+        NOT_FOR_THIS, NEWER_ASK, LOCK_SEEDS, SIGNERS, USED_RANDOM, OLD_NUMBER, BAD_SIGNATURE,
         // a link from a site
         NOT_A_LINK, ELSEWHERE, NO_BROWSER,
         // the device

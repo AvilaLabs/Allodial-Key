@@ -331,9 +331,10 @@ class Key(QObject, Worker):
                 raise setup.SetupError('The device did not unlock. Three wrong PINs in a row erase it.')
         self._do('prove', work)
 
-    def ask(self, phase: str, act, shows=()):
+    def ask(self, phase: str, act, shows=(), seed_here=False):
         """Do something another page needs the device for, unlocking it first if need be.  With the seed on this computer
-        `act` gets that, once the person has seen what it `shows` and entered its password."""
+        `act` gets that, once the person has seen what it `shows` and entered its password.  `seed_here`: it takes that one although
+        a device's key is in use already."""
         def work(dev):
             if dev.call('get_version_info', timeout=5).get('JADE_STATE') == 'LOCKED':
                 if not dev.auth_user(holder=StoreHolder(self._store()), asking=lambda: self.heard.emit('unlock', 0)):
@@ -349,7 +350,7 @@ class Key(QObject, Worker):
             self.changed.emit()
         elif cannot:
             pass
-        elif self.hot.here:
+        elif self.hot.here or seed_here:
             if not self.working:
                 self._error = self._note = ''
                 self.hot.ask(list(shows), lambda seed: self._do(phase, act, seed))

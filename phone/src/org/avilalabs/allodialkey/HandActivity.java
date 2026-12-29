@@ -38,6 +38,9 @@ public final class HandActivity extends MainActivity {
     }
 
     private Errand read(Intent i) throws Trouble {
+        if ("lock".equals(i.getStringExtra("action")))
+            return Errand.file(app, i.getIntExtra("version", 0), i.getByteArrayExtra("to"), i.getByteArrayExtra("id"), i.getStringExtra("label"),
+                i.getIntExtra("seeds", 0), i.getBooleanExtra("old", false));
         return Errand.read(app, i.getIntExtra("version", 0), i.getStringExtra("action"), i.getByteArrayExtra("to"),
             i.getIntArrayExtra("earlier"), i.getByteArrayExtra("request"));
     }

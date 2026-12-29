@@ -210,6 +210,7 @@ DEVICE=ble:AA:BB:CC:DD:EE:FF/public python3 -m unittest tests.test_device
 | `test_device`, `test_device_*`, `test_holder` | the device: approvals, the proof before the PIN, unlocking, storage, sets of seeds, damaged and hostile messages |
 | `test_write_limit` | how often the list may be rewritten. Restart a board before this one, and before `test_device_list` and `test_device_hostile` |
 | `test_qr_airgap`, `test_webcam` | the QR codes, on an emulator built with `--camera` |
+| `test_encryption`, `test_listing`, `test_locks` | what a site or Allodial Suite may ask for, the encryption key, the list of sites and the key of one file |
 | `test_passwords`, `test_browser`, `test_browser_real` | passwords, passkeys, the list of sites, both extensions |
 | `test_desktop_backup` | copies of the list in a folder and on paper, and coming from another password manager |
 | `test_plc`, `test_device_plc`, `test_desktop_public` | Bluesky accounts, with made-up ones |

@@ -1059,6 +1059,37 @@ public final class Main {
         trouble(What.SEED_REPLACED, () -> k.fetchGiven(device(5, 1, new ArrayList<>()), Errand.read(Errand.DRIVE, 1, "key", to, new int[] {0}, null), true));
     }
 
+    static void files() throws Exception {
+        byte[] five = new byte[32], id = unhex("000102030405060708090a0b0c0d0e0f"), key = unhex("cd".repeat(32));
+        five[31] = 5;
+        byte[] to = Native.point(five, new byte[32]);
+        String label = "Taxes 2026.pdf";
+        for (String bad : new String[] {null, "", " a", "a ", "a  b", "a\nb", "caf\u00e9", "x".repeat(61)})
+            trouble(What.NOT_FOR_THIS, () -> Errand.file(Errand.DRIVE, 1, to, id, bad, 0, false));
+        for (int n : new int[] {-1, 16}) trouble(What.NOT_FOR_THIS, () -> Errand.file(Errand.DRIVE, 1, to, id, label, n, false));
+        for (byte[] bad : new byte[][] {null, {}, Arrays.copyOf(id, 15), Arrays.copyOf(id, 17)})
+            trouble(What.NOT_FOR_THIS, () -> Errand.file(Errand.DRIVE, 1, to, bad, label, 0, false));
+        for (byte[] bad : new byte[][] {null, {}, new byte[33]}) trouble(What.NOT_FOR_THIS, () -> Errand.file(Errand.DRIVE, 1, bad, id, label, 0, false));
+        trouble(What.NOT_FOR_THIS, () -> Errand.file(Errand.MESSAGES, 1, to, id, label, 0, false));
+        trouble(What.NEWER_ASK, () -> Errand.file(Errand.DRIVE, 2, to, id, label, 0, false));
+        Errand.file(Errand.DRIVE, 1, to, id, "x".repeat(60), 15, true);
+        Function<Object, Fake> device = answer -> new Fake(m -> new Object[] {"authority_get_keyset".equals(m.get("method"))
+            ? map("id", m.get("id"), "result", map("slots", 3, "threshold", 2, "marks", List.of(new byte[8], new byte[8], new byte[8]), "old", List.of(),
+                "old_marks", List.of())) : answer instanceof Integer ? map("id", m.get("id"), "error", map("code", answer, "message", "x"))
+            : map("id", m.get("id"), "result", answer)});
+        List<String> out = new ArrayList<>();
+        Fake line = device.apply(map("key", key));
+        out.add("3|" + Bytes.hex(Errand.file(Errand.DRIVE, 1, to, id, label, 0, false).ask(new Device(line), null)));
+        Map<?, ?> p = (Map<?, ?>) line.asked.get(1).get("params");
+        check(p.size() == 4 && Arrays.equals((byte[]) p.get("id"), id), "the file");
+        same(p.get("wallet") + " " + p.get("name") + " " + p.get("label"), "0 program:allodial-suite " + label, "what is asked");
+        out.add("2|" + Bytes.hex(Errand.file(Errand.DRIVE, 1, to, id, label, 2, true).ask(new Device(device.apply(map("key", key))), null)));
+        Files.write(files.resolve("lock.txt"), Bytes.ascii(String.join("\n", out)));
+        Errand e = Errand.file(Errand.DRIVE, 1, to, id, label, 4, false);
+        trouble(What.LOCK_SEEDS, () -> e.ask(new Device(device.apply(-32602)), null));
+        trouble(What.BAD_ANSWER, () -> e.ask(new Device(device.apply(map("key", id))), null));
+    }
+
     // -- a device without a key
 
     static final class Told implements Device.Steps {
@@ -2227,7 +2258,7 @@ public final class Main {
         Path repo = Path.of(args[1]);
         Object[] all = {"examples", (Act) () -> examples(repo.resolve("docs/examples.json")),
             "words", (Act) () -> words(repo.resolve("host/authority/bip39-english.txt")), "brought", (Act) Main::brought,
-            "errands", (Act) Main::errands, "statements", (Act) Main::statements, "signatures", (Act) Main::signatures,
+            "errands", (Act) Main::errands, "files", (Act) Main::files, "statements", (Act) Main::statements, "signatures", (Act) Main::signatures,
             "random numbers once", (Act) Main::once, "a blank device", (Act) Main::blankDevice,
             "kept", (Act) () -> kept(repo.resolve("host/tests/kept")), "names", (Act)
             Main::names, "passwords", (Act) Main::passwords,

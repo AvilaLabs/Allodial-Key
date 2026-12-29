@@ -16,7 +16,7 @@ import urllib.parse
 from authority import aead
 from authority import asking as Q
 from authority import encryption as N
-from authority import hashsig
+from authority import hashsig, locks
 from authority import keys as K
 from authority import message as M
 from authority import passkeys as PK
@@ -178,6 +178,20 @@ def sites_request(words: list, generation: int) -> dict:
             'shown': shown, 'answer': Q.seal({'to': to, 'context': Q.NAME}, carried, shown, ours)}
 
 
+def locked_file(words: list, name: str, file: bytes, label: str) -> dict:
+    """docs/LOCKS.md, with fixed key pairs"""
+    asks, ours = 5, 7
+    to, key = ser_compressed(point_mul(G, asks)).hex(), locks.file_key([K.bip39_seed(w) for w in words], 0, name, file, label)
+    program = N.keys_for(name, [(0, [K.everyday_branch(K.bip39_seed(w), 0, 0) for w in words])])[0][1]
+    query = Q.prove(f'action=lock&context={name}&to={to}&return=http://127.0.0.1:7391/&id={file.hex()}'
+                         f'&label={Q.label(label, program, bytes(12))}&time=1800000000&random={"ab" * 16}', program)
+    request = Q.read(query, program)
+    return {'words': words, 'identity': 0, 'name': name, 'id': file.hex(), 'label': label, 'hash': locks.file_hash(name, file, label).hex(),
+            'key': key.hex(), 'encryption_key': program.hex(), 'request': query,
+            'asks': {'private_key': asks.to_bytes(32, 'big').hex(), 'to': to}, 'answers': {'private_key': ours.to_bytes(32, 'big').hex()},
+            'answer': Q.seal_file_key(request, len(words), key, ours)['answer']}
+
+
 def examples() -> dict:
     return {
         'about': 'Seeds and what they must give, by docs/DESIGN.md (the tree, the signature) and docs/PROTOCOL.md '
@@ -203,6 +217,8 @@ def examples() -> dict:
         'encryption_keys': [encryption_key([ABANDON], 0, 'program:allodial-suite'), encryption_key([ABANDON], 1, CONTEXT),
                             encryption_key([ABANDON, LEGAL], 0, CONTEXT)],
         'phone_answers': [phone_answer([ABANDON], 0, 1), phone_answer([ABANDON, LEGAL], 1, 0)],
+        'locked_files': [locked_file([ABANDON], 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf'),
+                         locked_file([ABANDON, LEGAL, ZOO], 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf')],
         'sites_requests': [sites_request([ABANDON], 0), sites_request([ABANDON, LEGAL], 1)],
     }
 
@@ -255,6 +271,9 @@ class Examples(unittest.TestCase):
                 seeds(e['words'])
                 key = dev.get_password_key(e['site'], e['number'], e['identity'])
                 self.assertEqual((key.hex(), W.write(key)), (e['device_key'], e['device']))
+            for e in self.file['locked_files']:
+                seeds(e['words'])
+                self.assertEqual(dev.get_lock_key(e['name'], bytes.fromhex(e['id']), e['label'], e['identity']).hex(), e['key'])
             dev.call('debug_clean_reset')
 
 

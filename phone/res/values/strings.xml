@@ -153,6 +153,7 @@
     <string name="hand_about">About: %1$s</string>
     <string name="hand_code">Code: %1$s</string>
     <string name="hand_context">On the device this contact is called %1$s.</string>
+    <string name="hand_lock">It asks for the key of the file \u201c%1$s\u201d. With it this phone can open the file. A key that was given out once can\'t be taken back.</string>
     <string name="hand_no_device">Only a device can do this, and this phone isn\'t connected to one. Go back and enter the words of your key in that app.</string>
     <string name="hand_why">The app that asked gets only what you approve on the device.</string>
     <string name="hand_approve">The device shows what it is about. Read it and approve it there.</string>
@@ -330,6 +331,7 @@
     <string name="trouble_used_random">The app used a random number again that it had used for something else. Nothing was signed. Ask again in that app.</string>
     <string name="trouble_old_number">This phone already had this key or a newer one signed for this contact. Nothing was signed now.</string>
     <string name="trouble_bad_signature">The device signed something else than what this phone showed, or not in the way it has to. The signature was thrown away. If it happens again, the software on the device may not be ours.</string>
+    <string name="trouble_lock_seeds">This file was locked with seeds that the device doesn\'t have, or no longer has together. If one was replaced, the device needs to still have the old one.</string>
     <string name="trouble_newer_ask">The app asked in a way that this one doesn\'t know. Update both apps.</string>
     <string name="trouble_not_a_link">A page asked for something this app does not understand. Nothing was signed.</string>
     <string name="trouble_elsewhere">Making an account and changing its contact address take the device. Do that on the computer.</string>

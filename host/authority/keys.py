@@ -138,7 +138,10 @@ def _index(v: int, what: str) -> int:
 
 
 def name_words(tag: str, name: str) -> list:
-    h = tagged_hash(tag, name.encode('ascii'))
+    return words_of(tagged_hash(tag, name.encode('ascii')))
+
+
+def words_of(h: bytes) -> list:
     return [int.from_bytes(h[4 * i:4 * i + 4], 'big') & INDEX_MAX for i in range(4)]
 
 

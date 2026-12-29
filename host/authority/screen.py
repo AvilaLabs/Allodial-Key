@@ -75,10 +75,17 @@ def _value_pages(title: str, head: str, value: str) -> List[Tuple[str, str]]:
 
 SHARE_KEY, SIGN, REPLACE, WATCHONLY, EVERYDAY, SIGNUP, CHAIN, CONTACT, SWAP, PASSWORD, MOVE, PASSKEY_NEW, PASSKEY_USE = range(13)
 # 13 and 14 are the ones for a public account, in plc.py
+LOCK = 15
 
 
 def _wallet(wallet: int, title: str):
     return [(title, f'In identity:\n#{wallet}')] if wallet else []
+
+
+def _origin(title: str, slots: int, seeds: int, old) -> List[Tuple[str, str]]:
+    """Which seeds a password or the key of a file is made of, if not all there are now (emit_origin)"""
+    return ([(title, f'The one made with\nthe first {"seed" if seeds == 1 else f"{seeds} seeds"}\nonly')] if seeds != slots else []) \
+        + ([(title, 'The one from before\na seed was\nreplaced')] if old else [])
 
 
 def _slot_lines(head: str, slots) -> str:
@@ -126,7 +133,8 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
     to show them (main/authority_pages.c, walk()).  `address` None removes the contact address.  `slots` (n),
     `threshold` (m), `slot` and `signers` are the key set: with one seed they are left out and nothing changes.
     `old` are the signers (or, for SHARE_KEY, the slot) whose old seed is used.  For PASSWORD, `context` is the
-    site, `sequence` the number and `seeds` how many of them it is made of, from the first (all).  For PASSKEY_*, `context` is the site.  For MOVE, `old` are the slots that sign for the keys the account has now."""
+    site, `sequence` the number and `seeds` how many of them it is made of, from the first (all).  For PASSKEY_*, `context` is the site.
+    For LOCK, `context` is the program, `message` the label of the file, and `seeds` is as for a password.  For MOVE, `old` are the slots that sign for the keys the account has now."""
     ident = hash32[:4].hex() if hash32 else '00000000'
     old = tuple(old)
     if kind in (SIGN, REPLACE, CHAIN, CONTACT, SWAP) and not _signers_ok(slots, threshold, signers, old):
@@ -139,15 +147,15 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
         return None
     if kind == SHARE_KEY and old and old != (slot,):
         return None
-    if kind not in (SIGN, REPLACE, SIGNUP, CHAIN, CONTACT, SWAP, SHARE_KEY, PASSWORD, MOVE, PASSKEY_USE) and old:
+    if kind not in (SIGN, REPLACE, SIGNUP, CHAIN, CONTACT, SWAP, SHARE_KEY, PASSWORD, MOVE, PASSKEY_USE, LOCK) and old:
         return None
     seeds = slots if seeds is None else seeds
-    if kind == PASSWORD and not (1 <= seeds <= slots and set(old) <= set(range(1, seeds + 1))):
+    if kind in (PASSWORD, LOCK) and not (1 <= seeds <= slots and set(old) <= set(range(1, seeds + 1))):
         return None
     if kind == SWAP and not (slots >= 1 and 1 <= slot <= slots):
         return None
     try:
-        sg = _signers(slots, threshold, signers, old if kind != MOVE else ()) if kind not in (SHARE_KEY, PASSWORD, PASSKEY_USE) else []
+        sg = _signers(slots, threshold, signers, old if kind != MOVE else ()) if kind not in (SHARE_KEY, PASSWORD, PASSKEY_USE, LOCK) else []
         if kind == SHARE_KEY:
             if old:
                 key_page = [('Share Key', f'Key of the old\nseed #{slot} of {slots}' if slots > 1
@@ -202,10 +210,12 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
         elif kind == PASSWORD:
             out = _value_pages('Site Password', 'Password for', context) + _wallet(wallet, 'Site Password') \
                 + ([('Site Password', f'Password number:\n#{sequence}')] if sequence else []) \
-                + ([('Site Password', f'The one made with\nthe first {"seed" if seeds == 1 else f"{seeds} seeds"}\nonly')]
-                   if seeds != slots else []) \
-                + ([('Site Password', 'The one from before\na seed was\nreplaced')] if old else []) \
+                + _origin('Site Password', slots, seeds, old) \
                 + [('Confirm', 'This computer will\nsee the password.\nGive it?')]
+        elif kind == LOCK:
+            out = _value_pages('Locked File', 'Key of a file for', context) + _wallet(wallet, 'Locked File') \
+                + _value_pages('Locked File', 'File', message) + _origin('Locked File', slots, seeds, old) \
+                + [('Confirm', 'This computer can\nthen open the file.\nGive the key?')]
         elif kind == PASSKEY_NEW:
             out = _value_pages('New Passkey', 'Make a passkey for', context) + _wallet(wallet, 'New Passkey') \
                 + [('Confirm', 'It signs in there\nwith no password.\nMake it?')]

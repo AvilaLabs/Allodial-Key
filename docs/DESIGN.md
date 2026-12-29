@@ -42,7 +42,8 @@ m / P' / w'                                wallet w
          │    └── c0' / c1' / c2' / c3'    hash-based owner key for context c (hardened)
          ├── 3'                            passwords only the device makes (PASSWORDS.md)
          ├── 4'                            passkeys, on another curve (PASSKEYS.md)
-         └── 5'                            Bluesky accounts (PUBLIC.md)
+         ├── 5'                            Bluesky accounts (PUBLIC.md)
+         └── 6'                            keys of single locked files (LOCKS.md)
 ```
 
 - **P'** is a purpose number of our own, so that the tree never uses the same keys as a Bitcoin
@@ -289,6 +290,7 @@ would have to come from the device, because the hash-based key has no public der
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
 | `authority_move {wallet, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}` | "Move to this device the account at" the context, how many seeds and how many are needed if there are several, generation, sequence, which seeds sign for the new keys and which for the old, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
 | `authority_new_passkey {wallet, site, exclude}`, `authority_use_passkey {wallet, site, client_hash, ids}` | the site, and that a passkey is made or signs in there | the id and public key, or the id, authenticator data and signature ([PASSKEYS.md](PASSKEYS.md)) |
+| `authority_get_lock {wallet, name, id, label, seeds, old}` | the program and the label of the file, and that the computer can then open it | the key of that one file ([LOCKS.md](LOCKS.md)) |
 | `authority_get_plc_key {wallet, did, from}`, `authority_sign_plc {wallet, did, from, to, ae_host_commitment}` | the account's number, and that its key is given out; or every difference between the two records | the public key and its older ones in `from`, or a commitment, the public key and the hash, then the signature ([PUBLIC.md](PUBLIC.md)) |
 | `authority_get_list {part}` | nothing; it needs an unlocked device | the sealed list of sites it carries, 2048 bytes at a time, with the size and SHA-256 of the whole |
 | `authority_put_list {was, size, hash, part, data}` | nothing; the same | done, or refused if the list it replaces is no longer the one whose hash is `was`, or if there were too many: 20 at once, then one more every 10 minutes |
@@ -391,8 +393,12 @@ ones. We empty it at 32 now, and messages also carry a checksum both ways (`main
   without it.
 - **`repeat {id}`** asks for the reply to that request once more. The computer sends it when
   something arrives that is not a whole message. The device keeps its last reply for 10 seconds, no
-  longer because it may hold a secret, and answers `false` if it has none. That way nothing is done
-  twice, and you aren't asked twice on the screen.
+  longer because it may hold a secret, and answers `false` if it has none. What it says about bytes
+  that it couldn't read is kept apart from that reply, so a `repeat` that arrives damaged can be sent
+  again. That way nothing is done twice, and you aren't asked twice on the screen.
+- **`cancel`** ends an exchange that waits for the computer's next message. The device doesn't answer
+  it when nothing waits, or while it's being unlocked. In a signature, where it expects
+  `authority_signature`, it answers with the same error as to any other message out of turn.
 - **A request that arrives in part** is rejected once nothing more has come for 3 seconds, and the
   computer sends it again if the rejected bytes are as many as it sent.
 

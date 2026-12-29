@@ -32,6 +32,7 @@ bool show_authority_request_activity(const auth_request_t* req);
 //   authority_get_password   {wallet?, site, number, old?, seeds?} -> {key}: what the password is written from
 //                                                             (seeds: the first ones only, before others were added)
 //                                                             (docs/PASSWORDS.md; old: as before a seed was replaced)
+//   authority_get_lock       {wallet?, name, id, label, old?, seeds?} -> {key}: the key of one locked file (docs/LOCKS.md)
 //   authority_new_passkey    {wallet?, site, exclude?: [ids]} -> {id, pubkey}, or {id} if one of those was made here
 //   authority_use_passkey    {wallet?, site, client_hash, ids} -> {id, data, signature}, by the first that was made here
 //                                                             (docs/PASSKEYS.md)
@@ -628,6 +629,30 @@ void authority_password_reply(const void* ctx, CborEncoder* container)
     JADE_ASSERT(cberr == CborNoError);
 }
 
+// What a password or the key of a file is made of: all the seeds, or for one from before some were added the first ones, and
+// for one from before a seed was replaced the old ones.  'olds' has a bit for each of those
+static bool get_origin(jade_process_t* process, const CborValue* params, uint8_t* seeds, uint16_t* olds)
+{
+    uint32_t n = keychain_slot_count();
+    if (rpc_has_field_data("seeds", params)
+        && (!rpc_get_uint32("seeds", params, &n) || n < 1 || n > keychain_slot_count())) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid seeds");
+        return false;
+    }
+    *seeds = (uint8_t)n;
+    *olds = 0;
+    for (uint8_t slot = 1; slot <= n; ++slot) {
+        *olds |= keychain_slot_has_old(slot) ? (uint16_t)(1u << (slot - 1)) : 0;
+    }
+    bool old = false;
+    if (rpc_has_field_data("old", params) && (!rpc_get_bool("old", params, &old) || (old && !*olds))) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid old");
+        return false;
+    }
+    *olds = old ? *olds : 0;
+    return true;
+}
+
 void authority_get_password_process(void* process_ptr)
 {
     JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
@@ -640,7 +665,6 @@ void authority_get_password_process(void* process_ptr)
     uint32_t wallet, number;
     char site[AUTH_CONTEXT_MAX_LEN + 1];
     size_t site_len;
-    bool old = false;
     if (!get_indexes(process, &params, &wallet, NULL)) {
         goto cleanup;
     }
@@ -652,19 +676,9 @@ void authority_get_password_process(void* process_ptr)
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid number");
         goto cleanup;
     }
-    // It is made of all the seeds, and one from before some were added of the first ones
-    uint32_t seeds = keychain_slot_count();
-    if (rpc_has_field_data("seeds", &params)
-        && (!rpc_get_uint32("seeds", &params, &seeds) || seeds < 1 || seeds > keychain_slot_count())) {
-        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid seeds");
-        goto cleanup;
-    }
-    uint16_t olds = 0;
-    for (uint8_t slot = 1; slot <= seeds; ++slot) {
-        olds |= keychain_slot_has_old(slot) ? (uint16_t)(1u << (slot - 1)) : 0;
-    }
-    if (rpc_has_field_data("old", &params) && (!rpc_get_bool("old", &params, &old) || (old && !olds))) {
-        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid old");
+    uint8_t seeds;
+    uint16_t olds;
+    if (!get_origin(process, &params, &seeds, &olds)) {
         goto cleanup;
     }
     const auth_request_t req = { .kind = AUTH_REQ_PASSWORD,
@@ -673,8 +687,8 @@ void authority_get_password_process(void* process_ptr)
         .context_len = site_len,
         .sequence = number,
         .slots = keychain_slot_count(),
-        .old = old ? olds : 0,
-        .seeds = (uint8_t)seeds };
+        .old = olds,
+        .seeds = seeds };
     if (!approve(process, &req)) {
         goto cleanup;
     }
@@ -684,7 +698,72 @@ void authority_get_password_process(void* process_ptr)
     uint8_t buf[128];
     SENSITIVE_PUSH(key, sizeof(key));
     SENSITIVE_PUSH(buf, sizeof(buf));
-    if (authority_password_key((uint8_t)seeds, old, wallet, site, site_len, number, key)) {
+    if (authority_password_key(seeds, olds != 0, wallet, site, site_len, number, key)) {
+        jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), key, authority_password_reply);
+        JADE_LOGI("Success");
+    } else {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
+    }
+    SENSITIVE_POP(buf);
+    SENSITIVE_POP(key);
+
+cleanup:
+    return;
+}
+
+void authority_get_lock_process(void* process_ptr)
+{
+    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
+    jade_process_t* process = process_ptr;
+
+    ASSERT_CURRENT_MESSAGE(process, "authority_get_lock");
+    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    GET_MSG_PARAMS(process);
+
+    uint32_t wallet;
+    char name[AUTH_CONTEXT_MAX_LEN + 1], label[AUTH_LABEL_MAX_LEN + 1];
+    uint8_t id[AUTH_LOCK_ID_LEN];
+    size_t name_len, label_len, id_len = 0;
+    if (!get_indexes(process, &params, &wallet, NULL)) {
+        goto cleanup;
+    }
+    if (!get_text(&params, "name", name, AUTH_CONTEXT_MAX_LEN, &name_len) || !auth_context_valid(name, name_len)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid name");
+        goto cleanup;
+    }
+    rpc_get_bytes("id", sizeof(id), &params, id, &id_len);
+    if (id_len != sizeof(id)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid id");
+        goto cleanup;
+    }
+    if (!get_text(&params, "label", label, AUTH_LABEL_MAX_LEN, &label_len) || !auth_label_valid(label, label_len)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid label");
+        goto cleanup;
+    }
+    uint8_t seeds;
+    uint16_t olds;
+    if (!get_origin(process, &params, &seeds, &olds)) {
+        goto cleanup;
+    }
+    const auth_request_t req = { .kind = AUTH_REQ_LOCK,
+        .wallet = wallet,
+        .context = name,
+        .context_len = name_len,
+        .message = label,
+        .message_len = label_len,
+        .slots = keychain_slot_count(),
+        .old = olds,
+        .seeds = seeds };
+    if (!approve(process, &req)) {
+        goto cleanup;
+    }
+
+    // On a hardened path of its own, which the label is part of: it opens no other file, and none with another label
+    uint8_t key[AUTH_PRIVKEY_LEN];
+    uint8_t buf[128];
+    SENSITIVE_PUSH(key, sizeof(key));
+    SENSITIVE_PUSH(buf, sizeof(buf));
+    if (authority_lock_key(seeds, olds != 0, wallet, name, name_len, id, label, label_len, key)) {
         jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), key, authority_password_reply);
         JADE_LOGI("Success");
     } else {

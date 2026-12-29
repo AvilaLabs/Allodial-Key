@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 from . import cbor
 from .secp import ae_host_commit, ae_host_verify, ecdsa_host_commit, ecdsa_host_verify, is_xonly_pubkey, parse_compressed
-from . import hashsig, passkeys, passwords, plc, screen
+from . import hashsig, locks, passkeys, passwords, plc, screen
 from . import protocol as P
 from .holder_store import HolderFileError, NotOurDevice, masked, proof
 from .keys import INDEX_MAX, key_set, replace_hash
@@ -327,7 +327,8 @@ class Device:
             return
         self.repeats += 1
         if self.repeats > REPEATS_MAX:
-            raise DeviceError(-32600, 'the answer was damaged on its way from the device: try again')
+            raise DeviceError(-32600, 'the answer was damaged on its way from the device. If you approved something there, it may have been done: '
+                              'look before you do it again')
         # never as long as the request, so that a rejection says which of the two it is about
         rid = REPEAT_ID + str(self.repeats)
         data = framed({'id': rid, 'method': 'repeat', 'params': {'id': self.waiting}})
@@ -341,11 +342,11 @@ class Device:
         while True:
             msg = self._take()
             if msg is not None:
-                rejected = msg['error'].get('data') if msg['id'] == UNREAD_ID and isinstance(msg.get('error'), dict) \
-                    else None
-                if self.repeat_sent and rejected == str(self.repeat_sent).encode():
+                e = msg['error'] if isinstance(msg.get('error'), dict) else {}
+                rejected = e.get('data') if msg['id'] == UNREAD_ID or e.get('code') == DAMAGED else None
+                if self.repeat_sent and isinstance(rejected, bytes) and rejected != str(self.sent).encode():
                     self.repeat_sent = 0
-                    self._ask_again()  # that request was damaged itself
+                    self._ask_again()  # that request was damaged itself, and this may be about a piece of it
                     continue
                 if str(msg['id']).startswith(REPEAT_ID):
                     self.repeats = self.repeat_sent = 0  # there was no reply yet: the noise was something else
@@ -698,6 +699,19 @@ class Device:
         key = r.get('key') if isinstance(r, dict) else None
         if not isinstance(key, bytes) or len(key) != 32:
             raise DeviceError(0, 'bad password reply')
+        return key
+
+    def get_lock_key(self, name: str, file: bytes, label: str, wallet: int = 0, old: bool = False, seeds: int = None) -> bytes:
+        """The key of one file that a program has locked (docs/LOCKS.md).  `old` and `seeds` as for a password."""
+        locks.file_hash(name, file, label)
+        if seeds is not None and not (isinstance(seeds, int) and 1 <= seeds <= P.SLOTS_MAX):
+            raise MessageError('invalid number of seeds')
+        r = self.call('authority_get_lock', dict(self._base(wallet), name=name, id=file, label=label,
+                                                 **({'old': True} if old else {}),
+                                                 **({'seeds': seeds} if seeds is not None else {})))
+        key = r.get('key') if isinstance(r, dict) else None
+        if not isinstance(key, bytes) or len(key) != 32:
+            raise DeviceError(0, 'bad reply for a file')
         return key
 
     def new_passkey(self, site: str, exclude=(), wallet: int = 0):

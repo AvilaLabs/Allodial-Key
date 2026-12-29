@@ -17,7 +17,7 @@ from itertools import islice
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'host')
 sys.path.insert(0, HOST)
 
-from authority import aead, app as APP, cbor, device, encryption, keys as K, secp, passwords as W, protocol as P, sites as S     # noqa: E402
+from authority import aead, app as APP, asking, cbor, device, encryption, keys as K, secp, passwords as W, protocol as P, sites as S     # noqa: E402
 from authority.holder import SoftwareHolder     # noqa: E402
 from authority.recognizer import Recognizer     # noqa: E402
 from browser import address     # noqa: E402
@@ -352,6 +352,11 @@ def check(d: str):
             want = [k for g in (2, *sorted(asked, reverse=True)) for k in encryption.keys_for(name, [(g, branches(g, SEEDS[:n]))])]
             assert got[0] == want[0] and sorted(got) == sorted(want), (n, asked)
             assert [g for g, _ in got] == sorted((g for g, _ in got), reverse=True)
+    with open(os.path.join(d, 'lock.txt')) as f:
+        for line in f.read().split('\n'):
+            n, raw = line.split('|')
+            raw = bytes.fromhex(raw)
+            assert raw[0] == 1 and asking.open_file_key(bytes(31) + b'\5', bytes(range(16)), 'Taxes 2026.pdf', raw[1:]) == (int(n), b'\xcd' * 32)
     print('python reads what the phone wrote')
 
 

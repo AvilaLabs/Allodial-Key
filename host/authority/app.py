@@ -87,7 +87,7 @@ URL_MAX = 2048
 BODY_MAX = 4096
 ACTIONS = ('signin', 'signup', 'contact')
 KEY = 'key'
-CARRIED_BACK = KEY, asking.ACTION       # answered behind the "#" of the address
+CARRIED_BACK = KEY, asking.ACTION, asking.LOCK       # answered behind the "#" of the address
 ANSWER = '#allodial-key='       # and the answer to KEY in hex, or NO, behind the return address
 NO = 'denied'
 LOCAL_HOSTS = ('127.0.0.1', 'localhost')
