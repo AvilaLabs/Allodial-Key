@@ -19,7 +19,7 @@ import unittest
 from authority import cli
 from authority import keys as K
 from authority import protocol as P
-from authority.holder import HolderError, SoftwareHolder
+from authority.holder import HolderError, SoftwareHolder, NotSure
 from authority.recognizer import Recognizer
 from authority.secp import N, xonly_pubkey
 from authority.server import Client, make_server
@@ -454,7 +454,7 @@ class Threshold(Base):
         with self.assertRaises(HolderError) as cm:
             self.find_adopt(other)
         self.assertIn(self.account, str(cm.exception))
-        self.assertIn('some slot is not', str(cm.exception))
+        self.assertIn('some slot is not yours', str(cm.exception))
         self.assertNotIn(CTX, other.known)
         # the person picks it by its id: taken, though not every slot is theirs
         got = self.find_adopt(other, account=self.account)
@@ -476,7 +476,7 @@ class Threshold(Base):
         with self.assertRaises(HolderError) as cm:
             self.find_adopt(new, rec=rec)
         self.assertIn('ab' * 32, str(cm.exception))
-        self.assertIn('some slot is not', str(cm.exception))
+        self.assertIn('some slot is not yours', str(cm.exception))
         self.assertNotIn(CTX, new.known)
         # both exist: only the holder's own is taken, by itself
         rec2, mine2 = self.make(2, 2, seeds=mine.seeds)
@@ -496,8 +496,8 @@ class Threshold(Base):
 
     def test_adopt_with_two_matching_accounts_asks_the_person(self):
         rec, h = self.make(1, 1)
-        # the same seed signed up twice, as two accounts: only possible with other keys in one slot, so they
-        # differ in the first name and the person has to choose
+        # two accounts that both have all of this holder's keys, as after a swap to a seed that has an account there already
+        # (the everyday key would be another one there): the person has to choose
         rec.accounts['cd' * 32] = copy.deepcopy(self.acct())
         new = self.lost_computer(h)
         with self.assertRaises(HolderError) as cm:
@@ -505,6 +505,161 @@ class Threshold(Base):
         self.assertIn(self.account, str(cm.exception))
         self.assertIn('cd' * 32, str(cm.exception))
         self.assertEqual(self.find_adopt(new, account='cd' * 32)['account'], 'cd' * 32)
+
+    def swapped_in(self, rec, thief, victim, slots, everyday=0):
+        """A stranger signs up and then swaps the keys of somebody else into these slots, which those don't sign"""
+        thief.generation = everyday
+        account = rec.signup(thief.signup(rec.info(), CTX))['account']
+        for n, slot in enumerate(slots, 1):
+            curve, hash_pk = victim._slot_keys(CTX, slot)
+            signers = [i for i in range(thief.slot_count, 0, -1) if i not in slots[:n - 1]][:thief.threshold]
+            r = rec.swap({'account': account, 'slot': slot, 'curve': curve.hex(), 'hash': hash_pk.hex(), 'sequence': n,
+                          'sigs': thief._sigs(thief._owner_sign(CTX, signers, P.swap_statement(slot, curve, hash_pk, n)))})
+            if not r['ok']:
+                return account, n - 1
+        return account, len(slots)
+
+    def test_adopt_leaves_out_an_account_that_a_stranger_swapped_the_keys_into(self):
+        for n, m in CASES:
+            with self.subTest(n=n, m=m):
+                rec, h = self.make(n, m)
+                theirs, got = self.swapped_in(rec, SoftwareHolder([new_seed() for _ in range(n)], threshold=m), h,
+                                              list(range(1, n + 1)))
+                self.assertEqual(got, n - m + 1)        # with a threshold above 1, a slot stays theirs
+                new = self.lost_computer(h)
+                self.assertEqual(self.find_adopt(new)['account'], self.account)
+                self.assertTrue(new.sure)
+                self.assertEqual(new.left_out, 1)
+                self.assertTrue(rec.signin(new.signin(rec.info(), CTX))['ok'])
+                # and when it is the only one, it is not taken either
+                del rec.accounts[self.account]
+                new = self.lost_computer(h)
+                with self.assertRaises(HolderError) as cm:
+                    self.find_adopt(new)
+                self.assertIn('no account here is certainly yours', str(cm.exception))
+                self.assertIn(theirs, str(cm.exception))
+                self.assertNotIn(CTX, new.known)
+
+    def test_adopt_leaves_out_a_strangers_account_with_fewer_seeds(self):
+        """It looks like one from before the other seeds were added."""
+        rec, h = self.make(3, 2)
+        self.swapped_in(rec, SoftwareHolder(new_seed()), h, [1])
+        self.assertEqual(self.find_adopt(self.lost_computer(h))['account'], self.account)
+
+    def test_adopt_leaves_out_a_sign_up_that_names_a_key_beside_the_strangers(self):
+        rec, h = self.make(2, 1)
+        thief = SoftwareHolder([new_seed(), new_seed()], threshold=1)
+        own = thief._slot_keys
+        thief._slot_keys = lambda context, slot: own(context, 1) if slot == 1 else h._slot_keys(context, 2)
+        self.assertTrue(rec.signup(thief.signup(rec.info(), CTX))['ok'])        # one signature is enough, so nobody else is asked
+        self.assertEqual(len(rec.find({'curve': h._slot_keys(CTX, 2)[0].hex()})['accounts']), 2)
+        new = self.lost_computer(h)
+        self.assertEqual(self.find_adopt(new)['account'], self.account)
+        self.assertEqual(new.left_out, 1)
+
+    def test_nobody_can_sign_up_with_the_keys_of_somebody_else_alone(self):
+        """The name of an account is made of its key pairs and its threshold, and as many of those keys have to sign.  So
+        an account whose name fits the keys it holds was made with them."""
+        rec, thief = Recognizer(CTX, now=Clock()), SoftwareHolder(new_seed())
+        h = SoftwareHolder([new_seed() for _ in range(3)], threshold=2)
+        pairs = h._all_keys(CTX)
+        keys = [{'curve': c.hex(), 'hash': k.hex()} for c, k in pairs]
+        everyday = xonly_pubkey(thief._everyday_seckey(CTX))
+        for threshold, slots in ((2, []), (2, [1]), (2, [1, 1]), (2, [1, 2]), (1, [1]), (3, [1, 2, 3]), (1, []), (0, [])):
+            with self.subTest(threshold=threshold, slots=slots):
+                challenge = bytes.fromhex(rec.info()['challenge'])
+                st = P.signup_statement(K.key_set(pairs, threshold), everyday, 0, challenge) if threshold else 'none'
+                sigs = [dict(s, slot=n) for n in slots for s in thief._sigs(thief._owner_sign(CTX, [1], st))]
+                if len(slots) == 2 and slots[0] != slots[1]:       # one of them is even real
+                    sigs[0] = h._sigs(h._owner_sign(CTX, [1], st))[0]
+                body = {'keys': keys, 'threshold': threshold, 'everyday': everyday.hex(), 'generation': 0,
+                        'challenge': challenge.hex(), 'sigs': sigs}
+                if threshold:
+                    body = thief.prove(CTX, thief._everyday_branches(), body)
+                self.refused(rec.signup(body))
+        self.assertEqual(rec.accounts, {})
+        # and one that a recognizer shows with another threshold than its name has isn't taken by its name
+        rec, h = self.make(3, 2)
+        found = rec.find({'curve': h._slot_keys(CTX, 1)[0].hex()})['accounts'][0]
+        for change in ({'threshold': 1}, {'threshold': 3}, {'keys': found['keys'][::-1]}):
+            with self.assertRaises(HolderError):
+                self.lost_computer(h).adopt(rec.info(), CTX, [dict(found, everyday='11' * 32, **change)])
+
+    def test_adopt_takes_an_account_after_a_swap_by_its_everyday_key(self):
+        for n, m in CASES:
+            with self.subTest(n=n, m=m):
+                rec, h = self.make(n, m)
+                h.set_seed(n, new_seed(), keep_old=True)
+                body = h.swap(rec.info(), CTX, n)
+                self.assertTrue(rec.swap(body)['ok'])
+                h.swap_applied(CTX, body)
+                self.assertNotEqual(K.key_set_of(self.acct()).hex(), self.account)
+                self.swapped_in(rec, SoftwareHolder([new_seed() for _ in range(n)], threshold=m), h, list(range(1, n + 1)), 5)
+                # its everyday key is still that of the seeds before: nothing tells it from a stranger's, so the person does
+                new = self.lost_computer(h)
+                with self.assertRaises(NotSure) as cm:
+                    self.find_adopt(new)
+                self.assertIn(self.account, cm.exception.whole)
+                self.assertIn('replaced a seed', str(cm.exception))
+                self.assertEqual(self.find_adopt(new, account=self.account)['account'], self.account)
+                self.assertFalse(new.sure)
+                self.assertTrue(rec.replace(new.replace(rec.info(), CTX, 1))['ok'])      # nobody is locked out
+                self.assertTrue(rec.signin(new.signin(rec.info(), CTX))['ok'])
+                # with that new key it is certain, also on a computer that is at an earlier one
+                new = self.lost_computer(h)
+                self.assertEqual(self.find_adopt(new)['account'], self.account)
+                self.assertTrue(new.sure)
+                self.assertTrue(rec.signin(new.signin(rec.info(), CTX))['ok'])
+
+    def test_adopt_takes_an_account_after_a_move_and_after_a_replacement_elsewhere(self):
+        rec, h = self.make(1, 1)
+        self.assertTrue(rec.replace(h.replace(rec.info(), CTX, 7))['ok'])
+        self.assertEqual(self.find_adopt(self.lost_computer(h))['generation'], 7)
+        h.add_seeds([new_seed(), new_seed()], 2)
+        self.assertTrue(rec.move(h.grow(rec.info(), CTX))['ok'])
+        new = self.lost_computer(h)
+        self.assertEqual(self.find_adopt(new)['account'], self.account)
+        self.assertTrue(rec.signin(new.signin(rec.info(), CTX))['ok'])
+
+    def test_adopt_works_with_a_recognizer_that_names_no_everyday_key(self):
+        rec, h = self.make(1, 1)
+        accounts = rec.find({'curve': h._slot_keys(CTX, 1)[0].hex()})['accounts']
+        del accounts[0]['everyday']
+        self.assertEqual(self.lost_computer(h).adopt(rec.info(), CTX, accounts)['account'], self.account)
+
+    def test_the_device_is_only_asked_for_an_everyday_key_if_that_decides(self):
+        rec, h = self.make(1, 1)
+        self.assertTrue(rec.replace(h.replace(rec.info(), CTX, 7))['ok'])
+        h.set_seed(1, new_seed(), keep_old=True)
+        body = h.swap(rec.info(), CTX, 1)
+        self.assertTrue(rec.swap(body)['ok'])
+        h.swap_applied(CTX, body)
+        h.kept.clear()
+        self.assertTrue(rec.replace(h.replace(rec.info(), CTX, 8))['ok'])
+        for g in (3, 20, 30, 40, 50):           # strangers' accounts, each at another generation
+            self.swapped_in(rec, SoftwareHolder(new_seed()), h, [1], g)
+        accounts = rec.find({'curve': h._slot_keys(CTX, 1)[0].hex()})['accounts']
+
+        def new():
+            n = self.lost_computer(h)
+            n.kept = {0: n._everyday_branches(0)}
+            n._at_hand = lambda g: g in n.kept
+            return n
+        for ask, account, asked in ((False, None, []), (True, None, [30, 40, 50]), (True, self.account, [8])):
+            with self.subTest(asked=asked):
+                n, got = new(), []
+                if account:
+                    self.assertEqual(n.adopt(rec.info(), CTX, accounts, account, got.append)['account'], account)
+                    self.assertTrue(n.sure)
+                else:
+                    with self.assertRaises(NotSure):
+                        n.adopt(rec.info(), CTX, accounts, ask=got.append if ask else None)
+                    self.assertEqual(set(n.kept), {0})          # and keeps none that it has no use for
+                self.assertEqual(sorted(got), asked)
+        n, got = new(), []
+        mine = [a for a in accounts if a['account'] == self.account or a['generation'] == 3]
+        self.assertEqual(n.adopt(rec.info(), CTX, mine, ask=got.append)['account'], self.account)
+        self.assertEqual(sorted(got), [3, 8])
 
     def test_adopt_is_not_fooled_by_a_malformed_find_reply(self):
         rec, h = self.make(1, 1)
@@ -1117,6 +1272,33 @@ class Cli(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertIn('a.example already has the swap', out)
             self.assertIn('every recognizer in the list (2) has the swap of seed 2', out)
+
+    def test_find_replaces_a_key_that_is_not_certainly_ones_own(self):
+        rec, url = self.serve('a.example')
+        me, thief = K.new_mnemonic(), SoftwareHolder(new_seed())
+        account = rec.signup(thief.signup(rec.info(), 'a.example'))['account']
+        curve, hash_pk = SoftwareHolder(K.bip39_seed(me))._slot_keys('a.example', 1)
+        st = P.swap_statement(1, curve, hash_pk, 1)
+        self.assertTrue(rec.swap({'account': account, 'slot': 1, 'curve': curve.hex(), 'hash': hash_pk.hex(), 'sequence': 1,
+                                  'sigs': thief._sigs(thief._owner_sign('a.example', [1], st))})['ok'])
+        with tempfile.TemporaryDirectory() as home:
+            base = ['--home', home, '--store', 'files', '--software-seed', me, '--url', url]
+            err = io.StringIO()
+            with contextlib.redirect_stdout(err), contextlib.redirect_stderr(err):
+                self.assertEqual(cli.main([*base, 'find', 'a.example']), 1)
+            self.assertIn('the everyday key is not from your seeds', err.getvalue())
+            self.assertIn(account, err.getvalue())
+            real = rec.replace
+            rec.replace = lambda body: {'ok': False, 'error': 'not now'}
+            code, out = self.run_cli(*base, 'find', 'a.example', '--account', account)
+            self.assertEqual(code, 1, out)
+            self.assertNotIn(account, self.run_cli(*base[:-2], 'recognizers')[1])       # nothing is kept of it
+            rec.replace = real
+            code, out = self.run_cli(*base, 'find', 'a.example', '--account', account)
+            self.assertEqual(code, 0, out)
+            self.assertIn('It is replaced now', out)
+            self.assertEqual(self.run_cli(*base, 'signin', 'a.example')[0], 0)
+        self.assertFalse(rec.signin(thief.signin(rec.info(), 'a.example'))['ok'])
 
     def test_find_on_a_new_computer(self):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as home2:

@@ -32,12 +32,24 @@ from .message import MessageError, check, context_valid, message_hash
 from .secp import schnorr_sign, xonly_pubkey
 
 
+ASK_MAX = 3     # everyday keys the device is asked for to tell whose an account is
+
+
 class HolderError(ValueError):
     pass
 
 
 class AlreadySwapped(HolderError):
     """The recognizer already holds the keys the slot's seed has now."""
+
+
+class NotSure(HolderError):
+    """None of the accounts found is certainly this holder's.  `whole`: the ids of those with an owner key of this holder in
+    every slot."""
+
+    def __init__(self, text, whole):
+        super().__init__(text)
+        self.whole = whole
 
 
 class NotMoved(HolderError):
@@ -71,6 +83,8 @@ class Holder:
         # `known` is at it (and it is not the newest).  The caller keeps them in the secret store.
         self.kept = {}
         self.signed = set()     # generations in statements that are signed and may still get to a recognizer
+        self.sure = True        # whether the account that adopt() took last is certainly this holder's
+        self.left_out = 0       # and how many others had a key of this holder in them
 
     # backend ------------------------------------------------------------------
     def _slot_keys(self, context: str, slot: int):
@@ -495,45 +509,79 @@ class Holder:
                                                             for x in ints)):
                 return None
             return {'account': P.hex_field(a['account'], 32, 'account').hex(), 'threshold': a['threshold'],
-                    'keys': keys, 'generation': a['generation'], 'swap_sequence': a['swap_sequence'], 'chain': chain}
+                    'keys': keys, 'everyday': a.get('everyday'), 'generation': a['generation'],
+                    'swap_sequence': a['swap_sequence'], 'chain': chain}
         except (TypeError, KeyError, ValueError, AttributeError, P.ProtocolError):
             return None
 
-    def adopt(self, info, expect: str, accounts, account: str = None) -> dict:
+    def _at_hand(self, generation: int) -> bool:
+        """True if the everyday branches of a generation can be had without asking the person"""
+        return True
+
+    def _certain(self, context: str, c: dict, ask=None) -> bool:
+        """Whether an account with an owner key of this holder in every slot is certainly this holder's.  A stranger can
+        have swapped those keys in, but not made the account with them: as many as its threshold signed the sign-up, and
+        its name says which.  After a swap or a move the name says nothing any more.  Then the everyday key has to be this
+        holder's, which nobody else can register."""
+        if K.key_set_of(c).hex() == c['account']:
+            return True
+        g = c['generation']
+        if g > P.GENERATION_MAX or not (self._at_hand(g) or ask):
+            return False
+        had = g in self.kept
+        if not self._at_hand(g):
+            ask(g)
+        seckey = K.everyday_seckey_from_branches(self._everyday_branches(g)[:len(c['keys'])], context)
+        fits = xonly_pubkey(seckey).hex() == c['everyday']
+        if not (had or fits):
+            del self.kept[g]
+        return fits
+
+    def adopt(self, info, expect: str, accounts, account: str = None, ask=None) -> dict:
         """Take, from the accounts a recognizer's `find` returned, the one that is this holder's, and keep its
-        record in `known` (PROTOCOL.md section 5).  Someone else can name this holder's public key in an account of
+        record in `known` (PROTOCOL.md section 5).  Someone else can put this holder's public keys in an account of
         their own, so an account is taken by itself only if it has this holder's number of seeds and threshold (or fewer
-        seeds: it is from before some were added, and has to be moved) and
-        every slot holds a key this holder derives from its current or its old seed of that slot, and it is the only
-        one.  Anything else raises HolderError listing the candidates, and the person picks one by `account` (an
-        account that has the same number of seeds and threshold)."""
+        seeds: it is from before some were added, and has to be moved), every slot holds a key this holder derives from
+        its current or its old seed of that slot, it is certainly this holder's (_certain), and it is the only one.
+        Anything else raises HolderError listing the candidates, and the person picks one by `account` (an
+        account that has the same number of seeds and threshold).
+        `ask(generation)` is called before the device has to be asked for an everyday key to tell; without it, it isn't."""
         context = self._check_context(info, expect)
         found = [c for c in map(self._candidate, accounts if isinstance(accounts, list) else []) if c]
         def ours(c):
             return all(self._can_sign(context, i, k) for i, k in enumerate(c['keys'], 1))
         same = [c for c in found if len(c['keys']) == self.slot_count and c['threshold'] == self.threshold
                 or len(c['keys']) < self.slot_count and ours(c)]
-        mine = {}
+        whole = [c for c in same if ours(c)]
+        sure = [c for c in whole if self._certain(context, c)]
+        account = account and account.lower()
+        if ask and not sure:    # a stranger decides on the generation of theirs, so not every one of many is asked for
+            left = [c for c in whole if account in (None, c['account'])]
+            for g in sorted({c['generation'] for c in left})[-ASK_MAX:]:
+                sure += [c for c in left if c['generation'] == g and self._certain(context, c, ask)]
         if account is not None:
-            account = account.lower()
             picked = [c for c in same if c['account'] == account]
             if not picked:
                 raise HolderError(f'no account {account} with {self.slot_count} seeds and threshold '
                                   f'{self.threshold} among the {len(found)} found')
             chosen = picked[0]
+        elif len(sure) > 1:
+            raise HolderError(f'{len(sure)} accounts here are yours: choose one by its account id (--account):\n'
+                              + '\n'.join(f'  {c["account"]}  ({c["threshold"]} of {len(c["keys"])})' for c in sure))
+        elif not sure:
+            if not same:
+                raise HolderError(f'no account with {self.slot_count} seeds and threshold {self.threshold} among the {len(found)} found')
+            raise NotSure(
+                'no account here is certainly yours. Anyone can put your public keys in an account of their own. These have some:\n'
+                + '\n'.join(f'  {c["account"]}  ({c["threshold"]} of {len(c["keys"])}, '
+                            + ('every owner key is yours, but the everyday key is not from your seeds)' if c in whole
+                               else 'some slot is not yours)') for c in same)
+                + '\nOne of them can still be yours, if you replaced a seed and the account has not had a new everyday key since, '
+                  'or was not told about the new seed. If you know it, choose it by its account id (--account). '
+                  'Its everyday key is replaced then, before anything else', [c['account'] for c in whole])
         else:
-            for c in same:
-                mine[c['account']] = ours(c)
-            ok = [c for c in same if mine[c['account']]]
-            if len(ok) != 1:
-                lines = [f'  {c["account"]}  ({c["threshold"]} of {len(c["keys"])}, '
-                         f'{"every slot is derived from a seed here" if mine[c["account"]] else "some slot is not"})'
-                         for c in same]
-                raise HolderError(('no account' if not ok else f'{len(ok)} accounts') + f' with {self.slot_count} seeds, '
-                                  f'threshold {self.threshold}, every slot one of this holder\'s: '
-                                  + (f'{len(found)} found, none with that many seeds and that threshold' if not same
-                                     else 'choose one by its account id (--account):\n' + '\n'.join(lines)))
-            chosen = ok[0]
+            chosen = sure[0]
+        self.sure, self.left_out = chosen in sure, sum(c not in sure and c is not chosen for c in found)
         self._adopted(context, chosen)
         self.known[context] = {'account': chosen['account'], 'threshold': chosen['threshold'], 'keys': chosen['keys'],
                                'swap_sequence': chosen['swap_sequence'], 'generation': chosen['generation']}
@@ -724,6 +772,9 @@ class DeviceHolder(Holder):
     def close(self):
         if self._device is not None and not callable(self._device):
             self._device.close()
+
+    def _at_hand(self, generation):
+        return generation in self.kept
 
     def _slot_keys(self, context, slot):
         if (context, slot) not in self._keys:

@@ -159,6 +159,26 @@ class Program(I.Running):
         with self.assertRaisesRegex(setup.SetupError, I.DOMAIN):
             inbox.take(self.dev, self.home, self.store, away, self.code)
 
+    def test_an_inbox_from_before_a_seed_was_replaced(self):
+        """Its everyday key is one that nothing here makes, and it is replaced as it is taken."""
+        p, link = self.mine()
+        p.close()
+        (account, record), = self.inbox.accounts.items()
+        record['everyday'] = SoftwareHolder([b'\x05' * 64])._everyday_seckey(I.DOMAIN).hex()
+        self.inbox.accounts['ab' * 32] = self.inbox.accounts.pop(account)
+        self.home = os.path.join(self.tmp.name, 'new')
+        self.store = FileStore(self.home)
+        replace.move(self.dev, self.home, self.store)
+        with self.assertRaisesRegex(setup.SetupError, 'Replace the everyday key on the Device page'):
+            inbox.take(self.dev, self.home, self.store, self.run_it(), '')
+        self.assertFalse(inbox.known(self.home, I.DOMAIN))
+        replace.move(self.dev, self.home, self.store)
+        p = self.run_it()
+        inbox.take(self.dev, self.home, self.store, p, '')
+        self.assertEqual(self.dev.approved[-1], ('replace', I.DOMAIN, 1))
+        self.assertEqual(self.inbox.accounts['ab' * 32]['generation'], 1)
+        self.assertEqual(self.page(p.yours(self.home, self.store), 'state')['addresses'], {})
+
     def test_a_new_key(self):
         """Mail from before stays readable, here and at the server, also after a restart; a new seed too."""
         p, link = self.mine()
