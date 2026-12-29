@@ -621,6 +621,27 @@ class Threshold(Base):
         self.assertEqual(self.find_adopt(new)['account'], self.account)
         self.assertTrue(rec.signin(new.signin(rec.info(), CTX))['ok'])
 
+    def test_adopt_says_first_that_too_few_seeds_can_still_sign(self):
+        for lost, safe in (([3], True), ([2, 3], False)):
+            with self.subTest(lost=lost):
+                rec, h = self.make(3, 2)
+                for slot in lost:
+                    h.set_seed(slot, new_seed())        # and the old one is gone
+                new = self.lost_computer(h)
+                with self.assertRaises(NotSure) as cm:
+                    self.find_adopt(new)
+                self.assertIn(self.account, str(cm.exception))
+                self.assertEqual('cannot be made safe' in str(cm.exception), not safe)
+                if not safe:
+                    self.assertIn('2 of your seeds have to sign there to replace the everyday key, and only 1 can', str(cm.exception))
+                self.find_adopt(new, account=self.account)
+                self.assertFalse(new.sure)
+                if safe:
+                    self.assertTrue(rec.replace(new.replace(rec.info(), CTX, 1))['ok'])
+                else:
+                    with self.assertRaises(HolderError):
+                        new.replace(rec.info(), CTX, 1)
+
     def test_adopt_works_with_a_recognizer_that_names_no_everyday_key(self):
         rec, h = self.make(1, 1)
         accounts = rec.find({'curve': h._slot_keys(CTX, 1)[0].hex()})['accounts']

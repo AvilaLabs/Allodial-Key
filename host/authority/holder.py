@@ -571,11 +571,15 @@ class Holder:
         elif not sure:
             if not same:
                 raise HolderError(f'no account with {self.slot_count} seeds and threshold {self.threshold} among the {len(found)} found')
+            def why(c):
+                can = sum(self._can_sign(context, i, k) for i, k in enumerate(c['keys'], 1))
+                if can < c['threshold']:
+                    return (f'some slot is not yours. {c["threshold"]} of your seeds have to sign there to replace the everyday key, and only '
+                            f'{can} can. So this one cannot be made safe: if somebody else has its everyday key, you cannot shut them out)')
+                return ('every owner key is yours, but the everyday key is not from your seeds)' if c in whole else 'some slot is not yours)')
             raise NotSure(
                 'no account here is certainly yours. Anyone can put your public keys in an account of their own. These have some:\n'
-                + '\n'.join(f'  {c["account"]}  ({c["threshold"]} of {len(c["keys"])}, '
-                            + ('every owner key is yours, but the everyday key is not from your seeds)' if c in whole
-                               else 'some slot is not yours)') for c in same)
+                + '\n'.join(f'  {c["account"]}  ({c["threshold"]} of {len(c["keys"])}, {why(c)}' for c in same)
                 + '\nOne of them can still be yours, if you replaced a seed and the account has not had a new everyday key since, '
                   'or was not told about the new seed. If you know it, choose it by its account id (--account). '
                   'Its everyday key is replaced then, before anything else', [c['account'] for c in whole])
