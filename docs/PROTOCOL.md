@@ -198,8 +198,13 @@ meet the threshold.
 The everyday key comes from all the account's seeds together (DESIGN.md section 3), so a generation
 made after a seed is replaced is a different key. The computer keeps the everyday branches it
 already has, so sign-in goes on working at recognizers not yet swapped. After a swap, replace the
-everyday key there too, before registering a new chain. While a seed is lost, no new everyday
-generation can be made until it is replaced.
+everyday key there too, before registering a new chain. The app and the command line do that right
+after each swap. Until it's done, the account has an everyday key that your seeds don't make any
+more, and a new computer can't be certain that the account is yours (see below). While a seed is
+lost, no new everyday generation can be made until it is replaced.
+
+The new seed doesn't sign the swap. So anyone can swap your public keys into an account of their own.
+It costs you nothing at your account, but it shows up when you look for yours.
 
 An account could be given to someone else with a swap for each seed, but the statement would then
 name a key that another person's device derived, and rule 3 doesn't allow that. The devices would
@@ -236,18 +241,50 @@ between two devices isn't defined yet, for the same reason as with a swap.
 An account keeps the name it was created with through every swap, but a device that was restored
 from the words can only derive its current keys. So a new computer asks with one curve key (`find`),
 and the recognizer returns every account holding that key in a slot now, with its public record: the
-key pairs, the threshold and the counters. The contact address is left out. The request isn't
-signed, since someone who knows an owner key could already recognize it.
+key pairs, the threshold, the everyday key and the counters. The contact address is left out. The
+request isn't signed, since someone who knows an owner key could already recognize it.
 
-Anyone can put somebody else's public key in an account of their own. So the holder's software only
-accepts an account that has the number of seeds and the threshold it expects, and where every slot
-holds a key it can derive from a current or an old seed. If it doesn't know one of the slots, it
-asks.
+Anyone can put somebody else's public keys in an account of their own, and there are two ways. At
+sign-up only as many slots sign as the threshold, so the others can hold keys whose owners know
+nothing of it. And a swap isn't signed by the new keys, so if one signature is enough, all the slots
+can become yours one after the other. A stranger gets nothing of yours that way. But if you took such
+an account for your own, they'd still sign in there with their everyday key and see what you do in it,
+and the contact address would be theirs.
+
+So the holder's software takes an account by itself only if every slot holds a key it can derive from
+a current or an old seed, and one of these two is true as well.
+
+- The account's name is the key set of the pairs and the threshold it has now. The name commits to
+  every key pair, their order, their number and the threshold. The recognizer works it out itself at
+  sign-up, and as many of those keys as the threshold have to sign. So an account with that name was
+  made with your keys, and nobody else can make one. This holds until the first swap or move, after
+  which the name says nothing about the keys that are there.
+- Its everyday key is the one your seeds give for that generation. Nobody else can register that one,
+  because it has to sign too (section 3). If the computer doesn't have that generation, the device
+  asks you to give it. It's asked for three at most, since a stranger decides which one their account
+  has.
+
+If one account fits, it's taken, and the others are left out. If none does, you see them with the
+reason for each and have to pick one yourself. It can still be yours. That's so if a seed was replaced
+and the account has had no new everyday key since, or if a seed was lost and the recognizer hasn't
+heard of the new one. Your owner keys work there in both cases. The account's everyday key is then
+replaced before anything else is done with it, which shuts out whoever had it. Set the contact address
+again as well.
 
 ### Limits
 
 The device itself signs no generation above 1023 and no sequence or series above 2^20, and no chain
-longer than 10,000; the reference recognizer bounds the length the same way.
+longer than 10,000; the reference recognizer bounds the length the same way. It also takes no
+generation above 1023, at sign-up, in a replacement or in a move. Since the generation always grows,
+the list of earlier everyday keys in a record can't get longer than that.
+
+The app goes up by one each time, so you'd have to replace the everyday key about a thousand times to
+get there. Only the owner keys can sign a replacement, so somebody who stole the everyday key can't
+push the number up. A program that has taken over your computer can ask for a high one, but the
+device shows the number, and a recognizer takes at most 64 more at a time. So look at it before you
+approve. At an account that has reached 1023 you can still sign in, set the contact address and swap a
+seed, but the everyday key can't be replaced any more, and the account can't be moved. If that key is
+stolen, ask the site to close the account and make a new one with another seed.
 
 
 ## 6. The curve cutoff and hash-chain sign-in
@@ -300,7 +337,7 @@ Per account:
 | Field | Public? |
 |---|---|
 | account (the first key set) | yes |
-| per slot: owner key, hash-based owner key | yes: public keys |
+| per slot: owner key, hash-based owner key | yes: public keys, some of them maybe somebody else's (section 5) |
 | swap sequence | yes |
 | everyday key, generation, everyday keys before it | yes |
 | contact address, sequence | the address is the holder's choice to share |

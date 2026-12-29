@@ -90,6 +90,12 @@ You do have to trust the software on the device. Every signature has a random nu
 dishonest software could use that to give away the seed a little at a time. When the owner signs,
 the computer helps choose the number, so it would notice. Passkeys don't allow for that.
 
+Look at the number too when you replace an everyday key. The device shows `generation: #g`, and it
+should be one more than the last, or up to 16 on a new computer. Malware could ask for #1000 instead. The
+number can only go up, and at 1023 it ends. If you approve that, the sites you already use refuse
+the new key, because they take at most 64 more at a time. Accounts you make after that start with that
+number, and there you can't replace the key many times more ([PROTOCOL.md](PROTOCOL.md) section 5).
+
 The device doesn't ask you about everything. It carries your encrypted list of sites from one
 computer to the next, and while it's unlocked, malware can erase that list or put back an old one.
 Your other computers bring back what they know the next time you plug it in.

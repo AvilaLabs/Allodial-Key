@@ -540,6 +540,11 @@ laboratory.
 **Release keys.** There isn't one yet for the firmware or for the Android app, so there are no
 releases.
 
+**How far the number of the everyday key may jump.** The device shows the number and stops at 1023, but
+it signs any below that ([THREATS.md](THREATS.md) section 4). It could remember the highest number it
+gave out and refuse one that's far above it. That takes a change of the firmware, and a device
+restored from its words wouldn't remember.
+
 **Everyday signing once the curve is cut off.** After a recognizer's cutoff only owner signatures
 and sign-in chains count for it ([PROTOCOL.md](PROTOCOL.md) section 6). Everyday keys could have a
 hash-based form too. Whether that's worth it depends on how often they'd have to sign.
