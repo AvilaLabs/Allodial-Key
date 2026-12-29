@@ -4,10 +4,12 @@
 import json
 import os
 import random
+import re
 import struct
 import sys
 import unittest.mock
 import urllib.parse
+from itertools import islice
 
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'host')
 sys.path.insert(0, HOST)
@@ -166,7 +168,7 @@ def make(d: str):
             for _ in range(12):
                 S.time.time = lambda: 1_800_000_000 + rng.randrange(40)
                 have = [e['id'] for e in out.shown()]
-                what, one = rng.randrange(6 if have else 1), rng.choice(have) if have else ''
+                what, one = rng.randrange(8 if have else 1), rng.choice(have) if have else ''
                 try:
                     if what < 2:
                         e = out.add(f'm{rng.randrange(6)}.example', now(1, rng.choice([1, 3])), kind=rng.choice([S.EVERYDAY, S.DEVICE]))
@@ -175,7 +177,8 @@ def make(d: str):
                         out.entries[e['id']] = e
                     else:
                         [None, None, lambda: out.change(one, now(rng.randrange(3), rng.choice([1, 3]))), lambda: out.undo(one), lambda: out.done(one),
-                         lambda: out.remove(one)][what]()
+                         lambda: out.remove(one), lambda: out.rename(one, rng.choice(['', 'x', 'y'])),
+                         lambda: out.settle(one, rng.choice(list(islice(out.could_be(one, now(1, 1)), 9))))][what]()
                 except S.SitesError:
                     pass
             for _ in range(rng.randrange(6)):
@@ -203,6 +206,16 @@ def make(d: str):
         n, m = left.merge(right), again.merge(right, earlier=True)
         write(f'apart{i}.json', '\n'.join([str(n), json.dumps(left.inside(), separators=(',', ':')),
                                            str(m), json.dumps(again.inside(), separators=(',', ':'))]))
+        # what each password could be, and the list once one of them is said to be right
+        lines = [hot.mark_of(SEEDS[0])]
+        for e in left.shown():
+            could = list(islice(left.could_be(e['id'], now(2, 1)), 60))
+            told = S.Sites(left.entries.values(), left.passkeys.values(), left.generation)
+            told.settle(e['id'], could[len(could) // 3])
+            inside = json.dumps(told.inside(), separators=(',', ':'))
+            lines += [e['id'], json.dumps(could, separators=(',', ':')),
+                      re.sub(f'("id":"{e["id"]}".*?"changed":)[0-9]+', r'\g<1>0', inside)]       # by the clock
+        write(f'could{i}.json', '\n'.join(lines))
 
     # whatever the wire carries
     lines = []

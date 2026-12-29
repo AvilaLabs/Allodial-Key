@@ -288,17 +288,31 @@ public final class Keep {
     }
 
     /** An everyday password.  NeedsKey if it takes a key that only the device can give. */
-    public String password(Sites.Entry e, boolean before) throws Trouble {
-        Sites.How how = before ? e.before : e.now;
+    public String password(Sites.Entry e, boolean before) throws Trouble { return password(e.site, before ? e.before : e.now); }
+
+    public String password(String site, Sites.How how) throws Trouble {
         if (how.device) throw new IllegalArgumentException("device only");
         List<Branch> from = keyOf(how);
         if (from == null) throw new Trouble.NeedsKey(how.generation, how);
-        byte[] key = Passwords.everydayKey(from, e.site, how.number);
+        byte[] key = Passwords.everydayKey(from, site, how.number);
         try {
             return Passwords.write(key, how.style);
         } finally {
             Bytes.wipe(key);
         }
+    }
+
+    /** How the other passwords are made that the site could have, the likeliest first: not the one or two that the list says. */
+    public List<Sites.How> couldBe(String id, int most) throws Trouble {
+        List<Sites.How> more = new ArrayList<>();
+        keys.forEach((g, some) -> {
+            for (List<Branch> key : some) more.add(0, new Sites.Now(g, key, List.of()).how(false, Passwords.Style.LONG, 0));
+        });
+        Sites.Entry e = sites().get(id);
+        if (e == null) throw new Trouble(What.GONE);
+        int known = e.hows().size();
+        List<Sites.How> all = sites.couldBe(id, now(), more, known + most);
+        return new ArrayList<>(all.subList(known, all.size()));
     }
 
     /** The address that takes the answer back to the site. */
@@ -540,14 +554,17 @@ public final class Keep {
     /** A device-only password.  The device makes it from the seeds it has, or with every old seed it still keeps in its
      * place.  If the password was made from neither, it would be another one. */
     public String devicePassword(Device d, Sites.Entry e, boolean before) throws IOException, Trouble, Device.Refusal {
-        Sites.How how = before ? e.before : e.now;
+        return devicePassword(d, e.site, before ? e.before : e.now);
+    }
+
+    public String devicePassword(Device d, String site, Sites.How how) throws IOException, Trouble, Device.Refusal {
         Device.Marks marks = d.marks();
         List<byte[]> replaced = new ArrayList<>(marks.now);
         marks.old.forEach((slot, mark) -> { if (slot > 0 && slot <= replaced.size()) replaced.set((int) (slot - 1), mark); });
         boolean old = !made(how, marks.now);
         if (old && !made(how, replaced))
             throw new Trouble(compare(marks) == Seeds.OTHER ? What.SEED_REPLACED : What.KEY_GONE);
-        byte[] key = d.passwordKey(e.site, how.number, old, how.seeds);
+        byte[] key = d.passwordKey(site, how.number, old, how.seeds);
         try {
             return Passwords.write(key, how.style);
         } finally {

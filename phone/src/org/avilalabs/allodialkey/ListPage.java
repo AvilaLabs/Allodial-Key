@@ -147,7 +147,7 @@ final class ListPage extends Tab {
     // -- the sites
 
     private void copy(Sites.Entry e) {
-        SitePage.get(on, this, e, false, p -> {
+        SitePage.get(on, this, e.site, e.now, p -> {
             Clip.copy(on, p);
             copied = e.id;
             later.removeCallbacksAndMessages(null);

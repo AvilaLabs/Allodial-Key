@@ -32,6 +32,7 @@ public final class Sites {
     static final int SITES_MAX = 5000, LOGIN_MAX = 100, GENERATION_MAX = 1023, IDENTITY = 0;
     static final int CLOCK = 43;
     static final long ENDLESS = (1L << CLOCK) - 1;      // the seconds in `changed`, and the last one there is
+    private static final String UNKNOWN = "00".repeat(Passwords.ID);    // in the place of `of`, where only the number counts (used)
     private static final int EARLIER_NUMBER_MAX = 100;      // what a list from an earlier key may take of a site's numbers
 
     /** How a password is made. */
@@ -74,6 +75,16 @@ public final class Sites {
             return d;
         }
 
+        /** Whether one of these is the same password.  The number of the everyday key tells nothing of that which `of` does not. */
+        boolean isIn(Collection<How> some) {
+            for (How h : some)
+                if (device == h.device && style == h.style && number == h.number && seeds == h.seeds && of.equals(h.of)) return true;
+            return false;
+        }
+
+        /** Another password made with the same key. */
+        How with(Style style, int number) { return new How(device, style, generation, number, seeds, of); }
+
         @Override public boolean equals(Object o) { return o instanceof How && json().equals(((How) o).json()); }
 
         @Override public int hashCode() { return json().hashCode(); }
@@ -99,6 +110,8 @@ public final class Sites {
             return device ? seeds.computeIfAbsent(n, x -> Passwords.seedsId(marks.subList(0, x)))
                 : keys.computeIfAbsent(n, x -> Passwords.keyId(branches.subList(0, x)));
         }
+
+        boolean has(boolean device) { return !(device ? marks : branches).isEmpty(); }
 
         How how(boolean device, Style style, int number) {
             int n = device ? marks.size() : branches.size();
@@ -175,10 +188,17 @@ public final class Sites {
                 + h.number + '|' + h.seeds + '|' + h.of;
         }
 
-        /** The same as a second entry for the site, the same one on every computer (_beside in sites.py). */
+        /** The one or two passwords that the site may have by this version. */
+        List<How> hows() { return before == null ? List.of(now) : List.of(now, before); }
+
+        /** Of an entry that belongs to this one and this password, the same on every computer (_id in sites.py). */
+        String idOf(String what, How how) {
+            return Bytes.hex(Bytes.sha256((what + ' ' + id + ' ' + line(how)).getBytes(StandardCharsets.UTF_8))).substring(0, 16);
+        }
+
+        /** The same as a second entry for the site (_beside in sites.py). */
         Entry beside() {
-            String id = Bytes.hex(Bytes.sha256(("beside " + this.id + ' ' + line(now)).getBytes(StandardCharsets.UTF_8))).substring(0, 16);
-            return new Entry(id, site, asSecond(), now, before, (changed & ENDLESS) == ENDLESS ? changed - 1 : changed, gone);
+            return new Entry(idOf("beside", now), site, asSecond(), now, before, (changed & ENDLESS) == ENDLESS ? changed - 1 : changed, gone);
         }
 
         private String asSecond() {
@@ -192,19 +212,33 @@ public final class Sites {
             return login;
         }
 
-        /** Whether this version, which has lost to the other, has a password that the other tells nothing of, set later on a
-         * computer that did not have the newer everyday key yet. */
-        private boolean untoldBy(Entry won) {
-            if (gone || won.changed >> CLOCK <= changed >> CLOCK) return false;
+        /** An entry that says of this version that the site does not have this password (_answer in sites.py). */
+        Entry answer(How how) { return new Entry(idOf("answer", how), site, "", how, null, changed, true); }
+
+        /** The passwords that the site may have by this version, which has lost to the other, and that the other tells nothing
+         * of (_untold in sites.py). */
+        private List<How> untoldBy(Entry won, Set<String> answers) {
+            List<How> out = new ArrayList<>();
+            if (gone) return out;
+            for (How h : hows()) if (answers.contains(idOf("answer", h) + ' ' + changed)) return out;
+            boolean newerKey = won.changed >> CLOCK > changed >> CLOCK;
             long after = (changed & ENDLESS) - (won.changed & ENDLESS);
             // one that was removed is later than all that was known of then (put)
-            if (won.gone) return after > 0 || after == 0 && (won.changed & ENDLESS) != ENDLESS;
-            return after > 0 && !won.has(this);
+            if (won.gone) return newerKey && (after > 0 || after == 0 && (won.changed & ENDLESS) != ENDLESS) ? hows() : out;
+            boolean later = newerKey && after > 0 || after(won);    // the second only for one with an earlier key (merge)
+            int had = (won.before == null ? won.now : won.before).number;
+            for (How h : hows()) if (!h.isIn(won.hows()) && (h.number >= had || later && h == now)) out.add(h);
+            return out;
         }
 
-        /** Whether it has the password that the other one says is the site's, or is to be. */
-        private boolean has(Entry e) {
-            return e.now.equals(now) || e.now.equals(before);
+        /** This version, which has won, as one whose password is being changed: the site has the later or the earlier one, and
+         * only the person can say which.  Null if there are more than two (_both in sites.py). */
+        private Entry both(List<How> untold) {
+            List<How> all = new ArrayList<>(hows());
+            all.addAll(untold);
+            if (all.size() > 2) return null;
+            all.sort(Comparator.comparingInt((How h) -> h.number).thenComparingInt(h -> h.generation).thenComparing(Entry::line).reversed());
+            return new Entry(id, site, login, all.get(0), all.get(1), Math.min(changed + 1, changed | ENDLESS), gone);
         }
 
         /** Whether a list from an earlier key may add this one.  A made-up one could use up all the numbers of its site. */
@@ -333,11 +367,13 @@ public final class Sites {
         return free.get(new SecureRandom().nextInt(free.size()));
     }
 
-    /** A number that no entry has any more.  The highest one tells that it was used, unless that is the last there is. */
-    private void dropped(String site, How how) {
-        if (numbers(Passwords.NUMBER_MAX).getOrDefault(site, -1) != Passwords.NUMBER_MAX || entries.size() >= SITES_MAX) return;
-        Entry e = used(site, how.number);
-        entries.putIfAbsent(e.id, e);
+    /** The site has the password `left` and not `how`.  That is written down unless the numbers say it (untoldBy), also so that
+     * the number is not given out again. */
+    private void givenUp(Entry e, How how, How left) {
+        if (how.number < left.number && numbers(Passwords.NUMBER_MAX).getOrDefault(e.site, -1) != Passwords.NUMBER_MAX
+            || entries.size() >= SITES_MAX) return;
+        Entry answer = e.answer(how);
+        entries.put(answer.id, answer);
     }
 
     private static String newId() {
@@ -367,17 +403,68 @@ public final class Sites {
 
     public Entry done(String id) throws Trouble {
         Entry e = need(id);
-        if (e.before != null) dropped(e.site, e.before);
+        if (e.before != null) givenUp(e, e.before, e.now);
         return put(e, e.login, e.now, null, false);
     }
 
     public Entry undo(String id) throws Trouble {
         Entry e = need(id);
         if (e.before == null) return e;
-        // somebody may have seen the new one, so its number stays used up
-        if (e.now.number > e.before.number && entries.size() < SITES_MAX) put(e.named(newId()), "", e.now, null, true);
-        dropped(e.site, e.now);
+        givenUp(e, e.now, e.before);
         return put(e, e.login, e.before, null, false);
+    }
+
+    /** How each password is made that the site could have, the likeliest first and no more than `most` (could_be in sites.py).
+     * `more`: other everyday keys that this phone has. */
+    List<How> couldBe(String id, Now now, List<How> more, int most) throws Trouble {
+        Entry e = need(id);
+        List<How> there = new ArrayList<>(), told = new ArrayList<>(), all = new ArrayList<>(e.hows()), out = new ArrayList<>(e.hows());
+        for (Entry x : entries.values()) if (x.site.equals(e.site)) there.addAll(x.hows());
+        for (How h : there) if (!h.of.equals(UNKNOWN)) told.add(h);
+        told.sort(Comparator.comparingInt((How h) -> h.number).reversed());
+        for (How h : told) if (!h.isIn(out)) out.add(h);
+        all.addAll(there);
+        for (boolean device : new boolean[] {false, true}) if (now.has(device)) all.add(now.how(device, Style.LONG, 0));
+        all.addAll(more);
+        for (Entry x : entries.values()) all.addAll(x.hows());
+        Map<String, How> keys = new LinkedHashMap<>();
+        for (How h : all) if (!h.of.equals(UNKNOWN)) keys.putIfAbsent(h.of, h);
+        List<How> order = new ArrayList<>(keys.values());
+        order.sort(Comparator.comparing(h -> h.device != e.now.device));
+        List<Style> styles = new ArrayList<>(Arrays.asList(Style.values()));
+        styles.sort(Comparator.comparing(s -> s != e.now.style));
+        int top = 0;
+        for (How h : there) top = Math.max(top, h.number);
+        List<How> given = new ArrayList<>(out);
+        for (How key : order) for (Style s : styles) for (int i = top; i >= 0 && out.size() < most; i--) {
+            How h = key.with(s, i);
+            if (!h.isIn(given)) out.add(h);
+        }
+        for (int i = top + 1; i <= Passwords.NUMBER_MAX && out.size() < most; i++)      // for a list that was lost and begun anew
+            for (How key : order) for (Style s : styles) out.add(key.with(s, i));
+        return out.size() > most ? out.subList(0, most) : out;
+    }
+
+    /** The site has this password, whatever the list said. */
+    public Entry settle(String id, How how) throws Trouble {
+        Entry e = need(id);
+        for (How h : e.hows()) if (!h.isIn(List.of(how))) givenUp(e, h, how);
+        e = put(e, e.login, how, null, false);
+        tidy();
+        return e;
+    }
+
+    /** What was put beside an entry for safety is of no more use while the entry itself has it.  It is not marked as removed: on
+     * another computer the entry may have another password, and there it still is.  The ids of what went. */
+    private List<String> tidy() {
+        List<String> out = new ArrayList<>();
+        for (Entry e : shown()) for (How h : e.hows()) {
+            Entry b = entries.get(e.idOf("beside", h));
+            if (b == null || b.gone) continue;
+            entries.remove(b.id);
+            out.add(b.id);
+        }
+        return out;
     }
 
     /** It stays as a number that is never given out again. */
@@ -391,8 +478,9 @@ public final class Sites {
     /** Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
      * `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
      * it, so such a list may add sites, and changes nothing about one that is here already.  If it says that one got
-     * another password later, that may be so, and it is added beside the one here.  So is one that was set on a computer
-     * before it had the newer key, or it would be lost. */
+     * another password, that may be so, and it is added beside the one here.  So is one that was set on a computer
+     * before it had the newer key, or it would be lost.  Of two that were set with the same key both are kept in the one
+     * entry, until the person says which one the site has. */
     int merge(Sites other, boolean earlier) {
         int n = 0;
         // of a site that is neither here nor added, an earlier key tells nothing: it could fill the list unseen
@@ -405,16 +493,27 @@ public final class Sites {
         });
         Map<List<Object>, String> same = new HashMap<>();
         for (Entry e : shown()) same.put(e.what(), e.id);
-        List<Entry> untold = new ArrayList<>();
+        List<Entry> beside = new ArrayList<>();
+        Set<String> answers = new HashSet<>(), had = new HashSet<>(entries.keySet());
+        for (Sites s : List.of(this, other)) for (Entry e : s.entries.values()) if (e.gone) answers.add(e.id + ' ' + e.changed);
         for (Entry e : other.entries.values()) {
-            Entry mine = entries.get(e.id);
-            if (mine != null && !earlier) {
-                Entry won = e.after(mine) ? e : mine, lost = won == e ? mine : e;
-                if (lost.untoldBy(won)) untold.add(lost.beside());
-            }
-            if (earlier && mine != null && !mine.gone && (e.after(mine) && !mine.has(e) || e.untoldBy(mine))) {
-                e = e.beside();
-                mine = entries.get(e.id);
+            Entry mine = entries.get(e.id), both = null;
+            if (mine != null && !(earlier && mine.gone)) {
+                Entry won = !earlier && e.after(mine) ? e : mine, lost = won == e ? mine : e;
+                List<How> untold = lost.untoldBy(won, answers);
+                if (!untold.isEmpty()) {
+                    if (!earlier && !won.gone && won.changed >> CLOCK == lost.changed >> CLOCK) both = won.both(untold);
+                    Entry second = (untold.contains(lost.now) ? lost
+                        : new Entry(lost.id, lost.site, lost.login, untold.get(0), null, lost.changed, lost.gone)).beside();
+                    if (both != null) {
+                        e = both;
+                    } else if (earlier) {
+                        e = second;
+                        mine = entries.get(e.id);
+                    } else {
+                        beside.add(second);
+                    }
+                }
             }
             if (earlier && (mine != null || !e.isAddable() || same.containsKey(e.what()))) continue;
             String twin = e.gone ? null : same.get(e.what());
@@ -427,15 +526,14 @@ public final class Sites {
                 same.put(e.what(), id);
                 continue;
             }
-            if (mine == null ? entries.size() >= SITES_MAX : !e.after(mine)) continue;
+            // at the end of time no date is later
+            if (mine == null ? entries.size() >= SITES_MAX
+                : !e.after(mine) && (both == null || e.json().equals(mine.json()))) continue;
             entries.put(e.id, e);
             if (!e.gone || mine != null && !mine.gone) n++;
         }
-        for (Entry e : untold) if (entries.size() < SITES_MAX && entries.putIfAbsent(e.id, e) == null) n++;
-        for (Entry e : new ArrayList<>(entries.values())) {     // what was put beside it for safety is of no more use once the entry itself has it
-            Entry b = entries.get(e.beside().id);
-            if (b != null && !b.gone && !e.gone && e.has(b)) entries.put(b.id, new Entry(b.id, b.site, "", b.now, null, Math.min(b.changed + 1, b.changed | ENDLESS), true));
-        }
+        for (Entry e : beside) if (entries.size() < SITES_MAX && entries.putIfAbsent(e.id, e) == null) n++;
+        for (String id : tidy()) if (!had.contains(id)) n--;
         for (Passkey e : other.passkeys.values()) {
             Passkey mine = passkeys.get(e.id);
             // the one change there is takes it away, which an earlier key may not
@@ -477,7 +575,7 @@ public final class Sites {
     /** An entry that only keeps this number from being given out again, the same on every computer (_used in sites.py). */
     private static Entry used(String site, int number) {
         byte[] hash = Bytes.sha256(("used " + site + ' ' + number).getBytes(StandardCharsets.UTF_8));
-        return new Entry(Bytes.hex(hash).substring(0, 16), site, "", new How(false, Style.LONG, 0, number, 1, "00".repeat(Passwords.ID)), null, 1, true);
+        return new Entry(Bytes.hex(hash).substring(0, 16), site, "", new How(false, Style.LONG, 0, number, 1, UNKNOWN), null, 1, true);
     }
 
     /** What the everyday passwords in the list are made with. */

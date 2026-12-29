@@ -410,6 +410,19 @@ public final class Main {
             same(n + " " + json(mine), want.get(2) + " " + want.get(3), "and from an earlier key");
             right.merge(left, false);
             if (!json(left).equals(json(right))) differ++;
+            want = lines("could" + i + ".json");
+            Sites.Now now = new Sites.Now(2, keys, List.of(unhex(want.get(0))));
+            for (int j = 1; j < want.size(); j += 3) {
+                String id = want.get(j);
+                Sites told = Sites.carried(a, keys);
+                told.merge(Sites.carried(b, keys), false);
+                List<Sites.How> could = told.couldBe(id, now, List.of(), 60);
+                List<Object> all = new ArrayList<>();
+                for (Sites.How h : could) all.add(h.json());
+                same(Json.write(all), want.get(j + 1), "what a password could be");
+                told.settle(id, could.get(could.size() / 3));
+                same(json(told).replaceFirst("(\"id\":\"" + id + "\".*?\"changed\":)[0-9]+", "$10"), want.get(j + 2), "and which it is");
+            }
         }
         same(differ, 0, "lists that are not the same after merging");
     }
@@ -1114,6 +1127,24 @@ public final class Main {
         same(phone.password(now, true), first, "the password the site still has");
         check(!phone.password(now, false).equals(first), "and the new one");
         trouble(What.HAVE_KEY, () -> phone.fetchKey(device(1, null, asked), newer, false));
+
+        // the site has neither of the two
+        Keep stuck = Keep.read(phone.secrets());
+        stuck.load(phone.sealedList());
+        List<Sites.How> could = stuck.couldBe(e.id, 40);
+        same(could.size(), 40, "as many as were asked for");
+        for (Sites.How h : could) {
+            check(!h.isIn(now.hows()), "another one");
+            if (!h.device) check(!first.equals(stuck.password(e.site, h)), "that can be made here");
+        }
+        Sites.How found = could.get(3);
+        stuck.sites().settle(e.id, found);
+        stuck.sealedList();
+        stuck = Keep.read(stuck.secrets());
+        stuck.load(phone.sealedList());
+        stuck.sites().settle(e.id, found);
+        same(stuck.sites().get(e.id).hows(), List.of(found), "the one the site has");
+        same(stuck.password(e.site, found).length() >= 16, true, "its key is still here");
 
         // kept and read again; the earlier key goes once nothing needs it
         Keep read = Keep.read(phone.secrets());

@@ -113,6 +113,10 @@ keys, the seed or the device-only passwords, because those aren't on the phone.
 It's the same if somebody takes the phone while the app is open, or a program has completely taken
 it over. They can get the everyday key from memory, as they could on a computer.
 
+If a password doesn't work at the site, choose It doesn't work under it. The app shows the other ones
+that site could have, as on the computer ([PASSWORDS.md](PASSWORDS.md) section 4), and you say which
+one worked.
+
 Sometimes the app can't open what it keeps, for instance because you removed the phone's lock. Then
 it offers to start over. Connect it again and it gets the sites back from the device.
 
