@@ -82,7 +82,7 @@ HELP = {
         ('Where are the passwords kept?', 'Nowhere. Each one is worked out anew from the everyday key and the name of the '
                                           'site, so there is no vault to steal or to lose.'),
         ('What if the list is lost?', 'Add the same sites again and the same passwords come back. One that was changed '
-                                      'since comes back by choosing Change password until it fits. A copy avoids '
+                                      'since is under It doesn\'t work, at the site\'s entry. A copy avoids '
                                       'that. Backup, at the bottom of the page, makes one.'),
         ('How do I come from another password manager?', 'Choose Move from another app at the bottom of the page. It takes the names of '
                                                         'the sites from the old one, and you change them one by one.'),
@@ -93,7 +93,9 @@ HELP = {
         ('Can a false site get a password?', 'Yes, if it is pasted there, and then only the password of the site it was '
                                              'copied for. The browser extension fills in at the right address only. '
                                              'The Device page has it, under In the browser.'),
-        ('A site refuses the password', 'Some allow no dashes, or no more than 16 characters. Choose The site won\'t accept it, '
+        ('A password does not work', 'Perhaps it was changed on another computer, or a change was never finished. Choose '
+                                     'It doesn\'t work, and the app shows the others that the site could have.'),
+        ('A site refuses a new password', 'Some allow no dashes, or no more than 16 characters. Choose The site won\'t accept it, '
                                         'and then a kind that it takes.'),
         ('Two accounts at one site', 'Add the site twice, with a different name to sign in with. Each gets its own '
                                      'password.'),
@@ -284,7 +286,11 @@ STANDS = {
     'closed': 'It was closed.',
 }
 DEVICE_ONLY = 'Make it [[device only]], for a bank and the like'
-CHANGE = 'Set the new password at the site, where it may ask for the old one too. Then come back and say it is done.'
+CHANGE = ('Set the new password at the site, where it may ask for the old one too. Then come back and say it is done. If you changed it '
+          'on another computer already, just say which one the site has.')
+TRIES = ('These are the other passwords this site could have, the likeliest first. Try them one at a time, as a site may lock you out after '
+         'too many wrong ones. The app tries nothing by itself. If none of them works, have the site reset your password and choose '
+         'Change password here.')
 EVERYDAY = 'The [[everyday key]] lets this computer sign in without the device, and makes most passwords.'
 DEVICE_TOO = 'The device has to approve it too.'
 PASSWORD_TOO = 'It also takes the password of the seed on this computer.'

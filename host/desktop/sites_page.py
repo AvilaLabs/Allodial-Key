@@ -6,6 +6,7 @@ A device-only password, or one from an everyday key this computer no longer has,
 import contextlib
 import json
 import os
+from itertools import islice
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
@@ -21,6 +22,7 @@ from .computers import Book
 from .page import Worker, local_path, shown
 
 IDENTITY = 0
+TRIES = 5       # passwords that a site could have, shown at a time
 
 
 class NeedsKey(Exception):
@@ -48,6 +50,7 @@ class Passwords(QObject, Worker):
         self._home, self._store_kind, self._key = home, store, key
         self._state, self._list, self._chosen, self._note = 'looking', [], '', ''
         self._added, self._copied, self._revealed = '', ('', ''), ('', '', '')
+        self._tries = []            # how those are made that are shown for the chosen one
         self._again, self._saved, self._came, self._needs, self._wants = {}, False, -1, None, None
         self._carried = (carry.NEVER, 0)
         self._backup, self._export, self._waiting = {}, '', []     # the last is for the thread at work only
@@ -67,6 +70,8 @@ class Passwords(QObject, Worker):
     passkeyText = Property('QVariantList', lambda self: shown(words.PASSKEY), constant=True)
     oldPasskeyText = Property('QVariantList', lambda self: shown(words.PASSKEY_OLD), constant=True)
     changeText = Property('QVariantList', lambda self: shown(words.CHANGE), constant=True)
+    triesText = Property(str, lambda self: words.TRIES, constant=True)
+    tries = Property('QVariantList', lambda self: [h['kind'] for h in self._tries], notify=changed)
     state = Property(str, lambda self: self._state, notify=changed)
     note = Property(str, lambda self: self._note, notify=changed)
     sites = Property('QVariantList', lambda self: self._list, notify=changed)
@@ -89,7 +94,7 @@ class Passwords(QObject, Worker):
     @Slot(str)
     def choose(self, entry_id: str):
         self._chosen, self._added = '' if entry_id == self._chosen else entry_id, ''
-        self._note = self._error = ''
+        self._note, self._error, self._tries = '', '', []
         self._key.clearError()
         self.hide()
 
@@ -143,6 +148,35 @@ class Passwords(QObject, Worker):
     @Slot(str)
     def undo(self, entry_id: str):
         self._do(lambda sites, now: sites.undo(entry_id))
+
+    @Slot(str)
+    def doesNotWork(self, entry_id: str):
+        """Show the other passwords that the site could have, or some more of them."""
+        most = len(self._tries) + TRIES
+
+        def work(sites, now):
+            store = make_store(self._store_kind, self._home)
+            keys = [(g, b) for g in sorted({now.generation, *replace.kept(store)}, reverse=True) for b in replace.keys(store, g)]
+            more = [dict(S.Now(g, b).how(S.EVERYDAY), kind=S.EVERYDAY) for g, b in keys]
+            known = 2 if _there(sites, entry_id)['before'] else 1      # those it says itself are on the page already
+            return list(islice(sites.could_be(entry_id, now, more), known, known + most))
+        self._do(work, save=False, tries=True)
+
+    @Slot()
+    def noTries(self):
+        self._tries = []
+        self.hide()
+
+    @Slot(str, int)
+    def works(self, entry_id: str, n: int):
+        """The site has this one of them."""
+        how = self._tries[n]
+
+        def work(sites, now):
+            _there(sites, entry_id)
+            sites.settle(entry_id, how)
+            return 'The list has that one now.'
+        self._do(work, say=True)
 
     @Slot(str)
     def remove(self, entry_id: str):
@@ -354,7 +388,8 @@ class Passwords(QObject, Worker):
             raise NeedsKey(generation, raw)
         return S.opened_by(keys, lambda b: _open(raw, b, generation))[1]
 
-    def _do(self, act, save: bool = True, choose: bool = False, say: bool = False, again=None, first=None, instead: bool = False):
+    def _do(self, act, save: bool = True, choose: bool = False, say: bool = False, again=None, first=None, instead: bool = False,
+            tries: bool = False):
         """Open the list, do something with it, and keep it.  `act` gets the list, and what
         a password would be made with now.  `first`: what to do before anything is opened.
         `instead`: go on with an empty list if the one here is damaged."""
@@ -404,20 +439,23 @@ class Passwords(QObject, Worker):
                 self._saved = True
             self.seen.emit(json.dumps({'state': 'list', 'sites': _rows(sites, now, self._waiting),
                                        'backup': backup,
-                                       **({'chosen': out} if choose else {}), **({'note': out} if say else {})}))
+                                       **({'chosen': out} if choose else {}), **({'note': out} if say else {}),
+                                       **({'tries': out} if tries else {'tries': []} if save else {})}))
         if self._busy:
             return
         name = os.urandom(4).hex()
-        self._again = {name: again or (lambda: self._do(act, save, choose, say))}
+        self._again = {name: again or (lambda: self._do(act, save, choose, say, tries=tries))}
         self._note = ''
         self._key.clearError()
         self._work(work, 'list')
 
     def _make(self, entry_id: str, which: str, use: str):
-        """Make a password, here or on the device."""
+        """Make a password, here or on the device.  `which`: now, before, or `try` and which of those that it could be."""
+        tries = self._tries
+
         def act(sites, now):
             e = sites.entries[entry_id]
-            how = e['before'] if which == 'before' else e['now']
+            how = tries[int(which[4:])] if which.startswith('try ') else e['before'] if which == 'before' else e['now']
             if how['kind'] == S.DEVICE:
                 self.made.emit(entry_id, which, 'device ' + use, json.dumps([e['site'], how]))
                 return
@@ -484,6 +522,7 @@ class Passwords(QObject, Worker):
         out = json.loads(text)
         self._state, self._list = out['state'], out['sites']
         self._note, self._backup = out.get('note', ''), out.get('backup', {})
+        self._tries = out.get('tries', self._tries)
         if 'chosen' in out:
             self._chosen = self._added = out['chosen']
 
@@ -504,6 +543,13 @@ class Passwords(QObject, Worker):
             self._on_synced(came)
         if saved:
             self._key.carry()
+
+
+def _there(sites, entry_id: str) -> dict:
+    e = sites.entries.get(entry_id)
+    if not e or e['gone']:
+        raise S.SitesError('The list has changed. Look again.')
+    return e
 
 
 def _sites(n: int, what: str) -> str:

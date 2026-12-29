@@ -203,6 +203,7 @@ Item {
             readonly property bool passkey: modelData.kind === 'passkey'
             readonly property bool waits: modelData.kind === 'move'         // in the old app only
             readonly property bool moving: modelData.due === 'moving'       // it has its new password here, and not yet at the site
+            readonly property bool trying: chosen && page.list.tries.length > 0
             width: rows.width
             implicitHeight: inside.implicitHeight + (chosen ? 28 : 8)
             radius: 12
@@ -252,7 +253,7 @@ Item {
                     Words { visible: row.changing; words: page.list.changeText; Layout.fillWidth: true }
                     Said { visible: row.waits; text: page.list.toMoveText; color: Theme.mid }
                     Said { visible: row.moving; text: page.list.movingText; color: Theme.mid }
-                    Said { visible: !row.changing && !row.moving && !row.waits && page.list.added === row.modelData.id; text: page.list.addedText; color: Theme.mid }
+                    Said { visible: !row.changing && !row.moving && !row.waits && !row.trying && page.list.added === row.modelData.id; text: page.list.addedText; color: Theme.mid }
                     Password { visible: row.changing; site: row.modelData; which: 'before'; label: 'Old' }
                     Words { visible: row.passkey; words: row.modelData.due === 'old' ? page.list.oldPasskeyText : page.list.passkeyText; Layout.fillWidth: true }
                     Password { visible: !row.passkey && !row.waits; site: row.modelData; label: row.changing || row.moving ? 'New' : '' }
@@ -263,6 +264,28 @@ Item {
                         spacing: 8
                         Pill { text: 'The site has the new one'; enabled: !page.working; onClicked: page.list.done(row.modelData.id) }
                         Pill { plain: true; text: 'Keep the old one'; enabled: !page.working; onClicked: page.list.undo(row.modelData.id) }
+                        Pill { visible: !row.trying; plain: true; text: 'Neither works'; enabled: !page.working; onClicked: page.list.doesNotWork(row.modelData.id) }
+                    }
+                    // the others that the site could have
+                    Said { visible: row.trying; text: page.list.triesText; color: Theme.mid; Layout.topMargin: 6 }
+                    Repeater {
+                        model: row.trying ? page.list.tries.length : 0
+                        RowLayout {
+                            id: one
+                            required property int index
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Password { site: row.modelData; which: 'try ' + one.index; label: String(one.index + 1) }
+                            Text { visible: page.list.tries[one.index] === 'device'; text: 'device only'; textFormat: Text.PlainText; color: Theme.dim; font.pixelSize: 13 }
+                            Pill { plain: true; text: 'This one worked'; Accessible.name: 'Password ' + (one.index + 1) + ' worked'; enabled: !page.working; onClicked: page.list.works(row.modelData.id, one.index) }
+                        }
+                    }
+                    RowLayout {
+                        visible: row.trying
+                        Layout.leftMargin: -18
+                        spacing: 0
+                        Pill { plain: true; text: 'Show more'; enabled: !page.working; onClicked: page.list.doesNotWork(row.modelData.id) }
+                        Pill { plain: true; text: 'Close'; Accessible.name: 'Close these'; onClicked: page.list.noTries() }
                     }
                     Flow {
                         visible: row.waits || (row.moving && !actions.styles)
@@ -293,6 +316,7 @@ Item {
                             enabled: !page.working
                             onClicked: page.list.setDeviceOnly(row.modelData.id, row.modelData.kind !== 'device')
                         }
+                        Pill { visible: !row.passkey && !row.trying; plain: true; text: 'It doesn\'t work'; enabled: !page.working; onClicked: page.list.doesNotWork(row.modelData.id) }
                         Pill {
                             visible: !row.passkey
                             plain: true

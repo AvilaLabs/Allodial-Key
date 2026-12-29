@@ -303,6 +303,77 @@ class Page(D.Page):
         self.assertEqual(self.page.due, 1)
         self.assertEqual(self.dev.calls.count(('everyday', 0)), 1)
 
+    def test_one_that_does_not_work(self):
+        """The list says one thing and the site another.  The page shows what else it could be, and keeps what the person finds."""
+        self.start()
+        a = self.add('a.example')
+        self.page.change(a)
+        self.ready()
+        self.page.done(a)       # said too soon: the site still has the first one
+        self.ready()
+        before = S.read(self.home)
+        self.click('It doesn\'t work')
+        self.ready()
+        self.assertTrue(self.shown('text', words.TRIES))
+        self.assertEqual((len(self.page.tries), len([b for b in self.shown('text', 'This one worked') if b.property('plain')])), (5, 5))
+        self.picture('passwords-tries')
+        self.assertEqual(S.read(self.home), before)     # looking changes nothing
+        self.page.copy(a, 'try 0')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('a.example'))
+        self.page.show(a, 'try 1')
+        self.ready()
+        self.assertEqual((self.page.revealed, self.page.revealedText), (f'{a} try 1', everyday('a.example', 1, style=W.PLAIN)))
+        self.click('Show more')
+        self.ready()
+        self.assertEqual(len(self.page.tries), 10)
+        self.assertEqual(self.dev.calls.count(('password', 'a.example', 1, False)), 0)      # the device is asked for one at a time
+        n = self.page.tries.index('device')
+        self.page.copy(a, f'try {n}')
+        self.ready()
+        self.assertEqual(self.text_copied(), device('a.example', 1))
+        self.page.works(a, 0)
+        self.ready()
+        self.assertEqual((self.page.error, self.page.tries, self.row(a)['due']), ('', [], ''))
+        self.assertFalse(self.shown('text', words.TRIES))
+        self.page.copy(a, 'now')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('a.example'))
+        # the second one is not given out again, and while it is being changed neither of the two is among the others
+        self.page.change(a)
+        self.ready()
+        self.page.copy(a, 'now')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('a.example', 2))
+        self.click('Neither works')
+        self.ready()
+        self.picture('passwords-neither')
+        self.page.copy(a, 'try 0')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('a.example', 1))
+        self.click('Close')
+        self.assertEqual(self.page.tries, [])
+
+    def test_a_password_from_a_lost_list(self):
+        """Begun anew, the list has the first number only, and the site a later one."""
+        self.start()
+        a = self.add('a.example')
+        for _ in range(3):
+            self.page.doesNotWork(a)
+            self.ready()
+        found = []
+        for n, kind in enumerate(self.page.tries):
+            if kind == S.EVERYDAY:
+                self.page.copy(a, f'try {n}')
+                self.ready()
+                found.append(self.text_copied())
+        self.assertIn(everyday('a.example', 2), found)
+        self.page.works(a, [n for n, k in enumerate(self.page.tries) if k == S.EVERYDAY][found.index(everyday('a.example', 2))])
+        self.ready()
+        self.page.copy(a, 'now')
+        self.ready()
+        self.assertEqual(self.text_copied(), everyday('a.example', 2))
+
     def test_the_earlier_key_comes_sooner_than_the_page_is_done(self):
         """On a slow computer the page may still be ending when the device has answered."""
         self.start()
