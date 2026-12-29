@@ -92,9 +92,25 @@ device for that one.
 **The device carries it.** You'll want the same list on all your computers and your phone. There's
 no server to sync it, so the device takes it from one to the next. It keeps one encrypted copy
 (`main/list_store.c`), without opening it. When you unlock the device at a computer with the app
-open, or at a phone, the two lists are merged and both keep the result. If a site was changed on
-both sides, the later change is the one that's kept. You don't have to approve anything, and the app
-tells you when the device is missing something.
+open, or at a phone, the two lists are merged and both keep the result. You don't have to approve
+anything, and the app tells you when the device is missing something.
+
+**When a site was changed on both sides,** the later change is kept, but later doesn't always mean
+right. Say you change a password on your laptop, and before the two have synced you give the same
+site another name on your desktop. The desktop's version is the later one, and it still has the old
+password. The numbers show that something is missing here, since the laptop's password has a higher
+number than the one the desktop knew. So the merged entry keeps both passwords and looks like one
+you're in the middle of changing, with the new one and the one before. You try them at the site and
+say which one it has. If there are more than two, the others go beside it with "(2)" behind the
+name, as described below.
+
+Once you've said which one is right, the list also remembers that the other one isn't, as a removed
+entry with the date of the version you answered for. An old copy with that version can then be merged
+as often as you like without the question coming back. If another computer set that same password
+itself, its version has another date and you're asked again.
+
+An app from before this was added can read these lists and shows such an entry as one that's being
+changed. It still merges by date alone, so it can lose a password until you update it.
 
 Writing to flash memory wears it out, so the device takes 20 changes right away and then one every
 ten minutes. A change that has to wait goes over the next time.
@@ -117,10 +133,11 @@ device has, so a computer that switches off in the middle has it too.
 
 You may have replaced the everyday key because somebody stole it, and they could use the old one to
 make up a list. So a copy made with an earlier key can add sites, but it can't change anything about
-one you have already. If such a copy says that a site got another password later, the app can't know
+one you have already. If such a copy says that a site got another password, the app can't know
 if that was you on another computer, so it shows both. The one from the copy has "(2)" behind the
 name. The same happens if you gave a site a new password on a computer that didn't have the new key
-yet. When your computers have synced, the "(2)" goes away if the entry itself has that password. If
+yet. These two are never put into one entry, or a thief's password could end up as the new one of a
+site you use. When your computers have synced, the "(2)" goes away if the entry itself has that password. If
 it stays, one of the two is what the site has, and you can remove the other. A site you removed in
 the meantime can come back this way. A copy from an earlier key also can't fill up your list,
 because once the device's copy is half full the app adds nothing more from one.
@@ -194,8 +211,8 @@ A copy opens with the words you had when it was made. If you've replaced a seed 
 don't open it, so the app stops counting it and you should make another.
 
 **If you lose the list** and have no copy, add the same sites again. The first password for each comes back right
-away. If you had changed one, change it again as many times and you'll get back to it. Going back to the old
-password halfway through a change uses up a number too.
+away. If you had changed one since, choose It doesn't work at that site. The app then shows the ones with
+later numbers too (section 4).
 
 
 ## 4. Changing one
@@ -206,6 +223,19 @@ go back to the old password, or remove the site from the list and add it again. 
 merged, the highest number that either of them ever used counts. Numbers go up to 1023. You won't get
 there, but somebody with your everyday key could write that number into the list, and then the app
 picks any that is free.
+
+**When a password doesn't work,** the list and the site don't agree. Perhaps you changed it on a
+computer that never synced, or you said a change was done and the site hadn't taken it. Choose It
+doesn't work, and the app shows the other passwords this site could have. Every one of them can be
+made again, because nothing goes into them but your keys, the name of the site, the kind, the style
+and the number. First come the ones the list still knows of for that site, then every number up to
+the highest one used there, with each key and in each style, and after those the numbers that
+come next. You see five at a time and can ask for more. A device-only one is made when you ask for
+it, and you approve it on the device each time.
+
+The app doesn't try any of them for you. It can't talk to the site, and a site may lock you out after
+too many wrong passwords, so try them one at a time. When one works, say so, and the list keeps it.
+If none does, have the site reset your password and choose Change password.
 
 Some changes to your keys mean that you have to change passwords too. If you replace the everyday
 key because it was stolen, whoever has it can still make all the old everyday passwords. The list

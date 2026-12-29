@@ -14,7 +14,7 @@ An entry:
            two versions the later one counts, so somebody with an earlier key never comes after what is done with a later
            one, whatever time they write.  The clock may be wrong, and that is no harm: what is changed next is later than
            what it replaces (_later)
-  gone     removed.  Kept, so that its number is never given out again
+  gone     removed.  Kept, so that its number is never given out again.  One that a change ended with (_answer) also says so
 
 A passkey (docs/PASSKEYS.md) is an entry of its own kind: its id and site, the `user` number the site gave the account,
 which a sign-in has to bring and the seed cannot give again, the login, `generation`, `seeds` and `of` when it was made,
@@ -44,6 +44,7 @@ SIZE_MAX, SITES_MAX, LOGIN_MAX = 4_000_000, 5000, 100
 PASSKEYS_MAX, USER_MAX = 1000, 64
 CLOCK, ENDLESS = 43, (1 << 43) - 1      # the seconds in `changed`, and the last one there is
 EARLIER_NUMBER_MAX = 100    # what a list made with an earlier key may take of a site's numbers
+UNKNOWN = '00' * passwords.ID       # in the place of `of`, where only the number counts (_used)
 CARRIED, CARRIED_MAX = b'AKL1', 28608        # as the device keeps it (main/list_store.h)
 UNKNOWN_METHOD = -32601     # from a device whose software cannot carry a list
 
@@ -140,6 +141,9 @@ class Now:
     def __init__(self, generation: int, branches, marks=()):
         self.generation, self.branches, self.marks, self._known = generation, branches, marks, {}
 
+    def has(self, kind: str) -> bool:
+        return bool(self.branches if kind == EVERYDAY else self.marks)
+
     def _of(self, kind: str, seeds: int) -> str:
         """'' if it is not known"""
         if (kind, seeds) not in self._known:
@@ -214,9 +218,14 @@ def _addable(e: dict) -> bool:
     return not e['gone'] and max(h['number'] for h in (e['now'], e['before']) if h) <= EARLIER_NUMBER_MAX
 
 
+def _id(what: str, e: dict, how: dict) -> str:
+    """Of an entry that belongs to this one and this password, the same on every computer"""
+    return hashlib.sha256(f'{what} {e["id"]} {_text(how)}'.encode()).hexdigest()[:16]
+
+
 def _beside(e: dict) -> dict:
-    """The same as a second entry for the site, the same one on every computer"""
-    return dict(e, id=hashlib.sha256(f'beside {e["id"]} {_text(e["now"])}'.encode()).hexdigest()[:16],
+    """The same as a second entry for the site"""
+    return dict(e, id=_id('beside', e, e['now']),
                 login=f'{_cut(e["login"])} (2)'.strip(), changed=e['changed'] - (e['changed'] & ENDLESS == ENDLESS))
 
 
@@ -229,20 +238,46 @@ def signs_in(e: dict, others) -> str:
     return next((o['login'] for o in others if e['id'] != o['id'] and e['site'] == o['site'] and e['login'] == f'{_cut(o["login"])} (2)'.strip()), e['login'])
 
 
-def _has(e: dict, other: dict) -> bool:
-    """Whether it has the password that the other one says is the site's, or is to be."""
-    return other['now'] in (e['now'], e['before'])
+def _hows(e: dict) -> list:
+    """The one or two passwords that the site may have by this version"""
+    return [h for h in (e['now'], e['before']) if h]
 
 
-def _untold(won: dict, lost: dict) -> bool:
-    """Whether the version that lost has a password that the other tells nothing of, set later on a computer that did not have
-    the newer everyday key yet."""
-    if lost['gone'] or won['changed'] >> CLOCK <= lost['changed'] >> CLOCK:
-        return False
+def _in(how: dict, hows) -> bool:
+    """Whether one of these is the same password.  The number of the everyday key tells nothing of that which `of` does not."""
+    return any(all(h[k] == how[k] for k in ('kind', 'style', 'number', 'seeds', 'of')) for h in hows)
+
+
+def _answer(e: dict, how: dict) -> dict:
+    """An entry that says of this version that the site does not have this password.  It has the very date of the version,
+    so it says nothing of what another computer did with the same password (_untold)."""
+    return dict(e, id=_id('answer', e, how), now=how, before=None, gone=True, login='')
+
+
+def _untold(won: dict, lost: dict, answers) -> list:
+    """The passwords that the site may have by the version that lost, and that the other tells nothing of.  The version that
+    won may only have another name, or have gone back to the password before, on a computer that had not heard of the later
+    one.  Numbers go up, so one that is lower than that of the password it had is an old one.  `answers`: _answer() of what was
+    given up, by id and date.
+    A computer that did not have the newer everyday key yet may also have set one later than the winner, whatever its number."""
+    if lost['gone'] or any((_id('answer', lost, h), lost['changed']) in answers for h in _hows(lost)):
+        return []
+    newer_key = won['changed'] >> CLOCK > lost['changed'] >> CLOCK
     after = (lost['changed'] & ENDLESS) - (won['changed'] & ENDLESS)
     if won['gone']:         # later than all that was known of when it was removed (_later)
-        return after > 0 or after == 0 and won['changed'] & ENDLESS != ENDLESS
-    return after > 0 and not _has(won, lost)
+        return _hows(lost) if newer_key and (after > 0 or after == 0 and won['changed'] & ENDLESS != ENDLESS) else []
+    later = newer_key and after > 0 or _rank(lost) > _rank(won)     # the second only for one with an earlier key (merge)
+    had = (won['before'] or won['now'])['number']
+    return [h for h in _hows(lost) if not _in(h, _hows(won)) and (h['number'] >= had or later and h is lost['now'])]
+
+
+def _both(won: dict, untold: list):
+    """The version that won, as one whose password is being changed: the site has the later or the earlier one, and only the
+    person can say which.  None if there are more than two."""
+    hows = sorted(_hows(won) + untold, key=lambda h: (h['number'], h['generation'], _text(h)), reverse=True)
+    if len(hows) > 2:
+        return None
+    return dict(won, now=hows[0], before=hows[1], changed=min(won['changed'] + 1, won['changed'] | ENDLESS))
 
 
 def _numbers(entries, most: int = passwords.NUMBER_MAX) -> dict:
@@ -257,7 +292,7 @@ def _numbers(entries, most: int = passwords.NUMBER_MAX) -> dict:
 
 def _used(site: str, number: int) -> dict:
     """An entry that only keeps this number from being given out again, the same on every computer"""
-    how = {'kind': EVERYDAY, 'style': passwords.LONG, 'generation': 0, 'number': number, 'seeds': 1, 'of': '00' * passwords.ID}
+    how = {'kind': EVERYDAY, 'style': passwords.LONG, 'generation': 0, 'number': number, 'seeds': 1, 'of': UNKNOWN}
     return {'id': hashlib.sha256(f'used {site} {number}'.encode()).hexdigest()[:16], 'site': site, 'login': '', 'now': how,
             'before': None, 'gone': True, 'changed': 1}
 
@@ -307,11 +342,13 @@ class Sites:
             raise SitesError('This site has had too many passwords.')
         return secrets.choice([n for n in free if n > passwords.NUMBER_MAX // 2] or free)
 
-    def _dropped(self, site: str, how: dict):
-        """A number that no entry has any more.  The highest one tells that it was used, unless that is the last there is."""
-        if _numbers(self.entries.values()).get(site) == passwords.NUMBER_MAX and len(self.entries) < SITES_MAX:
-            e = _used(site, how['number'])
-            self.entries.setdefault(e['id'], e)
+    def _given_up(self, e: dict, how: dict, left: dict):
+        """The site has the password `left` and not `how`.  That is written down unless the numbers say it (_untold), also so
+        that the number is not given out again."""
+        if (how['number'] >= left['number'] or _numbers(self.entries.values()).get(e['site']) == passwords.NUMBER_MAX) \
+                and len(self.entries) < SITES_MAX:
+            answer = _answer(e, how)
+            self.entries[answer['id']] = answer
 
     def shown_passkeys(self) -> list:
         return sorted((e for e in self.passkeys.values() if not e['gone']), key=lambda e: (e['site'], e['login'], e['id']))
@@ -366,7 +403,7 @@ class Sites:
     def done(self, entry_id: str) -> dict:
         e = self.entries[entry_id]
         if e['before']:
-            self._dropped(e['site'], e['before'])
+            self._given_up(e, e['before'], e['now'])
         return self._put(e, before=None)
 
     def undo(self, entry_id: str) -> dict:
@@ -374,10 +411,46 @@ class Sites:
         e = self.entries[entry_id]
         if not e['before']:
             return e
-        if e['now']['number'] > e['before']['number'] and len(self.entries) < SITES_MAX:
-            self._put(dict(e, id=os.urandom(8).hex()), gone=True, before=None, login='')
-        self._dropped(e['site'], e['now'])
+        self._given_up(e, e['now'], e['before'])
         return self._put(e, now=e['before'], before=None)
+
+    def could_be(self, entry_id: str, now: Now, more=()):
+        """How each password is made that the site could have, the likeliest first: what the list says, what it says no more, and
+        then every number that was ever used there, with each key that this list or this computer knows of.  After those come the
+        numbers past them, for a list that was lost and begun anew.  `more`: such keys, as Now.how() gives them, each with its
+        `kind`."""
+        e, given = self.entries[entry_id], []
+        there = [h for x in self.entries.values() if x['site'] == e['site'] for h in _hows(x)]
+        for h in _hows(e) + sorted((h for h in there if h['of'] != UNKNOWN), key=lambda h: h['number'], reverse=True):
+            if not _in(h, given):
+                given.append(h)
+                yield h
+        keys = []
+        for h in [*_hows(e), *there, *(dict(now.how(k), kind=k) for k in (EVERYDAY, DEVICE) if now.has(k)), *more,
+                  *(h for x in self.entries.values() for h in _hows(x))]:
+            if h['of'] != UNKNOWN and h['of'] not in [k['of'] for k in keys]:
+                keys.append({k: h[k] for k in ('kind', 'generation', 'seeds', 'of')})
+        keys.sort(key=lambda k: k['kind'] != e['now']['kind'])
+        styles, top = sorted(passwords.STYLES, key=lambda s: s != e['now']['style']), max(h['number'] for h in there)
+        for key in keys:
+            for s in styles:
+                for n in range(top, -1, -1):
+                    if not _in(how := _how(dict(key, style=s, number=n)), given):
+                        yield how
+        for n in range(top + 1, passwords.NUMBER_MAX + 1):
+            for key in keys:
+                for s in styles:
+                    yield _how(dict(key, style=s, number=n))
+
+    def settle(self, entry_id: str, how: dict) -> dict:
+        """The site has this password, whatever the list said."""
+        e = self.entries[entry_id]
+        for h in _hows(e):
+            if not _in(h, [how]):
+                self._given_up(e, h, how)
+        e = self._put(e, now=_how(how), before=None)
+        self._tidy()
+        return e
 
     def rename(self, entry_id: str, login: str) -> dict:
         return self._put(self.entries[entry_id], login=clean_login(login))
@@ -394,8 +467,9 @@ class Sites:
         """Take what the other list has that this one has not, or has older.  How many sites that adds or changes.
         `earlier`: it was sealed with an earlier everyday key.  That one was replaced perhaps because somebody else has
         it, so such a list may add sites, and changes nothing about one that is here already.  If it says that one got
-        another password later, that may be so, and it is added beside the one here.  So is one that was set on a computer
-        before it had the newer key, or it would be lost."""
+        another password, that may be so, and it is added beside the one here.  So is one that was set on a computer
+        before it had the newer key, or it would be lost.  Of two that were set with the same key both are kept in the one
+        entry, until the person says which one the site has."""
         # of a site that is neither here nor added, an earlier key tells nothing: it could fill the list unseen
         n, sites = 0, {e['site'] for e in self.entries.values()} | {e['site'] for e in other.entries.values() if _addable(e)}
         used = _numbers([e for e in other.entries.values() if not earlier or e['site'] in sites],
@@ -403,16 +477,23 @@ class Sites:
         for site, most in _numbers(self.entries.values()).items():
             used[site] = max(most, used.get(site, 0))
         same = {(e['site'], e['login'], str(e['now'])): e['id'] for e in self.shown()}
-        untold = []
+        answers = {(e['id'], e['changed']) for s in (self, other) for e in s.entries.values() if e['gone']}
+        beside, had = [], set(self.entries)
         for i, e in other.entries.items():
-            mine = self.entries.get(i)
-            if mine and not earlier:
-                won, lost = sorted((mine, e), key=_rank, reverse=True)
-                if _untold(won, lost):
-                    untold.append(_beside(lost))
-            if earlier and mine and not mine['gone'] and (_rank(e) > _rank(mine) and not _has(mine, e) or _untold(mine, e)):
-                e = _beside(e)
-                i, mine = e['id'], self.entries.get(e['id'])
+            mine, both = self.entries.get(i), None
+            if mine and not (earlier and mine['gone']):
+                won, lost = (mine, e) if earlier else sorted((mine, e), key=_rank, reverse=True)
+                if untold := _untold(won, lost, answers):
+                    if not earlier and not won['gone'] and won['changed'] >> CLOCK == lost['changed'] >> CLOCK:
+                        both = _both(won, untold)
+                    second = _beside(lost if lost['now'] in untold else dict(lost, now=untold[0], before=None))
+                    if both:
+                        e = both
+                    elif earlier:
+                        e = second
+                        i, mine = e['id'], self.entries.get(e['id'])
+                    else:
+                        beside.append(second)
             if earlier and (mine or not _addable(e) or (e['site'], e['login'], str(e['now'])) in same):
                 continue
             twin = None if e['gone'] else same.get((e['site'], e['login'], str(e['now'])))
@@ -424,17 +505,14 @@ class Sites:
                 continue
             if mine is None and len(self.entries) >= SITES_MAX:
                 continue
-            if mine is None or _rank(e) > _rank(mine):
+            if mine is None or _rank(e) > _rank(mine) or both and e != mine:      # at the end of time no date is later
                 self.entries[i] = e
                 n += not (e['gone'] and (mine is None or mine['gone']))
-        for e in untold:
+        for e in beside:
             if e['id'] not in self.entries and len(self.entries) < SITES_MAX:
                 self.entries[e['id']] = e
                 n += 1
-        for e in list(self.entries.values()):       # what was put beside it for safety is of no more use once the entry itself has it
-            b = self.entries.get(_beside(e)['id'])
-            if b and not b['gone'] and not e['gone'] and _has(e, b):
-                self.entries[b['id']] = dict(b, gone=True, before=None, login='', changed=min(b['changed'] + 1, b['changed'] | ENDLESS))
+        n -= sum(i not in had for i in self._tidy())
         for i, e in other.passkeys.items():
             mine = self.passkeys.get(i)
             if mine is None and len(self.passkeys) >= 2 * PASSKEYS_MAX or earlier and (mine or e['gone']):       # the one change there is takes it away
@@ -448,6 +526,12 @@ class Sites:
                 e = _used(site, most)       # it was in a version that has lost to another
                 self.entries[e['id']] = e
         return n
+
+    def _tidy(self) -> list:
+        """What was put beside an entry for safety is of no more use while the entry itself has it.  It is not marked as removed: on
+        another computer the entry may have another password, and there it still is.  The ids of what went."""
+        out = [_id('beside', e, how) for e in self.shown() for how in _hows(e)]
+        return [i for i in out if i in self.entries and not self.entries[i]['gone'] and self.entries.pop(i)]
 
     def take(self, carried: 'Sites', earlier: bool) -> int:
         """merge() with the list on the device.  Whoever has an earlier key could fill this one until the device can carry it no
