@@ -697,3 +697,75 @@ one, and the app tells you so when it asks. It can't pass for a site that way, b
 you just started it yourself.
 
 The browser extension doesn't do this. The app has to be open.
+
+## 13. Showing the list of sites
+
+The program `program:allodial-suite` can show your list of sites and send you to the app for one of
+them. It never gets a password or anything that makes one. No site can ask for this, and no other
+program can.
+
+A program can't prove its name, but this one has to prove that it got the encryption key of that name
+(section 12), which you approved then. With `key_g` the newest of those keys, it makes
+
+    ask    = TH("authority/v0/sites-ask", key_g)
+    proof  = HMAC-SHA256(ask, everything between the "?" and "&proof=")
+
+and links to the app.
+
+`http://127.0.0.1:47110/authorize?action=sites&context=program:allodial-suite&to=<public key>&return=<address>&list=<lists>&time=<seconds>&random=<32 hex digits>&proof=<64 hex digits>`
+
+`to` and `return` are those of section 12, with a new key pair each time. `time` is the time in
+seconds since 1970. `proof` comes last. The page with the link has to use the same host name as the
+link, `127.0.0.1` or `localhost`.
+
+`list` has the copies of the list that the program keeps, in base64url without padding and with commas
+between them, or nothing. Each has the form in which the device carries the list ([PASSWORDS.md](PASSWORDS.md) section 3),
+of up to 44,000 bytes, and together they have up to 60,000 characters. The app merges them into its own list as it
+does with the device's.
+
+**When a request counts.** The proof has to be right, the time within two minutes of the app's clock,
+and the app must not have answered the request before. It writes down the ones it answered, so setting
+the clock back doesn't bring one back. If any of that is wrong, nothing happens in the app, and the
+browser shows the same page whatever the reason was. So whoever asks without the proof doesn't learn
+if there's a list or if you ever said yes. After you replace the everyday key, or add a seed, the
+program has to ask for its new encryption key first.
+
+The app asks you the first time. After that it answers without a question until you replace the
+everyday key or take the yes back on the Passwords page, under Backup.
+
+**The answer** comes back like the one in section 12, behind `#allodial-key=`, in base64url without
+padding, or as `denied`. It's sealed the same way too, with the tag `authority/v0/sites-answer` in the
+place of `authority/v0/key-answer` and this inside.
+
+    00 || be32(length) || the list || JSON
+
+The list is sealed for the app, and the program only keeps it and sends it along the next time. The
+JSON is what it can show.
+
+| Field | What it says |
+|---|---|
+| `entries` | for each entry `id`, `site`, `login`, `kind` (`everyday` or `device`), `changed` in seconds since 1970, `changing` if you're in the middle of changing it, `old` if it was made with a key or a seed that was replaced, and `passkey` |
+| `waiting` | how many sites still have to be moved from an old app |
+| `unread` | how many of the lists that came along couldn't be read here, because this computer doesn't have the key with that number, or the list is from a newer version of the app. They may be fine, so the program should keep them |
+| `damaged` | how many are damaged, or sealed with another key than the one of that number here. That can also be the list of another seed |
+| `unpacked` | `too long` if the list would have more than 44,000 bytes. The length in front is zero then. The entries are all there and the app has kept everything, but the copy that the program has isn't the newest any more, and it should say so |
+| `gone` | true if the entry it asked for isn't in the list |
+
+**One entry.** With `&do=` in front of the proof the program sends you to the app to do something. `get`, `change`,
+`other` (the password doesn't work), `rename` and `remove` take `&entry=<id>`. The app opens the
+Passwords page with that entry. It doesn't do anything until you press a button there, and it shows no
+password by itself. When you choose to go back, the program gets the list as it is then.
+
+`add` can take `&about=`, with the site and the login that you typed in the program. The browser keeps
+addresses in its history, so they're sealed.
+
+    about = nonce || ChaCha20-Poly1305(TH("authority/v0/sites-about", key_g), nonce, {"site": .., "login": ..})
+
+It's in base64url without padding. The nonce is 12 random bytes, and spaces after the JSON fill it up
+to steps of 32 bytes. [examples.json](examples.json) has requests and answers under `sites_requests`.
+
+**What it doesn't stop.** Whoever has the encryption key of `program:allodial-suite` can ask for the
+list too, and so can a program that you gave that key to because it used the name. It learns where you have
+accounts and under which names, but no password. Once you've said yes to the list, it gets it without
+a question. If you gave the key to a program you don't trust, replace the everyday key. Whoever has
+your everyday key can make all of this, and most of your passwords as well.

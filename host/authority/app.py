@@ -73,7 +73,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler
 
-from . import encryption
+from . import asking, encryption
 from . import keys as K
 from . import protocol as P
 from .browser import Server, another_user
@@ -87,6 +87,7 @@ URL_MAX = 2048
 BODY_MAX = 4096
 ACTIONS = ('signin', 'signup', 'contact')
 KEY = 'key'
+CARRIED_BACK = KEY, asking.ACTION       # answered behind the "#" of the address
 ANSWER = '#allodial-key='       # and the answer to KEY in hex, or NO, behind the return address
 NO = 'denied'
 LOCAL_HOSTS = ('127.0.0.1', 'localhost')
@@ -335,12 +336,12 @@ class _Handler(BaseHTTPRequestHandler):
         self._answer(request, body)
 
     def _denied(self, request: dict):
-        if request['action'] == KEY:
+        if request['action'] in CARRIED_BACK:
             return self._back(request, NO)
         self._send(200, page('Denied', '<h1>Denied</h1><p>Nothing was signed. You can close this tab.</p>'))
 
     def _back(self, request: dict, answer: str):
-        """The page that carries the answer to KEY.  A program waits for it, so it hears of a no as well."""
+        """The page that carries the answer to KEY and to a request for the list.  A program waits for it, so it hears of a no as well."""
         e = html.escape
         url = e(request['return'] + ANSWER + answer, quote=True)
         self._send(200, page('Going back', f'<p>Going back to {e(origin_of(request["return"]))}...</p>'
@@ -350,7 +351,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _answer(self, request: dict, body: dict):
         """The page that carries the signed answer to the site."""
         e = html.escape
-        if request['action'] == KEY:
+        if request['action'] in CARRIED_BACK:
             return self._back(request, body['answer'])
         csp = security_headers(f"style-src 'unsafe-inline'; script-src {AUTOSUBMIT_HASH}; "
                                f"form-action {origin_of(request['return'])}")

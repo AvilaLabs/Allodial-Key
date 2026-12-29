@@ -112,6 +112,14 @@ itself, its version has another date and you're asked again.
 An app from before this was added can read these lists and shows such an entry as one that's being
 changed. It still merges by date alone, so it can lose a password until you update it.
 
+The device has room for 28,608 bytes, which is somewhere between 700 and 1,000 sites. When the list
+gets longer than that, the device keeps the older one it has. The Passwords page says so and tells
+you about how many sites fit. The app keeps the whole list on your computer, but only there, so keep a
+copy of it (under Backup). Each computer goes on with a list of its own then.
+
+Allodial Suite can show the list too, and keep a sealed copy of up to 44,000 bytes
+([PROTOCOL.md](PROTOCOL.md) section 13). It gets no passwords.
+
 Writing to flash memory wears it out, so the device takes 20 changes right away and then one every
 ten minutes. A change that has to wait goes over the next time.
 

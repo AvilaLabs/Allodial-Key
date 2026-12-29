@@ -11,7 +11,9 @@ import json
 import os
 import sys
 import unittest
+import urllib.parse
 
+from authority import asking as Q
 from authority import encryption as N
 from authority import hashsig
 from authority import keys as K
@@ -140,6 +142,26 @@ def encryption_key(words: list, generation: int, name: str) -> dict:
             'answer': N.seal(to, name, keys, ours).hex()}
 
 
+def sites_request(words: list, generation: int) -> dict:
+    """docs/PROTOCOL.md section 13, with a fixed key pair, time, random part and nonce.  The list stands for any bytes: only the app
+    opens a real one."""
+    key = N.keys_for(Q.NAME, [(generation, [K.everyday_branch(K.bip39_seed(w), 0, generation) for w in words])])[0][1]
+    asks, ours, carried = 5, 7, b'AKL1' + bytes(range(32))
+    typed = {'site': 'shop.example', 'login': 'me@mail.example'}
+    to, about = ser_compressed(point_mul(G, asks)).hex(), Q.about(typed, key, bytes(range(12)))
+    begin = {'action': 'sites', 'context': Q.NAME, 'to': to, 'return': 'http://127.0.0.1:7391/'}
+    end = {'time': 1800000000, 'random': CHALLENGE.hex()}
+    shown = {'entries': [{'id': 'ab' * 8, 'site': 'shop.example', 'login': 'me@mail.example', 'kind': 'everyday', 'changed': 1800000000,
+                          'changing': False, 'old': False, 'passkey': False}], 'waiting': 0, 'unread': 0, 'damaged': 0}
+    queries = {'list': {**begin, 'list': Q.to_text(carried), **end}, 'entry': {**begin, 'list': '', **end, 'do': 'get', 'entry': 'ab' * 8},
+               'add': {**begin, 'list': '', **end, 'do': 'add', 'about': about}}
+    return {'words': words, 'generation': generation, 'encryption_key': key.hex(), 'ask': Q.key_of(key).hex(),
+            'asks': {'private_key': asks.to_bytes(32, 'big').hex(), 'to': to}, 'answers': {'private_key': ours.to_bytes(32, 'big').hex()},
+            'typed': typed, 'nonce': bytes(range(12)).hex(), 'about': about, 'carried': carried.hex(),
+            'queries': {k: Q.prove(urllib.parse.urlencode(q), key) for k, q in queries.items()},
+            'shown': shown, 'answer': Q.seal({'to': to, 'context': Q.NAME}, carried, shown, ours)}
+
+
 def examples() -> dict:
     return {
         'about': 'Seeds and what they must give, by docs/DESIGN.md (the tree, the signature) and docs/PROTOCOL.md '
@@ -164,6 +186,7 @@ def examples() -> dict:
                             public_account([ABANDON, LEGAL, ZOO], 0, DID)],
         'encryption_keys': [encryption_key([ABANDON], 0, 'program:allodial-suite'), encryption_key([ABANDON], 1, CONTEXT),
                             encryption_key([ABANDON, LEGAL], 0, CONTEXT)],
+        'sites_requests': [sites_request([ABANDON], 0), sites_request([ABANDON, LEGAL], 1)],
     }
 
 

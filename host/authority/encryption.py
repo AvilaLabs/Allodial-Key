@@ -28,6 +28,7 @@ RETURN = re.compile(r'http://(?:127\.0\.0\.1|localhost):([1-9][0-9]{3,4})/')
 EARLIER_MAX = 8
 KEYS_MAX = 300          # in one answer, which has to fit in an address
 TAG = 'authority/v0/encryption-key'
+ANSWER_TAG = 'authority/v0/key-answer'
 
 
 def is_program(name) -> bool:
@@ -75,9 +76,9 @@ def keys_for(name: str, found) -> list:
     return out
 
 
-def _seal_key(shared_point, to: bytes, mine: bytes, name: str) -> bytes:
+def _seal_key(shared_point, to: bytes, mine: bytes, name: str, tag: str) -> bytes:
     shared = hashlib.sha256(secp.ser_compressed(shared_point)).digest()
-    return secp.tagged_hash('authority/v0/key-answer', shared + to + mine + name.encode())
+    return secp.tagged_hash(tag, shared + to + mine + name.encode())
 
 
 def _scalar() -> int:
@@ -88,18 +89,24 @@ def _scalar() -> int:
 
 
 def seal(to: bytes, name: str, keys: list, e: int = None) -> bytes:
+    return seal_plain(to, name, b''.join(g.to_bytes(4, 'big') + k for g, k in keys), ANSWER_TAG, e)
+
+
+def seal_plain(to: bytes, name: str, plain: bytes, tag: str, e: int = None) -> bytes:
     e = e or _scalar()
     mine = secp.ser_compressed(secp.point_mul(secp.G, e))
-    key = _seal_key(secp.point_mul(secp.parse_compressed(to), e), to, mine, name)
-    return mine + aead.encrypt(key, bytes(12), b'', b''.join(g.to_bytes(4, 'big') + k for g, k in keys))
+    return mine + aead.encrypt(_seal_key(secp.point_mul(secp.parse_compressed(to), e), to, mine, name, tag), bytes(12), b'', plain)
+
+
+def open_plain(secret: bytes, name: str, answer: bytes, tag: str) -> bytes:
+    k = int.from_bytes(secret, 'big')
+    to, theirs = secp.ser_compressed(secp.point_mul(secp.G, k)), answer[:33]
+    return aead.decrypt(_seal_key(secp.point_mul(secp.parse_compressed(theirs), k), to, theirs, name, tag), bytes(12), b'', answer[33:])
 
 
 def open_answer(secret: bytes, name: str, answer: bytes) -> list:
     """[(generation, key)]: what the one who asked does with an answer.  ValueError if it is not for this secret."""
-    k = int.from_bytes(secret, 'big')
-    to, theirs = secp.ser_compressed(secp.point_mul(secp.G, k)), answer[:33]
-    key = _seal_key(secp.point_mul(secp.parse_compressed(theirs), k), to, theirs, name)
-    plain = aead.decrypt(key, bytes(12), b'', answer[33:])
+    plain = open_plain(secret, name, answer, ANSWER_TAG)
     if not plain or len(plain) % 36:
         raise ValueError('not an answer')
     return [(int.from_bytes(plain[i:i + 4], 'big'), plain[i + 4:i + 36]) for i in range(0, len(plain), 36)]

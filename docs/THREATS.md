@@ -147,7 +147,8 @@ has to check for that ([PROTOCOL.md](PROTOCOL.md) section 12). The browser exten
 the better choice on a shared computer. When the app opens a site for you, the address is also in
 the list of running programs for a moment, where other users of the computer can read it. The
 extension does rely on the browser, and a browser that's been taken over could sign you in without
-asking. On a Mac, the app also can't tell when a request comes from another user, so read what it
+asking. If you use Allodial Suite, a program that you once gave its encryption key to can also ask for
+your list of sites, though not for the passwords ([PROTOCOL.md](PROTOCOL.md) section 13). On a Mac, the app also can't tell when a request comes from another user, so read what it
 says before you approve it.
 
 

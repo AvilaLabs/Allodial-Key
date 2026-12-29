@@ -623,15 +623,16 @@ class Sites:
             + aead.encrypt(passwords.list_key(branches), nonce, _carried_aad(generation), plain)
 
     @staticmethod
-    def carried_generation(raw: bytes) -> int:
+    def carried_generation(raw: bytes, most: int = CARRIED_MAX) -> int:
         generation = int.from_bytes(raw[4:8], 'big')
-        if raw[:4] != CARRIED or not 36 <= len(raw) <= CARRIED_MAX or generation > P.GENERATION_MAX:
+        if raw[:4] != CARRIED or not 36 <= len(raw) <= most or generation > P.GENERATION_MAX:
             raise SitesError('The device has no list of sites, or it is damaged.')
         return generation
 
     @classmethod
-    def carried(cls, raw: bytes, branches) -> 'Sites':
-        generation = cls.carried_generation(raw)
+    def carried(cls, raw: bytes, branches, most: int = CARRIED_MAX) -> 'Sites':
+        """`most`: another program may keep a longer list than the device does."""
+        generation = cls.carried_generation(raw, most)
         try:
             plain = aead.decrypt(passwords.list_key(branches), raw[8:20], _carried_aad(generation), raw[20:])
         except (aead.BadTag, ValueError):

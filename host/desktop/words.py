@@ -302,11 +302,26 @@ APPROVE = {     # what a site asks for: the question, and what it means
     'program': ('Give the program {program} its encryption key?', 'With it the program can open and change everything it encrypts for you, now '
                 'and later. If you replace the [[everyday key]], that protects only what it encrypts with the new one. It cannot sign in anywhere with it. Any program on this computer can call itself '
                 '{program}, so say yes only if you started it just now.'),
+    'list': ('Show the program allodial-suite your list of sites?', 'It gets the name of each site, the name you sign in with, when its password '
+             'was last changed and whether it is a passkey, and it keeps a sealed copy that only this app can open. It gets no password and '
+             'cannot make one. After this it can ask again without a question, until you take that back on the Passwords page or replace the '
+             '[[everyday key]]. A program that got the encryption key of allodial-suite before can ask for the list too.'),
     'signup': ('Register at {site}?', 'It gets a key made for this site alone, so two sites cannot tell that they know the '
                                       'same person. ' + DEVICE_TOO),
     'contact': ('Give {site} the address {address}?', 'It can then write to that address. ' + DEVICE_TOO),
     'forget': ('Take back the address from {site}?', 'It then has none to write to. ' + DEVICE_TOO),
 }
+UNPROVED = ('This did not come from a program that may ask for it, or it was used before or took too long. Start it again in that program. If '
+            'this comes up each time, have the program ask for its encryption key again.')
+ERRAND = {      # what the program that shows the list sent somebody here for
+    'get': 'You came from allodial-suite for this password. Show it or copy it.',
+    'add': 'You came from allodial-suite to add a site.',
+    'change': 'You came from allodial-suite to change this password. Choose Change password.',
+    'other': 'You came from allodial-suite because this password does not work. Choose It doesn\'t work.',
+    'rename': 'You came from allodial-suite to change the name you sign in with here. Choose Change the name.',
+    'remove': 'You came from allodial-suite to take this out of the list. Choose Remove.',
+}
+SHOWS = 'The program allodial-suite may see this list, without the passwords.'
 GIVEN = ('A program that encrypts with a key from here goes on with the old one until you give it the new one. Do that soon after.')
 GIVEN_HERE = (' Programs that encrypt with a key from here go on with the old one until you give them the new one. Do that soon, and before you '
               'give this computer away, because the device can no longer make the old ones.')
@@ -376,7 +391,8 @@ CARRIED = {     # the list here and the one the device carries
     'newer': 'The list on the device needs everyday key number {}.',
     'earlier': 'The list on the device needs an earlier everyday key.',
     'app': 'The list on the device is from a newer version of this app. Update this one, and replace that list only if that does not help.',
-    'long': 'The list is too long for the device to carry.',
+    'long': 'The list no longer fits on the device, which has room for about {} of these sites. The device keeps an older list. The whole one is '
+            'only on this computer, so keep a copy of it, under Backup.',
     'later': 'The device takes no more changes for now. Sync again in ten minutes.',
     'closed': 'The device has a list that does not open here.',
 }

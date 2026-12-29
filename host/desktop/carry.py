@@ -182,7 +182,7 @@ def _sync(dev, home: str, store, ask, over: bool) -> int:
             (theirs is not None and (made_with != now or ours.inside() != theirs.inside())):
         carried = ours.carry(branches, now)
         if len(carried) > S.CARRIED_MAX:
-            _note(home, state=TOO_LONG)
+            _note(home, state=TOO_LONG, number=len(ours.shown()) * S.CARRIED_MAX // len(carried))
             return n
         try:
             digest = dev.put_list(carried, digest)

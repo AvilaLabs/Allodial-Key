@@ -8,7 +8,9 @@ Item {
     id: page
     required property var key
     required property var list
+    required property var asked
     property bool here: false       // the seed is on this computer: there is no device
+    property string renaming: ''
     property bool adding: false
     property string panel: ''       // 'backup' or 'move', in the place of the list
     readonly property bool working: list.busy || key.working
@@ -21,6 +23,24 @@ Item {
     Connections {
         target: page.key
         function onChanged() { if (page.visible && page.list.state === 'nokey' && page.key.everyday) page.list.look() }
+    }
+    Connections {       // sent here by the program that shows the list
+        target: page.asked
+        property string last: ''
+        function onChanged() {
+            if (page.asked.errand === last) return
+            last = page.asked.errand
+            if (!last) return
+            const todo = page.asked.todo
+            page.panel = ''
+            page.renaming = ''
+            find.text = ''
+            page.list.begin(todo.entry)
+            site.text = todo.site
+            login.text = todo.login
+            device.checked = false
+            page.adding = todo.do === 'add'
+        }
     }
     readonly property string chosen: list.chosen
     onChosenChanged: if (chosen !== '') { adding = false; panel = ''; find.text = '' }
@@ -106,6 +126,15 @@ Item {
             Accessible.role: Accessible.Heading
         }
         Words { words: page.list.text; Layout.fillWidth: true; Layout.topMargin: 10 }
+        RowLayout {
+            visible: page.asked.errand !== ''
+            Layout.fillWidth: true
+            Layout.topMargin: 14
+            spacing: 8
+            Said { text: page.asked.errandText; color: Theme.ink; Accessible.role: Accessible.AlertMessage }
+            Pill { text: 'Go back there'; enabled: !page.working && !page.asked.busy; onClicked: page.asked.goBack(page.asked.errand) }
+        }
+        Said { visible: page.asked.errand !== '' && page.asked.error !== ''; text: page.asked.error; color: Theme.red; Layout.topMargin: 14; Accessible.role: Accessible.AlertMessage }
         Pill {
             visible: page.list.state === 'nokey'
             text: 'Put it on this computer'
@@ -316,6 +345,7 @@ Item {
                             enabled: !page.working
                             onClicked: page.list.setDeviceOnly(row.modelData.id, row.modelData.kind !== 'device')
                         }
+                        Pill { visible: !row.passkey; plain: true; text: 'Change the name'; enabled: !page.working; onClicked: { page.renaming = row.modelData.id; name.text = row.modelData.login; name.forceActiveFocus() } }
                         Pill { visible: !row.passkey && !row.trying; plain: true; text: 'It doesn\'t work'; enabled: !page.working; onClicked: page.list.doesNotWork(row.modelData.id) }
                         Pill {
                             visible: !row.passkey
@@ -332,6 +362,15 @@ Item {
                             onAgreed: page.list.remove(row.modelData.id)
                         }
                     }
+                    RowLayout {
+                        visible: page.renaming === row.modelData.id && actions.visible
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Field { id: name; placeholderText: 'Signs in as (optional)'; maximumLength: 100; Accessible.name: 'The name you sign in with'; onAccepted: rename.clicked() }
+                        Pill { plain: true; text: 'Cancel'; Accessible.name: 'Keep the name'; onClicked: page.renaming = '' }
+                        Pill { id: rename; text: 'Save the name'; enabled: !page.working; onClicked: { page.renaming = ''; page.list.rename(row.modelData.id, name.text) } }
+                    }
+                    Said { visible: page.renaming === row.modelData.id && actions.visible; text: 'The password stays the same.'; color: Theme.mid }
                     Text {
                         textFormat: Text.PlainText
                         visible: !row.changing && actions.styles
@@ -381,6 +420,13 @@ Item {
                 Layout.fillWidth: true
                 Layout.topMargin: 6
                 spacing: 10
+                RowLayout {
+                    visible: page.asked.shows
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Said { text: page.asked.showsText; color: Theme.ink }
+                    Twice { plain: !sure; text: sure ? 'It has to ask again' : 'Take that back'; onAgreed: { sure = false; page.asked.showNoMore() } }
+                }
                 Words { words: page.list.backupText; Layout.fillWidth: true }
                 Text { textFormat: Text.PlainText; text: 'In a folder'; color: Theme.ink; font.pixelSize: 15; font.weight: 500; Layout.topMargin: 12; Accessible.role: Accessible.Heading }
                 Words { words: page.list.folderText; Layout.fillWidth: true }

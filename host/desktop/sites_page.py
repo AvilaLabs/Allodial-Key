@@ -98,6 +98,14 @@ class Passwords(QObject, Worker):
         self._key.clearError()
         self.hide()
 
+    @Slot(str)
+    def begin(self, entry_id: str):
+        """The entry that somebody was sent here for.  Nothing is done with it yet."""
+        self._chosen = ''
+        if entry_id:
+            self.choose(entry_id)
+        self.look()
+
     @Slot()
     def hide(self):
         self._hide.stop()
@@ -177,6 +185,15 @@ class Passwords(QObject, Worker):
             sites.settle(entry_id, how)
             return 'The list has that one now.'
         self._do(work, say=True)
+
+    @Slot(str, str)
+    def rename(self, entry_id: str, login: str):
+        def work(sites, now):
+            e = _there(sites, entry_id)
+            if any(o['site'] == e['site'] and o['login'] == S.clean_login(login) and o['id'] != entry_id for o in sites.shown()):
+                raise S.SitesError(f'{e["site"]} is in the list with that name already.')
+            sites.rename(entry_id, login)
+        self._do(work)
 
     @Slot(str)
     def remove(self, entry_id: str):

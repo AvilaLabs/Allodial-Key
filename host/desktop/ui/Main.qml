@@ -179,13 +179,16 @@ ApplicationWindow {
         key: win.key
         here: win.hot.here
         list: win.passwords
+        asked: win.approvals
         visible: !win.setup && win.tab === 'passwords'
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
     }
 
     Connections {
         target: win.approvals
+        property string errand: ''
         function onArrived() { help.close(); win.alert(0); win.raise(); win.requestActivate() }
+        function onChanged() { if (win.approvals.errand !== errand) { errand = win.approvals.errand; if (errand && !win.setup) win.tab = 'passwords' } }
     }
     Connections {
         target: win.accounts
