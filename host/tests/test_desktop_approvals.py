@@ -7,6 +7,9 @@ PICTURES=dir saves the pages."""
 import http.client
 import os
 import re
+import socket
+import subprocess
+import sys
 import threading
 import unittest
 import urllib.parse
@@ -196,6 +199,38 @@ class Page(D.Page):
         second = A.Approvals(self.home, 'files', self.key, self.approvals._server.server_address[1])
         self.assertFalse(second.listening)
         second.close()
+
+    def test_no_test_uses_the_real_port(self):
+        self.begin()
+        for port in (47110, 47111, 47112):
+            for how in ('bind', 'connect', 'connect_ex'):
+                with socket.socket() as s, self.assertRaises(AssertionError):
+                    getattr(s, how)(('127.0.0.1', port))
+        with self.assertRaises(AssertionError):
+            A.Approvals(self.home, 'files', self.key)
+
+    def test_the_program_with_another_port(self):
+        """The whole program, with a home of its own and nothing of the person's.  It finds no board, whatever is plugged in."""
+        begin = 'from desktop import setup; setup.ports = lambda: []; from desktop.__main__ import main; main()'
+        env = {k: v for k, v in os.environ.items() if not k.startswith('XDG_')} | {'HOME': self.home, 'QT_QPA_PLATFORM': 'offscreen'}
+
+        def start(*more):
+            p = subprocess.Popen([sys.executable, '-c', begin, '--home', os.path.join(self.home, 'second'), '--store', 'files', *more],
+                                 cwd=os.path.dirname(os.path.dirname(os.path.abspath(A.__file__))), env=env, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.addCleanup(p.communicate)
+            self.addCleanup(p.kill)
+            return p
+        first = start('--port', '0')
+        address = first.stdout.readline().strip()
+        self.assertRegex(address, r'\Ahttp://127\.0\.0\.1:[0-9]+/\Z')
+        port = address.rstrip('/').rpartition(':')[2]
+        self.assertNotIn(int(port), (0, 47110))
+        self.assertEqual(T.Browser().get(address + 'authorize?x').status, 400)     # it answers, and refuses that
+        for wrong, why in ((port, 'taken'), ('-1', 'from 0 to 65535'), ('70000', 'from 0 to 65535')):
+            p = start('--port', wrong)
+            self.assertIn(why, p.communicate(timeout=120)[1])
+            self.assertNotEqual(p.returncode, 0)
 
     def test_questions(self):
         """Every question has its words, pictures of the longest."""

@@ -127,7 +127,7 @@ PAGES = {
         window.allodialKey = { fill() { window.caught = [...arguments] }, look() { window.caught = [...arguments] } }
         HTMLInputElement.prototype.checkVisibility = () => true</script>''',
     '/sandbox': SIGN_IN,
-    '/asks': '<a href="http://127.0.0.1:47110/authorize?context=shop.example&action=signin&challenge=' + '07' * 16 +
+    '/asks': '<a href="http://127.0.0.1:47119/authorize?context=shop.example&action=signin&challenge=' + '07' * 16 +
              '&return=https%3A//shop.example/authority/v0/return/signin">Sign in</a><script>'
              'HTMLFormElement.prototype.submit = function () { window.caught = 1 }</script>',
 }
@@ -1237,7 +1237,7 @@ class InTorBrowser(Common, unittest.TestCase):
         self.click('Filled in')
         self.assertEqual(self.values()['pass'], everyday(name))
         # the link itself leads nowhere here, and the extension says so
-        self.browser.open('http://127.0.0.1:47110/authorize?x')
+        self.browser.open('http://127.0.0.1:47119/authorize?x')
         self.click('Go back one page')
 
 

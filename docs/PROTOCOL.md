@@ -492,7 +492,8 @@ notice that.
 
 So on a shared computer, start the app yourself, in your own session, before you use a site that
 needs it. A different port, or a socket that only you can reach, would be better. Version 0 doesn't
-have that.
+have that. You can start the app with `--port`, but sites don't look for it there, so that is only for
+tests and for a second copy.
 
 
 ## 10. What the protocol does not promise

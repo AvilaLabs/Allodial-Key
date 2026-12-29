@@ -175,6 +175,10 @@ class Approvals(QObject, Worker):
             self._server.server_close()
             self._server = None
 
+    @property
+    def port(self) -> int:
+        return self._server.server_address[1]
+
     listening = Property(bool, lambda self: self._server is not None, constant=True)
     asking = Property(bool, lambda self: self._q is not None, notify=changed)
     question = Property(str, lambda self: self._q.id if self._q else '', notify=changed)
