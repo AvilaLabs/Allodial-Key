@@ -90,6 +90,7 @@ import hashlib
 import json
 import os
 import sys
+import urllib.parse
 
 from . import keys as K
 from . import passwords, screen, secp, sites, transport
@@ -228,6 +229,8 @@ LOCAL_COMMANDS = ('swap-all', 'grow-all', 'recognizers')      # no --url: they u
 def reach(a, url: str) -> Client:
     """What reaches a site: directly, or through --proxy and never around it."""
     if not getattr(a, 'proxy', None):
+        if transport.is_onion(urllib.parse.urlsplit(url).hostname):
+            raise transport.NeedsTor
         return Client(url)
     proxy = transport.parse_proxy(a.proxy)
     transport.check_url(url, proxy)

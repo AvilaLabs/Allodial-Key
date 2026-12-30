@@ -13,6 +13,7 @@ from PySide6.QtGui import QDesktopServices
 
 from authority import passwords as W
 from authority import sites as S
+from authority import transport
 from authority.protocol import REPLACE_STEP
 from authority.secret_store import get_everyday, make_store
 
@@ -324,7 +325,10 @@ class Passwords(QObject, Worker):
     def openSite(self, row: str, change: bool):
         """In the browser: the site, or its page for a new password.  The app itself asks nothing of either."""
         host = next((e['host'] for e in self._list if e['id'] == row), '')
-        if host:
+        if transport.is_onion(host):
+            self._error = words.ONION_SITE.format(host)
+            self.changed.emit()
+        elif host:
             QDesktopServices.openUrl(QUrl(moving.change_page(host) if change else f'https://{host}/'))
 
     def _keep_waiting(self, branches, generation: int):

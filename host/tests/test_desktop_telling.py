@@ -3,6 +3,7 @@
   TOR=path python3 -m unittest tests.test_desktop_telling.RealTor     through the real network, to onion services here
 PICTURES=dir saves the pages."""
 
+import http.server
 import json
 import os
 import shutil
@@ -14,7 +15,7 @@ import time
 import unittest
 from unittest import mock
 
-from authority import secp, transport
+from authority import cli, secp, transport
 from authority.device import USER_CANCELLED, DeviceError
 from authority.recognizer import Recognizer
 from authority.secret_store import FileStore
@@ -305,6 +306,57 @@ class Telling(unittest.TestCase, Sites):
                 self.assertEqual((set(proxy.asked), set(proxy.users)), ({(host, 80)}, {host.encode()}))
         self.assertEqual((self.generation('a.example'), self.generation('b.example')), (1, 1))
 
+    def test_an_onion_address_without_tor(self):
+        """Nothing is looked up and nothing is sent, whoever asks, and the person reads why."""
+        self.sign('a.example', 'b.example')
+        d, asked = telling.load(self.home), []
+
+        def lookup(host, *a, **kw):
+            asked.append(host)
+            if host != '127.0.0.1':
+                raise socket.gaierror(-2, 'not known')
+            return REAL_LOOKUP(host, *a, **kw)
+        for url in ('https://abc.onion', 'http://abc.onion', 'https://ABC.Onion:8443', 'https://www.abc.onion.', 'https://abc%2eonion',
+                    'https://abc\u3002onion', 'https://abc.\uff4fnion', 'https://abc.on\xadion'):
+            d['waiting']['a.example']['url'] = url
+            telling._save(self.home, d)
+            with self.subTest(url=url), mock.patch('socket.getaddrinfo', lookup):
+                with self.assertRaises(setup.SetupError) as e:
+                    telling.send(self.home, self.store, 'a.example')
+                self.assertIn('is an onion address, and only Tor gets there', str(e.exception))
+                for reach in (lambda: Client(url).info(), lambda: Client(url).post('find', {}), lambda: transport.opener().open(url),
+                              lambda: transport.opener(follow=True).open(url), lambda: transport.check_url(url, None),
+                              lambda: cli.reach(mock.Mock(proxy=None), url)):
+                    with self.assertRaises(transport.NeedsTor):
+                        reach()
+                self.assertEqual((asked, self.came), ([], []))
+        # by itself the app sends the other one, and leaves this one alone
+        with mock.patch('socket.getaddrinfo', lookup):
+            telling.send_due(self.home, self.store, 1e12)
+            self.assertFalse(telling.due(self.home, 1e13) or telling.send_due(self.home, self.store, 1e13))
+        self.assertEqual((set(asked), self.came), ({'127.0.0.1'}, [('b.example', 'replace')]))
+        self.assertEqual(telling.waiting(self.home), {'a.example': ''})
+        # the same names without the end, and one that only looks like it
+        for host, onion in (('abc.onion', True), ('onion', False), ('abconion', False), ('abc.onion.example', False), ('', False), (None, False)):
+            self.assertEqual(transport.is_onion(host), onion)
+
+    def test_an_answer_that_leads_to_an_onion_address(self):
+        """A redirect counts as well."""
+        class Away(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header('Location', 'https://abc.onion/')
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(('127.0.0.1', 0), Away)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        with mock.patch('socket.getaddrinfo', self.no_lookup), self.assertRaises(transport.NeedsTor):
+            transport.opener(follow=True).open(f'http://127.0.0.1:{srv.server_address[1]}/')
+
     def test_no_tor_no_way(self):
         self.sign('a.example')
         telling.set_tor(self.home, True)
@@ -436,6 +488,26 @@ class Page(R.Page, Sites):
         self.settle()
         self.assertTrue(self.key.error.startswith('Stopped on the device. What was approved'), self.key.error)
         self.assertEqual(sorted(self.due().values()), ['here', 'waiting', 'waiting'])
+
+    def test_an_onion_address_without_tor(self):
+        self.click('Spread over a week')
+        self.settle()
+        for name, field in (('protocol-0.json', 'recognizers'), (telling.NAME, 'waiting')):
+            path = os.path.join(self.home, name)
+            with open(path) as f:
+                d = json.load(f)
+            d[field]['a.example']['url'] = 'https://abc.onion'
+            with open(path, 'w') as f:
+                json.dump(d, f)
+        self.key.look()
+        self.settle()
+        self.assertEqual({p['name']: p['tor'] for p in self.key.places}, {'a.example': 'yes', 'b.example': '', 'c.example': ''})
+        self.assertTrue(self.shown('text', 'One of these is an onion address, and only Tor gets there. It waits until you choose Go through Tor.'))
+        self.picture('tell-onion')
+        self.key.send('a.example')
+        self.settle()
+        self.assertIn('abc.onion is an onion address', self.key.error)
+        self.assertEqual(self.due()['a.example'], 'waiting')
 
     def test_tor_that_is_not_there(self):
         self.assertFalse(self.key.throughTor)

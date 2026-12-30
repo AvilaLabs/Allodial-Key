@@ -338,6 +338,7 @@ HOT_REPLACE = ('This is for when somebody may have the [[everyday key]] and not 
                'seed may be gone too: move to a device then, without delay. Each place that takes the key is told of the '
                'new one, and the passwords made with the old one are marked for changing. ' + GIVEN)
 TELL_TOR = 'Go through [[Tor]]'
+ONION_SITE = '{} is an onion address. Open it in Tor Browser yourself: another browser might ask a name server for it.'
 TELL_OTHER_WAY = 'Whether to go through Tor was changed in another window. Nothing was sent. Look at it, then try again.'
 SPREAD = ('If somebody may have the old key, give them all the new one now. Otherwise spread it. Places told on the same '
           'evening could work out that one person has an account at each. The device signs for all of them at once either '

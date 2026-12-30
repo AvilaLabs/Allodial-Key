@@ -8,6 +8,7 @@ sign-ins there go on with that one."""
 import contextlib
 import random
 import time
+import urllib.parse
 
 from authority import cli, transport
 from authority import sites as S
@@ -23,12 +24,18 @@ WEEK = 7 * 86400
 AGAIN = 3600            # seconds until another try, about, when nothing is spread
 SOON = (60, 300)        # after the app was opened, and when Tor was not there
 NO_TOR = 'Tor is not running on this computer. Start it, or open Tor Browser, and try again. Nothing was sent.'
+ONLY_TOR = ('{} is an onion address, and only Tor gets there. Choose Go through Tor on the Device page, then try again. Nothing was '
+            'sent or looked up. The old key works there until then.')
 UNPROVED = 'signed by an earlier version of this app, for a key that is not on this computer any more'
 _random = random.SystemRandom()
 
 
 class NoTor(SetupError):
     pass
+
+
+def only_tor(url: str) -> bool:
+    return transport.is_onion(urllib.parse.urlsplit(url).hostname)
 
 
 def load(home: str) -> dict:
@@ -100,12 +107,17 @@ def _ready(d: dict) -> list:
     return [c for c, w in d['waiting'].items() if not w['refused']]
 
 
+def _by_itself(d: dict) -> list:
+    """Those that can go out without anybody asking for it: an onion address waits until Tor is chosen."""
+    return [c for c in _ready(d) if d['tor'] or not only_tor(d['waiting'][c]['url'])]
+
+
 def opened(home: str, now: float = None):
     """The app was started.  What came due while it was closed goes out a little later, and still one at a time."""
     now = time.time() if now is None else now
     with _held(home):
         d = load(home)
-        if _ready(d):
+        if _by_itself(d):
             soonest, latest = now + _random.uniform(*SOON), now + 1.5 * max(d['gap'], AGAIN)
             d['next'] = min(max(d['next'], soonest), latest)        # latest: the clock may have been wrong
             _save(home, d)
@@ -113,7 +125,7 @@ def opened(home: str, now: float = None):
 
 def due(home: str, now: float = None) -> bool:
     d = load(home)
-    return bool(_ready(d)) and (time.time() if now is None else now) >= d['next']
+    return bool(_by_itself(d)) and (time.time() if now is None else now) >= d['next']
 
 
 def send_due(home: str, store, now: float = None) -> bool:
@@ -121,7 +133,7 @@ def send_due(home: str, store, now: float = None) -> bool:
     now = time.time() if now is None else now
     with _held(home):
         d = load(home)
-        ready = _ready(d)
+        ready = _by_itself(d)
         if not ready or now < d['next']:
             return False
         context = _random.choice(ready)
@@ -154,6 +166,8 @@ def ready(home: str):
 def _way(home: str, url: str) -> Client:
     proxy = ready(home)
     if not proxy:
+        if only_tor(url):
+            raise SetupError(ONLY_TOR.format(urllib.parse.urlsplit(url).hostname))
         return Client(url)
     try:
         transport.check_url(url, proxy)
@@ -221,7 +235,8 @@ def send_all(home: str, store):
             wrong.append(str(e))
     if wrong:
         raise SetupError(wrong[0] if len(wrong) == 1 else f'{len(wrong)} places could not be told. The old key works there '
-                         'until they are. They are marked below.')
+                         'until they are. They are marked below.' + (' Onion addresses need Tor.' if any(
+                             only_tor(w['url']) for w in load(home)['waiting'].values()) and not load(home)['tor'] else ''))
 
 
 def _record(home: str, context: str) -> dict:

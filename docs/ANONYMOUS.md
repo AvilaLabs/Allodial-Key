@@ -98,7 +98,8 @@ python3 -m inbox.client claim DOMAIN CODE --url http://NAME.onion --proxy tor
 
 From then on, everything the inbox does goes through Tor. If Tor isn't running it fails, and it
 never connects directly instead. When you replace a key, the app contacts the sites itself, so the
-Device page has a separate Go through Tor for that.
+Device page has a separate Go through Tor for that. While that's off, it leaves sites with an onion
+address alone and says so. It doesn't look their names up either.
 
 Visit sites in Tor Browser and copy the passwords over from the app. Tor Browser doesn't let a page
 reach programs on your computer, so sites can't find out that you have the app. In another browser,

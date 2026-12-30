@@ -56,6 +56,12 @@ ColumnLayout {
         color: Theme.ink; Layout.topMargin: 6
     }
     Said {
+        visible: places.key.places.some(p => p.tor && p.due)
+        text: (places.key.places.filter(p => p.tor && p.due).length > 1 ? 'Some of these are onion addresses' : 'One of these is an onion address')
+              + ', and only Tor gets there. It waits until you choose Go through Tor.'
+        color: Theme.ink; Layout.topMargin: 6
+    }
+    Said {
         visible: places.signed > 0
         text: 'What is signed goes out by itself, one place at a time, while this app is open.'
         color: Theme.mid; Layout.topMargin: 6

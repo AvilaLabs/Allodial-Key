@@ -469,6 +469,14 @@ class Page(T.Page):
             self.click('Open the site')
         self.assertEqual([c.args[0].toString() for c in d.openUrl.call_args_list],
                          ['https://www.shop.example/.well-known/change-password', 'https://www.shop.example/'])
+        # an onion address is not handed to whatever browser this computer uses
+        there = [dict(e, host='abc.onion') for e in self.page._list]
+        with mock.patch('desktop.sites_page.QDesktopServices') as d, mock.patch.object(self.page, '_list', there):
+            for change in True, False:
+                self.page._error = ''
+                self.page.openSite(row['id'], change)
+                self.assertIn('Open it in Tor Browser yourself', self.page.error)
+        d.openUrl.assert_not_called()
         self.page.copy(row['id'], 'now')
         self.ready()
         self.assertEqual(self.text_copied(), T.everyday('shop.example'))

@@ -70,7 +70,8 @@ python3 -m authority.cli --device ... swap-all 2       # tell them all
 
 When `swap-all` is done it lists any sites that still don't have the new seed. Keep the old one on
 the device until that list is empty. It tells the sites one right after another. If you put `--proxy
-tor` before the command it goes through Tor, and fails if Tor isn't running.
+tor` before the command it goes through Tor, and fails if Tor isn't running. Without it, a site with
+an onion address isn't asked at all, because looking the name up would show others which one you use.
 
 If you've added seeds on the device, move every account to all of them before you replace one of the
 first ones:

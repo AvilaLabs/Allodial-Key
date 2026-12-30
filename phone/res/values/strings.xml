@@ -130,6 +130,7 @@
     <string name="sign_in_text">This phone signs you in with its everyday key. You don\'t need the device.</string>
     <string name="sign_in_yes">Sign in</string>
     <string name="sign_in_back">You\'ll go back to %1$s afterwards.</string>
+    <string name="sign_in_onion">This is an onion address. Only answer in the browser that goes through Tor, or others can see which one you use.</string>
     <string name="sign_in_which">Which browser is the site open in?</string>
     <string name="sign_in_which_text">You\'ll be signed in there.</string>
 

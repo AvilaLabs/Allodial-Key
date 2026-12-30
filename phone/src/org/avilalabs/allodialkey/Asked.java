@@ -22,6 +22,7 @@ final class Asked extends Page {
     @Override void draw() {
         title(on.getString(R.string.sign_in, asked.context));
         say(on.getText(R.string.sign_in_text));
+        if (asked.context.split(":")[0].endsWith(".onion")) say(on.getText(R.string.sign_in_onion), R.color.mid, 10);
         List<String> browsers = Apps.browsers(on);
         if (browsers.size() == 1) {
             String app = browsers.get(0);

@@ -115,14 +115,27 @@ def _is_loopback(host: str) -> bool:
         return host == 'localhost'
 
 
+class NeedsTor(ValueError):
+    def __init__(self):
+        super().__init__('an onion address needs Tor: --proxy tor')
+
+
+def is_onion(host: str) -> bool:
+    """Also if it is written so that only the lookup makes it one: with %2e, or with another alphabet's dot or letters."""
+    host = urllib.parse.unquote(host or '')
+    with contextlib.suppress(UnicodeError):     # no name at all then, and nothing can look it up
+        host = host.encode('idna').decode()
+    return host.lower().rstrip('.').endswith('.onion')
+
+
 def check_url(url: str, proxy):
     u = urllib.parse.urlsplit(url)
     host = (u.hostname or '').lower()
     if u.scheme not in ('http', 'https') or not host:
         raise ValueError(f'not a web address: {url}')
-    if host.endswith('.onion'):
+    if is_onion(host):
         if not proxy:
-            raise ValueError('an onion address needs Tor: --proxy tor')
+            raise NeedsTor
     elif u.scheme == 'http' and not _is_loopback(host):
         raise ValueError('http is for this machine and onion addresses only; use https')
 
@@ -137,6 +150,19 @@ class _Redirect(urllib.request.HTTPRedirectHandler):
         if not newurl.startswith('https://'):
             raise ValueError('a redirect to an address that is not https')
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class _NoOnion(urllib.request.BaseHandler):
+    """An onion address is no name for the ordinary network: asking there tells the name server which one somebody uses.  So
+    it is refused here, before anything is looked up, whoever forgot to check it."""
+    handler_order = 100
+
+    def http_request(self, req):
+        if is_onion(urllib.parse.urlsplit(req.full_url).hostname):
+            raise NeedsTor
+        return req
+
+    https_request = http_request
 
 
 def opener(proxy=None, purpose: str = '', follow: bool = False) -> urllib.request.OpenerDirector:
@@ -162,6 +188,8 @@ def opener(proxy=None, purpose: str = '', follow: bool = False) -> urllib.reques
             def https_open(self, req):
                 return self.do_open(Https, req)
         handlers += [HttpHandler(), HttpsHandler()]
+    else:
+        handlers.append(_NoOnion())
     out = urllib.request.build_opener(*handlers)
     out.addheaders = []
     return out
