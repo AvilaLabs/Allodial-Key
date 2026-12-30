@@ -268,6 +268,44 @@ heard of the new one. Your owner keys work there in both cases. The account's ev
 replaced before anything else is done with it, which shuts out whoever had it. Set the contact address
 again as well.
 
+**A site that isn't in your list.** If this computer doesn't know an account at a site, it signs in
+there with the newest everyday key. The site may still have an earlier one, for example because you
+signed up on another computer and then replaced your key on this one. It then refuses the sign-in,
+and the app never hears of it, since that answer goes to the browser. Meanwhile whoever stole the
+old key can go on using it there.
+
+So if you've replaced a key before and the site isn't in the list, the app adds to its question:
+"This site isn't in your list. It may still have your old key." Beside it there's a button, "Look".
+The app sends nothing by itself. You can also just sign in.
+
+If you press the button, the app sends `find` with your owner key for that site, and once more with
+the one from before if a seed was replaced. The site learns an owner key that was made for its name
+only, which it has already if you have an account there.
+
+| The answer | What the app does |
+|---|---|
+| An account that is certainly yours, with an earlier everyday key | Offers to replace it, with the newest number that the app has. You approve it on the device |
+| One that is certainly yours, with the newest key | Puts it in the list |
+| One that may be somebody else's | Says so and changes nothing |
+| None | Says that this site doesn't know your key |
+| A number higher than any this computer knows | Says so and offers nothing |
+| No answer within five seconds, or something else | Says that the site didn't answer. It doesn't go on as if there were no account |
+
+A site can lie in all of this. The most it gets is a replacement for its own name, with the key it
+would have been given anyway. The number never comes from the site.
+
+**The site sees where you are.** The app asks the site itself and not through your browser, so the
+site sees the address of this computer beside your owner key. That matters if your browser goes
+through Tor or a VPN of its own. The app can't tell which browser a link came from, so it says this
+next to the button. The same is true for every replacement, swap and move that the app sends by
+itself (section 9). If you've set the app to go through Tor, all of these go through it, and if Tor
+isn't running, nothing is sent. Without that setting the app never asks for a name that ends in
+`.onion`. It would have to ask an ordinary name server for it, and then others would learn which
+hidden service you use.
+
+The phone app has no permission to use the internet, so it can't look and has no such button. Use the
+desktop app for that.
+
 ### Limits
 
 The device itself signs no generation above 1023 and no sequence above 2^20. A recognizer also takes

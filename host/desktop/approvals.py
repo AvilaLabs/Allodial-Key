@@ -20,7 +20,7 @@ from authority.protocol import NO_CONTACT, ProtocolError
 from authority.secret_store import SecretStoreError, make_store
 from authority.sites import SitesError
 
-from . import hot, listing, signing, words
+from . import hot, listing, looking, signing, words
 from .computers import Book
 from .page import Worker, shown
 from .setup import SetupError
@@ -165,6 +165,7 @@ class Approvals(QObject, Worker):
     news = Signal()             # from the threads that serve the browser
     arrived = Signal()          # a question to show: the window comes forward
     device = Signal(str)        # which question needs the device
+    looked = Signal(str, str)   # for which question a site was asked about an earlier key, and what came out
     busy = Property(bool, lambda self: self._busy, notify=changed)
     phase = Property(str, lambda self: self._phase, notify=changed)
     error = Property(str, lambda self: self._error, notify=changed)
@@ -177,6 +178,8 @@ class Approvals(QObject, Worker):
         self._desk = Desk(self.news.emit, listed=self._listed)
         self.news.connect(self._on_news, Qt.QueuedConnection)
         self.device.connect(self._on_device, Qt.QueuedConnection)
+        self.looked.connect(self._on_looked, Qt.QueuedConnection)
+        self._look, self._found = False, ''
         self._timer = QTimer(self, interval=1500, timeout=self._on_news)       # for a page that is no longer there
         key.changed.connect(self._on_news, Qt.QueuedConnection)
         try:
@@ -206,6 +209,33 @@ class Approvals(QObject, Worker):
     code = Property(str, lambda self: self._q.code if self._q else '', notify=changed)
     title = Property(str, lambda self: self._words(0), notify=changed)
     text = Property('QVariantList', lambda self: shown(self._words(1)), notify=changed)
+
+    mayLook = Property(bool, lambda self: self._look, notify=changed)
+    lookText = Property(str, lambda self: words.LOOKED.get(self._found, words.LOOK if self._look else ''), notify=changed)
+    lookNote = Property(str, lambda self: (words.LOOK_TOR if self._key.throughTor else words.LOOK_ADDRESS) if self._look else '', notify=changed)
+    mayReplace = Property(bool, lambda self: self._found == looking.OLD, notify=changed)
+
+    @Slot(str)
+    def look(self, question_id: str):
+        """Ask the site whether it has an earlier key.  Only this button does that."""
+        self._ask_site(question_id, self._look, looking.look)
+
+    @Slot(str)
+    def replaceThere(self, question_id: str):
+        self._ask_site(question_id, self.mayReplace, lambda *a: looking.tell(*a) or 'told')
+
+    def _ask_site(self, question_id: str, may: bool, act):
+        q = self._q
+        if may and q and q.id == question_id and not self._busy and not self._key.working:
+            self._key.ask('site', lambda dev: self.looked.emit(q.id, act(dev, self._home, self._store(), q.request)),
+                          [(words.LOOK_SHOWS, q.request['context'])])
+            self.changed.emit()
+
+    @Slot(str, str)
+    def _on_looked(self, question_id: str, found: str):
+        if self._q and self._q.id == question_id:
+            self._look, self._found = False, found
+            self.changed.emit()
 
     def _words(self, i: int) -> str:
         if not self._q:
@@ -323,6 +353,7 @@ class Approvals(QObject, Worker):
         q = self._desk.first()
         if (q and q.id) != (self._q and self._q.id):
             self._q, self._error = q, ''
+            self._look, self._found = bool(q) and looking.may_have_old(self._home, q.request), ''
             self._key.clearError()
             self.changed.emit()
             if q:

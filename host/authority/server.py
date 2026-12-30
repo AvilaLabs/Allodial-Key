@@ -62,14 +62,15 @@ def make_server(recognizer: Recognizer, port: int = 0) -> Server:
 
 
 class Client:
-    def __init__(self, url: str, opener=None):
-        """`opener` is a urllib OpenerDirector to reach the site with, through a proxy say."""
+    def __init__(self, url: str, opener=None, wait: float = 30):
+        """`opener` is a urllib OpenerDirector to reach the site with, through a proxy say.  `wait`: seconds for an answer."""
+        self.wait = wait
         self.url = url.rstrip('/') + P.PATH
         self.open = (opener or transport.opener()).open
 
     def _call(self, req: urllib.request.Request) -> dict:
         try:
-            with transport.whole(), self.open(req, timeout=30) as r:
+            with transport.whole(), self.open(req, timeout=self.wait) as r:
                 return self._read(r)
         except urllib.error.HTTPError as e:
             try:
@@ -77,9 +78,8 @@ class Client:
             except ValueError:
                 return {'ok': False, 'error': f'http {e.code}'}
 
-    @staticmethod
-    def _read(r):
-        raw = transport.body(r, ANSWER_MAX)
+    def _read(self, r):
+        raw = transport.body(r, ANSWER_MAX, 3 * self.wait)
         try:
             return json.loads(raw)      # cut off if it is too long, and then not JSON
         except RecursionError:

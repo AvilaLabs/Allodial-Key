@@ -621,7 +621,7 @@ class Life(unittest.TestCase, T.Sites):
                 with self.subTest(at=at, after=after):
                     if self.store.get('seed', '0') is None:     # never gone before the accounts are safe
                         self.assertEqual(self.owner('a.example') + self.owner('b.example'), self.keys('a.example') + self.keys('b.example'))
-                    self.assertTrue(all(self.signs_in(n) for n in NAMES[:2] if self.owner(n) == [k['curve'] for k in telling._record(self.home, n)['keys']]))
+                    self.assertTrue(all(self.signs_in(n) for n in NAMES[:2] if self.owner(n) == [k['curve'] for k in telling.known(self.home, n)['keys']]))
                     self.go_on()
                     self.assertEqual(self.state(), hot.NONE)
                     for n in NAMES[:2]:

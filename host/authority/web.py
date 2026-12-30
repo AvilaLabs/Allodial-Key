@@ -10,7 +10,7 @@ answers with a POST of the protocol body to /authority/v0/return/<action>.
 
 The holder's program also replaces keys here, with no browser: GET info, POST
 replace, POST swap and POST move of docs/PROTOCOL.md section 8, each carrying the owner's
-own signatures.
+own signatures, and POST find, which needs none.
 
 The site's context is its host as the browser sees it, so it must be the
 host[:port] of the address people use.  The return address is the one the
@@ -363,7 +363,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlsplit(self.path)
-        if u.path in (P.PATH + 'replace', P.PATH + 'swap', P.PATH + 'move'):
+        if u.path in [P.PATH + r for r in ('replace', 'swap', 'move', 'find')]:
             return self._owner(u.path[len(P.PATH):])
         form = self._form(SIGNUP_BODY_MAX if u.path in (RETURN_PREFIX + 'signup', RETURN_PREFIX + 'contact') else BODY_MAX)
         if form is None:

@@ -55,6 +55,36 @@ Rectangle {
                 Accessible.role: Accessible.Heading
             }
             Words { words: page.asked.text; Layout.fillWidth: true; Layout.topMargin: 10 }
+            ColumnLayout {      // a site that isn't in the list, after a key was replaced
+                visible: page.asked.lookText !== ''
+                spacing: 0
+                Layout.fillWidth: true; Layout.topMargin: 18
+                Text {
+                    text: page.asked.lookText
+                    textFormat: Text.PlainText
+                    color: Theme.ink; font.pixelSize: 15; lineHeight: 1.35; wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
+                Text {
+                    visible: text !== ''
+                    text: page.asked.lookNote
+                    textFormat: Text.PlainText
+                    color: Theme.ink; font.pixelSize: 13; lineHeight: 1.35; wrapMode: Text.Wrap
+                    Layout.fillWidth: true; Layout.topMargin: 6
+                }
+                Pill {
+                    visible: page.asked.mayLook && !page.key.working
+                    plain: true; text: 'Look'; enabled: !page.working
+                    Layout.topMargin: 10
+                    onClicked: page.asked.look(page.asked.question)
+                }
+                Pill {
+                    visible: page.asked.mayReplace && !page.key.working
+                    plain: true; text: 'Give it the new key'; enabled: !page.working
+                    Layout.topMargin: 10
+                    onClicked: page.asked.replaceThere(page.asked.question)
+                }
+            }
             Text {
                 textFormat: Text.PlainText
                 visible: text !== ''

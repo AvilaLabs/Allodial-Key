@@ -162,17 +162,17 @@ def ready(home: str):
     return proxy
 
 
-def _way(home: str, url: str) -> Client:
+def way(home: str, url: str, wait: float = 30) -> Client:
     proxy = ready(home)
     if not proxy:
         if only_tor(url):
             raise SetupError(ONLY_TOR.format(urllib.parse.urlsplit(url).hostname))
-        return Client(url)
+        return Client(url, wait=wait)
     try:
         transport.check_url(url, proxy)
     except ValueError:
         raise SetupError(f'{url} is not safe to reach through Tor: it has no https.') from None
-    return Client(url, transport.opener(proxy))
+    return Client(url, transport.opener(proxy), wait)
 
 
 def send(home: str, store, context: str):
@@ -180,7 +180,7 @@ def send(home: str, store, context: str):
     w = load(home)['waiting'].get(context)
     if not w:
         return
-    place = _way(home, w['url'])
+    place = way(home, w['url'])
     for step in list(w['steps']):
         name, body = step
         if name != 'swap' and 'everyday_hash' not in body:
@@ -193,7 +193,7 @@ def send(home: str, store, context: str):
                              'while this app is open.') from None
         took = body
         if not (isinstance(reply, dict) and reply.get('ok') is True):
-            took = replace.there(place, _record(home, context), name, body)
+            took = replace.there(place, known(home, context), name, body)
         if not took:
             why = replace.plain(reply.get('error', 'no reason given')) if isinstance(reply, dict) else 'no reason given'
             _refused(home, context, why)
@@ -227,7 +227,8 @@ def send_all(home: str, store):
                              only_tor(w['url']) for w in load(home)['waiting'].values()) and not load(home)['tor'] else ''))
 
 
-def _record(home: str, context: str) -> dict:
+def known(home: str, context: str) -> dict:
+    """What is written down of the account there, or {}"""
     return cli.Home(home).load_optional(f'protocol-{replace.IDENTITY}.json').get('recognizers', {}).get(context) or {}
 
 

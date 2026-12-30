@@ -24,6 +24,7 @@ from authority.cli import Home
 from authority.holder import SoftwareHolder
 from authority.secret_store import FileStore, StoreHolder, everyday_record, put_everyday
 from tests import test_desktop_key as D
+from tests import test_desktop_telling as G
 from tests import test_desktop_window as V
 from tests import test_encryption as E
 from tests import test_web as T
@@ -103,6 +104,31 @@ class Page(D.Page):
         self.assertIn('Your account', self.finish(out[0]).body)
         self.until(lambda: not self.approvals.asking)
         self.assertEqual(self.browser.get(wait).status, 404)        # the answer is given out once
+
+    def test_a_site_that_is_not_in_the_list(self):
+        self.begin(G.Device([D.A]))
+        self.registered()
+        store = FileStore(self.home)
+        Home(self.home).save('protocol-0.json', {'recognizers': {}})        # the account was made on another computer
+        asked, real = [], self.shop.rec.handle
+        self.shop.rec.handle = lambda name, body: asked.append(name) or real(name, body)
+        self.ask()
+        self.until(lambda: self.approvals.asking)
+        self.assertFalse(self.approvals.mayLook)            # no key was ever replaced here
+        self.click('Deny')
+        self.until(lambda: not self.approvals.asking)
+        replace.move(self.dev, self.home, store)
+        self.ask()
+        self.until(lambda: self.approvals.asking)
+        self.assertTrue(self.approvals.mayLook and self.shown('text', 'Look'))
+        self.assertIn('sees the address of this computer', self.approvals.lookNote)
+        V.wait(900)
+        self.assertEqual(asked, [])                         # nobody was asked before the click
+        self.picture('approve-look')
+        self.click('Look')
+        self.until(lambda: self.approvals.mayReplace or self.key.error)
+        self.assertEqual((self.key.error, self.approvals.mayLook, set(asked)), ('', False, {'find'}))
+        self.picture('approve-looked')
 
     def test_deny(self):
         self.begin()

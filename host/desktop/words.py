@@ -296,6 +296,20 @@ TRIES = ('These are the other passwords this site could have, the likeliest firs
          'Change password here.')
 EVERYDAY = 'The [[everyday key]] lets this computer sign in without the device, and makes most passwords.'
 DEVICE_TOO = 'The device has to approve it too.'
+LOOK = "This site isn't in your list. It may still have your old key."
+LOOK_ADDRESS = 'The app asks the site directly and not through your browser, so the site sees the address of this computer.'
+LOOK_TOR = 'The app asks the site directly and not through your browser. It goes through Tor.'
+LOOKED = {
+    'old': 'This site still has an earlier key of yours. Whoever has that key can sign in there. Give it the new one now.',
+    'listed': 'This site has your newest key. It is in your list now.',
+    'unsure': 'This site has an account with your key in it, but it can\'t be shown to be yours. Anybody can make one like that, because '
+              'your public keys are no secret. Nothing was changed.',
+    'none': "This site doesn't know your key.",
+    'higher': 'This site says it has a newer key of yours than this computer knows. If you replaced your key on another computer, bring '
+              'this one up to date on the Device page first. Nothing was changed.',
+    'told': 'This site has your newest key now. The old one doesn\'t open anything there any more.'}
+LOOK_SHOWS = 'Look for an earlier key at'
+LOOK_NO_ANSWER = "{} didn't answer, or not in a way this app understands. So it isn't known whether it has your old key."
 PASSWORD_TOO = 'It also takes the password of the seed on this computer.'
 APPROVE = {     # what a site asks for: the question, and what it means
     'signin': ('Sign in to {site}?', 'This takes the [[everyday key]] on this computer, and not the device.'),
