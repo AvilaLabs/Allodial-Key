@@ -33,13 +33,6 @@ public final class Branch {
         return next;
     }
 
-    /** The private key at a path of hardened steps. */
-    byte[] below(int... path) {
-        Branch b = at(path);
-        Bytes.wipe(b.chain);
-        return b.key;
-    }
-
     /** What is at a path of hardened steps. */
     Branch at(int... path) {
         Branch b = new Branch(chain.clone(), key.clone());
@@ -49,6 +42,13 @@ public final class Branch {
             b = next;
         }
         return b;
+    }
+
+    /** The private key there. */
+    byte[] below(int... path) {
+        Branch b = at(path);
+        Bytes.wipe(b.chain);
+        return b.key;
     }
 
     /** Four path steps from a name. */

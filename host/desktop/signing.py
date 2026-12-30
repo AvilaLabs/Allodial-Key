@@ -33,7 +33,7 @@ def sign(home: str, store, request: dict, dev=None) -> dict:
         return _lock(request, device())
     if action == A.KEY:
         return _key(store, request, device)
-    info = {'context': context, 'challenge': request['challenge'], 'cutoff': None}
+    info = {'context': context, 'challenge': request['challenge']}
     with replace.STATE:
         seed = dev.seed if isinstance(dev, hot.Seed) else None
         if action == 'contact' and hot.state(home, store)[0] == hot.LEAVING and context in sum(hot.left(home), []):
@@ -114,7 +114,6 @@ def _keep(home: str, context: str, record: dict):
     name = f'protocol-{IDENTITY}.json'
     with S.locked(home):
         state = cli.Home(home).load_optional(name)
-        state.setdefault('chains', {})
         known = state.setdefault('recognizers', {})
         known[context] = _again(home, context, known[context], record) if context in known else record
         cli.Home(home).save(name, state)

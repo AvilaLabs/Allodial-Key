@@ -186,34 +186,17 @@ class Telling(unittest.TestCase, Sites):
         telling.send(self.home, self.store, 'a.example')
         self.assertEqual(self.generation('a.example'), 2)
 
-    def as_before(self, context):
-        """What an earlier version of the app left in the file: signed, without the proof by the new everyday key."""
-        d = telling.load(self.home)
-        for name, body in d['waiting'][context]['steps']:
-            self.assertEqual(body.pop('everyday_sig', None) is None, name == 'swap')
-        telling._save(self.home, d)
-
     def test_signed_by_an_earlier_version(self):
-        """The computer adds what is missing itself, as it has the key: nobody has to approve it again."""
+        """Nobody would take it, and only the device can sign it as it has to be now."""
         self.sign('a.example')
-        self.dev.another_seed()
-        replace.move(self.dev, self.home, self.store)
-        self.sign('b.example')
-        self.assertEqual(telling.waiting(self.home), {'b.example': ''})
-        self.as_before('b.example')
-        asked = len(self.dev.calls)
-        telling.send(self.home, self.store, 'b.example')
-        self.assertEqual((len(self.dev.calls), telling.waiting(self.home)), (asked, {}))
-        self.assertEqual(self.came, [('b.example', 'swap'), ('b.example', 'replace')])
-        self.assertTrue(self.signs_in('b.example'))
-
-    def test_signed_by_an_earlier_version_and_the_key_is_gone(self):
-        self.sign('a.example')
-        self.as_before('a.example')
-        with mock.patch.object(replace, 'keys', lambda *a: []), self.assertRaises(setup.SetupError) as e:
+        d = telling.load(self.home)
+        for _, body in d['waiting']['a.example']['steps']:
+            del body['everyday_hash'], body['everyday_hash_sig']
+        telling._save(self.home, d)
+        with self.assertRaises(setup.SetupError) as e:
             telling.send(self.home, self.store, 'a.example')
         self.assertIn('earlier version of this app', str(e.exception))
-        self.assertEqual((self.came, telling.waiting(self.home)), ([], {'a.example': telling.UNPROVED}))
+        self.assertEqual((self.came, telling.waiting(self.home)), ([], {'a.example': telling.OLDER}))
         self.assertFalse(telling.due(self.home, 1e12))
         self.sign('a.example')                              # and once the device has signed again, it goes
         telling.send(self.home, self.store, 'a.example')

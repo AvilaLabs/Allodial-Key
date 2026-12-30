@@ -128,7 +128,7 @@ class Program(I.Running):
         self.addCleanup(setattr, inbox.Program, '_send', real)
         p, link = self.mine()
         (yours,) = [m for m in sent if m['do'] == 'yours']
-        self.assertEqual(yours['keys'], {0: K.everyday_seckey_from_branches([K.everyday_branch(R.SEEDS[0], 0, 0)], I.DOMAIN).hex()})
+        self.assertEqual(yours['keys'], {0: K.EverydayKey.of([K.everyday_branch(R.SEEDS[0], 0, 0)], I.DOMAIN).private.hex()})
         for cc, k in replace.keys(self.store, 0)[0]:
             self.assertNotIn(k.hex(), json.dumps(sent))
         if sys.platform != 'linux':             # the others show nobody what a program was started with in a file
@@ -165,7 +165,7 @@ class Program(I.Running):
         p, link = self.mine()
         p.close()
         (account, record), = self.inbox.accounts.items()
-        record['everyday'] = SoftwareHolder([b'\x05' * 64])._everyday_seckey(I.DOMAIN).hex()
+        record['everyday'] = SoftwareHolder([b'\x05' * 64]).everyday_seckey(I.DOMAIN).hex()
         self.inbox.accounts['ab' * 32] = self.inbox.accounts.pop(account)
         self.home = os.path.join(self.tmp.name, 'new')
         self.store = FileStore(self.home)

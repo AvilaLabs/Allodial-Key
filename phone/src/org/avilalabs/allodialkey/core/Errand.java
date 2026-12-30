@@ -73,7 +73,7 @@ public final class Errand {
         return new Errand(to.clone(), null, GET_LOCK, p);
     }
 
-    private static boolean isPoint(byte[] to) {
+    static boolean isPoint(byte[] to) {
         byte[] one = new byte[32];
         one[31] = 1;
         return to != null && to.length == 33 && Native.shared(one, to, Branch.random()) != null;
@@ -225,65 +225,31 @@ public final class Errand {
         if (statement != null) asked.check(randoms, request(), statement);
     }
 
-    /** The exchange of a signature that a dishonest device cannot hide anything in (docs/DESIGN.md section 7).  Only this
-     * app is on the cable, so it sees to the order: the device commits itself first, and hears the random numbers of
-     * Messages after that.  Nothing goes to Messages that was not checked here, against what this phone showed.  Messages
-     * checks it once more, and that the keys are the owner's, which only it can know. */
+    /** Nothing goes to Messages that was not checked here, against what this phone showed.  Messages checks it once more, and
+     * that the keys are the owner's, which only it can know. */
     private Map<String, Object> signed(Device d, long threshold, Asked asked)
         throws java.io.IOException, Trouble, Device.Refusal {
         if (randoms.size() != threshold) throw new Trouble(What.SIGNERS);
         asked.take(randoms, request(), statement);
-        List<Object> commitments = new ArrayList<>(), out = new ArrayList<>();
-        for (Object r : randoms) commitments.add(Bytes.tagged("s2c/schnorr/data", (byte[]) r));
-        Map<String, Object> p = new java.util.LinkedHashMap<>(params), answer = new java.util.LinkedHashMap<>();
-        p.put("ae_host_commitments", commitments);
-        Object reply = d.call(method, p, Device.WAIT_MS);
-        boolean done = false;
-        try {
-            Map<?, ?> first = Device.map(reply);
-            byte[] everyday = null;
-            if (statement.isReplace()) {
-                everyday = Device.bytes(first.get("everyday_pubkey"), 32);
-                if (!isPoint(Bytes.join(new byte[] {2}, everyday))) throw new Trouble(What.BAD_ANSWER);
-                answer.put("everyday_pubkey", everyday);
-            }
-            byte[] hash = statement.hash(everyday);
-            if (!Arrays.equals(Device.bytes(first.get("id"), 32), hash)) throw new Trouble(What.BAD_SIGNATURE);
-            List<?> signing = (List<?>) first.get("signing"), keys = (List<?>) first.get("keys");
-            if (signing.size() != randoms.size() || keys.size() != randoms.size()) throw new Trouble(What.BAD_ANSWER);
-            Set<String> seen = new java.util.HashSet<>();
-            for (int i = 0; i < randoms.size(); i++) {
-                byte[] point = Device.bytes(((List<?>) signing.get(i)).get(0), 33);
-                byte[] key = Device.bytes(((List<?>) keys.get(i)).get(0), 32);
-                // the same key twice would be one seed signing for two
-                if (!isPoint(point) || !isPoint(Bytes.join(new byte[] {2}, key)) || !seen.add(Bytes.hex(key)))
-                    throw new Trouble(What.BAD_ANSWER);
-            }
-            Map<?, ?> second = Device.map(d.call("authority_signature", Map.of("ae_host_entropies", randoms), Device.WAIT_MS));
-            List<?> made = (List<?>) second.get("signatures");
-            if (made.size() != randoms.size()) throw new Trouble(What.BAD_ANSWER);
-            for (int i = 0; i < randoms.size(); i++) {
-                byte[] point = (byte[]) ((List<?>) signing.get(i)).get(0), key = (byte[]) ((List<?>) keys.get(i)).get(0);
-                byte[] signature = Device.bytes(made.get(i), 64);
-                byte[] nonce = Native.added(point, Bytes.tagged("s2c/schnorr/point", point, (byte[]) randoms.get(i)));
-                if (nonce == null || !Arrays.equals(Arrays.copyOfRange(nonce, 1, 33), Arrays.copyOf(signature, 32))
-                    || !Native.verify(key, hash, signature)) throw new Trouble(What.BAD_SIGNATURE);
-                out.add(List.of(key, point, signature));
-            }
-            answer.put("signatures", out);
-            asked.done(statement);
-            done = true;
-        } catch (ClassCastException | NullPointerException | IndexOutOfBoundsException e) {
-            throw new Trouble(What.BAD_ANSWER);
-        } finally {
-            if (!done) d.cancel();      // it waits for the next message of the exchange
-        }
+        Map<String, Object> answer = new java.util.LinkedHashMap<>();
+        Exchange got = Exchange.run(d, method, params, randoms, null, first -> {
+            if (!statement.isReplace()) return statement.hash(null);
+            byte[] key = Device.bytes(first.get("everyday_pubkey"), 32), hash = Device.bytes(first.get("everyday_hash"), 32);
+            if (!isPoint(Bytes.join(new byte[] {2}, key))) throw new Trouble(What.BAD_ANSWER);
+            answer.put("everyday_pubkey", key);
+            answer.put("everyday_hash", hash);
+            return statement.hash(Bytes.join(key, hash));
+        });
         // It would give the signatures made of hashes now.  Messages has no use for them and does not check them, so they
         // are not fetched: a dishonest device could hide something in what nobody looks at.
         try {
             d.call("cancel", null, 10_000);
         } catch (Device.Refusal | Trouble | java.io.IOException e) {      // a refusal is how it says that the exchange is over
         }
+        List<Object> out = new ArrayList<>();
+        for (int i = 0; i < randoms.size(); i++) out.add(List.of(got.keys.get(i), got.points.get(i), got.signatures.get(i)));
+        answer.put("signatures", out);
+        asked.done(statement);
         return answer;
     }
 
@@ -325,9 +291,9 @@ public final class Errand {
     static List<Key> keys(int generation, List<Branch> branches) {
         List<Key> out = new ArrayList<>();
         for (int n = branches.size(); n > 0; n--) {
-            byte[] k = SignIn.secret(branches.subList(0, n), NAME);
-            out.add(new Key(generation, Bytes.tagged(TAG + "encryption-key-2", k)));
-            Bytes.wipe(k);
+            try (EverydayKey k = EverydayKey.of(branches.subList(0, n), NAME)) {
+                out.add(new Key(generation, Bytes.tagged(TAG + "encryption-key-2", k.secret)));
+            }
         }
         return out;
     }

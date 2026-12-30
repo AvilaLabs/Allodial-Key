@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import zipfile
 from unittest import mock
 
@@ -493,7 +494,7 @@ class Setup:
         self.addCleanup(server.shutdown)
         holder, rec = SoftwareHolder([SEED]), site.rec
         self.assertTrue(rec.signup(holder.signup(rec.info(), rec.context))['ok'])
-        Home(self.home).save('protocol-0.json', {'chains': {}, 'recognizers': holder.known})
+        Home(self.home).save('protocol-0.json', {'recognizers': holder.known})
         return server, site
 
     def signs_in(self, site):
@@ -603,6 +604,25 @@ class Common(Setup):
         # a link that was followed instead
         self.browser.open('http://127.0.0.1:%d/authorize?x' % self.plain_port)
         self.click('Go back one page')
+
+    def test_the_way_back_from_a_phone(self):
+        """The app there opens the return address with the answer behind the "#", and the page does the rest."""
+        server, site = self.shop_with_keys()
+        self.browser.open(site.base + '/')
+        self.page_says('Sign in')
+        links = json.loads(self.browser.in_page('JSON.stringify([...document.links].map(a => a.href))'))
+        (link,) = [x for x in links if x.startswith('allodialkey:') and 'action=signin' in x]
+        q = dict(urllib.parse.parse_qsl(link.partition('?')[2]))
+        body = SoftwareHolder([SEED]).signin({'context': q['context'], 'challenge': q['challenge']}, site.rec.context)
+        answer = q['return'] + '#body=' + urllib.parse.quote(json.dumps(body), safe='')
+        self.browser.open(answer)
+        self.page_says('Your account')
+        self.assertEqual(self.browser.in_page('location.href'), site.base + '/account')
+        self.browser.open(q['return'])
+        self.page_says('There is no answer of your key here')
+        self.browser.open(answer)           # as from the history
+        self.page_says('Refused')
+        self.assertNotIn('#', self.browser.in_page('location.href'))
 
     def test_a_key_for_a_program(self):
         """The app's own page (docs/PROTOCOL.md section 12).  The browser brings the answer, and the program's server is sent none of it."""

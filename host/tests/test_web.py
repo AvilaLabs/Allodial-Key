@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import re
 import threading
+import time
 import unittest
 from unittest import mock
 import urllib.error
@@ -276,22 +277,54 @@ class TestNoDevice(WebCase):
         link = re.search(r'href="allodialkey://authorize\?([^"]*)"', r.body).group(1)
         q = dict(urllib.parse.parse_qsl(html.unescape(link)))
         self.assertEqual((q['action'], q['return']), ('signin', return_url(q['context'], 'signin')))
-        info = {'context': q['context'], 'challenge': q['challenge'], 'cutoff': None}
+        self.assertEqual(self.b.get(q['return']).status, 200)       # what the app opens, with the answer behind a "#"
+        info = {'context': q['context'], 'challenge': q['challenge']}
         body = json.dumps(SoftwareHolder(K.bip39_seed(MNEMONIC)).signin(info, q['context']))
-        at = q['return'] + '?' + urllib.parse.urlencode({'body': body})
         # opened in another browser it does nothing, and nor does one without an answer
-        other = Browser()
-        self.assertEqual(other.follow(other.get(at), self.site_url).status, 400)
-        for bad in '', '?body=', '?body=[]', '?body=%7B':
-            self.assertEqual(self.b.get(q['return'] + bad).status, 400)
-        r = self.b.get(at)
-        self.assertEqual(r.status, 303)
-        self.assertNotIn('body', r.headers['Location'])
-        self.b.follow(r, self.site_url)
+        self.assertEqual(self.post_back(q['return'], body, Browser()).status, 400)
+        for bad in '', '[]', '{':
+            self.assertEqual(self.b.post(q['return'], {'body': bad}).status, 400)
+        self.assertEqual(self.post_back(q['return'], body).status, 303)
         self.assertIn('Your account', self.account().body)
-        self.assertEqual(self.b.follow(self.b.get(at), self.site_url).status, 400)       # once only
-        for action in 'signup', 'contact':
-            self.assertEqual(self.b.get(q['return'].replace('signin', action) + '?body=%7B%7D').status, 404)
+        self.assertEqual(self.post_back(q['return'], body).status, 400)       # once only
+
+    def test_signup_with_the_phone(self):
+        r = self.submit(self.approve(self.approval(self.home_link())))
+        href = re.search(r'href="allodialkey://authorize\?([^"]*)"', r.body).group(1)
+        q = dict(urllib.parse.parse_qsl(html.unescape(href)))
+        self.assertEqual((q['action'], q['return']), ('signup', return_url(q['context'], 'signup')))
+        self.assertEqual(self.b.get(q['return']).status, 200)
+        info = {'context': q['context'], 'challenge': q['challenge']}
+        body = json.dumps(SoftwareHolder(K.bip39_seed(MNEMONIC)).signup(info, q['context']))
+        self.assertLess(len(urllib.parse.quote(body)), 80000)
+        self.assertEqual(self.post_back(q['return'], body).status, 303)
+        self.assertIn('Your account', self.account().body)
+
+    def test_an_answer_found_later_opens_nothing(self):
+        """A browser's history may keep one.  It is good once, for five minutes, and only in the browser that asked for it,
+        also when it never arrived."""
+        self.signup()
+        self.b.post(self.site_url + '/signout', {})
+        at = self.site_url + '/authority/v0/return/signin'
+
+        def answer():
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.home_link()).query))
+            return json.dumps(SoftwareHolder(K.bip39_seed(MNEMONIC)).signin({'context': q['context'], 'challenge': q['challenge']}, q['context']))
+        never_arrived = answer()
+        self.assertIn('not asked for by this browser', self.post_back(at, never_arrived, Browser()).body)
+        stranger = Browser()
+        stranger.get(self.site_url + '/')           # with a cookie of the site, but another one
+        self.assertIn('not asked for by this browser', self.post_back(at, never_arrived, stranger).body)
+        now = time.time()
+        self.site.now = self.site.rec.now = lambda: now + 301
+        r = self.post_back(at, never_arrived)
+        self.assertEqual((r.status, [c.name for c in self.b.jar if c.name == 'sid']), (400, []))
+        self.site.now = self.site.rec.now = lambda: now + 302
+        used = answer()
+        self.assertEqual(self.post_back(at, used).status, 303)
+        self.b.post(self.site_url + '/signout', {})
+        self.assertIn('not asked for by this browser', self.post_back(at, used).body)
+        self.assertEqual(self.account().status, 303)
 
     def test_signup_without_device_asks_for_it(self):
         self.use_unreachable_device('tcp:127.0.0.1:1')
@@ -436,16 +469,26 @@ class TestSecurity(WebCase):
         self.assertEqual(r.status, 403)
 
     def test_an_answer_does_not_stay_in_the_address(self):
-        """A phone brings it in the address.  The site leads on at once to one without it, which no other site is told and
-        nothing keeps, whatever became of the answer."""
-        body = json.dumps({'account': '00' * 32, 'challenge': '00' * 16, 'sig': '00' * 64})
-        address = self.site_url + '/authority/v0/return/signin?' + urllib.parse.urlencode({'body': body})
-        r = self.b.get(address)
-        self.assertEqual(r.status, 303)
-        self.assertRegex(r.headers['Location'], r'\A/complete\?token=[0-9a-f]{32}\Z')
-        for r in (r, self.b.get(self.site_url + '/authority/v0/return/signin?body=x')):
-            self.assertEqual(r.headers['Referrer-Policy'], 'no-referrer')
-            self.assertEqual(r.headers['Cache-Control'], 'no-store')
+        """A phone brings it behind the "#" of the address, which never gets here.  The page there runs one script of the
+        site's own, and nothing of it comes from elsewhere (test_browser_real runs it)."""
+        base = self.site_url + '/authority/v0/return'
+        for action in 'signin', 'signup':
+            r = self.b.get(f'{base}/{action}')
+            self.assertEqual(r.status, 200)
+            self.assertEqual(r.headers['Content-Security-Policy'], "default-src 'none'; script-src 'self'; form-action 'self'; "
+                                                                   "frame-ancestors 'none'; base-uri 'none'")
+            self.assertEqual((r.headers['Referrer-Policy'], r.headers['Cache-Control']), ('same-origin', 'no-store'))
+            self.assertEqual(re.findall(r'(?:src|href)="([^"]*)"', r.body), ['/authority/v0/return.js', '/'])
+            self.assertNotIn('style', r.body)
+            self.assertIn('<noscript>', r.body)
+        r = self.b.get(base + '.js')
+        self.assertEqual((r.status, r.headers['Content-Type']), (200, 'text/javascript; charset=utf-8'))
+        self.assertEqual(self.b.get(base + '/contact').status, 404)
+        # and one in the part a server does see is not taken
+        self.site.park = None
+        self.assertEqual(self.b.get(base + '/signin?body=%7B%7D').status, 200)
+        r = self.b.post(base + '/signin?body=%7B%7D', {})
+        self.assertEqual(r.status, 400)
 
     def test_no_framing_headers(self):
         page = self.approval(self.home_link())
@@ -591,7 +634,7 @@ class TestSeveralSeeds(WebCase):
 
     def test_answers_that_nobody_comes_back_for(self):
         """They are large, and anybody can send one: together they stay small, and one of the usual size is not pushed out."""
-        usual = self.site.park('signin', {}, None, 300)
+        usual = self.site.park('signin', {}, None, 20000)
         with mock.patch.object(W, 'PARKED_MAX', 1000000):
             for _ in range(20):
                 body = json.dumps({'challenge': '00' * 16, 'sigs': 'x' * 300000})

@@ -613,7 +613,7 @@ class Key(QObject, Worker):
         waiting = self._info.get('waiting', {}).get(context)
         lost = self.hot.state == hot.NONE and context in self.hot.behind        # with the seed that was erased
         return {'name': context, 'fewer': 'yes' if context in self._info.get('fewer', []) else '', 'inbox': 'yes' if inbox else '', 'refused': waiting or '',
-                'again': 'yes' if waiting == telling.UNPROVED else '',
+                'again': 'yes' if waiting == telling.OLDER else '',
                 'tor': 'yes' if url and telling.only_tor(url) and not self._through_tor else '',
                 'due': '' if done else 'lost' if lost else 'waiting' if waiting == '' else
                 'here' if url or inbox else 'elsewhere'}

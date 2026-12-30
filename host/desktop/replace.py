@@ -20,7 +20,6 @@ from authority import sites as S
 from authority.device import DeviceError
 from authority.holder import HolderError, SoftwareHolder
 from authority.protocol import DEVICE_SEQUENCE_MAX, GENERATION_MAX
-from authority.secp import xonly_pubkey
 from authority.secret_store import everyday_record, get_everyday, put_everyday, record_branches
 
 from . import hot, words
@@ -301,7 +300,7 @@ def steps(dev, holder, context: str, info, seed: hot.Seed = None):
 
 def _ours(holder, context: str, body: dict) -> dict:
     """A move, if this computer can sign in with the everyday key it names."""
-    if body['everyday'] != xonly_pubkey(holder.everyday_seckey(context, body['generation'])).hex():
+    if body['everyday'] + body['everyday_hash'] != holder.everyday_key(context, body['generation']).public.hex():
         raise HolderError('the device gave another everyday key than this computer has')
     return body
 
@@ -347,7 +346,7 @@ def there(place, record: dict, name: str, body: dict):
                     return body if a['keys'][body['slot'] - 1]['curve'] == key else None
                 if name == 'move':
                     return _moved_there(a, record, body)
-                return body if (a['generation'], a['everyday']) == (body['generation'], body['everyday']) else None
+                return body if all(a[f] == body[f] for f in ('generation', 'everyday', 'everyday_hash')) else None
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         pass
     return None

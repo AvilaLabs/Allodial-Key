@@ -2,8 +2,7 @@
 // authority_sign refuses a free-text message that begins like one.  One request per line:
 //   signup <key set hex> <everyday hex> <generation> <challenge hex>
 //   swap <slot> <curve hex> <hash hex> <sequence>
-//   move <key set hex> <everyday hex> <generation> <sequence>
-//   chain <generation> <series> <anchor hex> <length>
+//   move <key set hex> <key set hex> <everyday hex> <generation> <sequence>
 //   contact <address hex or -> <sequence>          ("-": remove the contact address)
 //   start <message hex>
 // One JSON line out: {"text": "..."} (null if the device refuses the inputs) or {"start": true|false}.
@@ -46,10 +45,6 @@ int main(void)
             unhex(f[3], strlen(f[3]), c, sizeof(c));
             n = auth_move_statement(out, sizeof(out), (const uint8_t*)a, (const uint8_t*)b, (const uint8_t*)c,
                 (uint32_t)strtoul(f[4], NULL, 10), (uint32_t)strtoul(f[5], NULL, 10));
-        } else if (!strcmp(f[0], "chain")) {
-            unhex(f[3], strlen(f[3]), a, sizeof(a));
-            n = auth_chain_statement(out, sizeof(out), (uint32_t)strtoul(f[1], NULL, 10),
-                (uint32_t)strtoul(f[2], NULL, 10), (const uint8_t*)a, (uint32_t)strtoul(f[4], NULL, 10));
         } else if (!strcmp(f[0], "contact")) {
             const int remove = !strcmp(f[1], "-");
             const size_t al = remove ? 0 : unhex(f[1], strlen(f[1]), a, sizeof(a));

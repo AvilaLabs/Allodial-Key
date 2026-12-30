@@ -1,10 +1,9 @@
 """The reference site: the recognizer protocol over HTTP, and a small client.
 
-  python3 -m authority.server --context shop.example --port 8080 [--store FILE] [--cutoff UNIX_TIME]
+  python3 -m authority.server --context shop.example --port 8080 [--store FILE]
 
 Serves docs/PROTOCOL.md section 8 under /authority/v0/.  Binds 127.0.0.1 only:
-put a TLS front in front of it for anything beyond local tests (a chain value
-must be protected in transit).
+put a TLS front in front of it for anything beyond local tests.
 """
 
 import argparse
@@ -100,10 +99,9 @@ def main(argv=None):
     p.add_argument('--context', required=True)
     p.add_argument('--port', type=int, default=8080)
     p.add_argument('--store')
-    p.add_argument('--cutoff', type=float, help='UNIX time after which everyday signatures are refused')
     a = p.parse_args(argv)
     try:
-        rec = Recognizer(a.context, a.store, a.cutoff)
+        rec = Recognizer(a.context, a.store)
     except (ValueError, OSError) as e:
         raise SystemExit(f'refused: {e}')
     srv = make_server(rec, a.port)

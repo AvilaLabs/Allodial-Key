@@ -229,11 +229,11 @@ class Keeping(unittest.TestCase):
         replace.move(self.dev, self.home, self.store)
         files, name = replace.cli.Home(self.home), 'protocol-0.json'
         known = {c: {'generation': 0, 'keys': []} for c in ('a.example', 'b.example', 'c.example')}
-        files.save(name, {'chains': {}, 'recognizers': known})
+        files.save(name, {'recognizers': known})
         holder, save = replace._holder(self.dev, self.home, self.store)
         now = {c: dict(r) for c, r in known.items() if c != 'c.example'}
         now['b.example']['url'] = now['a.example']['url'] = 'https://else'
-        files.save(name, {'chains': {}, 'recognizers': dict(now, new={'generation': 0, 'keys': []})})
+        files.save(name, {'recognizers': dict(now, new={'generation': 0, 'keys': []})})
         for url in 'https://one', 'https://two':
             holder.known['a.example']['url'] = url
             save()

@@ -92,6 +92,72 @@ public final class Main {
 
     static final int P = 75698983;
 
+    /** An owner with n seeds that all sign, whose signatures are nothing but as long as real ones. */
+    static SignIn.Owner signers(int n) {
+        return new SignIn.Owner() {
+            @Override public int threshold() { return n; }
+
+            @Override public SignIn.Approved sign(SignIn what, byte[] everyday, int generation) {
+                List<byte[][]> keys = java.util.Collections.nCopies(n, new byte[][] {new byte[32], new byte[32]});
+                return new SignIn.Approved(keys, java.util.stream.IntStream.rangeClosed(1, n).toArray(),
+                    java.util.Collections.nCopies(n, new byte[64]), java.util.Collections.nCopies(n, new byte[17088]));
+            }
+        };
+    }
+
+    // -- NIST's examples of the hash-based signature, the same file that host/tests/test_hashsig.py reads
+
+    static native byte[] nistSign(byte[] seeds, byte[] message, byte[] r);
+
+    static native boolean nistVerify(byte[] key, byte[] message, byte[] signature);
+
+    static native byte[] deviceSign(byte[] secret, byte[] hash, byte[] r);
+
+    static native void hashFault(int tree, boolean beside);
+
+    static byte[] hex(Map<?, ?> d, String name) { return unhex((String) d.get(name)); }
+
+    /** What the signature of an example is made over. */
+    static byte[] signed(Map<?, ?> d) throws Exception {
+        byte[] m = hex(d, "message");
+        if ((Boolean) d.get("internal")) return m;
+        byte[] context = hex(d, "context");
+        return Bytes.join(new byte[] {0, (byte) context.length}, context, m);
+    }
+
+    static void nist(Path file) throws Exception {
+        Map<?, ?> all;
+        try (java.io.InputStream in = new java.util.zip.GZIPInputStream(Files.newInputStream(file))) {
+            all = Sites.map(Json.read(in.readAllBytes()));
+        }
+        int keys = 0, made = 0, good = 0, bad = 0;
+        for (Object o : (List<?>) all.get("keyGen")) {
+            Map<?, ?> d = (Map<?, ?>) o;
+            byte[] got = nistSign(Bytes.join(hex(d, "skSeed"), hex(d, "skPrf"), hex(d, "pkSeed")), new byte[0], new byte[16]);
+            check(Arrays.equals(Arrays.copyOf(got, 32), hex(d, "pk")), "key " + d.get("tcId"));
+            keys++;
+        }
+        for (Object o : (List<?>) all.get("sigGen")) {
+            Map<?, ?> d = (Map<?, ?>) o;
+            byte[] sk = hex(d, "sk"), m = signed(d);
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(sk, 16, 16, "HmacSHA256"));
+            mac.update((Boolean) d.get("deterministic") ? Arrays.copyOfRange(sk, 32, 48) : hex(d, "additionalRandomness"));
+            byte[] got = nistSign(Arrays.copyOf(sk, 48), m, Arrays.copyOf(mac.doFinal(m), 16));
+            byte[] sum = java.security.MessageDigest.getInstance("SHA-256").digest(Arrays.copyOfRange(got, 32, got.length));
+            same(Bytes.hex(sum), ((String) d.get("signature_sha256")), "signature " + d.get("tcId"));
+            made++;
+        }
+        for (Object o : (List<?>) all.get("sigVer")) {
+            Map<?, ?> d = (Map<?, ?>) o;
+            boolean passes = (Boolean) d.get("testPassed");
+            same(nistVerify(hex(d, "pk"), signed(d), hex(d, "signature")), passes, "check " + d.get("tcId") + " " + d.get("reason"));
+            if (passes) good++; else bad++;
+        }
+        check(keys == 10 && made >= 9 && good == 4 && bad == 24, "NIST has more");
+        System.out.println("NIST: " + keys + " keys, " + made + " signatures, " + (good + bad) + " checks");
+    }
+
     // -- docs/examples.json
 
     static void examples(Path json) throws Exception {
@@ -111,7 +177,7 @@ public final class Main {
             List<Branch> everyday = new ArrayList<>();
             for (Object words : (List<?>) d.get("words"))
                 everyday.add(step(master((String) words), P, ((Long) d.get("identity")).intValue(), 1, ((Long) d.get("generation")).intValue()));
-            same(Bytes.hex(SignIn.secret(everyday, (String) d.get("context"))), d.get("secret"), "everyday secret");
+            same(Bytes.hex(EverydayKey.of(everyday, (String) d.get("context")).secret), d.get("secret"), "everyday secret");
             n++;
         }
         for (Object o : (List<?>) all.get("passwords")) {
@@ -776,6 +842,16 @@ public final class Main {
 
     static byte[] pointOf(java.math.BigInteger secret) { return Native.point(number(secret), new byte[32]); }
 
+    /** As the device signs, with a small number for a secret.  `random`: the phone's part of the nonce. */
+    static byte[] curveSigned(int secret, java.math.BigInteger k, byte[] random, byte[] hash) {
+        java.math.BigInteger d = java.math.BigInteger.valueOf(secret);
+        if (random != null) k = k.add(new java.math.BigInteger(1, Bytes.tagged("s2c/schnorr/point", pointOf(k), random))).mod(N);
+        if (pointOf(d)[0] == 3) d = N.subtract(d);
+        if (pointOf(k)[0] == 3) k = N.subtract(k);
+        byte[] at = x(pointOf(k)), e = Bytes.tagged("BIP0340/challenge", at, x(pointOf(d)), hash);
+        return Bytes.join(at, number(k.add(new java.math.BigInteger(1, e).multiply(d))));
+    }
+
     /** The way a device can cheat, or fail, in the exchange of a signature. */
     enum Way { HONEST, OTHER_TEXT, OTHER_HASH, OWN_NONCE, NO_SIGNATURE, BAD_POINT, ONE_SEED_TWICE, FEWER, FEWER_SIGNED, UNPLUGGED }
 
@@ -794,29 +870,24 @@ public final class Main {
                     r = map("slots", seeds, "threshold", need, "marks", java.util.Collections.nCopies(seeds, new byte[8]), "old", List.of(), "old_marks", List.of());
                     break;
                 case "authority_sign": case "authority_replace":
-                    byte[] context = Bytes.ascii((String) p.get("context")), length = {(byte) context.length}, everyday = x(pointOf(java.math.BigInteger.valueOf(99)));
+                    byte[] context = Bytes.ascii((String) p.get("context")), length = {(byte) context.length}, everyday = x(pointOf(java.math.BigInteger.valueOf(99))), half = Bytes.tagged("half");
                     boolean text = method.equals("authority_sign");
                     hash[0] = text ? Bytes.tagged("authority/v0/message", length, context, Bytes.ascii(way == Way.OTHER_TEXT ? "I owe you" : (String) p.get("message")))
-                        : Bytes.tagged("authority/v0/replace", length, context, java.nio.ByteBuffer.allocate(4).putInt(((Long) p.get("generation")).intValue()).array(), everyday);
+                        : Bytes.tagged("authority/v0/replace", length, context, java.nio.ByteBuffer.allocate(4).putInt(((Long) p.get("generation")).intValue()).array(), everyday, half);
                     for (int i = 0; i < need; i++) {
                         nonces[i] = java.math.BigInteger.valueOf(1000 + i);
                         signing.add(List.of(way == Way.BAD_POINT ? new byte[33] : pointOf(nonces[i]), new byte[16]));
                         keys.add(List.of(x(pointOf(java.math.BigInteger.valueOf(way == Way.ONE_SEED_TWICE ? 7 : 7 + i))), new byte[32]));
                     }
                     if (way == Way.FEWER) signing.remove(0);
-                    r = text ? map("signing", signing, "keys", keys, "id", hash[0]) : map("signing", signing, "keys", keys, "id", hash[0], "everyday_pubkey", everyday);
+                    r = text ? map("signing", signing, "keys", keys, "id", hash[0]) : map("signing", signing, "keys", keys, "id", hash[0], "everyday_pubkey", everyday, "everyday_hash", half);
                     break;
                 case "authority_signature":
                     if (way == Way.UNPLUGGED) throw new IllegalStateException("unplugged");
                     if (way == Way.OTHER_HASH) hash[0] = new byte[32];
                     for (int i = 0; i < need; i++) {
-                        java.math.BigInteger d = java.math.BigInteger.valueOf(7 + i), k = nonces[i];
-                        byte[] own = pointOf(k), random = (byte[]) ((List<?>) p.get("ae_host_entropies")).get(i);
-                        if (way != Way.OWN_NONCE) k = k.add(new java.math.BigInteger(1, Bytes.tagged("s2c/schnorr/point", own, random))).mod(N);
-                        if (pointOf(d)[0] == 3) d = N.subtract(d);
-                        if (pointOf(k)[0] == 3) k = N.subtract(k);
-                        byte[] at = x(pointOf(k)), e = Bytes.tagged("BIP0340/challenge", at, x(pointOf(d)), hash[0]);
-                        made.add(way == Way.NO_SIGNATURE ? new byte[64] : Bytes.join(at, number(k.add(new java.math.BigInteger(1, e).multiply(d)))));
+                        byte[] random = (byte[]) ((List<?>) p.get("ae_host_entropies")).get(i);
+                        made.add(way == Way.NO_SIGNATURE ? new byte[64] : curveSigned(7 + i, nonces[i], way == Way.OWN_NONCE ? null : random, hash[0]));
                     }
                     if (way == Way.FEWER_SIGNED) made.remove(0);
                     r = map("signatures", made, "hash_signature_parts", 9);
@@ -905,7 +976,7 @@ public final class Main {
             }
             byte[] answer = e.ask(new Device(line), new Asked(file.toFile()));
             Map<?, ?> got = (Map<?, ?>) Cbor.decode(Arrays.copyOfRange(answer, 2 + 9 * seeds, answer.length));
-            same(got.keySet(), replace ? java.util.Set.of("signatures", "everyday_pubkey") : java.util.Set.of("signatures"), "what Messages gets");
+            same(got.keySet(), replace ? java.util.Set.of("signatures", "everyday_pubkey", "everyday_hash") : java.util.Set.of("signatures"), "what Messages gets");
             List<?> all = (List<?>) got.get("signatures");
             same(all.size(), randoms.size(), "one for each");
             for (Object one : all) check(((List<?>) one).size() == 3 && ((byte[]) ((List<?>) one).get(0)).length == 32 && ((byte[]) ((List<?>) one).get(1)).length == 33
@@ -2305,7 +2376,7 @@ public final class Main {
     static void links() throws Exception {
         for (String l : lines("links.txt")) {
             String link = l.substring(0, l.lastIndexOf('|')), want = l.substring(l.lastIndexOf('|') + 1);
-            if (want.startsWith("ok ")) same("ok " + SignIn.read(link).context, want, link);
+            if (want.contains(" ")) same((SignIn.read(link).isNew ? "new " : "ok ") + SignIn.read(link).context, want, link);
             else trouble(What.valueOf(want), () -> SignIn.read(link));
         }
         String good = lines("links.txt").get(0).split("\\|")[0];
@@ -2320,7 +2391,47 @@ public final class Main {
             check(!a.equals(b), "a nonce of its own each time");
             out.append(out.length() == 0 ? "" : "\n").append(a);
         }
+        SignIn make = SignIn.read(good.replace("signin", "signup"));
+        check(make.isNew, "a new account");
+        try (Seed s = Seed.of(places(WORDS), list)) {
+            Keep k = Keep.of(s, 2);
+            out.append("\n").append(k.signUp(s, make));
+            try (Seed other = Seed.of(places(lines("brought.txt").get(1)), list)) {
+                trouble(What.WORDS_OTHER, () -> k.signUp(other, make));
+            }
+        }
+        trouble(What.SEVERAL_SEEDS, () -> phone(3).signUp((Seed) null, make));
+        for (int n : new int[] {1, 3}) {
+            for (Cheat c : Cheat.values()) {
+                Fake line = maker(n, c);
+                if (c == Cheat.NONE) {
+                    out.append("\n").append(phone(n).signUp(new Device(line), make));
+                    continue;
+                }
+                boolean seeds = c == Cheat.OTHER_MARK || c == Cheat.OTHER_CURVE || c == Cheat.OTHER_HALF;
+                trouble(seeds ? What.SEED_REPLACED : c == Cheat.KEY_MISSING || c == Cheat.NO_PIECES ? What.BAD_ANSWER : What.BAD_SIGNATURE,
+                    () -> phone(n).signUp(new Device(line), make));
+                if (c != Cheat.OTHER_MARK) same(line.asked.get(line.asked.size() - 1).get("method"), "cancel", "it is told to stop: " + c);
+            }
+        }
+        // four that sign fit into an address, and five are too many
+        check(make.answer(signers(4), KEY, 0).length() < 200000, "four fit");
+        trouble(What.LONG_ANSWER, () -> make.answer(signers(5), KEY, 0));
         Files.write(files.resolve("answers.txt"), Bytes.ascii(out.toString()));
+        check(Native.hashSign(new byte[31], new byte[32], new byte[16]) == null && Native.hashSign(new byte[32], new byte[32], new byte[15]) == null
+            && Native.hashKey(new byte[33]) == null, "not a secret");
+        byte[] both = Native.hashSign(new byte[32], new byte[32], new byte[16]), hashKey = Arrays.copyOf(both, 32), made = Arrays.copyOfRange(both, 32, both.length);
+        check(Arrays.equals(hashKey, Native.hashKey(new byte[32])) && Native.hashVerify(hashKey, new byte[32], made), "it fits");
+        made[9000] ^= 1;
+        check(!Native.hashVerify(hashKey, new byte[32], made) && !Native.hashVerify(hashKey, new byte[32], new byte[17087]), "and this does not");
+        // a wrong bit in either run, in the leaf that signs or beside it: nothing comes out, not the one on the curve either
+        for (int tree : new int[] {1, 33, 34, 54, 56, 90, 109})
+            for (boolean beside : new boolean[] {false, true}) {
+                hashFault(tree, beside);
+                trouble(What.SIGNED_WRONG, () -> EverydayKey.sign(Bytes.tagged("a"), Bytes.tagged("b"), new byte[32]));
+            }
+        hashFault(0, false);
+        check(EverydayKey.sign(Bytes.tagged("a"), Bytes.tagged("b"), new byte[32]).hashSignature.length == 17088, "and then it does");
         check(Native.sign(new byte[32], new byte[32], new byte[32]) == null, "no key");
         check(Native.sign(new byte[31], new byte[32], new byte[32]) == null, "not a key");
         // BIP340's own first example
@@ -2330,6 +2441,89 @@ public final class Main {
             "F9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9"
             + "E907831F80848D1069A5371B402410364BDF1C5F8307B0084C55F1CE2DCA8215"
             + "25F66A4A85EA8B71E482A74F382D2CE5EBEEE8FDB2172F477DF4900D310536C0", "BIP340");
+    }
+
+    static final String WORDS = "abandon ".repeat(11) + "about";      // the first seed of python_side.py
+
+    /** The way a device can cheat when it makes an account. */
+    enum Cheat { NONE, OTHER_MARK, OTHER_CURVE, OTHER_HALF, OTHER_TEXT, KEY_MISSING, OWN_NONCE, NO_PIECES, OTHER_PIECE, OWN_RANDOM, OTHER_KEY }
+
+    /** A phone with the first n seeds' everyday key number 2. */
+    static Keep phone(int n) throws Exception {
+        Map<String, Object> d = map("version", 1, "id", new byte[16], "secret", new byte[32], "wanted", 2, "generation", 2, "origins", new byte[n], "apps", map());
+        List<Object> key = new ArrayList<>(), marks = new ArrayList<>();
+        key.add(2);
+        for (Branch b : branches(lines("list" + n + ".keys").get(2))) key.add(List.of(b.chain, b.key));
+        for (String m : lines("marks.txt").subList(0, n)) marks.add(unhex(m));
+        d.put("keys", List.of(key));
+        d.put("seeds", marks);
+        return Keep.read(Cbor.encode(d));
+    }
+
+    /** A device with those seeds, and owner keys that are its own invention. */
+    static Fake maker(int n, Cheat how) throws IOException {
+        List<Branch> branches = branches(lines("list" + n + ".keys").get(2));
+        List<Object> marks = new ArrayList<>();
+        for (String m : lines("marks.txt").subList(0, n)) marks.add(how == Cheat.OTHER_MARK ? new byte[8] : unhex(m));
+        int need = n == 1 ? 1 : 2;
+        java.math.BigInteger k = java.math.BigInteger.valueOf(1000);
+        byte[][] h = {null}, made = new byte[need][];
+        byte[] part = Bytes.ascii("the device's own");
+        return new Fake(m -> {
+            Map<?, ?> p = (Map<?, ?>) m.get("params");
+            Object r;
+            List<Object> signing = new ArrayList<>(), keys = new ArrayList<>(), signed = new ArrayList<>();
+            switch ((String) m.get("method")) {
+                case "authority_get_keyset":
+                    r = map("slots", n, "threshold", need, "marks", marks, "old", List.of(), "old_marks", List.of());
+                    break;
+                case "authority_signup":
+                    byte[] everyday;
+                    try (EverydayKey key = EverydayKey.of(branches, (String) p.get("context"))) {
+                        everyday = key.both();
+                    } catch (Trouble t) {
+                        throw new IllegalStateException(t);
+                    }
+                    if (how == Cheat.OTHER_CURVE) System.arraycopy(x(pointOf(k)), 0, everyday, 0, 32);
+                    if (how == Cheat.OTHER_HALF) everyday[40] ^= 1;
+                    byte[] set = {(byte) need, (byte) n};
+                    for (int i = 0; i < n; i++) {
+                        byte[] curve = x(pointOf(java.math.BigInteger.valueOf(7 + i))), hash = Native.hashKey(Bytes.tagged("" + i));
+                        set = Bytes.join(set, curve, hash);
+                        keys.add(List.of(curve, hash));
+                    }
+                    if (how == Cheat.KEY_MISSING) keys.remove(0);
+                    for (int i = 0; i < need; i++) signing.add(List.of(pointOf(k), part));
+                    byte[] context = Bytes.ascii((String) p.get("context"));
+                    h[0] = Bytes.tagged("authority/v0/message", new byte[] {(byte) context.length}, context, Bytes.ascii("sign up keys "
+                        + Bytes.hex(Bytes.tagged("authority/v0/keyset", set)) + " everyday " + Bytes.hex(everyday).substring(0, 64) + " hash "
+                        + Bytes.hex(everyday).substring(64) + " generation " + p.get("generation") + " challenge "
+                        + (how == Cheat.OTHER_TEXT ? "00".repeat(16) : Bytes.hex((byte[]) p.get("challenge")))));
+                    same(p.get("signers"), n == 1 ? null : List.of(1L, 2L), "who signs");
+                    r = map("signing", signing, "keys", keys, "id", h[0], "everyday_pubkey", Arrays.copyOf(everyday, 32), "everyday_hash",
+                        Arrays.copyOfRange(everyday, 32, 64));
+                    break;
+                case "authority_signature":
+                    for (int i = 0; i < need; i++) {
+                        byte[] random = (byte[]) ((List<?>) p.get("ae_host_entropies")).get(i);
+                        signed.add(curveSigned(7 + i, k, how == Cheat.OWN_NONCE ? null : random, h[0]));
+                        byte[] both = deviceSign(Bytes.tagged(how == Cheat.OTHER_KEY ? "x" : "" + i), h[0],
+                            Arrays.copyOf(Bytes.tagged("authority/v0/slh-dsa/randomizer", part, how == Cheat.OWN_RANDOM ? part : random), 16));
+                        made[i] = Arrays.copyOfRange(both, 32, both.length);
+                    }
+                    r = map("signatures", signed, "hash_signature_parts", how == Cheat.NO_PIECES ? 0 : 9);
+                    break;
+                case "authority_hash_signature":
+                    int at = ((Long) p.get("part")).intValue() * 2048;
+                    byte[] one = made[((Long) p.get("signer")).intValue()], piece = Arrays.copyOfRange(one, at, Math.min(one.length, at + 2048));
+                    if (how == Cheat.OTHER_PIECE && at > 0) piece[5] ^= 1;
+                    r = piece;
+                    break;
+                default:
+                    r = true;
+            }
+            return new Object[] {map("id", m.get("id"), "result", r)};
+        });
     }
 
     /** The reader of codes is one, and it may be put away while the camera still sends pictures. */
@@ -2356,6 +2550,7 @@ public final class Main {
         }
         Path repo = Path.of(args[1]);
         Object[] all = {"examples", (Act) () -> examples(repo.resolve("docs/examples.json")),
+            "nist", (Act) () -> nist(repo.resolve("host/tests/vectors/slh_dsa_nist.json.gz")),
             "words", (Act) () -> words(repo.resolve("host/authority/bip39-english.txt")), "brought", (Act) Main::brought,
             "errands", (Act) Main::errands, "files", (Act) Main::files, "statements", (Act) Main::statements, "signatures", (Act) Main::signatures,
             "random numbers once", (Act) Main::once, "a blank device", (Act) Main::blankDevice,

@@ -37,21 +37,20 @@ No device needed:
   password SITE [--number N] [--style S] the site's password, made from the everyday branch (docs/PASSWORDS.md); with
                                         --device-only the one the device makes, which it asks about first.
                                         --seeds K for one made when the device had only its first K seeds
-  verify PUBKEY CONTEXT MESSAGE SIG     check a signature
-  verify-replace OWNER CONTEXT GENERATION NEWKEY SIG
-                                        check a replacement
+  verify KEY HASHKEY CONTEXT MESSAGE SIG HASHSIG_FILE
+                                        check both signatures of an owner key or an everyday key
+  verify-replace OWNER HASHKEY CONTEXT GENERATION NEWKEY SIG HASHSIG_FILE
+                                        check a replacement; NEWKEY is both halves of the everyday key, 128 characters
 
 Recognizer protocol (docs/PROTOCOL.md), against a server given by --url, e.g. one
 started with `python3 -m authority.server --context shop.example`.  CONTEXT is
 the context you expect the server to have: the holder refuses anything else.
 The owner actions need the device; or --software-seed "MNEMONIC" does it all in
-software (tests only).  Chain position and (software) generation are kept in --home.
+software (tests only).  The (software) generation is kept in --home.
   signup CONTEXT                        create the account
   signin CONTEXT                        sign in with the everyday key
   replace CONTEXT GENERATION            (with --url) replace the everyday key on the server
   contact CONTEXT ADDRESS SEQUENCE      set the contact address ("none" removes it)
-  chain CONTEXT SERIES LENGTH           register a hash chain
-  signin-chain CONTEXT                  sign in with the next chain value
   swap CONTEXT SLOT                     one seed or several: the seed now in SLOT replaces the one the server knows,
                                         signed by m slots, the other seeds if they are enough, else the replaced
                                         seed too (kept on the device; in software --old-seed SLOT=MNEMONIC); then
@@ -85,7 +84,6 @@ build's test seed cannot do that: --unproved takes any device, for tests.
 """
 
 import argparse
-import copy
 import hashlib
 import json
 import os
@@ -97,8 +95,7 @@ from . import passwords, screen, secp, sites, transport
 from .device import Device, DeviceError
 from .holder import AlreadySwapped, DeviceHolder, HolderError, SoftwareHolder
 from .holder_store import HolderFileError
-from .message import MessageError, check, message_hash, verify, verify_owner_message, verify_owner_replace
-from .secp import schnorr_sign, xonly_pubkey
+from .message import MessageError, check, message_hash, verify_owner_message, verify_owner_replace
 from .secret_store import FileStore, SecretStoreError, StoreHolder, get_everyday, make_store, move_to_keyring, put_everyday, \
     record_branches
 from .secret_store import everyday_record as secret_everyday_record
@@ -221,8 +218,7 @@ def everyday_record(wallet: int, generation: int, cc: bytes, k: bytes) -> dict:
     return secret_everyday_record(wallet, generation, [(cc, k)])
 
 
-PROTOCOL_COMMANDS = ('signup', 'signin', 'contact', 'chain', 'signin-chain', 'swap', 'swap-all', 'grow', 'grow-all', 'move',
-                     'recognizers', 'find')
+PROTOCOL_COMMANDS = ('signup', 'signin', 'contact', 'swap', 'swap-all', 'grow', 'grow-all', 'move', 'recognizers', 'find')
 LOCAL_COMMANDS = ('swap-all', 'grow-all', 'recognizers')      # no --url: they use the list of recognizers
 
 
@@ -247,11 +243,11 @@ def swap_at(holder, client, context: str, slot: int, target: int) -> bool:
     if not reply.get('ok'):
         return False
     holder.swap_applied(context, body)
-    before = (holder.generation, copy.deepcopy(holder.chains))
+    before = holder.generation
     reply = client.post('replace', holder.replace(client.info(), context, target))
     print(f'{context} replace {json.dumps(reply)}')
     if not reply.get('ok'):
-        holder.generation, holder.chains = before
+        holder.generation = before
     return bool(reply.get('ok'))
 
 
@@ -370,11 +366,10 @@ def open_holder(a, home: Home, store):
             d = get_everyday(store(), f'{w}-{kg}')
             if d is not None:
                 holder.kept[kg] = record_branches(d)
-    holder.chains = state.get('chains', {})
     holder.known = state.get('recognizers', {})
 
     def save():
-        out = {'chains': holder.chains, 'recognizers': holder.known}
+        out = {'recognizers': holder.known}
         if a.software_seed:
             out['generation'] = holder.generation
             for g, branches in holder.kept.items():
@@ -429,7 +424,7 @@ def run_protocol(a, home: Home, store) -> int:
     holder = None
     try:
         holder, save = open_holder(a, home, store)
-        if a.cmd == 'move' or not a.software_seed and a.cmd not in ('signin', 'signin-chain'):
+        if a.cmd == 'move' or not a.software_seed and a.cmd != 'signin':
             print('Approve on the device each page it shows.')
 
         if a.cmd in ('swap', 'swap-all'):
@@ -508,13 +503,8 @@ def run_protocol(a, home: Home, store) -> int:
             req, body = 'signin', holder.signin(info, a.context)
         elif a.cmd == 'replace':
             req, body = 'replace', holder.replace(info, a.context, a.generation)
-        elif a.cmd == 'contact':
-            req, body = 'contact', holder.set_contact(info, a.context, a.address, a.sequence)
-        elif a.cmd == 'chain':
-            req, body = 'chain', holder.register_chain(info, a.context, a.series, a.length)
         else:
-            req, body = 'signin-chain', holder.signin_chain(info, a.context)
-            save()      # before it is sent: no value may ever be sent twice
+            req, body = 'contact', holder.set_contact(info, a.context, a.address, a.sequence)
         reply = client.post(req, body)
         print(json.dumps(reply))
         if not reply.get('ok'):
@@ -586,11 +576,6 @@ def main(argv=None):
     s.add_argument('context')
     s.add_argument('address')
     s.add_argument('sequence', type=int)
-    s = sub.add_parser('chain')
-    s.add_argument('context')
-    s.add_argument('series', type=int)
-    s.add_argument('length', type=int)
-    sub.add_parser('signin-chain').add_argument('context')
     s = sub.add_parser('swap')
     s.add_argument('context')
     s.add_argument('slot', type=int)
@@ -615,10 +600,7 @@ def main(argv=None):
     s.add_argument('context')
     s.add_argument('message')
     s = sub.add_parser('verify')
-    for f in ('pubkey', 'context', 'message', 'sig'):
-        s.add_argument(f)
-    s = sub.add_parser('verify-owner')
-    for f in ('owner', 'hashkey', 'context', 'message', 'sig', 'hashsig_file'):
+    for f in ('key', 'hashkey', 'context', 'message', 'sig', 'hashsig_file'):
         s.add_argument(f)
     s = sub.add_parser('verify-replace')
     for f in ('owner', 'hashkey', 'context', 'generation', 'newkey', 'sig', 'hashsig_file'):
@@ -642,13 +624,9 @@ def main(argv=None):
         if a.cmd in PROTOCOL_COMMANDS or (a.cmd == 'replace' and a.url):
             return run_protocol(a, home, store)
         if a.cmd == 'verify':
-            ok = verify(bytes.fromhex(a.pubkey), a.context, a.message, bytes.fromhex(a.sig))
-            print('valid' if ok else 'INVALID')
-            return 0 if ok else 1
-        if a.cmd == 'verify-owner':
             with open(a.hashsig_file, 'rb') as f:
                 hsig = f.read()
-            ok = verify_owner_message(bytes.fromhex(a.owner), bytes.fromhex(a.hashkey), a.context, a.message,
+            ok = verify_owner_message(bytes.fromhex(a.key), bytes.fromhex(a.hashkey), a.context, a.message,
                                       bytes.fromhex(a.sig), hsig)
             print('valid' if ok else 'INVALID')
             return 0 if ok else 1
@@ -665,8 +643,8 @@ def main(argv=None):
             print(f'owner     {K.owner_pubkey_from_watchonly(cc, pk, a.context).hex()}')
             try:
                 g, bcc, bk = everyday(store(), w)
-                print(f'everyday  {xonly_pubkey(K.everyday_seckey_from_branch(bcc, bk, a.context)).hex()}'
-                      f'  (generation {g})')
+                key = K.EverydayKey.of([(bcc, bk)], a.context).public
+                print(f'everyday  {key[:32].hex()}  hash key {key[32:].hex()}  (generation {g})')
             except SystemExit:
                 print('everyday  (no everyday branch kept)')
             return 0
@@ -680,10 +658,13 @@ def main(argv=None):
         if a.cmd == 'sign-everyday':
             safe_signing()
             g, bcc, bk = everyday(store(), w)
-            sk = K.everyday_seckey_from_branch(bcc, bk, a.context)
-            sig = schnorr_sign(message_hash(a.context, a.message), sk, os.urandom(32))
-            print(f'everyday  {xonly_pubkey(sk).hex()}  (generation {g})')
+            key = K.EverydayKey.of([(bcc, bk)], a.context)
+            sig, hash_sig = key.sign(message_hash(a.context, a.message))
+            out = home.save_bytes('everyday-signature.hashsig', hash_sig)
+            print(f'everyday  {key.public[:32].hex()}  (generation {g})')
+            print(f'hash key  {key.public[32:].hex()}')
             print(f'signature {sig.hex()}')
+            print(f'hash signature ({len(hash_sig)} bytes) in {out}')
             return 0
 
         if a.cmd == 'move-to-keyring':

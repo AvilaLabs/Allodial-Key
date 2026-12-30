@@ -60,7 +60,7 @@ class Page(D.Page):
         """An account made before: this computer knows it, and has the everyday key."""
         holder, rec = SoftwareHolder([SEED]), self.shop.rec
         self.assertTrue(rec.signup(holder.signup(rec.info(), rec.context))['ok'])
-        Home(self.home).save('protocol-0.json', {'chains': {}, 'recognizers': holder.known})
+        Home(self.home).save('protocol-0.json', {'recognizers': holder.known})
         put_everyday(FileStore(self.home), 0, everyday_record(0, 0, [K.everyday_branch(SEED, 0, 0)]))
 
     def link(self, page='/') -> str:

@@ -27,6 +27,7 @@ from desktop import carry, computers, hot, phone, qr, replace      # noqa: E402
 WORDS = ['abandon ' * 11 + 'about', 'legal winner thank year wave sausage worth useful legal winner thank yellow',
          'zoo ' * 11 + 'wrong']
 SEEDS = [K.bip39_seed(m) for m in WORDS]
+P_LONGEST = 40000, 40000, 80000, 80000, 120000        # characters of the answers behind the "#"
 LOGINS = ['me@mail.example', '', 'J\u00fcrgen \u5c71\u7530', '\U0001f511 key "x" \\ /', 'a\u0301']
 TYPED = '''https://www.Shop.example/login?x=1#a|shop.example| Shop.Example. |http://me:pw@shop.example:8443/|www.com|localhost:3000
 https://b\u00fccher.example|xn--bcher-kva.example|10.0.0.7||   |my bank|https://|/|a..b|.|a/../b c|http://[::1|\u2603.\x00|shop!.example|me@
@@ -148,6 +149,8 @@ def make(d: str):
         return urllib.parse.urlencode({k: v for k, v in q.items() if v is not None})
     asks = [link(), link(context='shop.example:8443'), link(context='127.0.0.1:8080'), link(context='localhost'),
             link(context='xn--bcher-kva.example'), link(more='x'), link(action='signup', **{'return': 'https://shop.example' + back}),
+            link(action='signup', **{'return': 'https://shop.example' + back.replace('signin', 'signup')}),
+            link(**{'return': 'https://shop.example' + back.replace('signin', 'signup')}),
             link(action='contact'), link(action='replace'), link(action=None), link(challenge='AB' * 16), link(challenge='ab' * 15),
             link(challenge=None), link(context='evil.example', **{'return': 'https://shop.example' + back}),
             link(**{'return': 'http://shop.example' + back}), link(**{'return': 'https://shop.example' + back + '?x'}),
@@ -158,9 +161,9 @@ def make(d: str):
     for a in asks:
         try:
             r = APP.request_of(a)
-            what = 'ok ' + r['context'] if r['action'] == 'signin' else 'ELSEWHERE'
+            what = {'signin': 'ok ', 'signup': 'new '}[r['action']] + r['context'] if r['action'] != 'contact' else 'ELSEWHERE'
         except P.ProtocolError:
-            what = 'ELSEWHERE' if 'action=signup' in a or 'action=contact' in a else 'NOT_A_LINK'
+            what = 'ELSEWHERE' if 'action=contact' in a else 'NOT_A_LINK'
         lines.append(f'allodialkey://authorize?{a}|{what}')
     write('links.txt', '\n'.join(lines))
 
@@ -321,22 +324,40 @@ def check(d: str):
         finally:
             os.urandom = real
     with open(os.path.join(d, 'answers.txt')) as f:
-        for n, line in zip((1, 3), f.read().split('\n'), strict=True):
-            to, _, body = line.partition('?')
-            assert to == 'https://shop.example/authority/v0/return/signin', to
-            q = urllib.parse.parse_qs(body, strict_parsing=True)
-            body = json.loads(q['body'][0])
-            # the recognizer finds the account by it, as for a computer that never saw the account made
-            h = SoftwareHolder(SEEDS[:n])
-            h.generation = 2
-            rec = Recognizer('shop.example')
+        answers = f.read().split('\n')
+    assert len(answers) == 5
+    for i, line in enumerate(answers):
+        to, _, body = line.partition('#')
+        assert to == 'https://shop.example/authority/v0/return/' + ('signin' if i < 2 else 'signup'), to
+        q = urllib.parse.parse_qs(body, strict_parsing=True)
+        assert list(q) == ['body'] and re.fullmatch('body=[0-9a-z_%]+', body) and len(line) < P_LONGEST[i], len(line)
+        body, rec = json.loads(q['body'][0]), Recognizer('shop.example')
+        n = (1, 3, 1, 1, 3)[i]
+        h = SoftwareHolder(SEEDS[:n])
+        h.generation = 2
+        asked = {'context': 'shop.example', 'challenge': 'ab' * 16}
+        if i < 2:       # the recognizer finds the account by it, as for a computer that never saw the account made
             rec.signup(h.signup(rec.info(), 'shop.example'))
-            with unittest.mock.patch.object(rec, '_consume', lambda b: bytes.fromhex(b['challenge'])):
-                r = rec.signin(body)
-            assert r['ok'] and r['generation'] == 2 and list(q) == ['body'], r
-            body['challenge'] = 'cd' * 16
-            with unittest.mock.patch.object(rec, '_consume', lambda b: bytes.fromhex(b['challenge'])):
-                assert rec.signin(body) == {'ok': False, 'error': 'bad signature'}
+            assert set(body) == set(SoftwareHolder(SEEDS[:n]).signin(asked, 'shop.example'))
+        elif i == 2:        # the words of a seed make the very account that a computer makes of them
+            ours = h.signup(asked, 'shop.example')
+            assert set(body) == set(ours) and all(body[k] == ours[k] for k in ('keys', 'threshold', 'everyday', 'everyday_hash', 'generation'))
+        with unittest.mock.patch.object(rec, '_consume', lambda b: bytes.fromhex(b['challenge'])):
+            act = rec.signin if i < 2 else rec.signup
+            for name in [k for k in body if 'sig' in k] + ['challenge']:
+                old = body[name]
+                body[name] = 'cd' * (len(old) // 2) if name != 'sigs' else [dict(old[0], hash_sig='00' * 17088), *old[1:]]
+                r = act(body)
+                assert not r['ok'] and r['error'] in ('bad signature', 'bad owner signature', 'bad everyday signature'), (name, r)
+                body[name] = old
+            r = act(body)
+            assert r['ok'], r
+            if i < 2:
+                assert r['generation'] == 2
+            else:
+                account = rec.accounts[r['account']]
+                assert (account['generation'], len(account['keys']), account['threshold']) == (2, n, (n + 1) // 2)
+                assert rec.signin(h.signin(rec.info() | asked, 'shop.example'))['ok']      # and a computer signs in there
     with open(os.path.join(d, 'errand.txt')) as f:      # what Allodial Drive gets, opened as it would
         for line in f.read().split('\n'):
             n, asked, answer, origins = line.split('|')
@@ -437,12 +458,13 @@ def signed(d: str, seeds: str):
         if q['method'] == 'authority_get_watchonly':
             assert (answer['chain_code'], answer['pubkey']) == K.watchonly_key(SEEDS[p['slot'] - 1], chat)
             continue
-        assert set(answer) == ({'signatures'} if q['method'] == 'authority_sign' else {'signatures', 'everyday_pubkey'})
+        assert set(answer) == ({'signatures'} if q['method'] == 'authority_sign' else {'signatures', 'everyday_pubkey', 'everyday_hash'})
         if q['method'] == 'authority_sign':
             h = device.message_hash(p['context'], p['message'])
         else:
-            assert answer['everyday_pubkey'] == K.everyday_pubkey_from_seeds(SEEDS[:n], chat, p['generation'], p['context'])
-            h = K.replace_hash(p['context'], p['generation'], answer['everyday_pubkey'])
+            new = answer['everyday_pubkey'] + answer['everyday_hash']
+            assert new == K.everyday_pubkey_from_seeds(SEEDS[:n], chat, p['generation'], p['context'])
+            h = K.replace_hash(p['context'], p['generation'], new)
         assert len(p['signers']) == len(answer['signatures'])
         for slot, rho, (key, commitment, sig) in zip(p['signers'], p['entropies'], answer['signatures']):
             assert key == K.owner_pubkey(SEEDS[slot - 1], chat, p['context']) and secp.ae_host_verify(h, key, sig, rho, commitment)

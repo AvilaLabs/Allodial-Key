@@ -73,9 +73,9 @@ def _value_pages(title: str, head: str, value: str) -> List[Tuple[str, str]]:
             return pages
 
 
-SHARE_KEY, SIGN, REPLACE, WATCHONLY, EVERYDAY, SIGNUP, CHAIN, CONTACT, SWAP, PASSWORD, MOVE, PASSKEY_NEW, PASSKEY_USE = range(13)
-# 13 and 14 are the ones for a public account, in plc.py
-LOCK = 15
+SHARE_KEY, SIGN, REPLACE, WATCHONLY, EVERYDAY, SIGNUP, CONTACT, SWAP, PASSWORD, MOVE, PASSKEY_NEW, PASSKEY_USE = range(12)
+# 12 and 13 are the ones for a public account, in plc.py
+LOCK = 14
 
 
 def _wallet(wallet: int, title: str):
@@ -138,7 +138,7 @@ def _seeds(slots: int, marks, origins: bytes) -> list:
 
 
 def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, message: str = None,
-          hash32: bytes = None, challenge: bytes = None, series: int = 0, length: int = 0, sequence: int = 0,
+          hash32: bytes = None, challenge: bytes = None, sequence: int = 0,
           address: str = None, slots: int = 1, threshold: int = 1, slot: int = 1,
           signers=(), old=(), seeds: int = None, marks=None, origins=b'') -> Optional[List[Tuple[str, str]]]:
     """The pages the device shows for a request, or None if it would refuse
@@ -150,7 +150,7 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
     For EVERYDAY, `marks` (8 bytes each) and `origins` are the seeds, as the device knows them."""
     ident = hash32[:4].hex() if hash32 else '00000000'
     old = tuple(old)
-    if kind in (SIGN, REPLACE, CHAIN, CONTACT, SWAP) and not _signers_ok(slots, threshold, signers, old):
+    if kind in (SIGN, REPLACE, CONTACT, SWAP) and not _signers_ok(slots, threshold, signers, old):
         return None
     if kind == SIGNUP and (old or not _signers_ok(slots, threshold, signers)):
         return None
@@ -160,7 +160,7 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
         return None
     if kind == SHARE_KEY and old and old != (slot,):
         return None
-    if kind not in (SIGN, REPLACE, SIGNUP, CHAIN, CONTACT, SWAP, SHARE_KEY, PASSWORD, MOVE, PASSKEY_USE, LOCK) and old:
+    if kind not in (SIGN, REPLACE, SIGNUP, CONTACT, SWAP, SHARE_KEY, PASSWORD, MOVE, PASSKEY_USE, LOCK) and old:
         return None
     seeds = slots if seeds is None else seeds
     if kind in (PASSWORD, LOCK) and not (1 <= seeds <= slots and set(old) <= set(range(1, seeds + 1))):
@@ -190,11 +190,6 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
                 + ([('Sign Up', f'Account keys:\n{slots} seeds,\n{threshold} needed')] if slots > 1 else []) \
                 + _value_pages('Challenge', 'Challenge', challenge.hex() if challenge else '') \
                 + sg + [('Confirm', f'Create the account?\nID {ident}')]
-        elif kind == CHAIN:
-            out = _value_pages('Sign-in Chain', 'Register a sign-in chain at', context) \
-                + _wallet(wallet, 'Sign-in Chain') \
-                + [('Sign-in Chain', f'Series #{series},\nlength {length},\neveryday key\ngeneration #{generation}'),
-                   *sg, ('Confirm', f'Register the chain?\nID {ident}')]
         elif kind == CONTACT:
             out = _value_pages('Contact', 'Set contact address at' if address is not None
                                else 'Remove contact address at', context) + _wallet(wallet, 'Contact') \

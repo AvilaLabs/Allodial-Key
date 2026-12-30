@@ -12,8 +12,7 @@ import urllib.parse
 
 from authority import cli, transport
 from authority import sites as S
-from authority import keys as K
-from authority.holder import Holder, HolderError
+from authority.holder import HolderError
 from authority.server import Client
 
 from . import replace
@@ -26,7 +25,7 @@ SOON = (60, 300)        # after the app was opened, and when Tor was not there
 NO_TOR = 'Tor is not running on this computer. Start it, or open Tor Browser, and try again. Nothing was sent.'
 ONLY_TOR = ('{} is an onion address, and only Tor gets there. Choose Go through Tor on the Device page, then try again. Nothing was '
             'sent or looked up. The old key works there until then.')
-UNPROVED = 'signed by an earlier version of this app, for a key that is not on this computer any more'
+OLDER = 'signed by an earlier version of this app, in a form that no place takes any more'
 _random = random.SystemRandom()
 
 
@@ -183,7 +182,10 @@ def send(home: str, store, context: str):
         return
     place = _way(home, w['url'])
     for step in list(w['steps']):
-        name, body = step[0], _proved(home, store, context, *step)
+        name, body = step
+        if name != 'swap' and 'everyday_hash' not in body:
+            _refused(home, context, OLDER)
+            raise SetupError(f'What waits for {context} was {OLDER}. The device has to sign it again.')
         try:
             reply = place.post(name, body)
         except (OSError, ValueError):
@@ -206,20 +208,6 @@ def _refused(home: str, context: str, why: str):
         if context in d['waiting']:
             d['waiting'][context]['refused'] = why
             _save(home, d)
-
-
-def _proved(home: str, store, context: str, name: str, body: dict) -> dict:
-    """The body as places want it.  An earlier version of this app kept it without the signature by the new everyday key
-    (docs/PROTOCOL.md section 5).  That key is here, so nobody has to approve anything again."""
-    if name == 'swap' or 'everyday_sig' in body:
-        return body
-    record = _record(home, context)
-    for branches in replace.keys(store, body['generation']):
-        with contextlib.suppress(HolderError, ValueError, KeyError):
-            return Holder.prove(context, branches[:len((body if name == 'move' else record)['keys'])], body,
-                                K.key_set_of(record) if name == 'move' else None)
-    _refused(home, context, UNPROVED)
-    raise SetupError(f'What waits for {context} was {UNPROVED}. The device has to sign it again.')
 
 
 def send_all(home: str, store):

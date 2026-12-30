@@ -36,8 +36,10 @@ extension reads it there, and Tor Browser could not follow it.
 
 On a phone.  The Android app cannot be reached at a local address, so the page
 has a second link for it, allodialkey://authorize with the same query.  The app
-answers by opening the return address in the browser, with the body in it.  That
-is parked like a posted one.
+answers by opening the return address in the browser, with the body behind a "#".
+A browser keeps that part to itself, so no server on the way limits its length or
+writes it into a log.  The page there has a script that takes it out of the
+address and posts it as a form, and from there on it is an answer like any other.
 
 Login CSRF.  Every page that carries an authorize link sets a "pre" cookie
 (random, HttpOnly, SameSite=Lax, 10 minutes) and binds the challenge it
@@ -77,7 +79,41 @@ OWNER_BODY_MAX = 1200 << 10  # the hash-based signatures of up to 15 seeds, twic
 COOKIE = 'sid'
 PRE_COOKIE = 'pre'
 RETURN_PREFIX = RETURN_PATH
+PHONE_ACTIONS = 'signin', 'signup'
+RETURN_SCRIPT = RETURN_PATH[:-1] + '.js'
 PHONE_APP = 'allodialkey:/'       # and /authorize, as for the app on a computer
+
+
+# The page that the phone's app opens, and its script.  The answer leaves the address before anything else happens.  The
+# browser may have written the whole address into its history by then, which no page can undo: an answer found there is
+# of no use, because its challenge is good once, for five minutes, and only in the browser that asked.
+BACK_PAGE = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark">
+<title>Your key</title><script src="{RETURN_SCRIPT}" defer></script></head><body>
+<p id="now"></p><form method="post"><input type="hidden" name="body"></form>
+<noscript><p>This page needs JavaScript to take the answer of your key. Allow it for this site, then
+<a href="/">start again</a>.</p></noscript></body></html>
+'''.encode()
+BACK_SCRIPT = b'''"use strict";
+function take() {
+  const answer = new URLSearchParams(location.hash.slice(1)).get("body");
+  history.replaceState(null, "", location.pathname);
+  const now = document.getElementById("now"), form = document.forms[0];
+  if (answer) {
+    now.textContent = "One moment\\u2026";
+    form.elements.body.value = answer;
+    form.submit();
+  } else {
+    now.textContent = "There is no answer of your key here. ";
+    const link = document.createElement("a");
+    link.href = "/";
+    link.textContent = "Start again";
+    now.append(link);
+  }
+}
+take();
+addEventListener("hashchange", take);       // the app answers again and the browser takes this very tab
+'''
 
 
 def short(hexkey: str) -> str:
@@ -207,6 +243,13 @@ class Site:
         q.update(extra or {})
         return f'{self.app_url}/authorize?' + urllib.parse.urlencode(q)
 
+    def links(self, action: str, pre: str, text: str) -> str:
+        """The link for the app on this computer, and the same one for the app on a phone"""
+        link = self.authorize_url(action, pre)
+        phone = PHONE_APP + link[len(self.app_url):]
+        return (f'<p><a href="{html.escape(link, quote=True)}">{text} with your key</a></p>'
+                f'<p><a href="{html.escape(phone, quote=True)}">{text} with the app on this phone</a></p>')
+
 
 class _Handler(BaseHTTPRequestHandler):
     site = None
@@ -273,14 +316,12 @@ class _Handler(BaseHTTPRequestHandler):
             if self._account():
                 return self._redirect('/account')
             pre, h = self._pre()
-            link = site.authorize_url('signin', pre)
-            phone = PHONE_APP + link[len(site.app_url):]
-            return self._send(200, page(site.rec.context, (
-                f'<h1>{e(site.rec.context)}</h1><p><a href="{e(link, quote=True)}">Sign in with your key</a></p>'
-                f'<p><a href="{e(phone, quote=True)}">Sign in with the app on this phone</a></p>')), h)
-        if path == RETURN_PREFIX + 'signin':        # the phone's app can only open an address
-            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-            return self._return('signin', {'body': (q.get('body') or [''])[0]})
+            return self._send(200, page(site.rec.context, f'<h1>{e(site.rec.context)}</h1>'
+                                                          f'{site.links("signin", pre, "Sign in")}'), h)
+        if path in [RETURN_PREFIX + a for a in PHONE_ACTIONS]:      # the phone's app can only open an address
+            return self._send(200, BACK_PAGE, security_headers("script-src 'self'; form-action 'self'"))
+        if path == RETURN_SCRIPT:
+            return self._send(200, BACK_SCRIPT, content_type='text/javascript; charset=utf-8')
         if path == '/account':
             account = self._account()
             acct = site.rec.accounts.get(account) if account else None
@@ -355,14 +396,12 @@ class _Handler(BaseHTTPRequestHandler):
                       f'<p><a href="{link}">Approve it with your key</a></p>', h)
 
     def _return(self, action: str, form: dict):
-        """Park the answer; act only when the same browser comes back to /complete.  The answer may be in the address here, so
-        the browser is sent on to one without it, and tells no other site of this one."""
-        quiet, text = {'Referrer-Policy': 'no-referrer'}, form.get('body', '')
+        """Park the answer; act only when the same browser comes back to /complete."""
+        text = form.get('body', '')
         body = P.read_body(text)
         if not isinstance(body, dict):
-            return self._message(400, 'Refused', 'no answer from your key', headers=quiet)
-        token = self.site.park(action, body, None, len(text))
-        self._redirect('/complete?token=' + token, quiet)
+            return self._message(400, 'Refused', 'no answer from your key')
+        self._redirect('/complete?token=' + self.site.park(action, body, None, len(text)))
 
     def _complete(self, parked):
         site = self.site
@@ -387,8 +426,7 @@ class _Handler(BaseHTTPRequestHandler):
             links, h = '', {}
             if r['error'] == 'unknown account' and action == 'signin':
                 pre, h = self._pre()
-                links = (f'<p><a href="{html.escape(site.authorize_url("signup", pre), quote=True)}">'
-                         f'Create an account</a></p>')
+                links = site.links('signup', pre, 'Create an account')
             return self._message(400, 'Refused', r['error'], links, h)
         account = r['account']
         sid = site.new_session(account, r['generation'] if action == 'signin' else site.generation_of(account))
@@ -396,12 +434,12 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def make_site_server(app_url: str = f'http://127.0.0.1:{PORT}', port: int = 0, context: str = None,
-                     store: str = None, cutoff=None, now=time.time):
+                     store: str = None, now=time.time):
     """(server, site).  The context defaults to 127.0.0.1:<the port bound>."""
     handler = type('Handler', (_Handler,), {})
     srv = Server(('127.0.0.1', port), handler)
     context = context or f'127.0.0.1:{srv.server_address[1]}'
-    site = Site(Recognizer(context, store, cutoff, now), f'{scheme_for(context)}://{context}', app_url, now)
+    site = Site(Recognizer(context, store, now), f'{scheme_for(context)}://{context}', app_url, now)
     handler.site = site
     return srv, site
 

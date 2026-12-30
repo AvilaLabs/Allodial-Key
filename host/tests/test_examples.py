@@ -23,7 +23,7 @@ from authority import passkeys as PK
 from authority import passwords as W
 from authority import plc
 from authority import protocol as P
-from authority.secp import G, point_mul, schnorr_sign, ser_compressed, tagged_hash, xonly_pubkey
+from authority.secp import G, point_mul, schnorr_sign, ser_compressed, tagged_hash
 from desktop import hot
 from tests import p256
 from tests.test_device import connect
@@ -39,6 +39,16 @@ CHALLENGE = bytes(range(16))
 AUX, RANDOMIZER, SALT = bytes(32), bytes(16), bytes(range(16))      # fixed here so that signatures repeat; never fixed in use
 
 
+def both(everyday: bytes) -> dict:
+    """An everyday key: its curve key and its hash-based one"""
+    return {'everyday_key': everyday[:32].hex(), 'everyday_hash_key': everyday[32:].hex()}
+
+
+def digest_of(signature: bytes) -> str:
+    """For the hash-based signatures but one, or the file would be five times as long"""
+    return hashlib.sha256(signature).hexdigest()
+
+
 def one_seed(words: str, passphrase: str, identity: int, generation: int, context: str) -> dict:
     seed = K.bip39_seed(words, passphrase)
     return {
@@ -50,7 +60,7 @@ def one_seed(words: str, passphrase: str, identity: int, generation: int, contex
         'owner_hash_key': K.owner_hash_key(seed, identity, context).public.hex(),
         'everyday_branch': dict(zip(('chain_code', 'private_key'),
                                     (v.hex() for v in K.everyday_branch(seed, identity, generation)))),
-        'everyday_key': K.everyday_pubkey(seed, identity, generation, context).hex(),
+        **both(K.everyday_pubkey(seed, identity, generation, context)),
     }
 
 
@@ -58,20 +68,18 @@ def account(words: list, threshold: int) -> dict:
     seeds = [K.bip39_seed(w) for w in words]
     pairs = [(K.owner_pubkey(s, 0, CONTEXT), K.owner_hash_key(s, 0, CONTEXT).public) for s in seeds]
     branches = [K.everyday_branch(s, 0, 0) for s in seeds]
-    secret = K.everyday_seckey_from_branches(branches, CONTEXT)
-    everyday, name = xonly_pubkey(secret), K.key_set(pairs, threshold)
-    x0 = P.chain_seed(K.everyday_codes(branches, CONTEXT), 1)
+    key, name = K.EverydayKey.of(branches, CONTEXT), K.key_set(pairs, threshold)
+    everyday, sign_in = key.public, M.message_hash(CONTEXT, P.signin_statement(CHALLENGE))
     statements = {
         'sign_up': P.signup_statement(name, everyday, 0, CHALLENGE),
         'sign_in': P.signin_statement(CHALLENGE),
         'contact': P.contact_statement('me@mail.example', 1),
-        'chain': P.chain_statement(0, 1, P.chain_anchor(x0, 5), 5),
         'swap': P.swap_statement(1, *pairs[-1], 1),
     }
     return {
         'words': words, 'threshold': threshold, 'context': CONTEXT, 'challenge': CHALLENGE.hex(),
-        'account': name.hex(), 'everyday_key': everyday.hex(),
-        'chain_values': [P.chain_value(x0, i).hex() for i in range(6)],
+        'account': name.hex(), **both(everyday), 'everyday_secret': key.private[32:].hex(),
+        'sign_in': {'sig': schnorr_sign(sign_in, key.seckey, AUX).hex(), 'hash_sig_sha256': digest_of(hashsig.sign(key.hash_key, sign_in, RANDOMIZER))},
         'statements': {k: {'text': s, 'hash': M.message_hash(CONTEXT, s).hex()} for k, s in statements.items()},
         'replace_hash': K.replace_hash(CONTEXT, 1, everyday).hex(),
     }
@@ -82,18 +90,19 @@ def everyday_proofs(words: list, threshold: int) -> dict:
     same here in the move, so that each depends on nothing but the seeds."""
     seeds = [K.bip39_seed(w) for w in words]
     name = K.key_set([(K.owner_pubkey(s, 0, CONTEXT), K.owner_hash_key(s, 0, CONTEXT).public) for s in seeds], threshold)
-    secret = K.everyday_seckey_from_branches([K.everyday_branch(s, 0, 1) for s in seeds], CONTEXT)
-    everyday = xonly_pubkey(secret)
+    key = K.EverydayKey.of([K.everyday_branch(s, 0, 1) for s in seeds], CONTEXT)
+    everyday = key.public
     sign_up, move = P.signup_statement(name, everyday, 1, CHALLENGE), P.move_statement(name, name, everyday, 1, 1)
     owners = {'sign_up': M.message_hash(CONTEXT, sign_up), 'replace': K.replace_hash(CONTEXT, 1, everyday),
               'move': M.message_hash(CONTEXT, move)}
     out = {}
     for k, h in owners.items():
         proof = K.proof_hash(name, h)
-        out[k] = {'owners_sign': h.hex(), 'hash': proof.hex(), 'everyday_sig': schnorr_sign(proof, secret, AUX).hex()}
+        out[k] = {'owners_sign': h.hex(), 'hash': proof.hex(), 'everyday_sig': schnorr_sign(proof, key.seckey, AUX).hex(),
+                  'everyday_hash_sig_sha256': digest_of(hashsig.sign(key.hash_key, proof, RANDOMIZER))}
     out['sign_up']['text'], out['move']['text'] = sign_up, move
     return {'words': words, 'threshold': threshold, 'context': CONTEXT, 'challenge': CHALLENGE.hex(), 'generation': 1,
-            'account': name.hex(), 'everyday_key': everyday.hex(), **out}
+            'account': name.hex(), **both(everyday), **out}
 
 
 def password(words: list, identity: int, generation: int, site: str, number: int) -> dict:
@@ -201,9 +210,10 @@ def locked_file(words: list, name: str, file: bytes, label: str) -> dict:
 def examples() -> dict:
     return {
         'about': 'Seeds and what they must give, by docs/DESIGN.md (the tree, the signature) and docs/PROTOCOL.md '
-                 '(names, statements, chains). Everyone knows these seeds: never use one. Bytes are hex; public keys '
+                 '(names, statements). Everyone knows these seeds: never use one. Bytes are hex; public keys '
                  'are 32 bytes, x only, but the watch-only one is compressed, and those of passkeys are x and y on P-256. "identity" is w in the paths. The '
-                 'signatures use a fixed aux and randomizer so that they repeat; a real signer never does.',
+                 'signatures use a fixed aux and randomizer so that they repeat; a real signer never does. A hash-based signature has '
+                 '17,088 bytes: one of them is here in full, and of the others the SHA-256.',
         'version': 0,
         'one_seed': [
             one_seed(ABANDON, '', 0, 0, CONTEXT), one_seed(ABANDON, '', 1, 0, CONTEXT),
@@ -274,6 +284,8 @@ class Examples(unittest.TestCase):
                 self.assertEqual([k.hex() for k in keys], [e['owner_key'], e['owner_hash_key']])
                 cc, k = dev.get_everyday(e['generation'], e['identity'])
                 self.assertEqual({'chain_code': cc.hex(), 'private_key': k.hex()}, e['everyday_branch'])
+                everyday, _ = dev.replace(e['context'], e['generation'], e['identity'])
+                self.assertEqual(both(everyday), {k: e[k] for k in ('everyday_key', 'everyday_hash_key')})
 
             def seeds(words):
                 dev.call('debug_clean_reset')

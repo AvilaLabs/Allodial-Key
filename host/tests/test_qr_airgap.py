@@ -177,7 +177,7 @@ class QrTests(QrBase):
         self.assertEqual(rec.signup(body), {'ok': True, 'account': ACCOUNT})
         acct = rec.accounts[ACCOUNT]
         self.assertEqual(acct['keys'][0]['hash'], OWNER_HASH_PUBKEY.hex())
-        self.assertEqual(acct['everyday'], K.everyday_pubkey(SEED, 0, 0, CTX).hex())
+        self.assertEqual(acct['everyday'] + acct['everyday_hash'], K.everyday_pubkey(SEED, 0, 0, CTX).hex())
         self.assertEqual(len(bytes.fromhex(body['sigs'][0]['hash_sig'])), hs.SIG_LEN)
         self.assertTrue(rec.signin(h.signin(rec.info(), CTX))['ok'])
 
@@ -210,11 +210,11 @@ class QrTests(QrBase):
         body = h.replace(rec.info(), CTX, 1)
         self.assertTrue(rec.replace(body)['ok'])
         new = K.everyday_pubkey(SEED, 0, 1, CTX)
-        self.assertEqual(bytes.fromhex(body['everyday']), new)
+        self.assertEqual(bytes.fromhex(body['everyday'] + body['everyday_hash']), new)
         self.assertTrue(verify_owner_replace(OWNER_PUBKEY, OWNER_HASH_PUBKEY, CTX, 1, new,
                                              bytes.fromhex(body['sigs'][0]['sig']),
                                              bytes.fromhex(body['sigs'][0]['hash_sig'])))
-        self.assertEqual(rec.accounts[ACCOUNT]['everyday'], new.hex())
+        self.assertEqual(rec.accounts[ACCOUNT]['everyday'] + rec.accounts[ACCOUNT]['everyday_hash'], new.hex())
         self.assertTrue(rec.signin(h.signin(rec.info(), CTX))['ok'])
 
     def test_wrong_holder_secret_refused_and_costs_no_attempt(self):
@@ -462,7 +462,7 @@ class QrKeySetTests(QrBase):
         h = DeviceHolder(self.qdev, 0, self.qdev.get_everyday_branches(0))
         self.assertTrue(rec.signup(h.signup(rec.info(), CTX))['ok'])
         ks = K.key_set(self.pairs(), 2).hex()
-        self.assertEqual(rec.accounts[ks]['everyday'], K.everyday_pubkey_from_seeds(self.SEEDS, 0, 0, CTX).hex())
+        self.assertEqual(rec.accounts[ks]['everyday'] + rec.accounts[ks]['everyday_hash'], K.everyday_pubkey_from_seeds(self.SEEDS, 0, 0, CTX).hex())
         self.assertTrue(rec.signin(h.signin(rec.info(), CTX))['ok'])
         self.assertTrue(rec.contact(h.set_contact(rec.info(), CTX, 'me@example.org', 1))['ok'])
         self.assertTrue(rec.replace(h.replace(rec.info(), CTX, 1))['ok'])

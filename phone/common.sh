@@ -45,7 +45,8 @@ native() {
         "$cc" "$@" "${common[@]}" -DK_QUIRC_ADAPTIVE_THRESHOLD -DK_QUIRC_BILINEAR_THRESHOLD \
             -I"$QUIRC/include" -c "$QUIRC/src/$f.c" -o "$tmp/$f.o"
     done
-    "$cc" "$@" "${common[@]}" -Wextra -Wno-unused-parameter -I"$QUIRC/include" -I"$CURVE/include" -c "$HERE/native/native.c" \
+    "$cc" "$@" "${common[@]}" -Wextra -c "$HERE/../main/authority_hashsig.c" -o "$tmp/hashsig.o"
+    "$cc" "$@" "${common[@]}" -Wextra -Wno-unused-parameter -I"$HERE/../main" -I"$QUIRC/include" -I"$CURVE/include" -c "$HERE/native/native.c" \
         -o "$tmp/native.o"
     echo '{ global: Java_*; local: *; };' > "$tmp/exports"
     "$cc" "$@" -shared -Wl,--version-script="$tmp/exports" -Wl,--gc-sections -Wl,-z,max-page-size=16384 \

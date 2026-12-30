@@ -46,18 +46,18 @@ bool show_authority_request_activity(const auth_request_t* req);
 //   authority_sign           {wallet?, context, message, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id}
 //   authority_replace        {wallet?, context, generation, signers?, ae_host_commitment}
-//                                                          -> {signer_commitment, pubkey, id, everyday_pubkey}
+//                                                          -> {signer_commitment, pubkey, id, everyday_pubkey, everyday_hash}
 //   authority_signup         {wallet?, context, generation, challenge, signers?, ae_host_commitment}
-//                                                          -> {signer_commitment, pubkey, id, everyday_pubkey, hash_pubkey, ...}
-//   authority_chain          {wallet?, context, generation, series, length, signers?, ae_host_commitment}
-//                                                          -> {signer_commitment, pubkey, id, anchor, ...}
+//                                                          -> {signer_commitment, pubkey, id, everyday_pubkey,
+//                                                              everyday_hash, hash_pubkey, ...}
 //   authority_contact        {wallet?, context, address, sequence, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id, ...}
 //   authority_swap           {wallet?, context, slot, sequence, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id, slot_keys, ...}
 //   authority_move           {wallet?, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}
-//                                                          -> {signing, keys, threshold, key_set, id, everyday_pubkey}
-//   then, after any of the last seven:
+//                                                          -> {signing, keys, threshold, key_set, id, everyday_pubkey,
+//                                                              everyday_hash}
+//   then, after any of the last six:
 //   authority_signature      {ae_host_entropy}             -> {signature, hash_signature_parts}: the 64-byte BIP340
 //                                                             signature over id, and in how many parts the other one comes
 //                                                             (over QR also {hash_signature}, the whole of it)
@@ -66,7 +66,7 @@ bool show_authority_request_activity(const auth_request_t* req);
 // A key set of n seeds with threshold m (keychain.h): 'signers' lists exactly m distinct slots (1 to n), the
 // first m if left out, and each signs the same id, both halves.  'old' (every signing request but the sign-up)
 // lists signers, distinct, each of which has an old seed: those sign with it in place of the current one.
-// Nothing else comes from an old seed: the keys a swap, a sign-up or a chain names are the current seeds'.  With one signer (the only case for one
+// Nothing else comes from an old seed: the keys a swap or a sign-up names are the current seeds'.  With one signer (the only case for one
 // seed) the exchange is exactly the one above.  With 'ae_host_commitments' (a list, one per signer, in the
 // order of 'signers') in place of 'ae_host_commitment' the exchange is the listed one: the reply carries
 // 'signing' [[signer_commitment, hash_rdev], ...] and 'keys' [[pubkey, hash_pubkey], ...] (the signers', in
@@ -80,7 +80,7 @@ bool show_authority_request_activity(const auth_request_t* req);
 // even the same account once it has other keys.  Both sign the same id with the same keys, so a slot in both signs once: the signers are
 // 'slots', then those of 'old_slots' that are not among them, and commitments, signatures and parts go by that order.
 //
-// The sign-up, chain, contact, swap and move requests compose their statements (docs/PROTOCOL.md) from keys and
+// The sign-up, contact, swap and move requests compose their statements (docs/PROTOCOL.md) from keys and
 // values the device derives itself; authority_sign refuses a message that begins like any of them.
 //
 // Every request is shown in full and needs the user's accept on the last page.  Only the source that
@@ -132,7 +132,7 @@ static bool get_context(jade_process_t* process, const CborValue* params, char o
     return true;
 }
 
-// A counter field (contact sequence, chain series) of at most AUTH_SEQUENCE_MAX
+// A counter field (contact sequence) of at most AUTH_SEQUENCE_MAX
 static bool get_counter(jade_process_t* process, const CborValue* params, const char* field, uint32_t* value)
 {
     if (!rpc_get_uint32(field, params, value) || *value > AUTH_SEQUENCE_MAX) {
@@ -1263,9 +1263,7 @@ typedef struct {
     uint8_t hash_pubkey[AUTH_SLOTS_MAX][AUTH_HS_PK_LEN];
     uint8_t id[AUTH_HASH_LEN];
     bool has_everyday;
-    uint8_t everyday_pubkey[AUTH_PUBKEY_LEN];
-    bool has_anchor;
-    uint8_t anchor[AUTH_HASH_LEN];
+    uint8_t everyday[AUTH_EVERYDAY_LEN];
     // sign-up with more than one seed, and a move: the keys of every slot, in slot order, and the key set they make
     bool has_key_set;
     uint8_t n;
@@ -1302,7 +1300,7 @@ void authority_commit_reply(const void* ctx, CborEncoder* container)
     if (r->multi) {
         fields = 3 + (r->has_key_set ? 2 : 0);
     }
-    fields += (r->has_everyday ? 1 : 0) + (r->has_anchor ? 1 : 0) + (r->has_slot_keys ? 1 : 0);
+    fields += (r->has_everyday ? 2 : 0) + (r->has_slot_keys ? 1 : 0);
     CborError cberr = cbor_encoder_create_map(container, &map, fields);
     JADE_ASSERT(cberr == CborNoError);
     if (!r->multi) {
@@ -1351,10 +1349,8 @@ void authority_commit_reply(const void* ctx, CborEncoder* container)
     }
     add_bytes_to_map(&map, "id", r->id, sizeof(r->id));
     if (r->has_everyday) {
-        add_bytes_to_map(&map, "everyday_pubkey", r->everyday_pubkey, sizeof(r->everyday_pubkey));
-    }
-    if (r->has_anchor) {
-        add_bytes_to_map(&map, "anchor", r->anchor, sizeof(r->anchor));
+        add_bytes_to_map(&map, "everyday_pubkey", r->everyday, AUTH_PUBKEY_LEN);
+        add_bytes_to_map(&map, "everyday_hash", r->everyday + AUTH_PUBKEY_LEN, AUTH_HS_PK_LEN);
     }
     if (r->has_slot_keys) {
         CborEncoder arr;
@@ -1690,7 +1686,7 @@ void authority_sign_process(void* process_ptr)
         goto cleanup;
     }
     if (auth_message_is_statement(message, message_len)) {
-        // The device composes these itself, from its own keys (authority_signup, _chain, _contact, _swap, _move)
+        // The device composes these itself, from its own keys (authority_signup, _contact, _swap, _move)
         jade_process_reject_message(
             process, CBOR_RPC_BAD_PARAMETERS, "Message is a protocol statement: use its own request");
         goto cleanup;
@@ -1746,11 +1742,11 @@ void authority_replace_process(void* process_ptr)
     // The device derives the new everyday key itself: the host cannot name a key of its choosing
     reply = JADE_CALLOC(1, sizeof(*reply));
     reply->has_everyday = true;
-    if (!authority_everyday_pubkey(wallet, generation, context, context_len, reply->everyday_pubkey)) {
+    if (!authority_everyday_key(wallet, generation, context, context_len, reply->everyday)) {
         jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
         goto cleanup;
     }
-    authority_replace_hash(context, context_len, generation, reply->everyday_pubkey, reply->id);
+    authority_replace_hash(context, context_len, generation, reply->everyday, reply->id);
     auth_request_t req = { .kind = AUTH_REQ_REPLACE,
         .wallet = wallet,
         .generation = generation,
@@ -1775,7 +1771,7 @@ static bool derive_account_keys(const uint32_t wallet, const uint32_t generation
 {
     reply->n = keychain_slot_count();
     reply->threshold = keychain_threshold();
-    if (!authority_everyday_pubkey(wallet, generation, context, context_len, reply->everyday_pubkey)) {
+    if (!authority_everyday_key(wallet, generation, context, context_len, reply->everyday)) {
         return false;
     }
     for (uint8_t slot = 1; slot <= reply->n; ++slot) {
@@ -1836,7 +1832,7 @@ void authority_signup_process(void* process_ptr)
     display_processing_message_activity();
     statement = JADE_MALLOC(AUTH_MESSAGE_MAX_LEN + 1);
     const size_t statement_len = derive_account_keys(wallet, generation, context, context_len, reply)
-        ? auth_signup_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, reply->key_set, reply->everyday_pubkey, generation,
+        ? auth_signup_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, reply->key_set, reply->everyday, generation,
               challenge)
         : 0;
     if (!statement_len) {
@@ -1851,68 +1847,6 @@ void authority_signup_process(void* process_ptr)
         .context_len = context_len,
         .hash = reply->id,
         .challenge = challenge };
-    request_signers(&req, &sg);
-    if (!approve(process, &req)) {
-        goto cleanup;
-    }
-    owner_signature(process, wallet, context, context_len, &sg, reply);
-
-cleanup:
-    free(statement);
-    free(reply);
-    return;
-}
-
-// A sign-in chain: the device derives the chain from the everyday key it holds (which the host also
-// holds) and signs the anchor it computed, so the host's statement cannot name another one
-void authority_chain_process(void* process_ptr)
-{
-    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
-    jade_process_t* process = process_ptr;
-    char* statement = NULL;
-    commit_reply_t* reply = NULL;
-
-    ASSERT_CURRENT_MESSAGE(process, "authority_chain");
-    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
-    GET_MSG_PARAMS(process);
-
-    uint32_t wallet, generation, series, length;
-    char context[AUTH_CONTEXT_MAX_LEN + 1];
-    size_t context_len;
-    if (!get_indexes(process, &params, &wallet, &generation)
-        || !get_context(process, &params, context, &context_len) || !get_counter(process, &params, "series", &series)) {
-        goto cleanup;
-    }
-    if (!rpc_get_uint32("length", &params, &length) || length < 1 || length > AUTH_CHAIN_LENGTH_MAX) {
-        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid length");
-        goto cleanup;
-    }
-    signing_t sg;
-    if (!get_signing(process, &params, &sg)) {
-        goto cleanup;
-    }
-
-    reply = JADE_CALLOC(1, sizeof(*reply));
-    reply->has_anchor = true;
-    display_processing_message_activity();
-    statement = JADE_MALLOC(AUTH_MESSAGE_MAX_LEN + 1);
-    const size_t statement_len
-        = authority_chain_anchor(wallet, generation, context, context_len, series, length, reply->anchor)
-        ? auth_chain_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, generation, series, reply->anchor, length)
-        : 0;
-    if (!statement_len) {
-        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive chain");
-        goto cleanup;
-    }
-    authority_message_hash(context, context_len, statement, statement_len, reply->id);
-    auth_request_t req = { .kind = AUTH_REQ_CHAIN,
-        .wallet = wallet,
-        .generation = generation,
-        .context = context,
-        .context_len = context_len,
-        .hash = reply->id,
-        .series = series,
-        .length = length };
     request_signers(&req, &sg);
     if (!approve(process, &req)) {
         goto cleanup;
@@ -2125,7 +2059,7 @@ void authority_move_process(void* process_ptr)
     display_processing_message_activity();
     statement = JADE_MALLOC(AUTH_MESSAGE_MAX_LEN + 1);
     const size_t statement_len = derive_account_keys(wallet, generation, context, context_len, reply)
-        ? auth_move_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, old_key_set, reply->key_set, reply->everyday_pubkey,
+        ? auth_move_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, old_key_set, reply->key_set, reply->everyday,
               generation, sequence)
         : 0;
     if (!statement_len) {

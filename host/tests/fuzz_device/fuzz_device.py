@@ -503,7 +503,7 @@ class Fuzzer:
             elif method == 'authority_move':
                 pair = [K.owner_pubkey(SEED, w, p['context']), K.owner_hash_key(SEED, w, p['context']).public]
                 everyday = K.everyday_pubkey_from_seeds([SEED], w, p['generation'], p['context'])
-                ok = (result['keys'], result['threshold'], result['key_set'], result['everyday_pubkey'], len(result['signing'])) \
+                ok = (result['keys'], result['threshold'], result['key_set'], result['everyday_pubkey'] + result['everyday_hash'], len(result['signing'])) \
                     == ([pair], 1, K.key_set([tuple(pair)], 1), everyday, 1)
             else:
                 return
@@ -956,11 +956,11 @@ class Fuzzer:
     def blind(self):
         """Only that the device lives and answers."""
         r = self.rng
-        full = {'wallet': 0, 'context': 'a.example', 'generation': 1, 'challenge': bytes(16), 'series': 1, 'length': r.choice([1, 2, 50]),
+        full = {'wallet': 0, 'context': 'a.example', 'generation': 1, 'challenge': bytes(16),
                 'address': 'me@mail.example', 'sequence': 1, 'slot': 1, 'old_key_set': bytes(32), 'signers': r.choice([[1], [1, 1], [0], [2], [1, 2], list(range(300))]),
                 'slots': r.choice([[1], [1], [1, 1], [2], list(range(300))]), 'old_slots': r.choice([[], [1], [1, 1], [16], list(range(300))]),
                 'ae_host_commitment': r.choice([ae_host_commit(bytes(32)), [ae_host_commit(bytes(32))] * r.choice([1, 2, 20])]), 'part': 0}
-        method = r.choice(['authority_signup', 'authority_chain', 'authority_contact', 'authority_swap', 'authority_move', 'authority_get_keyset',
+        method = r.choice(['authority_signup', 'authority_contact', 'authority_swap', 'authority_move', 'authority_get_keyset',
                            'authority_get_watchonly', 'authority_sign', 'authority_replace', 'authority_get_list'])
         if r.random() < 0.5:
             full.pop('signers')

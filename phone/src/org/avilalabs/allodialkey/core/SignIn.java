@@ -2,30 +2,35 @@ package org.avilalabs.allodialkey.core;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import org.avilalabs.allodialkey.core.Trouble.What;
 
-/** A site's link that asks the key to sign in, and the answer to it (docs/PROTOCOL.md section 9;
+/** A site's link that asks the key to sign in or to make an account, and the answer to it (docs/PROTOCOL.md section 9;
  * host/authority/app.py). */
 public final class SignIn {
-    private static final String LINK = "allodialkey://authorize?", BACK = "/authority/v0/return/signin",
+    private static final String LINK = "allodialkey://authorize?", BACK = "/authority/v0/return/",
         TAG = "authority/v0/";
     private static final int LINK_MAX = 1000;
+    /** Of the address with the answer in it.  Android gives Chrome addresses of up to 300,000 characters without trouble. */
+    static final int ANSWER_MAX = 200_000;
 
     /** The site: its host, and its port if it names one. */
     public final String context;
-    private final String challenge;
+    /** Whether it is to make an account, which the owner keys sign. */
+    public final boolean isNew;
+    final byte[] challenge;
 
-    private SignIn(String context, String challenge) {
+    private SignIn(String context, boolean isNew, byte[] challenge) {
         this.context = context;
+        this.isNew = isNew;
         this.challenge = challenge;
     }
 
-    /** ELSEWHERE if it asks for something that takes the device and a computer, NOT_A_LINK if it may not ask at all. */
+    /** ELSEWHERE if it asks for something that takes a computer, NOT_A_LINK if it may not ask at all. */
     public static SignIn read(String link) throws Trouble {
         if (link == null || link.length() > LINK_MAX || !link.startsWith(LINK)) throw new Trouble(What.NOT_A_LINK);
         Map<String, String> q = new HashMap<>();
@@ -38,9 +43,9 @@ public final class SignIn {
         if (context == null || context.length() > 64 || !context.matches("[a-z0-9_-]+(\\.[a-z0-9_-]+)*(:[0-9]{1,5})?")
             || challenge == null || !challenge.matches("[0-9a-f]{32}") || action == null)
             throw new Trouble(What.NOT_A_LINK);
-        if (action.equals("signup") || action.equals("contact")) throw new Trouble(What.ELSEWHERE);
-        SignIn s = new SignIn(context, challenge);
-        if (!action.equals("signin") || !s.back().equals(q.get("return"))) throw new Trouble(What.NOT_A_LINK);
+        if (action.equals("contact")) throw new Trouble(What.ELSEWHERE);
+        SignIn s = new SignIn(context, action.equals("signup"), Bytes.unhex(challenge, 16));
+        if (!s.isNew && !action.equals("signin") || !s.back().equals(q.get("return"))) throw new Trouble(What.NOT_A_LINK);
         return s;
     }
 
@@ -64,48 +69,89 @@ public final class SignIn {
     /** The only address an answer goes to: the site's own.  http is for a site on this phone itself. */
     private String back() {
         String host = context.split(":")[0];
-        return (host.equals("127.0.0.1") || host.equals("localhost") ? "http" : "https") + "://" + context + BACK;
+        return (host.equals("127.0.0.1") || host.equals("localhost") ? "http" : "https") + "://" + context + BACK + (isNew ? "signup" : "signin");
+    }
+
+    /** The owner keys for a site: of every seed, the one on the curve and the hash-based one. */
+    interface Owner {
+        /** How many seeds have to sign. */
+        int threshold();
+
+        /** What came back holds what the statement for these keys says. */
+        Approved sign(SignIn what, byte[] everyday, int generation) throws java.io.IOException, Trouble, Device.Refusal;
+    }
+
+    static final class Approved {
+        final List<byte[][]> keys;
+        /** The seeds that signed, by their places from 1, and both signatures of each. */
+        final int[] slots;
+        final List<byte[]> signatures, hashSignatures;
+
+        Approved(List<byte[][]> keys, int[] slots, List<byte[]> signatures, List<byte[]> hashSignatures) {
+            this.keys = keys;
+            this.slots = slots;
+            this.signatures = signatures;
+            this.hashSignatures = hashSignatures;
+        }
+    }
+
+    /** What stands for these keys in the statement: how many have to sign, and all of them. */
+    static byte[] keySet(int threshold, List<byte[][]> keys) {
+        byte[] all = {(byte) threshold, (byte) keys.size()};
+        for (byte[][] k : keys) all = Bytes.join(all, k[0], k[1]);
+        return Bytes.tagged(TAG + "keyset", all);
+    }
+
+    private byte[] message(String text) {
+        byte[] c = Bytes.ascii(context);
+        return Bytes.tagged(TAG + "message", new byte[] {(byte) c.length}, c, Bytes.ascii(text));
+    }
+
+    /** What the owner keys sign for an account. */
+    byte[] statement(byte[] keySet, byte[] everyday, int generation) {
+        return message("sign up keys " + Bytes.hex(keySet) + " everyday " + Bytes.hex(Arrays.copyOf(everyday, 32)) + " hash "
+            + Bytes.hex(Arrays.copyOfRange(everyday, 32, 64)) + " generation " + generation + " challenge " + Bytes.hex(challenge));
     }
 
     /** The address to open in the browser that asked, with the answer in it. */
     String answer(List<Branch> branches) throws Trouble {
-        byte[] key = key(branches, context), random = new byte[32];
-        new SecureRandom().nextBytes(random);
-        try {
-            byte[] c = Bytes.ascii(context), said = Bytes.ascii("sign in challenge " + challenge);
-            byte[] out = Native.sign(key, Bytes.tagged(TAG + "message", new byte[] {(byte) c.length}, c, said), random);
-            if (out == null) throw new Trouble(What.INSIDE, "sign");
-            String hex = Bytes.hex(out);
-            // {"everyday": ..., "challenge": ..., "sig": ...}
-            return back() + "?body=%7B%22everyday%22%3A%22" + hex.substring(0, 64) + "%22%2C%22challenge%22%3A%22"
-                + challenge + "%22%2C%22sig%22%3A%22" + hex.substring(64) + "%22%7D";
-        } finally {
-            Bytes.wipe(key, random);
+        try (EverydayKey key = EverydayKey.of(branches, context)) {
+            EverydayKey.Signed s = key.sign(message("sign in challenge " + Bytes.hex(challenge)));
+            return address("{" + text("everyday", s.curveKey) + "," + text("challenge", challenge) + "," + text("sig", s.signature) + ","
+                + text("hash_sig", s.hashSignature) + "}");
         }
     }
 
-    /** What belongs to that key but not to the curve (docs/DESIGN.md section 3), so nobody has it who only broke the curve. */
-    static byte[] secret(List<Branch> branches, String context) {
-        int[] path = Branch.words(TAG + "context", context);
-        byte[][] ends = new byte[2 * branches.size()][];
-        for (int i = 0; i < branches.size(); i++) {
-            Branch end = branches.get(i).at(path);
-            ends[2 * i] = end.key;
-            ends[2 * i + 1] = end.chain;
+    /** The same for a new account. */
+    String answer(Owner owner, List<Branch> branches, int generation) throws java.io.IOException, Trouble, Device.Refusal {
+        try (EverydayKey key = EverydayKey.of(branches, context)) {
+            byte[] everyday = key.both();
+            Approved a = owner.sign(this, everyday, generation);
+            byte[] set = keySet(owner.threshold(), a.keys), said = statement(set, everyday, generation);
+            // that this phone has the everyday key too
+            EverydayKey.Signed proof = key.sign(Bytes.tagged(TAG + "everyday-proof", set, said));
+            StringBuilder keys = new StringBuilder(), sigs = new StringBuilder();
+            for (byte[][] k : a.keys)
+                keys.append(keys.length() == 0 ? "" : ",").append("{").append(text("curve", k[0])).append(",").append(text("hash", k[1])).append("}");
+            for (int i = 0; i < a.slots.length; i++)
+                sigs.append(i == 0 ? "" : ",").append("{\"slot\":").append(a.slots[i]).append(",").append(text("sig", a.signatures.get(i))).append(",")
+                    .append(text("hash_sig", a.hashSignatures.get(i))).append("}");
+            return address("{\"keys\":[" + keys + "],\"threshold\":" + owner.threshold() + "," + text("everyday", proof.curveKey) + ","
+                + text("everyday_hash", proof.hashKey) + ",\"generation\":" + generation + "," + text("challenge", challenge) + ",\"sigs\":[" + sigs + "],"
+                + text("everyday_sig", proof.signature) + "," + text("everyday_hash_sig", proof.hashSignature) + "}");
         }
-        byte[] out = Bytes.tagged(TAG + "everyday-hash", ends);
-        Bytes.wipe(ends);
-        return out;
     }
 
-    /** The everyday key for a site or a program, from every seed's branch. */
-    static byte[] key(List<Branch> branches, String context) {
-        int[] path = Branch.words(TAG + "context", context);
-        byte[][] keys = new byte[branches.size()][];
-        for (int i = 0; i < keys.length; i++) keys[i] = branches.get(i).below(path);
-        if (keys.length == 1) return keys[0];
-        byte[] out = Bytes.tagged(TAG + "everyday-multi", keys);
-        Bytes.wipe(keys);
-        return out;
+    private static String text(String name, byte[] value) { return "\"" + name + "\":\"" + Bytes.hex(value) + "\""; }
+
+    /** Behind the "#": a browser sends that part to no server, so none on the way limits it or writes it down. */
+    private String address(String json) throws Trouble {
+        StringBuilder out = new StringBuilder(back()).append("#body=");
+        for (char c : json.toCharArray()) {
+            if (c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c == '_') out.append(c);
+            else out.append('%').append(Bytes.hex(new byte[] {(byte) c}));
+        }
+        if (out.length() > ANSWER_MAX) throw new Trouble(What.LONG_ANSWER);
+        return out.toString();
     }
 }

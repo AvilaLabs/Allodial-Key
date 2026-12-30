@@ -91,7 +91,7 @@ held message, the sender's domain.
 After you replace the key, older messages open with the old everyday branch, which the device can
 always give again. The computer encrypts them to the new key as it fetches them.
 
-This only depends on the curve, which isn't so for your owner signatures. Someone who records your
+This only depends on the curve, which isn't so for your signatures. Someone who records your
 encrypted mail now could read it if they break the curve one day. The mail has already gone through
 the sender's servers in the open though.
 

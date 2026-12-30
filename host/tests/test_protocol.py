@@ -95,7 +95,7 @@ class Basics(Base):
     def test_signup_then_signin(self):
         self.signup()
         a = self.acct()
-        self.assertEqual(a['everyday'], K.everyday_pubkey(SEED, 0, 0, CTX).hex())
+        self.assertEqual(a['everyday'] + a['everyday_hash'], K.everyday_pubkey(SEED, 0, 0, CTX).hex())
         self.assertEqual(self.rec.signin(self.h.signin(self.info(), CTX)),
                          {'ok': True, 'account': self.h._account_id(CTX), 'generation': 0})
 
@@ -230,7 +230,7 @@ class Basics(Base):
             self.h.signup({'challenge': '00' * 16}, CTX)
         with self.assertRaises(HolderError):
             self.h.signup({'context': 'Bad Context', 'challenge': '00' * 16}, 'Bad Context')
-        self.assertEqual(self.h.chains, {})
+        self.assertEqual(self.h.known, {})
 
     def test_other_context_signature_refused(self):
         # a signature made for another context does not verify here
@@ -280,7 +280,7 @@ class Basics(Base):
         mine = self.h.signup(self.info(), CTX)
         theirs = K.owner_hash_key(K.bip39_seed(K.new_mnemonic()), 0, CTX)
         statement = P.signup_statement(K.key_set([(bytes.fromhex(mine['keys'][0]['curve']), theirs.public)], 1),
-                                       bytes.fromhex(mine['everyday']), mine['generation'],
+                                       named(mine), mine['generation'],
                                        bytes.fromhex(mine['challenge']))
         forged = hashsig.sign(theirs, message_hash(CTX, statement), os.urandom(16))
         # their key set and their hash signature, with my curve signature (made over my key set's statement)
@@ -320,7 +320,7 @@ class ByEverydayKey(Base):
     def test_names_no_account(self):
         self.signup()
         body = SoftwareHolder(SEED).signin(self.info(), CTX)
-        self.assertEqual(sorted(body), ['challenge', 'everyday', 'sig'])
+        self.assertEqual(sorted(body), ['challenge', 'everyday', 'hash_sig', 'sig'])
         self.assertEqual(self.rec.signin(body)['account'], self.h._account_id(CTX))
         self.refused(self.rec.signin(body), 'unknown challenge')        # once only
 
@@ -330,24 +330,30 @@ class ByEverydayKey(Base):
         self.refused(self.rec.signin(other.signin(self.info(), CTX)), 'unknown account')
         self.refused(self.rec.signin(dict(other.signin(self.info(), CTX), everyday=self.acct()['everyday'])), 'bad signature')
         for bad in (None, 5, '', 'zz' * 32, 'ab' * 31):
-            self.refused(self.rec.signin({'everyday': bad, 'challenge': self.info()['challenge'], 'sig': '00' * 64}))
+            self.refused(self.rec.signin({'everyday': bad, 'challenge': self.info()['challenge'], 'sig': '00' * 64,
+                                          'hash_sig': '00' * hashsig.SIG_LEN}), 'bad everyday key')
 
     def test_no_two_accounts_with_one_key(self):
         """Or a sign-in could end in an account that somebody else made with the key."""
         self.signup()
         thief = SoftwareHolder(b'\x07' * 32)
-        taken = self.acct()['everyday']
+        taken = self.h.everyday_key(CTX).public
         with patch.object(thief, '_everyday_branches', self.h._everyday_branches):
             self.refused(self.rec.signup(thief.signup(self.info(), CTX)), 'has that everyday key')
         self.assertTrue(self.rec.signup(thief.signup(self.info(), CTX))['ok'])
-        sigs = thief._sign_hash(CTX, [1], K.replace_hash(CTX, 1, bytes.fromhex(taken)))
-        body = {'account': thief._account_id(CTX), 'generation': 1, 'everyday': taken, 'sigs': thief._sigs(sigs)}
+        sigs = thief._sign_hash(CTX, [1], K.replace_hash(CTX, 1, taken))
+        body = {'account': thief._account_id(CTX), 'generation': 1, **thief._named(taken), 'sigs': thief._sigs(sigs)}
         self.refused(self.rec.replace(thief.prove(CTX, self.h._everyday_branches(), body)), 'has that everyday key')
         self.assertEqual(len(self.rec.accounts), 2)
 
 
-def everyday_secret(generation: int = 0, context: str = CTX) -> bytes:
-    return K.everyday_seckey_from_branches([K.everyday_branch(SEED, 0, generation)], context)
+def everyday(generation: int = 0, context: str = CTX) -> K.EverydayKey:
+    return K.EverydayKey.of([K.everyday_branch(SEED, 0, generation)], context)
+
+
+def named(body) -> bytes:
+    """The everyday key that a body names"""
+    return bytes.fromhex(body['everyday'] + body['everyday_hash'])
 
 
 class EverydayKey(Base):
@@ -357,17 +363,17 @@ class EverydayKey(Base):
     def setUp(self):
         super().setUp()
         self.stranger = SoftwareHolder(b'\x07' * 32)
-        self.everyday = everyday_secret()
+        self.everyday = everyday()
 
     def taken(self, h=None, ctx=CTX, rec=None, to=None, generation=0):
         """What the stranger can make for themselves with an everyday key of which they only saw the public half: a sign-up,
         without the proof."""
         s, info = self.stranger, (rec or self.rec).info()
-        public, challenge = to or xonly_pubkey(self.everyday), bytes.fromhex(info['challenge'])
+        public, challenge = to or self.everyday.public, bytes.fromhex(info['challenge'])
         pairs = s._all_keys(ctx)
         keys = K.key_set(pairs, 1)
         sigs = s._owner_sign(ctx, [1], P.signup_statement(keys, public, generation, challenge))
-        return {'keys': [{'curve': c.hex(), 'hash': k.hex()} for c, k in pairs], 'threshold': 1, 'everyday': public.hex(),
+        return {'keys': [{'curve': c.hex(), 'hash': k.hex()} for c, k in pairs], 'threshold': 1, **s._named(public),
                 'generation': generation, 'challenge': info['challenge'], 'sigs': s._sigs(sigs)}
 
     def test_a_stranger_comes_first(self):
@@ -376,28 +382,28 @@ class EverydayKey(Base):
         self.assertEqual(self.rec.accounts, {})
         self.signup()                                               # and the person whose key it is gets their account
         body = self.h.signin(self.info(), CTX)
-        r = self.rec.signin({'everyday': self.acct()['everyday'], **{k: body[k] for k in ('challenge', 'sig')}})
+        r = self.rec.signin({'everyday': self.acct()['everyday'], **{k: body[k] for k in ('challenge', 'sig', 'hash_sig')}})
         self.assertEqual((r['ok'], r.get('account')), (True, self.h._account_id(CTX)))
 
     def test_a_stranger_who_has_an_account(self):
         """The same with a replacement and with a move."""
         s = self.stranger
         self.signup(s)
-        taken, account = xonly_pubkey(self.everyday), s._account_id(CTX)
+        taken, account = self.everyday.public, s._account_id(CTX)
         sigs = s._sigs(s._sign_hash(CTX, [1], K.replace_hash(CTX, 1, taken)))
-        self.refused(self.rec.replace({'account': account, 'generation': 1, 'everyday': taken.hex(), 'sigs': sigs}))
+        self.refused(self.rec.replace({'account': account, 'generation': 1, **s._named(taken), 'sigs': sigs}))
         to = SoftwareHolder(b'\x08' * 32)
         old, pairs = K.key_set_of(self.acct(s)), to._all_keys(CTX)
         statement = P.move_statement(old, K.key_set(pairs, 1), taken, 1, 1)
         self.refused(self.rec.move({
-            'account': account, 'keys': [{'curve': c.hex(), 'hash': k.hex()} for c, k in pairs], 'threshold': 1, 'everyday': taken.hex(),
+            'account': account, 'keys': [{'curve': c.hex(), 'hash': k.hex()} for c, k in pairs], 'threshold': 1, **s._named(taken),
             'generation': 1, 'sequence': 1, 'sigs': s._sigs(s._owner_sign(CTX, [1], statement)),
             'new_sigs': to._sigs(to._owner_sign(CTX, [1], statement))}))
         self.assertEqual(self.acct(s)['generation'], 0)
         self.signup()
 
     def requests(self, h=None):
-        """{name: (a good body, the everyday private key that has to prove itself, the account, what the owner keys sign)}, for
+        """{name: (a good body, the everyday key that has to prove itself, the account, what the owner keys sign)}, for
         an account that is there and the same generation in all."""
         h = h or SoftwareHolder(SEED)
         up = h.signup(self.info(), CTX)
@@ -410,10 +416,10 @@ class EverydayKey(Base):
         move = h2.move(self.info(), CTX, to, 1)
         return {
             'signup': (up, self.everyday, account, message_hash(CTX, P.signup_statement(
-                old, bytes.fromhex(up['everyday']), 0, bytes.fromhex(up['challenge'])))),
-            'replace': (replace, everyday_secret(1), account, K.replace_hash(CTX, 1, bytes.fromhex(replace['everyday']))),
-            'move': (move, K.everyday_seckey_from_branches(to._everyday_branches(1), CTX), account, message_hash(CTX, P.move_statement(
-                old, K.key_set_of(move), bytes.fromhex(move['everyday']), 1, move['sequence']))),
+                old, named(up), 0, bytes.fromhex(up['challenge'])))),
+            'replace': (replace, everyday(1), account, K.replace_hash(CTX, 1, named(replace))),
+            'move': (move, K.EverydayKey.of(to._everyday_branches(1), CTX), account, message_hash(CTX, P.move_statement(
+                old, K.key_set_of(move), named(move), 1, move['sequence']))),
         }
 
     def test_what_is_signed(self):
@@ -422,12 +428,13 @@ class EverydayKey(Base):
             with self.subTest(name):
                 tag = hashlib.sha256(b'authority/v0/everyday-proof').digest()
                 proof = hashlib.sha256(tag + tag + account + h).digest()
-                self.assertTrue(schnorr_verify(proof, xonly_pubkey(key), bytes.fromhex(body['everyday_sig'])))
-                self.assertEqual(xonly_pubkey(key).hex(), body['everyday'])
+                self.assertTrue(schnorr_verify(proof, key.public[:32], bytes.fromhex(body['everyday_sig'])))
+                self.assertTrue(hashsig.verify(key.public[32:], proof, bytes.fromhex(body['everyday_hash_sig'])))
+                self.assertEqual(key.public, named(body))
 
     def test_no_two_of_them_are_the_same(self):
         """What the owner keys sign is another hash in each request and at each site, for the same account, key and number."""
-        key, account, n = xonly_pubkey(self.everyday), self.h._account_id(CTX), bytes(16)
+        key, account, n = self.everyday.public, self.h._account_id(CTX), bytes(16)
         account = bytes.fromhex(account)
         for generation in (0, 1, 5):
             hashes = [h for ctx in (CTX, self.OTHER) for h in (
@@ -439,21 +446,23 @@ class EverydayKey(Base):
     def test_every_other_signature_is_refused(self):
         kinds = ('signup', 'replace', 'move')
         good = self.requests()
-        elsewhere = everyday_secret(0, self.OTHER)
+        elsewhere = everyday(0, self.OTHER)
         for name in kinds:
             body, key, account, h = good[name]
             other_site = {
-                'signup': lambda b: message_hash(self.OTHER, P.signup_statement(account, bytes.fromhex(b['everyday']), 0,
+                'signup': lambda b: message_hash(self.OTHER, P.signup_statement(account, named(b), 0,
                                                                                 bytes.fromhex(b['challenge']))),
-                'replace': lambda b: K.replace_hash(self.OTHER, 1, bytes.fromhex(b['everyday'])),
-                'move': lambda b: message_hash(self.OTHER, P.move_statement(account, K.key_set_of(b), bytes.fromhex(b['everyday']), 1,
+                'replace': lambda b: K.replace_hash(self.OTHER, 1, named(b)),
+                'move': lambda b: message_hash(self.OTHER, P.move_statement(account, K.key_set_of(b), named(b), 1,
                                                                             b['sequence']))}[name](body)
 
             def by(k, digest):
-                return schnorr_sign(digest, k, os.urandom(32)).hex()
+                sig, hash_sig = k.sign(digest)
+                return {'everyday_sig': sig.hex(), 'everyday_hash_sig': hash_sig.hex()}
             wrong = {
-                'another key': by(b'\x09' * 32, K.proof_hash(account, h)),
-                'the owner key': by(K.owner_seckey(SEED, 0, CTX), K.proof_hash(account, h)),
+                'another key': by(K.EverydayKey(b'\x09' * 64), K.proof_hash(account, h)),
+                'the owner key': by(K.EverydayKey(
+                    K.owner_seckey(SEED, 0, CTX) + K.derive(SEED, K.hash_key_path(0, CTX))[0].to_bytes(32, 'big')), K.proof_hash(account, h)),
                 'the key at another site': by(elsewhere, K.proof_hash(account, h)),
                 'another account': by(key, K.proof_hash(bytes(32), h)),
                 'another site': by(key, K.proof_hash(account, other_site)),
@@ -463,16 +472,19 @@ class EverydayKey(Base):
             }
             if name != 'signup':
                 wrong['the old everyday key'] = by(self.everyday, K.proof_hash(account, h))
-            for why, sig in wrong.items():
-                with self.subTest(name, by=why):
-                    before = copy.deepcopy(self.rec.accounts)
-                    self.rec.answered.clear()                       # so that each is refused for its own fault
-                    self.refused(self.rec.handle(name, dict(body, everyday_sig=sig)), 'bad everyday signature')
-                    self.assertEqual(self.rec.accounts, before)
-            for sig in ('', '00', 'zz' * 64, 5, [], {}, '00' * 64):
-                self.rec.answered.clear()
-                self.refused(self.rec.handle(name, dict(body, everyday_sig=sig)))
-            for old in ({k: v for k, v in body.items() if k != 'everyday_sig'}, dict(body, everyday_sig=None)):
+            for why, sigs in wrong.items():
+                for fields in (sigs, *({k: v} for k, v in sigs.items())):       # both of them wrong, or one
+                    with self.subTest(name, by=why, fields=list(fields)):
+                        before = copy.deepcopy(self.rec.accounts)
+                        self.rec.answered.clear()                       # so that each is refused for its own fault
+                        self.refused(self.rec.handle(name, dict(body, **fields)), 'bad everyday signature')
+                        self.assertEqual(self.rec.accounts, before)
+            for field in ('everyday_sig', 'everyday_hash_sig'):
+                for sig in ('', '00', 'zz' * 64, 5, [], {}, '00' * 64, '00' * hashsig.SIG_LEN):
+                    self.rec.answered.clear()
+                    self.refused(self.rec.handle(name, dict(body, **{field: sig})))
+            for old in ({k: v for k, v in body.items() if k != 'everyday_sig'}, dict(body, everyday_sig=None),
+                        {k: v for k, v in body.items() if k not in ('everyday_hash', 'everyday_hash_sig')}, dict(body, everyday_hash_sig=None)):
                 self.rec.answered.clear()
                 r = self.rec.handle(name, old)
                 self.refused(r, 'update')                           # and says what to do
@@ -491,7 +503,7 @@ class EverydayKey(Base):
         s = self.stranger
         self.signup(s)
         mine = self.requests()['replace'][0]
-        taken = bytes.fromhex(mine['everyday'])
+        taken = named(mine)
         sigs = s._sigs(s._sign_hash(CTX, [1], K.replace_hash(CTX, 1, taken)))
         self.refused(self.rec.replace(dict(mine, account=s._account_id(CTX), sigs=sigs)), 'bad everyday signature')
 
@@ -524,7 +536,6 @@ class Move(Base):
         self.signup()
         to = SoftwareHolder(self.SEEDS, threshold=2)
         account = self.h._account_id(CTX)
-        self.assertTrue(self.rec.chain(self.h.register_chain(self.info(), CTX, 1, 10))['ok'])
         body = self.body(to)
         self.assertEqual(len(body['sigs']), 1)
         self.assertEqual(len(body['new_sigs']), 2)
@@ -535,10 +546,8 @@ class Move(Base):
         # the new keys do everything, under the old name, and the old ones nothing
         self.assertEqual(self.rec.signin(to.signin(self.info(), CTX))['account'], account)
         self.assertTrue(self.rec.contact(to.set_contact(self.info(), CTX, 'me@mail.example', 1))['ok'])
-        self.assertTrue(self.rec.chain(to.register_chain(self.info(), CTX, 2, 10))['ok'])
         self.refused(self.rec.signin(self.h.signin(self.info(), CTX)), 'bad signature')
         self.refused(self.rec.contact(self.h.set_contact(self.info(), CTX, 'thief@mail.example', 2)))
-        self.refused(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX)))
         self.refused(self.rec.move(body), 'grow')
         # and one set can move to the next, here with a seed that stays
         third = SoftwareHolder([self.SEEDS[0], b'\x21' * 64], threshold=1)
@@ -578,9 +587,10 @@ class Move(Base):
         old = K.key_set_of(self.rec.accounts[account])
         pairs, everyday, sigs = self.h._move_signed(CTX, old, 5, 9, [1, 2, 3])
         held = {'account': account, 'keys': [{'curve': c.hex(), 'hash': h.hex()} for c, h in pairs], 'threshold': 2,
-                'everyday': everyday.hex(), 'generation': 5, 'sequence': 9, 'sigs': self.h._sigs(sigs), 'new_sigs': self.h._sigs(sigs[:2])}
+                **self.h._named(everyday), 'generation': 5, 'sequence': 9, 'sigs': self.h._sigs(sigs), 'new_sigs': self.h._sigs(sigs[:2])}
         more = SoftwareHolder(five, threshold=3)
         self.assertTrue(self.rec.move(self.body(more))['ok'])
+        held.update(everyday_sig='00' * 64, everyday_hash_sig='00' * hashsig.SIG_LEN)
         self.refused(self.rec.move(held), 'bad owner signature')
         self.assertEqual((len(self.rec.accounts[account]['keys']), self.rec.accounts[account]['threshold']), (5, 3))
 
@@ -631,6 +641,7 @@ class Replace(Base):
         h2 = SoftwareHolder(SEED)
         body = h2.replace(self.info(), CTX, 5)
         for bad in (dict(body, generation=6), dict(body, everyday=flip(body['everyday'])),
+                    dict(body, everyday_hash=flip(body['everyday_hash'])),
                     with_sig(body, sig=flip(body['sigs'][0]['sig'])),
                     with_sig(body, hash_sig=flip(body['sigs'][0]['hash_sig'])),
                     with_sig(body, hash_sig=None), {k: v for k, v in body.items() if k != 'sigs'}):
@@ -669,7 +680,7 @@ class Contact(Base):
     def test_everyday_signed_contact_refused(self):
         self.signup()
         h = self.h
-        sk = h._everyday_seckey(CTX)
+        sk = h.everyday_seckey(CTX)
         from authority.message import message_hash
         from authority.secp import schnorr_sign
         body = h.set_contact(self.info(), CTX, 'me@example.org', 1)
@@ -679,97 +690,135 @@ class Contact(Base):
         self.assertIsNone(self.acct()['contact'])
 
 
-class Chain(Base):
-    def test_chain_story(self):
+class Halves(Base):
+    """The everyday key has two halves, and nothing is taken that only one of them signed."""
+
+    def setUp(self):
+        super().setUp()
         self.signup()
-        self.assertTrue(self.rec.chain(self.h.register_chain(self.info(), CTX, 1, 5))['ok'])
-        self.assertEqual(self.acct()['chain']['position'], 5)
-        used = []
-        for pos in (4, 3, 2):
-            body = self.h.signin_chain(self.info(), CTX)
-            used.append(body)
-            self.assertEqual(self.rec.signin_chain(body), {'ok': True, 'position': pos})
-        self.refused(self.rec.signin_chain(used[0]), 'wrong value')          # replayed
-        self.refused(self.rec.signin_chain(used[1]), 'wrong value')
-        # the anchor itself, and a value that belongs nowhere
-        x0 = self.h._chain_seed(CTX, 1)
-        owner = used[0]['account']
-        self.refused(self.rec.signin_chain({'account': owner, 'value': bytes(32).hex()}), 'wrong value')
-        self.refused(self.rec.signin_chain({'account': owner, 'value': P.chain_value(x0, 5).hex()}), 'wrong value')
-        self.assertEqual(self.acct()['chain']['position'], 2)
-        self.assertEqual(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX)), {'ok': True, 'position': 1})
-        self.assertEqual(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX)), {'ok': True, 'position': 0})
-        with self.assertRaises(HolderError):
-            self.h.signin_chain(self.info(), CTX)
-        self.refused(self.rec.signin_chain({'account': owner, 'value': P.chain_value(x0, 0).hex()}), 'used up')
 
-    def test_sign_ins_lost_on_the_way(self):
-        self.signup()
-        self.rec.chain(self.h.register_chain(self.info(), CTX, 1, 60))
-        lost = [self.h.signin_chain(self.info(), CTX) for _ in range(P.CHAIN_SKIP - 1)]
-        self.assertEqual(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX)), {'ok': True, 'position': 60 - P.CHAIN_SKIP})
-        for body in lost:                                           # whoever kept them has nothing
-            self.refused(self.rec.signin_chain(body), 'wrong value')
-        for _ in range(P.CHAIN_SKIP):
-            self.h.signin_chain(self.info(), CTX)
-        self.refused(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX)), 'wrong value')       # one too many
+    def body(self, h=None):
+        return (h or self.h).signin(self.info(), CTX)
 
-    def test_chain_ended_by_replace_and_new_series(self):
-        self.signup()
-        self.assertTrue(self.rec.chain(self.h.register_chain(self.info(), CTX, 1, 4))['ok'])
-        old_chain = copy.deepcopy(self.h.chains)
-        self.assertTrue(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX))['ok'])
-        stale = self.h.signin_chain(self.info(), CTX)   # built but not yet sent
-        self.assertTrue(self.rec.replace(self.h.replace(self.info(), CTX, 1))['ok'])
-        self.refused(self.rec.signin_chain(stale), 'ended')
-        with self.assertRaises(HolderError):
-            self.h.signin_chain(self.info(), CTX)
-        # the old series can't be registered again, for any generation; a new one can, for the current
-        old = SoftwareHolder(SEED)
-        self.refused(self.rec.chain(old.register_chain(self.info(), CTX, 1, 4)), 'current generation')
-        self.refused(self.rec.chain(self.h.register_chain(self.info(), CTX, 1, 4)), 'series must grow')
-        self.assertTrue(self.rec.chain(self.h.register_chain(self.info(), CTX, 2, 3))['ok'])
-        self.assertTrue(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX))['ok'])
-        self.assertEqual(old_chain[CTX]['series'], 1)
-        # the old series' values are worthless now
-        self.assertTrue(self.rec.chain(self.h.register_chain(self.info(), CTX, 3, 2))['ok'])
+    def test_what_it_is_made_of(self):
+        k, c = K.everyday_leaf(*self.h._everyday_branches()[0], CTX)
+        key = self.h.everyday_key(CTX)
+        self.assertEqual(key.private, k + K.tagged_hash('authority/v0/everyday-hash', k + c))
+        self.assertEqual(key.public, xonly_pubkey(k) + hashsig.Key(key.private[32:]).public)
+        self.assertEqual(key.public.hex(), self.acct()['everyday'] + self.acct()['everyday_hash'])
+        two = SoftwareHolder([SEED, bytes(64)], threshold=1)
+        leaves = [K.everyday_leaf(*b, CTX) for b in two._everyday_branches()]
+        self.assertEqual(two.everyday_key(CTX).private,
+                         K.everyday_combine([k for k, _ in leaves])
+                         + K.tagged_hash('authority/v0/everyday-hash', b''.join(k + c for k, c in leaves)))
+        # with the private key of the curve alone, which is what somebody who breaks the curve gets, there is no telling the other
+        self.assertNotIn(key.private[32:], (K.tagged_hash('authority/v0/everyday-hash', k),
+                                            K.tagged_hash('authority/v0/everyday-hash', k + bytes(32))))
 
-    def test_chain_needs_owner(self):
-        self.signup()
-        body = self.h.register_chain(self.info(), CTX, 1, 3)
-        for bad in (dict(body, anchor=flip(body['anchor'])), dict(body, length=4), dict(body, series=2),
-                    dict(body, generation=1), with_sig(body, sig=flip(body['sigs'][0]['sig'])),
-                    with_sig(body, hash_sig=flip(body['sigs'][0]['hash_sig'])), dict(body, length=0),
-                    dict(body, length=P.CHAIN_LENGTH_MAX + 1)):
-            self.refused(self.rec.chain(bad))
-        self.assertIsNone(self.acct()['chain'])
+    def test_one_left_out(self):
+        for name in ('sig', 'hash_sig'):
+            body = self.body()
+            self.refused(self.rec.signin({k: v for k, v in body.items() if k != name}), 'too old')
+            for nothing in (None, '', '00', 0, [], True, {}):
+                self.assertFalse(self.rec.signin(dict(self.body(), **{name: nothing}))['ok'], (name, nothing))
+            self.refused(self.rec.signin(dict(self.body(), **{name: '00' * len(bytes.fromhex(body[name]))})), 'bad signature')
+        # by either way to name the account
+        body = SoftwareHolder(SEED).signin(self.info(), CTX)
+        self.assertIn('everyday', body)
+        self.refused(self.rec.signin(dict(body, hash_sig=None)), 'too old')
+        # what an older app sends
+        self.refused(self.rec.signin({'account': self.h._account_id(CTX), 'challenge': self.info()['challenge'], 'sig': 'ab' * 64}),
+                     'update it')
 
-    def test_a_chain_tells_nothing_to_who_can_break_the_curve(self):
-        # with the everyday private key alone there is no telling where it starts
-        branches, leaf = self.h._everyday_branches(), self.h._everyday_seckey(CTX)
-        x0 = self.h._chain_seed(CTX, 1)
-        self.assertEqual(x0, P.chain_seed([K.everyday_leaf(*branches[0], CTX)[1]], 1))
-        self.assertNotIn(x0, [P.tagged_hash('authority/v0/chain/seed', b + (1).to_bytes(4, 'big'))
-                              for b in (leaf, bytes.fromhex(self.h.signup(self.info(), CTX)['everyday']))])
+    def test_one_changed(self):
+        for name in ('sig', 'hash_sig'):
+            body = self.body()
+            self.refused(self.rec.signin(dict(body, **{name: flip(body[name])})), 'bad signature')
+            self.refused(self.rec.signin(dict(self.body(), **{name: body[name][:-2]})))
+            self.refused(self.rec.signin(dict(self.body(), **{name: body[name] + '00'})))
 
-    def test_chain_functions(self):
-        x0 = P.chain_seed([b'\x01' * 32, b'\x02' * 32], 7)
-        self.assertEqual(x0, P.tagged_hash('authority/v0/chain/seed', b'\x01' * 32 + b'\x02' * 32 + (7).to_bytes(4, 'big')))
-        x1 = P.chain_step(1, x0)
-        self.assertEqual(x1, P.tagged_hash('authority/v0/chain', (1).to_bytes(4, 'big') + x0))
-        self.assertEqual(P.chain_anchor(x0, 3), P.chain_step(3, P.chain_step(2, x1)))
-        self.assertTrue(P.chain_accepts(P.chain_anchor(x0, 3), 3, P.chain_value(x0, 2)))
-        self.assertFalse(P.chain_accepts(P.chain_anchor(x0, 3), 2, P.chain_value(x0, 2)))   # position is in the hash
-        self.assertFalse(P.chain_accepts(x0, 0, x0))
+    def test_of_two_sign_ins(self):
+        """Each is a good signature, by the right key, but not of this sign-in"""
+        for name in ('sig', 'hash_sig'):
+            one, other = self.body(), self.body()
+            self.refused(self.rec.signin(dict(one, **{name: other[name]})), 'bad signature')
+            self.assertTrue(self.rec.signin(other)['ok'])
 
+    def test_of_two_people(self):
+        """Somebody with an account here puts their own in the place of one"""
+        thief = SoftwareHolder(bytes([7]) * 64)
+        self.signup(thief)
+        info = self.info()
+        mine, theirs = self.h.signin(info, CTX), thief.signin(info, CTX)
+        for name in ('sig', 'hash_sig'):
+            info = self.info()
+            mine, theirs = self.h.signin(info, CTX), thief.signin(info, CTX)
+            self.refused(self.rec.signin(dict(mine, **{name: theirs[name]})), 'bad signature')
+        info = self.info()
+        mine, theirs = self.h.signin(info, CTX), thief.signin(info, CTX)
+        self.refused(self.rec.signin(dict(theirs, account=mine['account'])), 'bad signature')
+
+    def test_a_record_that_is_not_whole(self):
+        """Whatever is missing in the record, one half never gets in"""
+        good = dict(self.acct())
+        for change in ({'everyday_hash': None}, {'everyday_hash': ''}, {'everyday_hash': '00' * 32}, {'everyday': None},
+                       {'everyday': good['everyday_hash'], 'everyday_hash': good['everyday']}):
+            self.acct().update(change)
+            self.assertFalse(self.rec.signin(self.body())['ok'], change)
+            self.assertFalse(self.rec.signin(dict(self.body(), hash_sig=None))['ok'], change)
+            self.acct().update(good)
+        del self.acct()['everyday_hash']
+        self.assertFalse(self.rec.signin(self.body())['ok'])
+        self.acct().update(good)
+        self.assertTrue(self.rec.signin(self.body())['ok'])
+
+    def test_a_key_with_one_half(self):
+        """A sign-up, a replacement and a move name both halves, and each proves itself"""
+        other = SoftwareHolder(bytes([8]) * 64)
+        to = SoftwareHolder(bytes([9]) * 64)
+        foreign = other.everyday_key(CTX)
+        for request, make in (('signup', lambda: other.signup(self.info(), CTX)),
+                              ('replace', lambda: SoftwareHolder(SEED).replace(self.info(), CTX, 1)),
+                              ('move', lambda: self.h.move(self.info(), CTX, to))):
+            send = getattr(self.rec, request)
+            before = json.loads(json.dumps(self.rec.accounts))
+            body = make()
+            for name in ('everyday_hash', 'everyday_sig', 'everyday_hash_sig'):
+                self.refused(send(dict(make(), **{name: None})), 'too old')
+                self.assertFalse(send(dict(make(), **{name: flip(body[name])}))['ok'], (request, name))
+            # half of a key that is somebody else's: the owner did not sign that
+            sig, hash_sig = foreign.sign(message_hash(CTX, 'x'))
+            self.assertFalse(send(dict(make(), everyday_hash=foreign.public[32:].hex(), everyday_hash_sig=hash_sig.hex()))['ok'])
+            self.assertEqual(self.rec.accounts, before, request)
+            self.assertTrue(send(make())['ok'], request)
+            if request == 'replace':
+                self.h.move_to(1, SoftwareHolder(SEED)._everyday_branches(1))
+                self.h.replaced(CTX, 1)
+
+    def test_accounts_from_before(self):
+        """A store of an earlier version: refused as a whole, with nothing changed in it"""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'store.json')
+            old = {i: {k: v for k, v in a.items() if k != 'everyday_hash'} for i, a in self.rec.accounts.items()}
+            with open(path, 'w') as f:
+                json.dump({'context': CTX, 'accounts': old}, f)
+            with open(path) as f:
+                before = f.read()
+            with self.assertRaisesRegex(ValueError, 'sign up again'):
+                Recognizer(CTX, path)
+            with open(path) as f:
+                self.assertEqual(f.read(), before)
+
+
+class Statements(Base):
     def test_statements(self):
         c = bytes(range(16))
         self.assertEqual(P.signin_statement(c), 'sign in challenge ' + c.hex())
-        self.assertEqual(P.signup_statement(b'\x01' * 32, b'\x02' * 32, 3, c),
-                         f'sign up keys {"01" * 32} everyday {"02" * 32} generation 3 challenge {c.hex()}')
+        self.assertEqual(P.signup_statement(b'\x01' * 32, b'\x02' * 32 + b'\x03' * 32, 3, c),
+                         f'sign up keys {"01" * 32} everyday {"02" * 32} hash {"03" * 32} generation 3 challenge {c.hex()}')
+        self.assertEqual(P.move_statement(b'\x01' * 32, b'\x04' * 32, b'\x02' * 32 + b'\x03' * 32, 3, 9),
+                         f'move keys {"01" * 32} to {"04" * 32} everyday {"02" * 32} hash {"03" * 32} generation 3 sequence 9')
         self.assertEqual(P.contact_statement('none', 9), 'contact none sequence 9')
-        self.assertEqual(P.chain_statement(1, 2, b'\x03' * 32, 4),
-                         f'chain generation 1 series 2 anchor {"03" * 32} length 4')
         with self.assertRaises(P.ProtocolError):
             P.contact_statement('a b', 1)
 
@@ -786,7 +835,6 @@ class OneHalf(Base):
         h.known[CTX]['generation'] = h.generation = 0
         yield 'contact', 'sigs', h.set_contact(info(), CTX, 'me@example.org', 1)
         yield 'contact', 'sigs', h.set_contact(info(), CTX, 'none', 1)
-        yield 'chain', 'sigs', h.register_chain(info(), CTX, 1, 5)
         move = h.move(info(), CTX, SoftwareHolder([b'\x0b' * 64, b'\x0c' * 64], threshold=2), 1)
         yield 'move', 'sigs', move
         yield 'move', 'new_sigs', move
@@ -816,7 +864,7 @@ class OneHalf(Base):
                 rec = copy.copy(self.rec)
                 rec.accounts = copy.deepcopy(before)
                 self.assertTrue(getattr(rec, name)(body)['ok'])
-        self.assertEqual(seen, set(P.REQUESTS) - {'signin', 'signin-chain', 'find'})
+        self.assertEqual(seen, set(P.REQUESTS) - {'signin', 'find'})
 
 
 class Counters(Base):
@@ -828,7 +876,7 @@ class Counters(Base):
         account = self.rec.signup(h.signup(self.info(), CTX))['account']
         def replace(g):
             new = K.everyday_pubkey_from_seeds([SEED], 0, g, CTX)
-            body = {'account': account, 'generation': g, 'everyday': new.hex(),
+            body = {'account': account, 'generation': g, **h._named(new),
                     'sigs': h._sigs(h._sign_hash(CTX, [1], K.replace_hash(CTX, g, new)))}
             return h.prove(CTX, SoftwareHolder(SEED, 0, g)._everyday_branches(), body)
         def move(g):
@@ -837,7 +885,7 @@ class Counters(Base):
             old = K.key_set_of(self.rec.accounts[account])
             st = P.move_statement(old, K.key_set(pairs, 1), new, g, 1)
             body = {'account': account, 'keys': [{'curve': c.hex(), 'hash': k.hex()} for c, k in pairs], 'threshold': 1,
-                    'generation': g, 'sequence': 1, 'everyday': new.hex(), 'sigs': h._sigs(h._owner_sign(CTX, [1], st)),
+                    'generation': g, 'sequence': 1, **h._named(new), 'sigs': h._sigs(h._owner_sign(CTX, [1], st)),
                     'new_sigs': to._sigs(to._owner_sign(CTX, [1], st))}
             return to.prove(CTX, to._everyday_branches(), body, old)
         for r in (self.rec.replace(replace(1024)), self.rec.move(move(1024))):
@@ -890,21 +938,6 @@ class Counters(Base):
         self.refused(self.rec.contact(self.h.set_contact(self.info(), CTX, 'c@x', 2048)), 'must grow')
         self.assertEqual(self.acct()['contact'], 'b@x')
 
-    def test_chain_series_steps_are_at_most_1024(self):
-        self.signup()
-        for series in (2**63 - 1, 1025):
-            body = dict(self.h.register_chain(self.info(), CTX, 1, 3), series=series)
-            self.refused(self.rec.chain(body), 'series must grow by at most 1024')
-        self.assertIsNone(self.acct()['chain'])
-        self.assertTrue(self.rec.chain(self.h.register_chain(self.info(), CTX, 1024, 3))['ok'])
-        self.refused(self.rec.chain(self.h.register_chain(self.info(), CTX, 1024, 3)), 'series must grow')
-        self.assertTrue(self.rec.chain(self.h.register_chain(self.info(), CTX, 2048, 3))['ok'])
-        self.refused(self.rec.chain(self.h.register_chain(self.info(), CTX, 3073, 3)), 'at most 1024')
-        with self.assertRaises(HolderError):
-            self.h.register_chain(self.info(), CTX, P.DEVICE_SEQUENCE_MAX + 1, 3)
-        with self.assertRaises(ValueError):
-            self.h.register_chain(self.info(), CTX, 1, P.CHAIN_LENGTH_MAX + 1)
-
     def test_statements_the_device_builds_are_not_free_text(self):
         for m in ('sign up keys x', 'sign in challenge x', 'contact none sequence 1', 'chain generation 1',
                   'swap slot 1 curve x', 'chain', 'contact', 'sign up', 'sign in', 'swap'):
@@ -912,78 +945,6 @@ class Counters(Base):
         for m in ('signup', 'contacts list', 'chains', 'Sign up', ' sign up', 'please sign up', 'sign upon', 'hello',
                   'swapped', 'swaps', 'Swap slot 1', 'x swap'):
             self.assertFalse(P.statement_start(m), m)
-
-
-class Cutoff(Base):
-    def test_cutoff(self):
-        self.rec.cutoff = 5000.0
-        self.signup()
-        self.assertTrue(self.rec.chain(self.h.register_chain(self.info(), CTX, 1, 6))['ok'])
-        self.assertTrue(self.rec.signin(self.h.signin(self.info(), CTX))['ok'])
-        self.assertEqual(self.info()['cutoff'], 5000.0)
-        self.clock.t = 5000.0
-        self.refused(self.rec.signin(self.h.signin(self.info(), CTX)), 'no longer')
-        # owner actions and chain sign-in still work
-        self.assertTrue(self.rec.contact(self.h.set_contact(self.info(), CTX, 'me@example.org', 1))['ok'])
-        self.assertTrue(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX))['ok'])
-        self.assertTrue(self.rec.replace(self.h.replace(self.info(), CTX, 1))['ok'])
-        self.assertTrue(self.rec.chain(self.h.register_chain(self.info(), CTX, 2, 3))['ok'])
-        self.assertTrue(self.rec.signin_chain(self.h.signin_chain(self.info(), CTX))['ok'])
-        self.refused(self.rec.signin(self.h.signin(self.info(), CTX)), 'no longer')
-        # a new account can be created after the cutoff, by the owner's signatures
-        other = SoftwareHolder(K.bip39_seed(K.new_mnemonic()))
-        self.signup(other)
-
-    def test_it_holds_when_the_clock_is_set_back(self):
-        """For good, also after a restart and whatever date is given then, until somebody takes the entry out of the file."""
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, 'store.json')
-
-            def begin(cutoff, t):
-                self.clock.t = t
-                self.rec = Recognizer(CTX, path, cutoff, self.clock)
-
-            def signs_in():
-                r = self.rec.signin(self.h.signin(self.info(), CTX))
-                self.assertTrue(r['ok'] or 'no longer' in r['error'], r)
-                return r['ok']
-
-            def file():
-                with open(path) as f:
-                    return json.load(f)
-            begin(5000.0, 4000.0)
-            self.signup()
-            self.assertTrue(signs_in())
-            self.assertNotIn('curve_ended', file())
-            self.clock.t = 5000.0
-            self.info()                                 # it was only asked for a challenge then
-            self.clock.t = 4000.0
-            self.assertFalse(signs_in())
-            self.assertEqual((file()['curve_ended'], self.info()['cutoff']), (5000.0, 5000.0))
-            for cutoff in (5000.0, 9000.0, None):
-                begin(cutoff, 4000.0)
-                self.assertFalse(signs_in())
-                self.assertEqual(self.info()['cutoff'], 5000.0)
-                self.assertTrue(self.rec.replace(self.h.replace(self.info(), CTX, self.acct()['generation'] + 1))['ok'])
-                self.assertEqual(file()['curve_ended'], 5000.0)         # and what is saved after it keeps it
-            kept = file()
-            del kept['curve_ended']
-            with open(path, 'w') as f:
-                json.dump(kept, f)
-            begin(5000.0, 4000.0)
-            self.assertTrue(signs_in())
-
-    def test_it_cannot_be_written_down(self):
-        """A full disk: nothing signed with the everyday key alone gets in for that."""
-        with tempfile.TemporaryDirectory() as d:
-            self.rec = Recognizer(CTX, os.path.join(d, 'store.json'), 5000.0, self.clock)
-            self.signup()
-            body = self.h.signin(self.info(), CTX)
-            self.clock.t = 5000.0
-            with patch('os.replace', side_effect=OSError(28, 'full')):
-                self.refused(self.rec.signin(body))
-            self.refused(self.rec.signin(self.h.signin(self.info(), CTX)), 'no longer')
-            self.assertEqual(len(self.rec.accounts), 1)
 
 
 class Persistence(Base):
@@ -994,26 +955,23 @@ class Persistence(Base):
             self.rec = rec
             self.signup()
             self.assertTrue(rec.contact(self.h.set_contact(self.info(), CTX, 'me@example.org', 1))['ok'])
-            self.assertTrue(rec.chain(self.h.register_chain(self.info(), CTX, 1, 4))['ok'])
-            self.assertTrue(rec.signin_chain(self.h.signin_chain(self.info(), CTX))['ok'])
+            self.assertTrue(rec.signin(self.h.signin(self.info(), CTX))['ok'])
             self.assertEqual(os.listdir(d), ['store.json'])
             with open(path) as f:
                 text = f.read()
-            x0 = self.h._chain_seed(CTX, 1)
-            secrets = [SEED, K.master_key(SEED)[0].to_bytes(32, 'big'), self.h._everyday_seckey(CTX),
+            everyday = self.h.everyday_key(CTX)
+            secrets = [SEED, K.master_key(SEED)[0].to_bytes(32, 'big'), self.h.everyday_seckey(CTX),
                        K.owner_seckey(SEED, 0, CTX), self.h._everyday_branches()[0][1], self.h._everyday_branches()[0][0],
-                       x0, P.chain_value(x0, 1), P.chain_value(x0, 2),   # x_3 is the current value, already used
+                       everyday.private[32:], everyday.hash_key.sk_seed, everyday.hash_key.sk_prf,
                        self.h._hash_key(CTX).sk_seed, self.h._hash_key(CTX).sk_prf]
             for s in secrets:
                 self.assertNotIn(s.hex(), text)
-            for pub in (K.owner_pubkey(SEED, 0, CTX), self.h._hash_key(CTX).public, K.everyday_pubkey(SEED, 0, 0, CTX)):
+            for pub in (K.owner_pubkey(SEED, 0, CTX), self.h._hash_key(CTX).public, everyday.public[:32], everyday.public[32:]):
                 self.assertIn(pub.hex(), text)
             # reload: the same record, and the account still works
             rec2 = Recognizer(CTX, path, now=self.clock)
             self.assertEqual(rec2.accounts, rec.accounts)
             self.assertTrue(rec2.signin(self.h.signin(rec2.info(), CTX))['ok'])
-            self.assertEqual(rec2.signin_chain(self.h.signin_chain(rec2.info(), CTX)), {'ok': True, 'position': 2})
-            self.assertTrue(Recognizer(CTX, path, now=self.clock).accounts[next(iter(rec.accounts))]['chain']['position'] == 2)
             self.refused(rec2.signup(self.h.signup(rec2.info(), CTX)), 'exists')
             with self.assertRaises(ValueError):
                 Recognizer('other.example', path)
@@ -1070,20 +1028,17 @@ class Http(unittest.TestCase):
         c, h = self.client, self.h
         info = c.info()
         self.assertEqual(info['context'], CTX)
-        self.assertIsNone(info['cutoff'])
+        self.assertEqual(set(info), {'context', 'challenge'})
         r = c.post('signup', h.signup(c.info(), CTX))
         self.assertEqual(r, {'ok': True, 'account': h._account_id(CTX)})
         self.assertFalse(c.post('signup', h.signup(c.info(), CTX))['ok'])
         self.assertTrue(c.post('signin', h.signin(c.info(), CTX))['ok'])
         self.assertEqual(c.post('contact', h.set_contact(c.info(), CTX, 'me@example.org', 1)), {'ok': True})
-        self.assertEqual(c.post('chain', h.register_chain(c.info(), CTX, 1, 3)), {'ok': True})
-        self.assertEqual(c.post('signin-chain', h.signin_chain(c.info(), CTX)), {'ok': True, 'position': 2})
         old = SoftwareHolder(SEED)
         self.assertEqual(c.post('replace', h.replace(c.info(), CTX, 1)), {'ok': True})
         r = c.post('signin', old.signin(c.info(), CTX))
         self.assertFalse(r['ok'])
         self.assertTrue(c.post('signin', h.signin(c.info(), CTX))['ok'])
-        self.assertFalse(c.post('signin-chain', {'account': h._account_id(CTX), 'value': '00' * 32})['ok'])
         self.assertFalse(c.post('nope', {})['ok'])
 
     def test_find_over_http(self):
@@ -1126,15 +1081,12 @@ class DeviceStory(unittest.TestCase):
             acct = rec.accounts[h._account_id(CTX)]
             self.assertEqual(acct['keys'], [{'curve': K.owner_pubkey(SEED, 0, CTX).hex(),
                                              'hash': K.owner_hash_key(SEED, 0, CTX).public.hex()}])
-            self.assertEqual(acct['everyday'], K.everyday_pubkey(SEED, 0, 0, CTX).hex())
+            self.assertEqual(acct['everyday'] + acct['everyday_hash'], K.everyday_pubkey(SEED, 0, 0, CTX).hex())
             self.assertTrue(rec.signin(h.signin(rec.info(), CTX))['ok'])
             self.assertTrue(rec.contact(h.set_contact(rec.info(), CTX, 'me@example.org', 1))['ok'])
-            self.assertTrue(rec.chain(h.register_chain(rec.info(), CTX, 1, 3))['ok'])
-            self.assertTrue(rec.signin_chain(h.signin_chain(rec.info(), CTX))['ok'])
             old = SoftwareHolder(SEED)
             self.assertTrue(rec.replace(h.replace(rec.info(), CTX, 1))['ok'])
-            self.assertEqual(rec.accounts[h._account_id(CTX)]['everyday'],
-                             K.everyday_pubkey(SEED, 0, 1, CTX).hex())
+            self.assertEqual(rec.accounts[h._account_id(CTX)]['everyday'], K.everyday_pubkey(SEED, 0, 1, CTX)[:32].hex())
             self.assertFalse(rec.signin(old.signin(rec.info(), CTX))['ok'])
             self.assertTrue(rec.signin(h.signin(rec.info(), CTX))['ok'])
             with self.assertRaises(HolderError):

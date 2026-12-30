@@ -50,7 +50,7 @@ public final class Statement {
 
     String message() { return "Prove that it is you. About: \"" + about + "\". Code " + code; }
 
-    /** What is signed (docs/DESIGN.md section 6).  `everyday`: the new key, for a replacement. */
+    /** What is signed (docs/DESIGN.md section 6).  `everyday`: both halves of the new key, for a replacement. */
     byte[] hash(byte[] everyday) {
         byte[] name = Bytes.ascii(context), length = {(byte) name.length};
         if (!isReplace()) return Bytes.tagged("authority/v0/message", length, name, Bytes.ascii(message()));

@@ -127,9 +127,7 @@ class KeySetDevice(unittest.TestCase):
             branches = self.dev.get_everyday_branches(g, w)
             self.assertEqual(branches, [K.everyday_branch(s, w, g) for s in self.seeds])
             for ctx in ('shop.example', 'a'):
-                want = K.everyday_pubkey_from_seeds(self.seeds, w, g, ctx)
-                self.assertEqual(want, K.xonly_pubkey(K.everyday_seckey_from_branches(branches, ctx))
-                                 if hasattr(K, 'xonly_pubkey') else want)
+                self.assertEqual(K.EverydayKey.of(branches, ctx).public, K.everyday_pubkey_from_seeds(self.seeds, w, g, ctx))
         if self.N > 1:
             with self.assertRaises(MessageError):
                 self.dev.get_everyday(0)        # one branch is not the whole key
@@ -175,7 +173,7 @@ class KeySetDevice(unittest.TestCase):
         self.assertEqual(r.everyday, K.everyday_pubkey_from_seeds(self.seeds, 3, 1023, CTX))
         self.check_sigs(CTX, P.signup_statement(ks, r.everyday, 1023, challenge), slots, r.signatures, wallet=3)
 
-    def test_sign_replace_chain_contact_with_each_set_of_signers(self):
+    def test_sign_replace_contact_with_each_set_of_signers(self):
         for slots in self.combos():
             with self.subTest(slots=slots):
                 sigs = self.dev.sign(CTX, 'Pay 400 USD to Acme Travel', slots=slots)
@@ -188,10 +186,6 @@ class KeySetDevice(unittest.TestCase):
                 for slot, s in zip(slots, sigs if isinstance(sigs, list) else [sigs]):
                     pk, hpk = self.pairs()[slot - 1]
                     self.assertTrue(P.verify_replace(pk, hpk, CTX, 4, new, *s) if hasattr(P, 'verify_replace') else True)
-                anchor, sigs = self.dev.chain(CTX, 2, 5, 40, slots=slots)
-                codes = K.everyday_codes([K.everyday_branch(s, 0, 2) for s in self.seeds], CTX)
-                self.assertEqual(anchor, P.chain_anchor(P.chain_seed(codes, 5), 40))
-                self.check_sigs(CTX, P.chain_statement(2, 5, anchor, 40), slots, sigs)
                 sigs = self.dev.contact(CTX, 'me@example.org', 3, slots=slots)
                 self.check_sigs(CTX, P.contact_statement('me@example.org', 3), slots, sigs)
 
@@ -361,15 +355,14 @@ class KeySetDevice(unittest.TestCase):
         self.assertEqual(h.threshold, self.M)
         rec = self.rec
         acct = rec.accounts[h._account_id(CTX)]
-        self.assertEqual(acct['everyday'], K.everyday_pubkey_from_seeds(self.seeds, 0, 0, CTX).hex())
+        self.assertEqual(acct['everyday'] + acct['everyday_hash'], K.everyday_pubkey_from_seeds(self.seeds, 0, 0, CTX).hex())
         self.assertEqual(acct['keys'], [{'curve': c.hex(), 'hash': hh.hex()} for c, hh in self.pairs()])
         self.assertEqual(h.known[CTX]['threshold'], self.M)
         self.assertTrue(rec.signin(h.signin(rec.info(), CTX))['ok'])
         self.assertTrue(rec.contact(h.set_contact(rec.info(), CTX, 'me@example.org', 1))['ok'])
-        self.assertTrue(rec.chain(h.register_chain(rec.info(), CTX, 1, 3))['ok'])
-        self.assertTrue(rec.signin_chain(h.signin_chain(rec.info(), CTX))['ok'])
         self.assertTrue(rec.replace(h.replace(rec.info(), CTX, 1))['ok'])
-        self.assertEqual(rec.accounts[h._account_id(CTX)]['everyday'],
+        acct = rec.accounts[h._account_id(CTX)]
+        self.assertEqual(acct['everyday'] + acct['everyday_hash'],
                          K.everyday_pubkey_from_seeds(self.seeds, 0, 1, CTX).hex())
         self.assertTrue(rec.signin(h.signin(rec.info(), CTX))['ok'])
 
@@ -402,7 +395,8 @@ class KeySetDevice(unittest.TestCase):
         # the everyday key now comes from the new seed too: replace it, as the CLI does after a swap
         self.assertNotIn(2, h._bad.get(CTX, set()))
         self.assertTrue(rec.replace(h.replace(rec.info(), CTX, 1))['ok'])
-        self.assertEqual(rec.accounts[h._account_id(CTX)]['everyday'],
+        acct = rec.accounts[h._account_id(CTX)]
+        self.assertEqual(acct['everyday'] + acct['everyday_hash'],
                          K.everyday_pubkey_from_seeds(self.seeds, 0, 1, CTX).hex())
         self.assertTrue(rec.contact(h.set_contact(rec.info(), CTX, 'none', 2))['ok'])
         # and a swap needs a change
@@ -595,7 +589,7 @@ class OldSeeds(unittest.TestCase):
 
     # -- every owner action, signed by old seeds ---------------------------------------------------------------
 
-    def test_sign_replace_chain_contact_swap_with_old_seeds(self):
+    def test_sign_replace_contact_swap_with_old_seeds(self):
         text = 'Pay 400 USD to Acme Travel'
         for slots, old in self.signer_sets():
             with self.subTest(slots=slots, old=old):
@@ -605,10 +599,6 @@ class OldSeeds(unittest.TestCase):
                 for slot, sig in zip(slots, sigs if isinstance(sigs, list) else [sigs]):
                     pk, hpk = self.keys(slot, slot in old)
                     self.assertTrue(verify_owner_replace(pk, hpk, CTX, 4, new, *sig))
-                anchor, sigs = self.dev.chain(CTX, 2, 5, 40, slots=slots, old=old)
-                codes = K.everyday_codes([K.everyday_branch(x, 0, 2) for x in self.seeds], CTX)
-                self.assertEqual(anchor, P.chain_anchor(P.chain_seed(codes, 5), 40))
-                self.check(P.chain_statement(2, 5, anchor, 40), slots, old, sigs)
                 self.check(P.contact_statement('me@example.org', 3), slots, old,
                            self.dev.contact(CTX, 'me@example.org', 3, slots=slots, old=old))
                 # a swap names the CURRENT seed's keys of its slot, whoever signs it
@@ -665,7 +655,6 @@ class OldSeeds(unittest.TestCase):
                 self.refused('authority_sign', params)
         for method, extra in (('authority_replace', {'generation': 1}), ('authority_contact', {'address': 'a@b.c',
                                                                                               'sequence': 1}),
-                              ('authority_chain', {'generation': 1, 'series': 1, 'length': 5}),
                               ('authority_swap', {'slot': 1, 'sequence': 1})):
             self.refused(method, dict({'context': CTX, 'old': [self.N + 1], 'ae_host_commitments': hc}, **extra))
         # the exchange that was left open by the refusals does not hold the device

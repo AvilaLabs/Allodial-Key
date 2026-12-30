@@ -319,7 +319,7 @@ class RecScenario:
         if name != 'signin':
             self.reload_equal(name)
         # replay of the very same body must now be refused
-        if name in ('signup', 'signin', 'contact', 'chain', 'replace', 'swap', 'move'):
+        if name in ('signup', 'signin', 'contact', 'replace', 'swap', 'move'):
             self.attempt(name, body, 'replay', expect_refuse=True)
         return True
 
@@ -341,16 +341,6 @@ class RecScenario:
                                                                      '\\"\'<>{}%']), seq)
             self.fuzz_body('contact', body)
             self.commit('contact', body)
-        length = rng.choice([1, 2, 5, 40])
-        body = holder.register_chain(rec.info(), exp, rng.randrange(1, 9), length)
-        self.fuzz_body('chain', body)
-        if not self.commit('chain', body):
-            return
-        for _ in range(min(length, 3)):
-            body = holder.signin_chain(rec.info(), exp)
-            self.fuzz_body('signin-chain', body)
-            self.commit('signin-chain', body)
-            self.attempt('signin-chain', body, 'replay')
         # clock: a challenge older than the ttl must be refused
         info = rec.info()
         body = holder.signin(info, exp)
@@ -359,7 +349,6 @@ class RecScenario:
         body = holder.replace(rec.info(), exp, holder.generation + rng.choice([1, 2, P.REPLACE_STEP]))
         self.fuzz_body('replace', body)
         self.commit('replace', body)
-        self.attempt('signin-chain', {'account': body['account'], 'value': '00' * 32}, 'chain after replace')
         if holder.slot_count == 3:
             # a seed is replaced: the other two slots swap it in, once; then the new pair signs, the old does not
             holder.set_seed(rng.randrange(1, 4), rng.randbytes(64))
@@ -388,7 +377,7 @@ def shorten(x):
 
 
 def random_json_body(rng):
-    name = rng.choice(list(BODY_FIELDS) + ['', 'info', 'SIGNUP', 'signup ', 'signin-chain\n', 12, None, ('signup',)])
+    name = rng.choice(list(BODY_FIELDS) + ['', 'info', 'SIGNUP', 'signup ', 'signin\n', 12, None, ('signup',)])
     if rng.random() < .5:
         return name, junk(rng)
     fields = BODY_FIELDS.get(name, ('account',)) if isinstance(name, str) else ('account',)
@@ -404,7 +393,7 @@ def target_recognizer(rng, seconds, fnd):
         while not d.over():
             sc = RecScenario(rng, fnd, d, tmp, per_body=rng.choice([30, 60, 120]))
             h = rng.choice(holders)
-            h = SoftwareHolder(h.seeds) if rng.random() < .5 else h     # fresh chain/generation state sometimes
+            h = SoftwareHolder(h.seeds) if rng.random() < .5 else h     # fresh generation state sometimes
             h.generation = 0
             h.kept.clear()      # a new scenario is a new recognizer: no kept branches of an earlier one's generations
             try:
@@ -429,22 +418,19 @@ def parse_statement(s):
     """Independent parser: statement text -> field tuple, or None."""
     t = s.split(' ')
     try:
-        if t[:3] == ['sign', 'up', 'keys'] and t[4] == 'everyday' and t[6] == 'generation' and t[8] == 'challenge' \
-                and len(t) == 10:
-            return ('signup', t[3], t[5], int(t[7]), t[9])
+        if t[:3] == ['sign', 'up', 'keys'] and t[4] == 'everyday' and t[6] == 'hash' and t[8] == 'generation' \
+                and t[10] == 'challenge' and len(t) == 12:
+            return ('signup', t[3], t[5] + t[7], int(t[9]), t[11])
         if t[0] == 'swap' and len(t) == 9 and t[1] == 'slot' and t[3] == 'curve' and t[5] == 'hash' \
                 and t[7] == 'sequence':
             return ('swap', int(t[2]), t[4], t[6], int(t[8]))
-        if t[:2] == ['move', 'keys'] and len(t) == 11 and t[3] == 'to' and t[5] == 'everyday' and t[7] == 'generation' \
-                and t[9] == 'sequence':
-            return ('move', t[2], t[4], t[6], int(t[8]), int(t[10]))
+        if t[:2] == ['move', 'keys'] and len(t) == 13 and t[3] == 'to' and t[5] == 'everyday' and t[7] == 'hash' \
+                and t[9] == 'generation' and t[11] == 'sequence':
+            return ('move', t[2], t[4], t[6] + t[8], int(t[10]), int(t[12]))
         if t[:3] == ['sign', 'in', 'challenge'] and len(t) == 4:
             return ('signin', t[3])
         if t[0] == 'contact' and len(t) == 4 and t[2] == 'sequence':
             return ('contact', t[1], int(t[3]))
-        if t[0] == 'chain' and len(t) == 9 and t[1] == 'generation' and t[3] == 'series' and t[5] == 'anchor' \
-                and t[7] == 'length':
-            return ('chain', int(t[2]), int(t[4]), t[6], int(t[8]))
     except (IndexError, ValueError):
         pass
     return None
@@ -474,26 +460,23 @@ def target_protocol(rng, seconds, fnd):
     while not d.over():
         # -- valid tuples: parse back and injectivity
         for _ in range(200):
-            kind = rng.choice(['signup', 'signin', 'contact', 'chain', 'swap', 'move'])
+            kind = rng.choice(['signup', 'signin', 'contact', 'swap', 'move'])
             b32 = lambda: rng.choice([bytes(32), b'\xff' * 32, rng.randbytes(32)])      # noqa: E731
             if kind == 'signup':
-                a, hk, g, c = b32(), b32(), rand_int(rng, P.SIGNUP_GENERATION_MAX), rng.randbytes(16)
+                a, hk, g, c = b32(), b32() + b32(), rand_int(rng, P.SIGNUP_GENERATION_MAX), rng.randbytes(16)
                 tup, text = ('signup', a.hex(), hk.hex(), g, c.hex()), P.signup_statement(a, hk, g, c)
             elif kind == 'swap':
                 sl, cv, hk, sq = rng.choice([1, 2, 3]), b32(), b32(), rand_int(rng, 2**63 - 1)
                 tup, text = ('swap', sl, cv.hex(), hk.hex(), sq), P.swap_statement(sl, cv, hk, sq)
             elif kind == 'move':
-                was, a, hk, g, sq = b32(), b32(), b32(), rand_int(rng, imax), rand_int(rng, 2**63 - 1)
+                was, a, hk, g, sq = b32(), b32(), b32() + b32(), rand_int(rng, imax), rand_int(rng, 2**63 - 1)
                 tup, text = ('move', was.hex(), a.hex(), hk.hex(), g, sq), P.move_statement(was, a, hk, g, sq)
             elif kind == 'signin':
                 c = rng.randbytes(16)
                 tup, text = ('signin', c.hex()), P.signin_statement(c)
-            elif kind == 'contact':
+            else:
                 a, s = rand_addr(rng), rand_int(rng, 2**63 - 1)
                 tup, text = ('contact', a, s), P.contact_statement(a, s)
-            else:
-                g, s, an, ln = rand_int(rng, imax), rand_int(rng, 2**63 - 1), b32(), max(1, rand_int(rng, P.CHAIN_LENGTH_MAX))
-                tup, text = ('chain', g, s, an.hex(), ln), P.chain_statement(g, s, an, ln)
             n += 1
             if parse_statement(text) != tup:
                 fnd.add('protocol', 'statement does not parse back', tuple=tup, text=text)
@@ -511,18 +494,12 @@ def target_protocol(rng, seconds, fnd):
                 (P.signup_statement, lambda: (junk(rng), junk(rng), junk(rng), junk(rng))),
                 (P.signin_statement, lambda: (junk(rng),)),
                 (P.contact_statement, lambda: (junk(rng), junk(rng))),
-                (P.chain_statement, lambda: (junk(rng), junk(rng), junk(rng), junk(rng))),
                 (P.swap_statement, lambda: (junk(rng), junk(rng), junk(rng), junk(rng))),
                 (P.swap_statement, lambda: (rng.choice([0, 1, 3, 4, -1]), rng.randbytes(rng.choice([31, 32, 33])), rng.randbytes(32),
                                             rand_int(rng, 2**64))),
                 (P.contact_statement, lambda: (rand_addr(rng) + rng.choice(['', ' ', '\n', '\u00e9']), rand_int(rng, 2**64))),
-                (P.chain_statement, lambda: (rand_int(rng, 2**32), rand_int(rng, 2**64), rng.randbytes(32), rand_int(rng, 2**20))),
-                (P.signup_statement, lambda: (rng.randbytes(rng.choice([31, 32, 33])), rng.randbytes(32), rand_int(rng, 2**32), rng.randbytes(rng.choice([15, 16, 17])))),
-                (P.chain_seed, lambda: (junk(rng), junk(rng))),
-                (P.chain_step, lambda: (junk(rng), junk(rng))),
-                (P.chain_accepts, lambda: (junk(rng), junk(rng), junk(rng))),
-                (P.chain_anchor, lambda: (junk(rng), rng.choice([-1, 0, 1, 3, 2**40, None, 'x', 100001]))),
-                (P.chain_value, lambda: (rng.randbytes(32), rng.choice([-1, 0, 1, 3, None, 'x', 1.5, True]))),
+                (P.signup_statement, lambda: (rng.randbytes(rng.choice([31, 32, 33])), rng.randbytes(rng.choice([32, 63, 64])), rand_int(rng, 2**32),
+                                              rng.randbytes(rng.choice([15, 16, 17])))),
             ])
             a = args()
             junk_n += 1
@@ -771,11 +748,11 @@ def target_message(rng, seconds, fnd):
         expect('owner-hsig-short', call(M.verify_owner_message, pk, hk.public, ctx, msg, sig, hsig[:-1]), False, ())
         expect('owner-hsig-of-other-msg', call(M.verify_owner_message, pk, hk.public, ctx, msg + 'z', sig, hsig), False, ())
         h2 = M.message_hash(ctx, msg + 'z')
-        expect('owner-sig-of-other-msg', call(M.verify_owner, pk, hk.public, h, schnorr_sign(h2, sk, rng.randbytes(32)), hsig), False, ())
-        expect('owner-hash-mut', call(M.verify_owner, pk, hk.public, mut_bytes(rng, h), sig, hsig), False, ())
+        expect('owner-sig-of-other-msg', call(M.verify_both, pk, hk.public, h, schnorr_sign(h2, sk, rng.randbytes(32)), hsig), False, ())
+        expect('owner-hash-mut', call(M.verify_both, pk, hk.public, mut_bytes(rng, h), sig, hsig), False, ())
         # replace
         gen = rng.choice([0, 1, 5, K.INDEX_MAX])
-        ev = xonly_pubkey(rng.randbytes(32))
+        ev = xonly_pubkey(rng.randbytes(32)) + rng.randbytes(32)
         rh = K.replace_hash(ctx, gen, ev)
         rs = schnorr_sign(rh, sk, rng.randbytes(32))
         rhs = hs.sign(hk, rh, rng.randbytes(16))
@@ -785,7 +762,7 @@ def target_message(rng, seconds, fnd):
             if g2 != gen or isinstance(g2, (bool, float)):
                 expect('replace-gen', call(M.verify_replace, pk, ctx, g2, ev, rs), False, (g2,))
                 expect('owner-replace-gen', call(M.verify_owner_replace, pk, hk.public, ctx, g2, ev, rs, rhs), False, (g2,))
-        for e2 in (mut_bytes(rng, ev), ev[:-1], ev + b'\0', b'', xonly_pubkey(rng.randbytes(32))):
+        for e2 in (mut_bytes(rng, ev), ev[:-1], ev + b'\0', b'', ev[:32], xonly_pubkey(rng.randbytes(32)) + ev[32:], ev[:32] + rng.randbytes(32)):
             expect('replace-ev', call(M.verify_replace, pk, ctx, gen, e2, rs), False, (e2.hex(),))
             expect('owner-replace-ev', call(M.verify_owner_replace, pk, hk.public, ctx, gen, e2, rs, rhs), False, (e2.hex(),))
         for c3 in (c2, ctx + 'a', '', 'A', ctx + '\n'):

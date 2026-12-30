@@ -16,6 +16,7 @@ import org.avilalabs.allodialkey.core.Brought;
 import org.avilalabs.allodialkey.core.Errand;
 import org.avilalabs.allodialkey.core.Keep;
 import org.avilalabs.allodialkey.core.Seed;
+import org.avilalabs.allodialkey.core.SignIn;
 import org.avilalabs.allodialkey.core.Trouble;
 import org.avilalabs.allodialkey.core.Trouble.What;
 
@@ -175,11 +176,13 @@ final class Without {
         private final Runnable then;
         private final List<Integer> words = new ArrayList<>();
         private String begun = "";
+        private CharSequence why;
 
         private Words(MainActivity on, Use use, Runnable then) {
             super(on);
             this.use = use;
             this.then = then;
+            why = on.getText(use == null ? R.string.words_text : R.string.words_again);
         }
 
         Words(MainActivity on) { this(on, (Use) null, null); }
@@ -190,6 +193,13 @@ final class Without {
         }
 
         Words(MainActivity on, Errand errand, Runnable then) { this(on, s -> Vault.keep.fetchGiven(s, errand), then); }
+
+        /** To make an account at a site, which the owner keys sign.  `to` gets the answer. */
+        static Words forAccount(MainActivity on, SignIn asked, String[] to, Runnable then) {
+            Words w = new Words(on, s -> to[0] = Vault.keep.signUp(s, asked), then);
+            w.why = on.getString(R.string.words_account, asked.context);
+            return w;
+        }
 
         /** Where the words that begin so are in the list. */
         private int[] fits(List<String> all, String with) {
@@ -208,7 +218,7 @@ final class Without {
                 return;
             }
             title(on.getText(R.string.words));
-            say(on.getText(use == null ? R.string.words_text : R.string.words_again));
+            say(why);
             StringBuilder so = new StringBuilder();
             for (int i = 0; i < words.size(); i++) so.append(i == 0 ? "" : "   ").append(i + 1).append("\u00a0").append(all.get(words.get(i)));
             if (so.length() > 0) say(so, R.color.ink, 16);

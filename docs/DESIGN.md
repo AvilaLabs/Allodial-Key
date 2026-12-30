@@ -63,11 +63,12 @@ m / P' / w'                                wallet w
   kn)` modulo the curve order (refused if zero). That way a thief needs all of the seeds to sign in.
   The holder's software is given every everyday branch and combines them. With one seed the everyday
   key is `k1`.
-- **The everyday secret** is for what has to hold even if the curve is broken. It's 32 bytes,
+- **The everyday key has a second half** for hash-based signatures (section 8). Its 32-byte secret is
   `TH("authority/v0/everyday-hash", k1 || c1 || ... || kn || cn)`, where `c1` to `cn` are the chain
   codes beside `k1` to `kn`. Somebody who breaks the curve gets a private key from a public one, but
-  a chain code isn't in anything public, so they can't make this. The key for encryption comes from
-  it ([PROTOCOL.md](PROTOCOL.md) section 12).
+  the chain code isn't in anything public, so they can't make this half. A site stores both public
+  keys and wants both signatures, so in these documents "the everyday key" means the two together.
+  The key for encryption comes from the same secret ([PROTOCOL.md](PROTOCOL.md) section 12).
 
 The owner branch isn't hardened below `0'`. Your computer has to be able to work out owner public
 keys from the watch-only key, and that's only possible with non-hardened steps. The catch is that
@@ -117,10 +118,11 @@ exists you can leave it behind, and the app asks you twice about that.
 
 ## 5. An address in use
 
-When you sign up somewhere, your computer registers two keys. The everyday key signs you in day to
-day. The owner key pair is the only thing that can replace the everyday key later.
+When you sign up somewhere, your computer registers two key pairs, each with a key on the curve and
+one for hash-based signatures. The everyday key signs you in day to day. The owner key is the only
+thing that can replace the everyday key later.
 
-The curve key of the pair can be worked out from the watch-only key. The hash-based one has no
+The curve key of the owner pair can be worked out from the watch-only key. The hash-based one has no
 public derivation, so it can only come from the device, once per address, after you approve it.
 
 It's like keeping a little bitcoin in a hot wallet and the rest in cold storage. You use the
@@ -141,8 +143,8 @@ device.
 ![The device gives a new computer a new everyday key and tells the site to refuse the old one.](drawings/replace.svg)
 
 The replacement: `TH("authority/v0/replace", len(context) || context || be32(g) || new everyday
-key)`, signed by the owner key. The device derives the new everyday key itself, so malware on the
-computer can't put in a key of its own.
+key)`, with both halves of the new key, 64 bytes, signed by the owner key. The device derives the
+new everyday key itself, so malware on the computer can't put in a key of its own.
 
 In the desktop app you do this on the Device page. The page lists the sites that take the key
 itself, each with a button to give it the new one, and says how many passwords you still have to
@@ -296,9 +298,8 @@ would have to come from the device, because the hash-based key has no public der
 | `authority_get_everyday {wallet, generation}` | "Give this computer the everyday key...", each seed's mark and where it comes from, "It can sign as you until the key is replaced." | chain code and private key of `m/P'/w'/1'/g'`, one for each seed |
 | `authority_get_pubkey {wallet, context, slot, old}` | the context, and "old seed" if it is one | that seed's owner key pair |
 | `authority_sign {wallet, context, message, ae_host_commitment}` | context, full message on as many pages as needed, ID | commitments, then both signatures |
-| `authority_replace {wallet, context, generation, ae_host_commitment}` | context, generation, ID | new everyday key, commitments, then both signatures |
+| `authority_replace {wallet, context, generation, ae_host_commitment}` | context, generation, ID | both halves of the new everyday key, commitments, then both signatures |
 | `authority_signup {wallet, context, generation, challenge, ae_host_commitment}` | "Create an account at" the context, "Everyday key generation #g", the challenge, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
-| `authority_chain {wallet, context, generation, series, length, ae_host_commitment}` | "Register a sign-in chain at" the context, series, length, generation, ID | the anchor it computed, commitments, then both signatures |
 | `authority_contact {wallet, context, address, sequence, ae_host_commitment}` | "Set contact address at" the context, the address, "Sequence #n" (or "Remove contact address"), ID | commitments, then both signatures |
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
 | `authority_move {wallet, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}` | "Move to this device the account at" the context, how many seeds and how many are needed if there are several, generation, sequence, which seeds sign for the new keys and which for the old, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
@@ -328,21 +329,18 @@ a list of one.
   hash `TH("authority/v0/message", len(context) || context || message)`.
 - **The device builds the statements that name keys.** A sign-up statement names the account's key
   set and everyday key, a swap names the new seed's owner key pair, a move names a whole new key set
-  and everyday key, and a chain statement names an anchor. `authority_signup`, `authority_swap`,
-  `authority_move` and `authority_chain` derive those themselves (the everyday key for the
-  generation and context, the owner keys, the chain from the everyday key as docs/PROTOCOL.md
-  section 6 gives it), compose the statement the recognizer expects and sign it; `authority_contact`
+  and everyday key. `authority_signup`, `authority_swap` and `authority_move` derive those
+  themselves (both halves of the everyday key for the generation and context, and the owner keys),
+  compose the statement the recognizer expects and sign it; `authority_contact`
   composes the contact statement from an address and a number. That way malware on the host can't
   get a key of its own into any of them. `authority_sign` refuses any message that begins with `sign
   up `, `sign in `, `contact `, `chain `, `swap ` or `move ` (or is one of those words), because
   otherwise it could ask for the same thing as free text. The host rebuilds each statement from what
   the device reports and checks it hashes to what was signed.
 - **Counters stay low.** The device signs no generation above 1023 (also for
-  `authority_get_everyday` and `authority_replace`) and no sequence or series above 2^20, so nobody
+  `authority_get_everyday` and `authority_replace`) and no sequence above 2^20, so nobody
   can push one so high that there's no next number. The app and the phone apply the same limits to
-  numbers they read from lists and files. It shows each in words ("generation #g", "Sequence #n",
-  "Series #s"). A chain is at most 10,000 steps; on the LilyGO the longest adds about a third of a
-  second to the request.
+  numbers they read from lists and files. It shows each in words ("generation #g", "Sequence #n").
 - The device chooses every line break and never breaks next to a space, so every space is visible;
   text it cannot show that way is refused.
 - Anti-exfil (this project's own standard, BIP340 part) on every owner signature, so a dishonest
@@ -538,7 +536,7 @@ radio. This works for the T-Display S3 Pro with the camera, and for the emulator
   | Owner action | Round trips | Over USB |
   |---|---|---|
   | Unlock | 2: `auth_user` (reply `holder_get`), then `authority_holder` | 2 messages |
-  | Sign-up statement, contact change, chain | 2: the request, then `authority_signature` | 2 + 9 parts |
+  | Sign-up statement, contact change | 2: the request, then `authority_signature` | 2 + 9 parts |
   | Replace | 2: the request, then `authority_signature` | 2 + 9 parts |
   | Watch-only key, owner keys, everyday key | 1 | 1 |
 
@@ -559,16 +557,18 @@ radio. This works for the T-Display S3 Pro with the camera, and for the emulator
 ## 8. Quantum
 
 If somebody builds a large enough quantum computer, they'll be able to work out a private key from
-its public key and forge signatures on the curve. If they forge an everyday signature, you can still
-replace that key. If they forge an owner signature, they have the account, because the owner decides
-which everyday key counts.
+its public key and forge signatures on the curve. With your everyday key they could sign in as you.
+With your owner key they'd have the account, because the owner decides which everyday key counts.
 
-So the owner signs everything twice from the start, once with BIP340 and once with a hash-based
-signature. A recognizer stores both owner keys at sign-up and requires both signatures. If the curve
-comes into doubt one day, each recognizer decides for itself when to stop trusting it, and nobody
-has to register again. The hash-based signatures have been there since sign-up and still hold.
+So both keys sign everything twice from the start, once with BIP340 and once with a hash-based
+signature. A recognizer stores both halves of each key at sign-up and always wants both signatures.
+If the curve is broken one day, you don't have to do anything, and neither does the site. You sign in
+as before, and whoever broke the curve is missing the other signature. If somebody finds a fault in
+the hash-based one, they're missing the one on the curve.
 
-Everyday signatures only use the curve, because they have to be fast.
+A sign-in takes a little longer on a computer because of it, and carries 34 kB instead of a few
+hundred bytes. [PROTOCOL.md](PROTOCOL.md) section 6 says what a site has to look out for. All of this
+is about signatures. What it means for things that are encrypted is at the end of this section.
 
 ### The signature
 
@@ -582,11 +582,12 @@ check these signatures with software it already has, OpenSSL 3.5 for example.
 Simpler hash-based signatures have to keep track of which one-time keys they've used. If you
 restored one from a backup, it might use a key again, and that lets someone forge a signature. This
 kind is stateless, which means that it doesn't have to remember anything. A device you've restored
-from the seed can go on signing safely.
+from the seed can go on signing safely, and several computers and phones can sign in with the same
+everyday key without telling each other.
 
 | | |
 |---|---|
-| Key | `m/P'/w'/2'/c0'/c1'/c2'/c3'` (hardened); its 32-byte private key gives the three seeds of the standard |
+| Key | the owner's from `m/P'/w'/2'/c0'/c1'/c2'/c3'` (hardened), whose 32-byte private key gives the three seeds of the standard, and the everyday one from the secret in section 3 |
 | What's signed | the pure form with an empty context, over the 32-byte hash of the statement |
 | Public key | 32 bytes |
 | Signature | 17,088 bytes |
@@ -719,9 +720,9 @@ it signs any below that ([THREATS.md](THREATS.md) section 4). It could remember 
 gave out and refuse one that's far above it. That takes a change of the firmware, and a device
 restored from its words wouldn't remember.
 
-**Everyday signing once the curve is cut off.** After a recognizer's cutoff only owner signatures
-and sign-in chains count for it ([PROTOCOL.md](PROTOCOL.md) section 6). Everyday keys could have a
-hash-based form too. Whether that's worth it depends on how often they'd have to sign.
+**Programs that sign in all the time.** The hash-based key is made for about a million signatures, and
+nothing counts them. A person never gets there. A program that signs in every second does in twelve
+days. It should keep its session and sign in again only when that ends.
 
 **Bluetooth.** It's off until it is turned on in the device's settings, and every device then gives
 the same name, *Allodial Key*. Secrets cross it only under a seal of our own (section 7). We might

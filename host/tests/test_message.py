@@ -76,9 +76,9 @@ def run_req(reqs):
 
 
 def run_req_ext(reqs):
-    """reqs: [(kind, wallet, generation, context, message or None, n1, n2)]: sign-up (5, message is the challenge),
-    chain (6, n1 series, n2 length) and contact (7, message is the address, None removes it, n1 sequence)."""
-    lines = [f'{k} {w} {g} {_hex(c)} {_hex(m)} {n1} {n2}\n' for k, w, g, c, m, n1, n2 in reqs]
+    """reqs: [(kind, wallet, generation, context, message or None, n1)]: sign-up (message is the challenge) and
+    contact (message is the address, None removes it, n1 sequence)."""
+    lines = [f'{k} {w} {g} {_hex(c)} {_hex(m)} {n1}\n' for k, w, g, c, m, n1 in reqs]
     r = subprocess.run([CLI], input=''.join(lines), capture_output=True, text=True)
     if r.returncode:
         raise AssertionError(f'C driver failed: {r.stderr[:500]}')
@@ -86,10 +86,10 @@ def run_req_ext(reqs):
 
 
 def run_req_set(reqs):
-    """reqs: [(kind, wallet, generation, context, message or None, n1, n2, slots, threshold, slot, signers[, old])]"""
-    lines = [f'{k} {w} {g} {_hex(c)} {_hex(m)} {n1} {n2} {n} {t} {sl} {",".join(map(str, sg)) or "-"}'
+    """reqs: [(kind, wallet, generation, context, message or None, n1, slots, threshold, slot, signers[, old])]"""
+    lines = [f'{k} {w} {g} {_hex(c)} {_hex(m)} {n1} {n} {t} {sl} {",".join(map(str, sg)) or "-"}'
              f'{" " + (",".join(map(str, o[0])) or "-") if o else ""}{" " + (o[1].hex() or "-") if len(o) > 1 else ""}\n'
-             for k, w, g, c, m, n1, n2, n, t, sl, sg, *o in reqs]
+             for k, w, g, c, m, n1, n, t, sl, sg, *o in reqs]
     r = subprocess.run([CLI], input=''.join(lines), capture_output=True, text=True)
     if r.returncode:
         raise AssertionError(f'C driver failed: {r.stderr[:500]}')
@@ -272,10 +272,10 @@ class Statements(unittest.TestCase):
         r = random.Random(11)
         reqs, want = [], []
         for _ in range(300):
-            kind = r.choice(['signup', 'chain', 'contact', 'swap', 'move'])
+            kind = r.choice(['signup', 'contact', 'swap', 'move'])
             b32 = lambda: r.choice([bytes(32), b'\xff' * 32, r.randbytes(32)])      # noqa: E731
             if kind == 'signup':
-                k, e, g, c = b32(), b32(), r.choice([0, 1, 1023, r.randrange(1024)]), r.randbytes(16)
+                k, e, g, c = b32(), b32() + b32(), r.choice([0, 1, 1023, r.randrange(1024)]), r.randbytes(16)
                 reqs.append(f'signup {k.hex()} {e.hex()} {g} {c.hex()}')
                 want.append(P.signup_statement(k, e, g, c))
             elif kind == 'swap':
@@ -283,14 +283,10 @@ class Statements(unittest.TestCase):
                 reqs.append(f'swap {slot} {cu.hex()} {h.hex()} {seq}')
                 want.append(P.swap_statement(slot, cu, h, seq))
             elif kind == 'move':
-                o, k, e = b32(), b32(), b32()
+                o, k, e = b32(), b32(), b32() + b32()
                 g, seq = r.choice([0, 1, 1023, r.randrange(1024)]), r.choice([0, 1, 2**20, r.randrange(2**20)])
                 reqs.append(f'move {o.hex()} {k.hex()} {e.hex()} {g} {seq}')
                 want.append(P.move_statement(o, k, e, g, seq))
-            elif kind == 'chain':
-                g, s, a, n = r.randrange(1024), r.choice([0, 1, 2**20, r.randrange(2**20)]), b32(), r.choice([1, 10000, r.randrange(1, 10001)])
-                reqs.append(f'chain {g} {s} {a.hex()} {n}')
-                want.append(P.chain_statement(g, s, a, n))
             else:
                 addr = r.choice(['none', 'me@example.org', 'x', 'q' * 256, '~!#$%^&*()'])
                 seq = r.choice([0, 1, 2**20, r.randrange(2**20)])
@@ -300,11 +296,10 @@ class Statements(unittest.TestCase):
             self.assertEqual(got['text'], w, req)
 
     def test_out_of_range_refused(self):
-        a, c = ('02' * 32), ('07' * 16)
-        reqs = [f'signup {a} {a} 1024 {c}', f'signup {a} {a} 2147483647 {c}', f'signup {a} {a} 0 {"07" * 15}',
+        a, e, c = '02' * 32, '02' * 64, '07' * 16
+        reqs = [f'signup {a} {e} 1024 {c}', f'signup {a} {e} 2147483647 {c}', f'signup {a} {e} 0 {"07" * 15}',
                 f'swap 0 {a} {a} 1', f'swap 16 {a} {a} 1', f'swap 1 {a} {a} 1048577',
-                f'move {a} {a} {a} 1024 1', f'move {a} {a} {a} 2147483647 1', f'move {a} {a} {a} 0 1048577',
-                f'chain 1024 1 {a} 3', f'chain 0 1048577 {a} 3', f'chain 0 1 {a} 0', f'chain 0 1 {a} 10001',
+                f'move {a} {a} {e} 1024 1', f'move {a} {a} {e} 2147483647 1', f'move {a} {a} {e} 0 1048577',
                 'contact 6d 1048577', 'contact - 1048577', 'contact 20 1',
                 f'contact {("61" * 257)} 1']
         for req, got in zip(reqs, run_statements(reqs)):
@@ -323,13 +318,13 @@ class Statements(unittest.TestCase):
 
 
 class StatementScreens(unittest.TestCase):
-    """Sign-up, chain and contact screens: C and Python agree page for page, every page fits, the
+    """Sign-up and contact screens: C and Python agree page for page, every page fits, the
     context (and address) read back exactly, and the numbers are shown in words."""
 
     def check(self, req, pages, head_of):
-        kind, w, g, c, m, n1, n2 = req
+        kind, w, g, c, m, n1 = req
         py = screen.pages(kind, wallet=w, generation=g, context=c, hash32=bytes.fromhex('deadbeef'),
-                          challenge=m if kind == screen.SIGNUP else None, series=n1, length=n2, sequence=n1)
+                          challenge=m if kind == screen.SIGNUP else None, sequence=n1)
         self.assertEqual(pages, None if py is None else [list(p) for p in py])
         self.assertIsNotNone(pages, req)
         self.assertEqual(pages[-1][0], 'Confirm')
@@ -346,7 +341,7 @@ class StatementScreens(unittest.TestCase):
         return [b for _, b in pages]
 
     def test_signup(self):
-        reqs = [(screen.SIGNUP, w, g, c, bytes(range(16)), 0, 0)
+        reqs = [(screen.SIGNUP, w, g, c, bytes(range(16)), 0)
                 for c in GOOD_CONTEXTS for w in (0, 5) for g in (0, 7, 1023)]
         for req, cv in zip(reqs, run_req_ext(reqs)):
             bodies = self.check(req, cv['pages'], 'Create an account at')
@@ -355,19 +350,12 @@ class StatementScreens(unittest.TestCase):
             self.assertEqual(''.join(b.split('\n', 1)[1].replace('\n', '') for b in bodies
                                      if b.startswith('Challenge')), req[4].hex())
 
-    def test_chain(self):
-        reqs = [(screen.CHAIN, w, g, c, None, s, n)
-                for c in GOOD_CONTEXTS for w in (0, 2) for g, s, n in ((0, 0, 1), (3, 1048576, 10000), (1023, 17, 400))]
-        for req, cv in zip(reqs, run_req_ext(reqs)):
-            bodies = self.check(req, cv['pages'], 'Register a sign-in chain at')
-            self.assertIn(f'Series #{req[5]},\nlength {req[6]},\neveryday key\ngeneration #{req[2]}', bodies)
-
     def test_contact(self):
         addrs = [None, 'a@b', 'me@example.org', 'x' * 256, 'W' * 256, '~!#$%^&*()' * 25, 'none-of-your-business']
-        reqs = [(screen.CONTACT, w, 0, c, a, n, 0)
+        reqs = [(screen.CONTACT, w, 0, c, a, n)
                 for c in GOOD_CONTEXTS for w in (0, 9) for a in addrs for n in (0, 1, 1048576)]
         for req, cv in zip(reqs, run_req_ext(reqs)):
-            kind, w, g, c, a, n, _ = req
+            kind, w, g, c, a, n = req
             head = 'Remove contact address at' if a is None else 'Set contact address at'
             py = screen.pages(kind, wallet=w, context=c, hash32=bytes.fromhex('deadbeef'), sequence=n, address=a)
             self.assertEqual(cv['pages'], None if py is None else [list(p) for p in py])
@@ -388,9 +376,8 @@ class StatementScreens(unittest.TestCase):
             self.assertEqual('Address:' in ' '.join(x.split('\n')[0] for x in bodies), a is not None)
 
     def test_out_of_range_has_no_pages(self):
-        reqs = [(screen.SIGNUP, 0, 1024, 'a', b'\x07' * 16, 0, 0), (screen.CHAIN, 0, 0, 'a', None, 1048577, 3),
-                (screen.CHAIN, 0, 0, 'a', None, 1, 10001), (screen.CHAIN, 0, 0, 'a', None, 1, 0),
-                (screen.CONTACT, 0, 0, 'a', '-', 1048577, 0)]
+        reqs = [(screen.SIGNUP, 0, 1024, 'a', b'\x07' * 16, 0),
+                (screen.CONTACT, 0, 0, 'a', '-', 1048577)]
         for req, cv in zip(reqs, run_req_ext(reqs)):
             self.assertIsNone(cv['pages'], req)
 
@@ -407,36 +394,35 @@ class KeySetScreens(unittest.TestCase):
         for n, m, sg in self.SETS:
             for c in ('a', 'x' * 64):
                 for w in (0, 3):
-                    out += [(screen.SIGN, w, 0, c, 'Pay 4 USD', 0, 0, n, m, 1, sg),
-                            (screen.REPLACE, w, 9, c, None, 0, 0, n, m, 1, sg),
-                            (screen.SIGNUP, w, 1023, c, bytes(range(16)), 0, 0, n, m, 1, sg),
-                            (screen.CHAIN, w, 2, c, None, 5, 400, n, m, 1, sg),
-                            (screen.CONTACT, w, 0, c, 'me@example.org', 7, 0, n, m, 1, sg),
-                            (screen.CONTACT, w, 0, c, None, 7, 0, n, m, 1, sg),
-                            (screen.SWAP, w, 0, c, None, 1048576, 0, n, m, n, sg),
-                            (screen.SWAP, w, 0, c, None, 0, 0, n, m, 1, sg),
-                            (screen.MOVE, w, 1023, c, None, 1048576, 0, n, m, 1, sg),
-                            (screen.MOVE, w, 0, c, None, 1, 0, n, m, 1, sg, tuple(range(1, n + 1))),
-                            (screen.MOVE, w, 3, c, None, 1, 0, n, m, 1, sg, (n,)),
-                            (screen.SHARE_KEY, w, 0, c, None, 0, 0, n, m, n, ()),
-                            (screen.WATCHONLY, w, 0, None, None, 0, 0, n, m, 2, ()),
-                            (screen.EVERYDAY, w, 5, None, None, 0, 0, n, m, 1, ()),
-                            (screen.PASSWORD, w, 0, c, None, 0, 0, n, m, n, ()),
-                            (screen.PASSWORD, w, 0, c, None, 1023, 0, n, m, 1, (), (1,)),
-                            (screen.PASSWORD, w, 0, c, None, 3, 0, n, m, (n + 1) // 2, ()),
-                            (screen.LOCK, w, 0, c, 'Taxes 2026.pdf', 0, 0, n, m, n, ()),
-                            (screen.LOCK, w, 0, c, 'W' * 60, 0, 0, n, m, 1, (), (1,)),
-                            (screen.PASSKEY_NEW, w, 0, c, None, 0, 0, n, m, 1, ()),
-                            (screen.PASSKEY_USE, w, 0, c, None, 0, 0, n, m, 1, ()),
-                            (screen.PASSKEY_USE, w, 0, c, None, 0, 0, n, m, 1, (), (1, n))]
+                    out += [(screen.SIGN, w, 0, c, 'Pay 4 USD', 0, n, m, 1, sg),
+                            (screen.REPLACE, w, 9, c, None, 0, n, m, 1, sg),
+                            (screen.SIGNUP, w, 1023, c, bytes(range(16)), 0, n, m, 1, sg),
+                            (screen.CONTACT, w, 0, c, 'me@example.org', 7, n, m, 1, sg),
+                            (screen.CONTACT, w, 0, c, None, 7, n, m, 1, sg),
+                            (screen.SWAP, w, 0, c, None, 1048576, n, m, n, sg),
+                            (screen.SWAP, w, 0, c, None, 0, n, m, 1, sg),
+                            (screen.MOVE, w, 1023, c, None, 1048576, n, m, 1, sg),
+                            (screen.MOVE, w, 0, c, None, 1, n, m, 1, sg, tuple(range(1, n + 1))),
+                            (screen.MOVE, w, 3, c, None, 1, n, m, 1, sg, (n,)),
+                            (screen.SHARE_KEY, w, 0, c, None, 0, n, m, n, ()),
+                            (screen.WATCHONLY, w, 0, None, None, 0, n, m, 2, ()),
+                            (screen.EVERYDAY, w, 5, None, None, 0, n, m, 1, ()),
+                            (screen.PASSWORD, w, 0, c, None, 0, n, m, n, ()),
+                            (screen.PASSWORD, w, 0, c, None, 1023, n, m, 1, (), (1,)),
+                            (screen.PASSWORD, w, 0, c, None, 3, n, m, (n + 1) // 2, ()),
+                            (screen.LOCK, w, 0, c, 'Taxes 2026.pdf', 0, n, m, n, ()),
+                            (screen.LOCK, w, 0, c, 'W' * 60, 0, n, m, 1, (), (1,)),
+                            (screen.PASSKEY_NEW, w, 0, c, None, 0, n, m, 1, ()),
+                            (screen.PASSKEY_USE, w, 0, c, None, 0, n, m, 1, ()),
+                            (screen.PASSKEY_USE, w, 0, c, None, 0, n, m, 1, (), (1, n))]
         return out
 
     @staticmethod
     def py(req):
-        k, w, g, c, m, n1, n2, n, t, sl, sg, *o = req
+        k, w, g, c, m, n1, n, t, sl, sg, *o = req
         return screen.pages(k, wallet=w, generation=g, context=c, message=m if k in (screen.SIGN, screen.LOCK) else None,
                             hash32=bytes.fromhex('deadbeef'), challenge=m if k == screen.SIGNUP else None,
-                            series=n1, length=n2, sequence=n1, address=m if k == screen.CONTACT else None,
+                            sequence=n1, address=m if k == screen.CONTACT else None,
                             slots=n, threshold=t, slot=sl, signers=sg, old=o[0] if o else (),
                             seeds=sl if k in (screen.PASSWORD, screen.LOCK) else None)
 
@@ -453,24 +439,24 @@ class KeySetScreens(unittest.TestCase):
 
     def test_threshold_and_signers_shown(self):
         k, n, m, sg = screen.SIGN, 3, 2, (1, 3)
-        req = (k, 0, 0, 'a', 'hello', 0, 0, n, m, 1, sg)
+        req = (k, 0, 0, 'a', 'hello', 0, n, m, 1, sg)
         pages = run_req_set([req])[0]['pages']
         bodies = [b for _, b in pages]
         self.assertIn('2 of 3 seeds sign:\n1 3', bodies)
         self.assertLess(bodies.index('2 of 3 seeds sign:\n1 3'), len(bodies) - 1)
-        req = (screen.SWAP, 2, 0, 'bank.example', None, 9, 0, 3, 2, 2, (1, 3))
+        req = (screen.SWAP, 2, 0, 'bank.example', None, 9, 3, 2, 2, (1, 3))
         bodies = [b for _, b in run_req_set([req])[0]['pages']]
         self.assertIn('Replace seed #2 at:\nbank.example', bodies)
         self.assertIn('Sequence #9', bodies)
         self.assertIn('2 of 3 seeds sign:\n1 3', bodies)
         # the longest list: 15 of 15
-        req = (screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 15, 15, 1, tuple(range(1, 16)))
+        req = (screen.SIGN, 0, 0, 'a', 'hello', 0, 15, 15, 1, tuple(range(1, 16)))
         bodies = [b for _, b in run_req_set([req])[0]['pages']]
         self.assertIn('15 of 15 seeds sign:\n1 2 3 4 5\n6 7 8 9 10\n11 12 13 14 15', bodies)
 
     def test_a_password_names_its_site_and_number(self):
         def bodies(w, number, old):
-            return [b for _, b in run_req_set([(screen.PASSWORD, w, 0, 'bank.example', None, number, 0, 1, 1, 1, (), old)])[0]['pages']]
+            return [b for _, b in run_req_set([(screen.PASSWORD, w, 0, 'bank.example', None, number, 1, 1, 1, (), old)])[0]['pages']]
         end = 'This computer will\nsee the password.\nGive it?'
         self.assertEqual(bodies(0, 0, ()), ['Password for:\nbank.example', end])
         self.assertEqual(bodies(2, 7, (1,)), ['Password for:\nbank.example', 'In identity:\n#2', 'Password number:\n#7',
@@ -478,7 +464,7 @@ class KeySetScreens(unittest.TestCase):
 
     def test_a_locked_file_shows_its_label(self):
         def req(label, w=0, n=1, seeds=1, old=()):
-            return screen.LOCK, w, 0, 'program:allodial-suite', label, 0, 0, n, 1, seeds, (), old
+            return screen.LOCK, w, 0, 'program:allodial-suite', label, 0, n, 1, seeds, (), old
         for args, more in ((('Taxes 2026.pdf',), []), (('Taxes 2026.pdf', 2, 3, 1, (1,)), None)):
             r = req(*args)
             got = run_req_set([r])[0]['pages']
@@ -502,7 +488,7 @@ class KeySetScreens(unittest.TestCase):
 
     def test_a_passkey_names_its_site(self):
         def bodies(kind, w=0, old=()):
-            out = run_req_set([(kind, w, 0, 'bank.example', None, 0, 0, 1, 1, 1, (), old)])[0]['pages']
+            out = run_req_set([(kind, w, 0, 'bank.example', None, 0, 1, 1, 1, (), old)])[0]['pages']
             return out and [b for _, b in out]
         made, used = 'It signs in there\nwith no password.\nMake it?', 'Are you signing in\nthere now?'
         self.assertEqual(bodies(screen.PASSKEY_NEW), ['Make a passkey for:\nbank.example', made])
@@ -513,7 +499,7 @@ class KeySetScreens(unittest.TestCase):
 
     def test_a_password_of_fewer_seeds_says_so(self):
         def req(n, seeds, old=()):
-            return screen.PASSWORD, 0, 0, 'bank.example', None, 0, 0, n, 1, seeds, (), old
+            return screen.PASSWORD, 0, 0, 'bank.example', None, 0, n, 1, seeds, (), old
 
         def bodies(*a):
             return [b for _, b in run_req_set([req(*a)])[0]['pages']][1:-1]
@@ -526,7 +512,7 @@ class KeySetScreens(unittest.TestCase):
 
     def test_a_move_says_where_to_and_who_signs_for_what(self):
         def bodies(n, m, sg, old):
-            return [b for _, b in run_req_set([(screen.MOVE, 0, 4, 'bank.example', None, 9, 0, n, m, 1, sg, old)])[0]['pages']]
+            return [b for _, b in run_req_set([(screen.MOVE, 0, 4, 'bank.example', None, 9, n, m, 1, sg, old)])[0]['pages']]
         where, numbers = 'Move to this device the account at:\nbank.example', 'Everyday key\ngeneration #4,\nsequence #9'
         end = 'Move the account?\nID deadbeef'
         self.assertEqual(bodies(1, 1, (1,), ()), [where, numbers, end])
@@ -535,19 +521,19 @@ class KeySetScreens(unittest.TestCase):
         self.assertEqual(bodies(3, 2, (1, 3), ()), [where, keys, numbers, '2 of 3 seeds sign:\n1 3', end])
         self.assertEqual(bodies(3, 2, (1, 2), (3, 1)), [where, keys, numbers, '2 of 3 seeds sign:\n1 2',
                                                        'Seeds signing for\nthe old keys:\n1 3', end])
-        bad = [(screen.MOVE, 0, 1, 'a', None, 1, 0, 3, 2, 1, (1, 2), (4,)),      # a slot the device does not have
-               (screen.MOVE, 0, 1, 'a', None, 1, 0, 1, 1, 1, (1,), (2,)),
-               (screen.MOVE, 0, 1, 'a', None, 1, 0, 3, 2, 1, (1,), ()),          # not the threshold
-               (screen.MOVE, 0, 1, 'a', None, 1, 0, 3, 2, 1, (1, 1), ()),
-               (screen.MOVE, 0, 1, None, None, 1, 0, 1, 1, 1, (1,), ())]
+        bad = [(screen.MOVE, 0, 1, 'a', None, 1, 3, 2, 1, (1, 2), (4,)),      # a slot the device does not have
+               (screen.MOVE, 0, 1, 'a', None, 1, 1, 1, 1, (1,), (2,)),
+               (screen.MOVE, 0, 1, 'a', None, 1, 3, 2, 1, (1,), ()),          # not the threshold
+               (screen.MOVE, 0, 1, 'a', None, 1, 3, 2, 1, (1, 1), ()),
+               (screen.MOVE, 0, 1, None, None, 1, 1, 1, 1, (1,), ())]
         for req, cv in zip(bad, run_req_set(bad)):
             self.assertIsNone(cv['pages'], req)
             if req[3]:
                 self.assertIsNone(self.py(req), req)
 
     def test_one_seed_reads_as_before(self):
-        for req in [(screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 1, 1, 1, ()), (screen.SIGNUP, 0, 3, 'a', bytes(16), 0, 0, 1, 1, 1, ()),
-                    (screen.SHARE_KEY, 0, 0, 'a', None, 0, 0, 1, 1, 1, ()), (screen.EVERYDAY, 0, 0, None, None, 0, 0, 1, 1, 1, ())]:
+        for req in [(screen.SIGN, 0, 0, 'a', 'hello', 0, 1, 1, 1, ()), (screen.SIGNUP, 0, 3, 'a', bytes(16), 0, 1, 1, 1, ()),
+                    (screen.SHARE_KEY, 0, 0, 'a', None, 0, 1, 1, 1, ()), (screen.EVERYDAY, 0, 0, None, None, 0, 1, 1, 1, ())]:
             cv = run_req_set([req])[0]['pages']
             plain = screen.pages(req[0], context=req[3], message=req[4] if req[0] == screen.SIGN else None,
                                  generation=req[2], hash32=bytes.fromhex('deadbeef'),
@@ -558,7 +544,7 @@ class KeySetScreens(unittest.TestCase):
     def test_bad_signers_refused(self):
         bad = [(2, 2, (1,)), (2, 2, (1, 1)), (2, 2, (1, 3)), (3, 2, (0, 1)), (3, 2, (1, 2, 3)), (3, 2, ()),
                (3, 4, (1, 2, 3, 3)), (16, 2, (1, 2)), (3, 0, ())]
-        reqs = [(screen.SIGN, 0, 0, 'a', 'hello', 0, 0, n, m, 1, sg) for n, m, sg in bad]
+        reqs = [(screen.SIGN, 0, 0, 'a', 'hello', 0, n, m, 1, sg) for n, m, sg in bad]
         for req, cv in zip(reqs, run_req_set(reqs)):
             self.assertIsNone(cv['pages'], req)
             self.assertIsNone(self.py(req), req)
@@ -579,33 +565,32 @@ class OldSeedScreens(KeySetScreens):
         for n, m, sg, old in self.SETS:
             for c in ('a', 'x' * 64):
                 for w in (0, 3):
-                    out += [(screen.SIGN, w, 0, c, 'Pay 4 USD', 0, 0, n, m, 1, sg, old),
-                            (screen.REPLACE, w, 9, c, None, 0, 0, n, m, 1, sg, old),
-                            (screen.CHAIN, w, 2, c, None, 5, 400, n, m, 1, sg, old),
-                            (screen.CONTACT, w, 0, c, 'me@example.org', 7, 0, n, m, 1, sg, old),
-                            (screen.CONTACT, w, 0, c, None, 7, 0, n, m, 1, sg, old),
-                            (screen.SWAP, w, 0, c, None, 1048576, 0, n, m, n, sg, old),
-                            (screen.SWAP, w, 0, c, None, 0, 0, n, m, 1, sg, old),
-                            (screen.SHARE_KEY, w, 0, c, None, 0, 0, n, m, old[0], (), (old[0],))]
+                    out += [(screen.SIGN, w, 0, c, 'Pay 4 USD', 0, n, m, 1, sg, old),
+                            (screen.REPLACE, w, 9, c, None, 0, n, m, 1, sg, old),
+                            (screen.CONTACT, w, 0, c, 'me@example.org', 7, n, m, 1, sg, old),
+                            (screen.CONTACT, w, 0, c, None, 7, n, m, 1, sg, old),
+                            (screen.SWAP, w, 0, c, None, 1048576, n, m, n, sg, old),
+                            (screen.SWAP, w, 0, c, None, 0, n, m, 1, sg, old),
+                            (screen.SHARE_KEY, w, 0, c, None, 0, n, m, old[0], (), (old[0],))]
         return out
 
     def test_the_old_seeds_are_named(self):
-        req = (screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 3, 2, 1, (1, 3), (3,))
+        req = (screen.SIGN, 0, 0, 'a', 'hello', 0, 3, 2, 1, (1, 3), (3,))
         pages = run_req_set([req])[0]['pages']
         self.assertIn(['Old Seed', 'Signed with the\nold seed of slot:\n3'], pages)
-        req = (screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 1, 1, 1, (1,), (1,))
+        req = (screen.SIGN, 0, 0, 'a', 'hello', 0, 1, 1, 1, (1,), (1,))
         pages = run_req_set([req])[0]['pages']
         self.assertEqual([p for p in pages if p[0] == 'Old Seed'], [['Old Seed', 'Signed with the\nold seed of slot:\n1']])
         self.assertFalse(any('seeds sign' in b for _, b in pages))
-        req = (screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 15, 15, 1, tuple(range(1, 16)), tuple(range(1, 16)))
+        req = (screen.SIGN, 0, 0, 'a', 'hello', 0, 15, 15, 1, tuple(range(1, 16)), tuple(range(1, 16)))
         pages = run_req_set([req])[0]['pages']
         self.assertIn(['Old Seed', 'Signed with the\nold seeds of slots:\n1 2 3 4 5\n6 7 8 9 10\n11 12 13 14 15'], pages)
         for _, body in pages:
             self.assertLessEqual(screen_lines(body), TEXT_LINES, body)
         # the share-key page says the key is the old seed's
-        req = (screen.SHARE_KEY, 0, 0, 'a', None, 0, 0, 3, 2, 2, (), (2,))
+        req = (screen.SHARE_KEY, 0, 0, 'a', None, 0, 3, 2, 2, (), (2,))
         self.assertIn(['Share Key', 'Key of the old\nseed #2 of 3'], run_req_set([req])[0]['pages'])
-        req = (screen.SHARE_KEY, 0, 0, 'a', None, 0, 0, 1, 1, 1, (), (1,))
+        req = (screen.SHARE_KEY, 0, 0, 'a', None, 0, 1, 1, 1, (), (1,))
         self.assertIn(['Share Key', 'Key of the old\nseed'], run_req_set([req])[0]['pages'])
 
     def test_the_seeds_of_an_everyday_key(self):
@@ -614,7 +599,7 @@ class OldSeedScreens(KeySetScreens):
             for value in (0, 2, 3, 16, 18, 19):
                 marks = [bytes([0xcd] * 7 + [i]) for i in range(n)]
                 origins = bytes([value] + [3] * (n - 1))
-                got = run_req_set([(screen.EVERYDAY, 1, 5, None, None, 0, 0, n, 1, 1, (), (),
+                got = run_req_set([(screen.EVERYDAY, 1, 5, None, None, 0, n, 1, 1, (), (),
                                     b''.join(m + bytes([o]) for m, o in zip(marks, origins)))])[0]['pages']
                 want = screen.pages(screen.EVERYDAY, wallet=1, generation=5, slots=n, marks=marks, origins=origins)
                 self.assertEqual(got, [list(p) for p in want])
@@ -627,20 +612,20 @@ class OldSeedScreens(KeySetScreens):
 
     def test_no_old_seed_reads_as_before(self):
         for n, m, sg in KeySetScreens.SETS:
-            base = (screen.SIGN, 0, 0, 'a', 'hello', 0, 0, n, m, 1, sg)
+            base = (screen.SIGN, 0, 0, 'a', 'hello', 0, n, m, 1, sg)
             self.assertEqual(run_req_set([base])[0], run_req_set([base + ((),)])[0])
             self.assertFalse(any(t == 'Old Seed' for t, _ in run_req_set([base])[0]['pages']))
 
     def test_bad_old_refused(self):
-        bad = [(screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 3, 2, 1, (1, 3), (2,)),      # not a signer
-               (screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 2, 2, 1, (1, 2), (3,)),
-               (screen.SIGNUP, 0, 3, 'a', bytes(16), 0, 0, 2, 2, 1, (1, 2), (1,)),   # a sign-up uses current seeds
-               (screen.SIGNUP, 0, 3, 'a', bytes(16), 0, 0, 1, 1, 1, (1,), (1,)),
-               (screen.WATCHONLY, 0, 0, None, None, 0, 0, 2, 2, 1, (), (1,)),
-               (screen.EVERYDAY, 0, 0, None, None, 0, 0, 2, 2, 1, (), (1,)),
-               (screen.SHARE_KEY, 0, 0, 'a', None, 0, 0, 3, 2, 2, (), (1,)),           # not the slot's own
-               (screen.SHARE_KEY, 0, 0, 'a', None, 0, 0, 3, 2, 2, (), (1, 2)),
-               (screen.SIGN, 0, 0, 'a', 'hello', 0, 0, 1, 1, 1, (1,), (2,))]
+        bad = [(screen.SIGN, 0, 0, 'a', 'hello', 0, 3, 2, 1, (1, 3), (2,)),      # not a signer
+               (screen.SIGN, 0, 0, 'a', 'hello', 0, 2, 2, 1, (1, 2), (3,)),
+               (screen.SIGNUP, 0, 3, 'a', bytes(16), 0, 2, 2, 1, (1, 2), (1,)),   # a sign-up uses current seeds
+               (screen.SIGNUP, 0, 3, 'a', bytes(16), 0, 1, 1, 1, (1,), (1,)),
+               (screen.WATCHONLY, 0, 0, None, None, 0, 2, 2, 1, (), (1,)),
+               (screen.EVERYDAY, 0, 0, None, None, 0, 2, 2, 1, (), (1,)),
+               (screen.SHARE_KEY, 0, 0, 'a', None, 0, 3, 2, 2, (), (1,)),           # not the slot's own
+               (screen.SHARE_KEY, 0, 0, 'a', None, 0, 3, 2, 2, (), (1, 2)),
+               (screen.SIGN, 0, 0, 'a', 'hello', 0, 1, 1, 1, (1,), (2,))]
         for req, cv in zip(bad, run_req_set(bad)):
             self.assertIsNone(cv['pages'], req)
             self.assertIsNone(self.py(req), req)

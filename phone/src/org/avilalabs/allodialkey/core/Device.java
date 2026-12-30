@@ -486,6 +486,42 @@ public final class Device implements Giver, AutoCloseable {
         return out;
     }
 
+    /** The owner's part of a new account, by as many seeds as have to sign: the first ones. */
+    SignIn.Owner owner() throws IOException, Trouble, Refusal {
+        Marks seeds = marks();
+        int n = seeds.now.size(), need = (int) seeds.threshold;
+        if (need < 1 || need > n) throw new Trouble(What.BAD_ANSWER);
+        return new SignIn.Owner() {
+            @Override public int threshold() { return need; }
+
+            @Override public SignIn.Approved sign(SignIn what, byte[] everyday, int generation) throws IOException, Trouble, Refusal {
+                int[] slots = new int[need];
+                List<Object> randoms = new ArrayList<>(), signers = new ArrayList<>();
+                for (int i = 0; i < need; i++) {
+                    slots[i] = i + 1;
+                    signers.add((long) (i + 1));
+                    randoms.add(Branch.random());
+                }
+                Map<String, Object> p = with("context", what.context, "generation", (long) generation, "challenge", what.challenge);
+                if (n > 1) p.put("signers", signers);
+                List<byte[][]> keys = new ArrayList<>();
+                Exchange got = Exchange.run(Device.this, "authority_signup", p, randoms, slots, first -> {
+                    // the device has to mean the everyday key that this phone has
+                    if (!Arrays.equals(Bytes.join(bytes(first.get("everyday_pubkey"), 32), bytes(first.get("everyday_hash"), 32)), everyday))
+                        throw new Trouble(What.SEED_REPLACED);
+                    for (Object k : list(first.get("keys"))) {
+                        List<?> pair = list(k);
+                        if (pair.size() != 2) throw new Trouble(What.BAD_ANSWER);
+                        keys.add(new byte[][] {bytes(pair.get(0), 32), bytes(pair.get(1), 32)});
+                    }
+                    if (keys.size() != n) throw new Trouble(What.BAD_ANSWER);
+                    return what.statement(SignIn.keySet(need, keys), everyday, generation);
+                });
+                return new SignIn.Approved(keys, slots, got.signatures, got.hashSignatures);
+            }
+        };
+    }
+
     /** The everyday branches of a generation, one per seed.  The person approves it. */
     @Override public List<Branch> everyday(int generation) throws IOException, Trouble, Refusal {
         return branches(call("authority_get_everyday", with("generation", generation), WAIT_MS));

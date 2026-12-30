@@ -1,5 +1,5 @@
 {
- "about": "Seeds and what they must give, by docs/DESIGN.md (the tree, the signature) and docs/PROTOCOL.md (names, statements, chains). Everyone knows these seeds: never use one. Bytes are hex; public keys are 32 bytes, x only, but the watch-only one is compressed, and those of passkeys are x and y on P-256. \"identity\" is w in the paths. The signatures use a fixed aux and randomizer so that they repeat; a real signer never does.",
+ "about": "Seeds and what they must give, by docs/DESIGN.md (the tree, the signature) and docs/PROTOCOL.md (names, statements). Everyone knows these seeds: never use one. Bytes are hex; public keys are 32 bytes, x only, but the watch-only one is compressed, and those of passkeys are x and y on P-256. \"identity\" is w in the paths. The signatures use a fixed aux and randomizer so that they repeat; a real signer never does. A hash-based signature has 17,088 bytes: one of them is here in full, and of the others the SHA-256.",
  "version": 0,
  "one_seed": [
   {
@@ -25,7 +25,8 @@
     "chain_code": "893bf96447c8bcea58c4fb29bce2bc99834e31a0ddb449599069793e5e20813a",
     "private_key": "7c771859e203840ed25b234158e80900570c203ae189a681574765678ff8e5fb"
    },
-   "everyday_key": "f8f9d2b977a513ac2a034b934bd96dab2ea806bc3552376ba38503d002a00fcd"
+   "everyday_key": "f8f9d2b977a513ac2a034b934bd96dab2ea806bc3552376ba38503d002a00fcd",
+   "everyday_hash_key": "141c12d16cd569b6fc4db891c2d9869fb446aed61dccbd15705d53cf75a89582"
   },
   {
    "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -50,7 +51,8 @@
     "chain_code": "da1df269de001581ea4bb959920dc840d74dafbf00a6c6b89b3b4cdba760c563",
     "private_key": "45201751f90fbe11f10ada4d1f4fc1df9f65f3bef3c5a2e41e1a0bf82b13b664"
    },
-   "everyday_key": "b1d4fdf273f3669822485facd87dfe3b94a9ba655b2db5fb209941e08002bfe2"
+   "everyday_key": "b1d4fdf273f3669822485facd87dfe3b94a9ba655b2db5fb209941e08002bfe2",
+   "everyday_hash_key": "701974f06352cb5f6bb49cf7a4797f659e4c4b467070a7fb6615e7088cf5f537"
   },
   {
    "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -75,7 +77,8 @@
     "chain_code": "17b4855b7bd4b8bbfa3ea3d359bef7a8f67135fc8ce9b7cb0cb1c3fb7c6797ee",
     "private_key": "467c48137b0ba4128ef675ef9d3e4e87cfafaa61f9dc6c344c4893549f9c17dc"
    },
-   "everyday_key": "f425edcf748873b6f30922f9d1d8edf34c96cfebbf372673eab8c4222a7271ed"
+   "everyday_key": "f425edcf748873b6f30922f9d1d8edf34c96cfebbf372673eab8c4222a7271ed",
+   "everyday_hash_key": "ebb73dc2acbf01ba831cb93209011b5e5eb5ad3f8b84947f088fec6ef12186de"
   },
   {
    "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -100,7 +103,8 @@
     "chain_code": "893bf96447c8bcea58c4fb29bce2bc99834e31a0ddb449599069793e5e20813a",
     "private_key": "7c771859e203840ed25b234158e80900570c203ae189a681574765678ff8e5fb"
    },
-   "everyday_key": "70381aba9d1373204fcf43b6b949f6ce3ce36f64b079fc0c602072080806fa10"
+   "everyday_key": "70381aba9d1373204fcf43b6b949f6ce3ce36f64b079fc0c602072080806fa10",
+   "everyday_hash_key": "21dc8a770c1165268d7eaa38039b160c26da8d0fddcf889b5b62f08947c6ac2f"
   },
   {
    "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -125,7 +129,8 @@
     "chain_code": "0e5447c372d1bac0ccf831fb3c4eff0dc87c7fff5e5cb359ac6380c9e8fa49c3",
     "private_key": "ec94859d684571a8350f5c3a3763c9ae8f6c7f8c6bdbc1439ebd2b58fb0c4eab"
    },
-   "everyday_key": "86613e01537465449c7efd937b781852c6c65a195b2867fe92246c9639fee579"
+   "everyday_key": "86613e01537465449c7efd937b781852c6c65a195b2867fe92246c9639fee579",
+   "everyday_hash_key": "25ddcf524beb86adab7c181bdb8171850bcb66c44121985b63af75408e85ad50"
   },
   {
    "words": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
@@ -150,7 +155,8 @@
     "chain_code": "db769354c54c54d8aa886c5d651ca5ba07b1022fb83be472bac190dfafe5a88d",
     "private_key": "c421c8eacfcab62f1ab84056657d74d226fab93d1b45204411f40eabbdea7998"
    },
-   "everyday_key": "0d3ea2eeac9dd4ade880981ca2c5c932a84ddd6d0e1742f5e86196a362fdfb76"
+   "everyday_key": "0d3ea2eeac9dd4ade880981ca2c5c932a84ddd6d0e1742f5e86196a362fdfb76",
+   "everyday_hash_key": "a6ba65dc9b5f4f92f5e511a9cfbd498935a5c6096ba1bd1cda62f20679590681"
   }
  ],
  "accounts": [
@@ -163,18 +169,16 @@
    "challenge": "000102030405060708090a0b0c0d0e0f",
    "account": "01bcdaf1933b6b1c9082c66c489498aeb422f8fb2ba57e62a69477d2aa9dad02",
    "everyday_key": "f8f9d2b977a513ac2a034b934bd96dab2ea806bc3552376ba38503d002a00fcd",
-   "chain_values": [
-    "eecde8fd9a24963347747e47c310ecbda20f72b0acb9b098a87f50c5aeffa91b",
-    "04a80caf40cf8d661efe8789b1e3fff63c841c23f3fefa87b9946cd5c3afe965",
-    "efc5b18d08109d5594085a4eb2d381e9b7fa232f6ed0d6fd3167c4d3f956265d",
-    "94d313abe64b9ff249872915829e07adbfaaabd7f0c64d629429107a18703874",
-    "926e666b9e1e56e77abc57ebcf498078ee8e56dcf5010b2b23c45fd8eefadbd5",
-    "c2c32b5fbe04a1afebbf5065fca4064addfa3e61c2485725ffeec91adcd1435d"
-   ],
+   "everyday_hash_key": "141c12d16cd569b6fc4db891c2d9869fb446aed61dccbd15705d53cf75a89582",
+   "everyday_secret": "fe07e04e93fe635871335f0e85ec2a2db29521f304cc835979564dbead286324",
+   "sign_in": {
+    "sig": "30c5d1acaa7eaafcc82c4bce9656d3a996f0e03a5ce0fc02a5bd685e7112f97b2d7764c7edb4481cba0f2a9eb20caea099dfbdc793a197eaac89cedf51a21e69",
+    "hash_sig_sha256": "cabb2d11687dc788b924db359c28b1bf6a0e94fb0642adbb13a9e147b0bb6d03"
+   },
    "statements": {
     "sign_up": {
-     "text": "sign up keys 01bcdaf1933b6b1c9082c66c489498aeb422f8fb2ba57e62a69477d2aa9dad02 everyday f8f9d2b977a513ac2a034b934bd96dab2ea806bc3552376ba38503d002a00fcd generation 0 challenge 000102030405060708090a0b0c0d0e0f",
-     "hash": "ea6172f3c69d04fa900ab9e38c8a86767aecff8cedb9049af53cf3deb9626b88"
+     "text": "sign up keys 01bcdaf1933b6b1c9082c66c489498aeb422f8fb2ba57e62a69477d2aa9dad02 everyday f8f9d2b977a513ac2a034b934bd96dab2ea806bc3552376ba38503d002a00fcd hash 141c12d16cd569b6fc4db891c2d9869fb446aed61dccbd15705d53cf75a89582 generation 0 challenge 000102030405060708090a0b0c0d0e0f",
+     "hash": "f38fd1af3f9015cb7bd7dd246347b63aee553fc496380896a36c51df1dcefb09"
     },
     "sign_in": {
      "text": "sign in challenge 000102030405060708090a0b0c0d0e0f",
@@ -184,16 +188,12 @@
      "text": "contact me@mail.example sequence 1",
      "hash": "7764e14f9ec0b2237b40f505bbf0a7cd884a70eeef4914d94a429cb126754dd5"
     },
-    "chain": {
-     "text": "chain generation 0 series 1 anchor c2c32b5fbe04a1afebbf5065fca4064addfa3e61c2485725ffeec91adcd1435d length 5",
-     "hash": "caaef516b161a31d2226672e324a7e62660f87d4d011466d328d1fbf81f407e9"
-    },
     "swap": {
      "text": "swap slot 1 curve 9010efa4bd4b895a833584a85f022daccf3ebb98db627ab4100aa78a5fabeff9 hash 63b9541e78083324d5a4c34ef275347ae0f322ed278dfb94b2310966309d533d sequence 1",
      "hash": "778abb23589b360be2efb6723331a936d9319c1b4328d5455adb5fb067dd3f5b"
     }
    },
-   "replace_hash": "d17bb7457bc841dbbab37a0a783b039707544f4d547f4b5d2d35c1faff8247b4"
+   "replace_hash": "dec558ea54247b6ebf84c45b3724ed2e9a797afcbedfcbae3a41bb2c883f0224"
   },
   {
    "words": [
@@ -206,18 +206,16 @@
    "challenge": "000102030405060708090a0b0c0d0e0f",
    "account": "24c336a6bc8744cf81a4e9a0906b9f9e3bb34af8a2c2c8c4345317dc5bc56b2c",
    "everyday_key": "52f4537430cef409775c3aa36e090f89f6ff60d2e407c794d53dcc01d612a881",
-   "chain_values": [
-    "4ab85ea031b0413c29311c66194df79efc4e4e9e4dc86959e89fdb6fc1056281",
-    "e8c22128fed53d4b10e9c7f275731f874201ca593bd792f4dd5006b3f985e2ec",
-    "e90617dd97a3a342abaf0c71610bb3f78f138c898324b15c3eed8e88542c94e7",
-    "36659b8d7f21c61055c94e38966ba03ab77352084e29064c250dc6316b7a1f02",
-    "379b0e6fc57043e76e57c4c9b373eb307dd09069618a59ce0565a4fdcbb0c81a",
-    "de922eefd4bf1734dc87bf1a86e67fa7cae57526194ef7e98f39cff5cdcbee09"
-   ],
+   "everyday_hash_key": "0804e4d8dafa62fa77a270b8fb4a555b9b61def47010a853066bac02cd5efe22",
+   "everyday_secret": "e52d818f09f9794316734ce0f1c66d30788b5eda8f8d748f91f00965c7a23ea9",
+   "sign_in": {
+    "sig": "a98a427dc72e9332667aefb1f62eab57546a112fc85cecaeb39cda6e23269cacab345d699b4e84493e027a477b6b9b5753e390f55edd26c35bf840f4a7e7b571",
+    "hash_sig_sha256": "4683c4c1307e046dbf73d3615ef0618b2c5b2ec287f60f5fb83cd3d4f8f9d5fb"
+   },
    "statements": {
     "sign_up": {
-     "text": "sign up keys 24c336a6bc8744cf81a4e9a0906b9f9e3bb34af8a2c2c8c4345317dc5bc56b2c everyday 52f4537430cef409775c3aa36e090f89f6ff60d2e407c794d53dcc01d612a881 generation 0 challenge 000102030405060708090a0b0c0d0e0f",
-     "hash": "3bb3130428648ff90a2cc1d95415dfe117eb54f152595c4835a9f3f232c28dd3"
+     "text": "sign up keys 24c336a6bc8744cf81a4e9a0906b9f9e3bb34af8a2c2c8c4345317dc5bc56b2c everyday 52f4537430cef409775c3aa36e090f89f6ff60d2e407c794d53dcc01d612a881 hash 0804e4d8dafa62fa77a270b8fb4a555b9b61def47010a853066bac02cd5efe22 generation 0 challenge 000102030405060708090a0b0c0d0e0f",
+     "hash": "1bd4731043b7566d4076d1d72d0218db23d4747b255ef835ade05a360aff1284"
     },
     "sign_in": {
      "text": "sign in challenge 000102030405060708090a0b0c0d0e0f",
@@ -227,16 +225,12 @@
      "text": "contact me@mail.example sequence 1",
      "hash": "7764e14f9ec0b2237b40f505bbf0a7cd884a70eeef4914d94a429cb126754dd5"
     },
-    "chain": {
-     "text": "chain generation 0 series 1 anchor de922eefd4bf1734dc87bf1a86e67fa7cae57526194ef7e98f39cff5cdcbee09 length 5",
-     "hash": "e8a4600c6662253ce8bc02f22826fe0a0eb5683e4d771cf43a961c969baa6ca3"
-    },
     "swap": {
      "text": "swap slot 1 curve b9b09f67455f2093dd9a2b0cb93283cbeac4dc9ab6a469f2a459919e782d69dc hash c98ba10b1959f582111430733d530c149328ea946cd056b98fe9f29eca007911 sequence 1",
      "hash": "c3f4a4ff34dec78ace519334fcf3825cad6ce04c307e722b710a5a13341bbd73"
     }
    },
-   "replace_hash": "5050879fd314de6573243937612544a23a3e2173208a6870096b671dbe08a236"
+   "replace_hash": "fb08abd1d9ed1b9d40a3c15774d2675c0c34fda795496920919687ad464baad6"
   }
  ],
  "signatures": {
@@ -262,22 +256,26 @@
    "generation": 1,
    "account": "01bcdaf1933b6b1c9082c66c489498aeb422f8fb2ba57e62a69477d2aa9dad02",
    "everyday_key": "f425edcf748873b6f30922f9d1d8edf34c96cfebbf372673eab8c4222a7271ed",
+   "everyday_hash_key": "ebb73dc2acbf01ba831cb93209011b5e5eb5ad3f8b84947f088fec6ef12186de",
    "sign_up": {
-    "owners_sign": "22b7eb66925dd6960c97fb29c232d644df7a55c69c70180a35a6a994dbb0020c",
-    "hash": "f1454e4435d7908df5874065275b86511d5b038e3a3c71d71ad29ceb59db0dc7",
-    "everyday_sig": "dc786f79c9f2b0d8d1518182cac47a5a05447cdac57d0a6887f9f94bc6b4074f07939bf61ccdd222fb24b80be71ee501539acc76572b58475a8f40fe6db67efe",
-    "text": "sign up keys 01bcdaf1933b6b1c9082c66c489498aeb422f8fb2ba57e62a69477d2aa9dad02 everyday f425edcf748873b6f30922f9d1d8edf34c96cfebbf372673eab8c4222a7271ed generation 1 challenge 000102030405060708090a0b0c0d0e0f"
+    "owners_sign": "43daff1c9b2ec24df496aed8ca3beb4330929f1af1d8b938dee2a078e7bb4b72",
+    "hash": "a39ed1070fa957ed502e397f9013c2b9643607c69f13ee53a08fa1c5d1c28f96",
+    "everyday_sig": "f8260fe8ccbc0272a27c3e73a7104df3c64ec9b5963fbedce3a8bc9f0f983983160e1f24d94265b8920805acdd833567dcd73f9d1b608c883da97b34b7f85d3c",
+    "everyday_hash_sig_sha256": "a7d972096614cb1c2abc8fdc2d07c68bb517d928ca3a6acb3176e0c00fbd438b",
+    "text": "sign up keys 01bcdaf1933b6b1c9082c66c489498aeb422f8fb2ba57e62a69477d2aa9dad02 everyday f425edcf748873b6f30922f9d1d8edf34c96cfebbf372673eab8c4222a7271ed hash ebb73dc2acbf01ba831cb93209011b5e5eb5ad3f8b84947f088fec6ef12186de generation 1 challenge 000102030405060708090a0b0c0d0e0f"
    },
    "replace": {
-    "owners_sign": "7398993477ad654210b5de7c2b5508250447b84452832247a5b095c6ebb9de3b",
-    "hash": "8c477214611df71c67f4bfbe0c724e881f3c573c24125c5482f5de764619a395",
-    "everyday_sig": "ea9d8e0018db08d806098a03196556db530de141bc6a8bd51cdffc4fa985c4145052abc733758cf6b1dfa7b45e0ac16a1e3f4e493430a34635eb7282363262b3"
+    "owners_sign": "ab8cec114e91a0d4789c3333fb61bf2c31d9e4841adb20e9ce90e71024306d78",
+    "hash": "9ebd6d7c68e8c5784561c48e6a41d4d33956ce33d5f8da4d8a703ee104f7500f",
+    "everyday_sig": "feb873d673d1f7380aee9d63e89b53e2d186bb6bb088f39e09ab3ad777db581898ed32234ee0479d558fb2217a0174a274e31ff7e5228db310105a133402c874",
+    "everyday_hash_sig_sha256": "76b418bc9ae64ce45c6a5a50331c26b07c5b9700dbb1ad0596d9c92c75c3cc4c"
    },
    "move": {
-    "owners_sign": "e968b4eb284f17c366d324e11ff8dbe4b21d431e7510ccdb7e7216023630724c",
-    "hash": "da533f3fdb44b6d8e9a5796362fe890dc3b23f894ca0a8bf4f18cfe29a2805bd",
-    "everyday_sig": "3d0268ddb23458eeb1437df55f4a721375b54289bfe8d9c3484f7ac98d2b8743fc9ec847f0a3581634d4cebbf6ee4d1f7a5646bf0d2855819b07aaa0e2f203d0",
-    "text": "move keys 01bcdaf1933b6b1c9082c66c489498aeb422f8fb2ba57e62a69477d2aa9dad02 to 01bcdaf1933b6b1c9082c66c489498aeb422f8fb2ba57e62a69477d2aa9dad02 everyday f425edcf748873b6f30922f9d1d8edf34c96cfebbf372673eab8c4222a7271ed generation 1 sequence 1"
+    "owners_sign": "fa550c8d675193fdd2fc08ae83ebfe461f79c80d2ece90e9a03952a3fcfce43b",
+    "hash": "deed5799927403225512b2ce05da0fd02bb2592f28889089334eb374eb3a47d1",
+    "everyday_sig": "c5563e9528297d8884c5baf0b32d80938af58d6d767e950744b36fea2f6a4343f481668a97a882234361e2a8d019aeefcc7d1197749f8fb2050ca04e292f0d7f",
+    "everyday_hash_sig_sha256": "91aeddd78b9a46f401016517ea530d87d621a1047bdbcceef4b14159a2d68005",
+    "text": "move keys 01bcdaf1933b6b1c9082c66c489498aeb422f8fb2ba57e62a69477d2aa9dad02 to 01bcdaf1933b6b1c9082c66c489498aeb422f8fb2ba57e62a69477d2aa9dad02 everyday f425edcf748873b6f30922f9d1d8edf34c96cfebbf372673eab8c4222a7271ed hash ebb73dc2acbf01ba831cb93209011b5e5eb5ad3f8b84947f088fec6ef12186de generation 1 sequence 1"
    }
   },
   {
@@ -292,22 +290,26 @@
    "generation": 1,
    "account": "24c336a6bc8744cf81a4e9a0906b9f9e3bb34af8a2c2c8c4345317dc5bc56b2c",
    "everyday_key": "34f98a4c5254df42c58f91aa17fe94925e30210b0b70d14f1dbbe388a5ca1b92",
+   "everyday_hash_key": "c65e52622289909c71122c587beafca7671164cfae7f5247035fa749481899ec",
    "sign_up": {
-    "owners_sign": "8b46c5409dd367c8fa4831821484cae8b5374d3513c69339f62410152b17f4c3",
-    "hash": "c39e281ce0cbf8979c8552505e7389ce10db6607577fbb9f00220d001bd0d75a",
-    "everyday_sig": "80264d17f49ccaee30f18db05979ab46d7563a37327bbafa9216bb7a77fe683f5244992c7162ce9b0837f0dd8e3d4ae29f89728b20d16bde0251e1794e7d7a49",
-    "text": "sign up keys 24c336a6bc8744cf81a4e9a0906b9f9e3bb34af8a2c2c8c4345317dc5bc56b2c everyday 34f98a4c5254df42c58f91aa17fe94925e30210b0b70d14f1dbbe388a5ca1b92 generation 1 challenge 000102030405060708090a0b0c0d0e0f"
+    "owners_sign": "3ade87bb2b8df8bfb923e17e9f38545c2d04c00f98df41c3be9a9e85f8fe14ec",
+    "hash": "619d05700d7890c543e1c9793b1a33ed143c0050554d7e5656cf2654b3a90569",
+    "everyday_sig": "97afdfe68ec94601c8af88c4aca50a38bfd35f8d2b1b29c19d8ee4458310cd5d04adb631e338c90b645b2948835d6572a4504a9cb49634c7b423e984ded1b88a",
+    "everyday_hash_sig_sha256": "2b16f749bede2dbdf13d7bfe2b0737473e658a753905bb8b8130742186b81a86",
+    "text": "sign up keys 24c336a6bc8744cf81a4e9a0906b9f9e3bb34af8a2c2c8c4345317dc5bc56b2c everyday 34f98a4c5254df42c58f91aa17fe94925e30210b0b70d14f1dbbe388a5ca1b92 hash c65e52622289909c71122c587beafca7671164cfae7f5247035fa749481899ec generation 1 challenge 000102030405060708090a0b0c0d0e0f"
    },
    "replace": {
-    "owners_sign": "ba3f105d3a32d256de65be085e4cccd2b20e327c1ebf034bc3dabf573f3f6ffe",
-    "hash": "821a0a048abb44da4dd63cc09c81780003be7a7760d7794b5eb0e7357b1856fd",
-    "everyday_sig": "58c9ae3fe7085c8de59bc296d3b7b3f7bb67a6ced350bb52ec7e34b35afec50b09f78bc1ba750d1d0468c8c49ae4568ee087ee9a20d83360984cfdb1b3ced4bd"
+    "owners_sign": "d58c8c0db9f0a324307b14e919f0f9cc180d10bb270befb7e85f1bcb388621e0",
+    "hash": "5dc4c4cc43b714fa7d66d7f8ea7d454c1078428bce3afb7ed986e83fbeefa5c5",
+    "everyday_sig": "f924c2d9d49fdef9e220bb364cac394c99702356390c9d55984c1201ff9f48e4342e00c0ced252b44b6a8a6624bc7dbfec5f34533b12b4de306c61ebcae6223b",
+    "everyday_hash_sig_sha256": "13f8de9512e4ff70d0634fd29ef016d4784577f728b1b258cd810fe976a96352"
    },
    "move": {
-    "owners_sign": "8e11d5f621ba77fd2f972e1a30a0a39c57f3afd46689e68e096223c32114cefb",
-    "hash": "280921d67ff5bfeacfa158b294e33499d08c26cdd8c2b6a6d990617ac843544a",
-    "everyday_sig": "fe6534ff90a1a6b31649a31bc070e3f4601723083944416bd72e9ea6beccd37415582d2c29f62fb81ee7aa9e03b53eceeb6bb0172a4f3a98675374eae8a2722d",
-    "text": "move keys 24c336a6bc8744cf81a4e9a0906b9f9e3bb34af8a2c2c8c4345317dc5bc56b2c to 24c336a6bc8744cf81a4e9a0906b9f9e3bb34af8a2c2c8c4345317dc5bc56b2c everyday 34f98a4c5254df42c58f91aa17fe94925e30210b0b70d14f1dbbe388a5ca1b92 generation 1 sequence 1"
+    "owners_sign": "7ef06f19fd770c7735b62f3c2d018481515e7fadfe9d3b7a1390c1d359d75646",
+    "hash": "47db2d81483a64f779b52b9cc8fb39c6dfc0f8bc46a743c2235178c545bada4a",
+    "everyday_sig": "54865b3b5a26cc7861e4d0142c259ef659b0d309d10b4416241b276112966206d6a3fdb3182fcf373ff43929ad48f87456aaaa53ad721ff7806dc604ed993f75",
+    "everyday_hash_sig_sha256": "f4409cd5b16215f8e915b66869b9f91f959b4e38d9954e84b6ea4c4f7d074207",
+    "text": "move keys 24c336a6bc8744cf81a4e9a0906b9f9e3bb34af8a2c2c8c4345317dc5bc56b2c to 24c336a6bc8744cf81a4e9a0906b9f9e3bb34af8a2c2c8c4345317dc5bc56b2c everyday 34f98a4c5254df42c58f91aa17fe94925e30210b0b70d14f1dbbe388a5ca1b92 hash c65e52622289909c71122c587beafca7671164cfae7f5247035fa749481899ec generation 1 sequence 1"
    }
   }
  ],

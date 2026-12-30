@@ -111,9 +111,6 @@ class Inbox(Recognizer):
     def _signin(self, body):
         return super()._signin(body) | self._session()
 
-    def _signin_chain(self, body):
-        return super()._signin_chain(body) | self._session()
-
     def _session(self) -> dict:
         token, t = os.urandom(32).hex(), self.now()
         self.sessions = {k: v for k, v in self.sessions.items() if t - v[0] <= SESSION_TTL}

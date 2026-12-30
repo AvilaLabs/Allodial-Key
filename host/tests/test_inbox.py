@@ -97,8 +97,7 @@ class Seal(unittest.TestCase):
         self.assertTrue(0 < odd < 29)       # both parities were tried
 
     def test_fixed_vector(self):
-        everyday = K.everyday_pubkey(SEED, 0, 0, DOMAIN)
-        m = seal.mail_pubkey(everyday)
+        m = seal.mail_pubkey(K.everyday_pubkey(SEED, 0, 0, DOMAIN)[:32])
         self.assertEqual(m.hex(), VECTOR['mail_key'])
         self.assertEqual(seal.seal(m, 7, b'hello', b'\x11' * 32).hex(), VECTOR['sealed'])
 

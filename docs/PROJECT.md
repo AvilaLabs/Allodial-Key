@@ -171,10 +171,9 @@ person can have as many as they like.
 
 ## 8. Open questions
 
-Everyday signatures only use the curve. If a site stops trusting the curve, you can sign in with a
-hash chain instead ([PROTOCOL.md](PROTOCOL.md) section 6). We'll have to see in use whether that's
-enough. The keys that your files and passwords are encrypted with don't depend on the curve, but mail
-in the inbox does ([DESIGN.md](DESIGN.md) section 8).
+Mail in the inbox is still sealed with the curve alone, and so are a few other things
+([DESIGN.md](DESIGN.md) section 8 lists them). Sealing something to a public key without the curve
+takes cryptography that Bitcoin doesn't use, and we leave that alone for now.
 
 There's no way yet to give an account to someone else, or to sign in from a computer you've
 borrowed.

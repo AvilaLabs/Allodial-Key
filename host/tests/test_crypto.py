@@ -235,11 +235,12 @@ class Tree(unittest.TestCase):
         self.assertNotEqual((hchild - il2) % secp.N, int.from_bytes(bk, 'big'))
 
     def test_replace_hash_unambiguous(self):
-        pk = K.owner_pubkey(self.SEED, 0, 'a')
+        pk = K.everyday_pubkey(self.SEED, 0, 0, 'a')
+        self.assertEqual(len(pk), K.EVERYDAY_LEN)
         h = K.replace_hash('ab', 1, pk)
         self.assertNotEqual(h, K.replace_hash('ab', 2, pk))
         self.assertNotEqual(h, K.replace_hash('a', 1, pk))
-        for bad in [('', 1, pk), ('x' * 65, 1, pk), ('a', -1, pk), ('a', 2**31, pk), ('a', 1, pk[:31])]:
+        for bad in [('', 1, pk), ('x' * 65, 1, pk), ('a', -1, pk), ('a', 2**31, pk), ('a', 1, pk[:32]), ('a', 1, pk[:63])]:
             with self.assertRaises(ValueError):
                 K.replace_hash(*bad)
 

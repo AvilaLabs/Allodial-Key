@@ -362,7 +362,7 @@ class Helper(Talking):
         """An account made before, which this computer knows."""
         holder, rec = SoftwareHolder([SEED]), Recognizer(context)
         self.assertTrue(rec.signup(holder.signup(rec.info(), context))['ok'])
-        Home(self.home).save('protocol-0.json', {'chains': {}, 'recognizers': holder.known})
+        Home(self.home).save('protocol-0.json', {'recognizers': holder.known})
         return rec
 
     def test_signing_in_with_the_key(self):
@@ -375,7 +375,7 @@ class Helper(Talking):
     def test_sign_in_to_an_account_made_elsewhere(self):
         self.account()
         out = self.ask('sign', 'new.example', link=self.link('new.example'))
-        self.assertEqual(sorted(json.loads(out['body'])), ['challenge', 'everyday', 'sig'])
+        self.assertEqual(sorted(json.loads(out['body'])), ['challenge', 'everyday', 'hash_sig', 'sig'])
         self.assertEqual(self.devices, [])
 
     def test_a_page_asks_for_itself_only(self):
@@ -393,7 +393,7 @@ class Helper(Talking):
 
     def test_what_needs_the_device(self):
         self.account()
-        other = {'chains': {}, 'recognizers': {'other.example': {'generation': 0}}}
+        other = {'recognizers': {'other.example': {'generation': 0}}}
 
         def refused(dev, *a, **kw):
             raise DeviceError(-32000, 'x')

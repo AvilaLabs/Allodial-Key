@@ -118,7 +118,6 @@ void authority_get_plc_key_process(void* process_ptr);
 void authority_sign_plc_process(void* process_ptr);
 void authority_replace_process(void* process_ptr);
 void authority_signup_process(void* process_ptr);
-void authority_chain_process(void* process_ptr);
 void authority_contact_process(void* process_ptr);
 void authority_swap_process(void* process_ptr);
 void authority_move_process(void* process_ptr);
@@ -436,8 +435,6 @@ static void dispatch_message(jade_process_t* process)
             task_function = authority_replace_process;
         } else if (IS_METHOD("authority_signup")) {
             task_function = authority_signup_process;
-        } else if (IS_METHOD("authority_chain")) {
-            task_function = authority_chain_process;
         } else if (IS_METHOD("authority_contact")) {
             task_function = authority_contact_process;
         } else if (IS_METHOD("authority_get_keyset")) {

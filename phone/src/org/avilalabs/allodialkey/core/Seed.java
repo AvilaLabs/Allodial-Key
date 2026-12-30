@@ -16,7 +16,7 @@ public final class Seed implements Giver, AutoCloseable {
     /** The first everyday key of a seed, and the one to go on with when nobody knows how far another computer had got
      * (host/desktop/replace.py). */
     public static final int FIRST = 0, AFTER_LOSS = 16;
-    private static final int PURPOSE = 75698983, OWNER = 0, EVERYDAY = 1, HARD = 0x80000000;
+    private static final int PURPOSE = 75698983, OWNER = 0, EVERYDAY = 1, HASH = 2, HARD = 0x80000000;
     private static final String MARK = "allodial-key.mark";     // the device's own (main/process/authority_rpc.c)
     private final byte[] seed;
 
@@ -95,6 +95,30 @@ public final class Seed implements Giver, AutoCloseable {
         out.origins = new byte[] {Errand.ON_A_COMPUTER};
         b.wipe();
         return out;
+    }
+
+    /** The owner's part of a new account, which no more than one seed has. */
+    SignIn.Owner owner() {
+        return new SignIn.Owner() {
+            @Override public int threshold() { return 1; }
+
+            @Override public SignIn.Approved sign(SignIn what, byte[] everyday, int generation) throws Trouble {
+                int[] n = Branch.words("authority/v0/context", what.context);
+                Branch curve = at(PURPOSE | HARD, HARD, OWNER | HARD, n[0], n[1], n[2], n[3]);
+                Branch hash = at(PURPOSE | HARD, HARD, HASH | HARD, n[0] | HARD, n[1] | HARD, n[2] | HARD, n[3] | HARD);
+                try {
+                    byte[] point = Native.point(curve.key, Branch.random()), other = Native.hashKey(hash.key);
+                    if (point == null || other == null) throw new Trouble(What.INSIDE, "key");
+                    List<byte[][]> keys = new ArrayList<>();
+                    keys.add(new byte[][] {Arrays.copyOfRange(point, 1, 33), other});
+                    EverydayKey.Signed s = EverydayKey.sign(curve.key, hash.key, what.statement(SignIn.keySet(1, keys), everyday, generation));
+                    return new SignIn.Approved(keys, new int[] {1}, List.of(s.signature), List.of(s.hashSignature));
+                } finally {
+                    curve.wipe();
+                    hash.wipe();
+                }
+            }
+        };
     }
 
     @Override public List<Branch> everyday(int generation) {

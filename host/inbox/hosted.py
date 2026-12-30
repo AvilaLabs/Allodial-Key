@@ -19,6 +19,7 @@ import threading
 from authority import secp
 from authority.cli import Home
 from authority.holder import Holder, HolderError
+from authority.keys import EverydayKey
 
 from . import app, seal
 from .client import Account, Connection, InboxError
@@ -33,7 +34,7 @@ class Hosted(Holder):
         super().__init__()
         self.domain, self.keys, self._approve, self._missing = domain, {}, approve, missing
 
-    def everyday_seckey(self, context, generation=None):
+    def _private(self, context, generation) -> bytes:
         if context != self.domain:
             raise HolderError(f'not the inbox at {self.domain}')
         g = self._gen(context) if generation is None else generation
@@ -43,8 +44,11 @@ class Hosted(Holder):
                               'The Allodial Key app can ask the device for it')
         return self.keys[g]
 
-    def _everyday_seckey(self, context):
-        return self.everyday_seckey(context)
+    def everyday_key(self, context, generation=None):
+        return EverydayKey(self._private(context, generation))
+
+    def everyday_seckey(self, context, generation=None):
+        return self._private(context, generation)[:32]      # all that mail needs, and all there is of a key from an older app
 
     def approve(self, info, expect, message):
         self._check_context(info, expect)

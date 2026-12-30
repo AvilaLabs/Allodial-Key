@@ -17,13 +17,18 @@ Every key signs as an x-only BIP340 key, untweaked.
 With several seeds each derives this tree, an account holds one owner key pair per seed (a slot), any m of
 them sign an owner action, and the everyday key for a context is made from all the seeds' everyday keys
 (everyday_combine): every seed must be present to derive it.
+
+The everyday key has two halves too, and signs with both (EverydayKey).  Its public key is always the 64 bytes of both,
+so that nothing takes one of them for the whole.
 """
 
+import functools
 import hashlib
 import os
 import unicodedata
 
-from .secp import G, N, hmac_sha512, parse_compressed, point_add, point_mul, ser_compressed, tagged_hash, \
+from . import hashsig
+from .secp import G, N, hmac_sha512, parse_compressed, point_add, point_mul, schnorr_sign, ser_compressed, tagged_hash, \
     xonly_pubkey
 
 PURPOSE = 75698983
@@ -35,6 +40,7 @@ PROOF_TAG = 'authority/v0/everyday-proof'
 KEYSET_TAG = 'authority/v0/keyset'
 EVERYDAY_MULTI_TAG = 'authority/v0/everyday-multi'
 EVERYDAY_HASH_TAG = 'authority/v0/everyday-hash'
+EVERYDAY_LEN = 32 + hashsig.PK_LEN      # of a public everyday key: the curve key, then the hash-based one
 SLOTS_MAX = 15            # an account holds 1 to 15 key pairs, one per seed, of which any m sign
 OWNER, EVERYDAY, HASH = 0, 1, 2   # HASH: owner hash-based keys, m/P'/w'/2'/c0'/c1'/c2'/c3'
 
@@ -238,8 +244,7 @@ def everyday_seckey_from_branch(chain_code: bytes, privkey: bytes, context: str)
 
 
 def everyday_pubkey(seed: bytes, wallet: int, generation: int, context: str) -> bytes:
-    c, k = everyday_branch(seed, wallet, generation)
-    return xonly_pubkey(everyday_seckey_from_branch(c, k, context))
+    return everyday_pubkey_from_seeds([seed], wallet, generation, context)
 
 
 # -- several seeds ---------------------------------------------------------------
@@ -285,29 +290,50 @@ def everyday_seckey_from_branches(branches, context: str) -> bytes:
 
 
 def everyday_secret(branches, context: str) -> bytes:
-    """What belongs to the everyday key but not to the curve: TH("authority/v0/everyday-hash", k1 || c1 || ... || kn || cn), the
-    private key and the chain code at the end of each seed's path.  Whoever breaks the curve gets a private key from the public
-    one, but no chain code: no public key tells anything about those."""
+    """What the hash-based half of the everyday key is made from: TH("authority/v0/everyday-hash", k1 || c1 || ... || kn || cn),
+    the private key and the chain code at the end of each seed's path.  Whoever breaks the curve gets a private key from the
+    public one, but no chain code: no public key tells anything about those."""
     if not 1 <= len(branches) <= SLOTS_MAX:
         raise ValueError(f'1 to {SLOTS_MAX} everyday keys')
     return tagged_hash(EVERYDAY_HASH_TAG, b''.join(k + c for k, c in (everyday_leaf(*b, context) for b in branches)))
 
 
-def everyday_codes(branches, context: str) -> list:
-    """The chain codes beside those keys, which a hash chain starts from.  No public key tells anything about them."""
-    return [everyday_leaf(c, k, context)[1] for c, k in branches]
+class EverydayKey:
+    """Both halves of the everyday key for a context.  A site takes nothing that is signed by one of them only."""
+
+    def __init__(self, private: bytes):
+        """`private`: the curve key, then the secret of the hash-based one"""
+        if len(private) != 64:
+            raise ValueError('an everyday key has two halves')
+        self.private, self.seckey = private, private[:32]
+
+    @classmethod
+    def of(cls, branches, context: str) -> 'EverydayKey':
+        return cls(everyday_seckey_from_branches(branches, context) + everyday_secret(branches, context))
+
+    @functools.cached_property
+    def hash_key(self) -> hashsig.Key:
+        return hashsig.Key(self.private[32:])
+
+    @functools.cached_property
+    def public(self) -> bytes:
+        return xonly_pubkey(self.seckey) + self.hash_key.public
+
+    def sign(self, h: bytes) -> tuple:
+        """(curve signature, hash-based signature) over the hash h.  Neither half remembers what it signed, so any number of
+        computers can use the same key."""
+        return schnorr_sign(h, self.seckey, os.urandom(32)), hashsig.sign(self.hash_key, h, os.urandom(hashsig.N))
 
 
 def everyday_pubkey_from_seeds(seeds, wallet: int, generation: int, context: str) -> bytes:
-    return xonly_pubkey(everyday_seckey_from_branches([everyday_branch(s, wallet, generation) for s in seeds],
-                                                      context))
+    return EverydayKey.of([everyday_branch(s, wallet, generation) for s in seeds], context).public
 
 
 # -- replacing an everyday key ---------------------------------------------------
 
 def proof_hash(account: bytes, h: bytes) -> bytes:
-    """What a new everyday key signs, beside the owner keys, to say that somebody has it: else anybody could register one
-    that they only saw.  `h` is the hash the owner keys sign in the same request.  That of a replacement names no
+    """What a new everyday key signs with both halves, beside the owner keys, to say that somebody has it: else anybody could
+    register one that they only saw.  `h` is the hash the owner keys sign in the same request.  That of a replacement names no
     account, and would fit a stranger's, so the account is in here too."""
     if len(account) != 32 or len(h) != 32:
         raise ValueError('bad proof')
@@ -316,9 +342,9 @@ def proof_hash(account: bytes, h: bytes) -> bytes:
 
 def replace_hash(context: str, generation: int, everyday_pk: bytes) -> bytes:
     """What the owner key signs to say: from now on, the everyday key for
-    this context is everyday_pk, from generation g."""
+    this context is everyday_pk (both halves), from generation g."""
     ctx = context.encode('ascii')
-    if not 1 <= len(ctx) <= 64 or len(everyday_pk) != 32:
+    if not 1 <= len(ctx) <= 64 or len(everyday_pk) != EVERYDAY_LEN:
         raise ValueError('bad replacement')
     return tagged_hash(REPLACE_TAG, bytes([len(ctx)]) + ctx + _index(generation, 'generation').to_bytes(4, 'big')
                        + everyday_pk)

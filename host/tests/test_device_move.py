@@ -159,12 +159,12 @@ class Request(MoveBase):
     def test_the_host_names_no_key(self):
         """Fields of its own invention change nothing"""
         self.load(3, 2)
-        extra = {'keys': [[b'\1' * 32, b'\2' * 32]], 'key_set': bytes(32), 'everyday_pubkey': b'\3' * 32, 'threshold': 1,
+        extra = {'keys': [[b'\1' * 32, b'\2' * 32]], 'key_set': bytes(32), 'everyday_pubkey': b'\3' * 32, 'everyday_hash': b'\4' * 32, 'threshold': 1,
                  'signers': [3], 'old': [1]}
         r = self.dev.call('authority_move', self.params(**extra))
         self.assertEqual([tuple(k) for k in r['keys']], pairs_of(SEEDS[:3], 0, CTX))
         self.assertEqual((r['threshold'], r['key_set']), (2, K.key_set(pairs_of(SEEDS[:3], 0, CTX), 2)))
-        self.assertEqual(set(r), {'signing', 'keys', 'threshold', 'key_set', 'id', 'everyday_pubkey'})
+        self.assertEqual(set(r), {'signing', 'keys', 'threshold', 'key_set', 'id', 'everyday_pubkey', 'everyday_hash'})
         self.dev._abort_exchange()
         self.alive()
 
@@ -193,7 +193,7 @@ class Request(MoveBase):
         # the pages and the approval go before any of it, and free text cannot say the same
         with self.assertRaises(DeviceError):
             self.dev.call('authority_signature', {'ae_host_entropies': rhos})
-        text = P.move_statement(WAS, bytes(32), b'\3' * 32, 1, 1)
+        text = P.move_statement(WAS, bytes(32), b'\3' * 64, 1, 1)
         with self.assertRaises(DeviceError) as cm:
             self.dev.call('authority_sign', {'context': CTX, 'message': text, 'ae_host_commitments': p['ae_host_commitments'][:2]})
         self.assertIn('protocol statement', cm.exception.message)
@@ -222,6 +222,7 @@ class Request(MoveBase):
                 'a key': first, 'a key and its set': dict(first, key_set=K.key_set([good[0], evil, good[2]], 2)),
                 'the order': {'keys': [list(p) for p in good[::-1]]}, 'fewer': {'keys': [list(p) for p in good[:2]]},
                 'the threshold': {'threshold': 1}, 'the set': {'key_set': bytes(32)}, 'the everyday key': {'everyday_pubkey': evil[0]},
+                'its other half': {'everyday_hash': evil[1]}, 'no other half': {'everyday_hash': None},
                 'no key': {'everyday_pubkey': None}, 'the id': {'id': bytes(32)}, 'nothing': {'keys': None}}.items():
             with self.subTest(name), self.calls(lie('authority_move', **change)) as seen:
                 with self.assertRaises(DeviceError):
@@ -317,7 +318,7 @@ class Accounts(MoveBase):
         h = again(h)
         info = recs['a.example'].info()
         for act in (lambda: h.set_contact(info, 'a.example', 'a@example.org', 1), lambda: h.replace(info, 'a.example', 4),
-                    lambda: h.register_chain(info, 'a.example', 1, 5), lambda: h.approve(info, 'a.example', 'hello'),
+                    lambda: h.approve(info, 'a.example', 'hello'),
                     lambda: h.swap(info, 'a.example', 1)):
             with self.calls() as seen, self.assertRaisesRegex(HolderError, 'has to be moved'):
                 act()
@@ -391,9 +392,9 @@ class Accounts(MoveBase):
         self.assertFalse(recs[CTX].move(dict(first, account=other._account_id(CTX)))['ok'])
         for name in ('generation', 'sequence', 'threshold'):
             self.assertFalse(recs[CTX].move(dict(first, **{name: first[name] + 1}))['ok'])
-        for req in ('replace', 'swap', 'contact', 'chain'):      # as another request
+        for req in ('replace', 'swap', 'contact'):      # as another request
             self.assertFalse(getattr(recs[CTX], req)(dict(first, slot=1, address='x@y.example', curve=first['keys'][1]['curve'],
-                                                          hash=first['keys'][1]['hash'], series=1, anchor='11' * 32, length=5))['ok'])
+                                                          hash=first['keys'][1]['hash']))['ok'])
         second = h.grow(recs[CTX].info(), CTX)
         self.assertTrue(recs[CTX].move(second)['ok'])
         self.assertFalse(recs[CTX].move(first)['ok'])
@@ -402,7 +403,7 @@ class Accounts(MoveBase):
         was = K.key_set_of(h.known[OTHER])
         r = self.dev.move(OTHER, was, 1, 1)
         body = {'account': h._account_id(OTHER), 'keys': [{'curve': a.hex(), 'hash': b.hex()} for a, b in r.keys],
-                'threshold': 2, 'everyday': r.everyday.hex(), 'generation': 1, 'sequence': 1,
+                'threshold': 2, 'everyday': r.everyday[:32].hex(), 'everyday_hash': r.everyday[32:].hex(), 'generation': 1, 'sequence': 1,
                 'sigs': h._sigs(h._each((1,), r.signatures[:1])), 'new_sigs': h._sigs(h._each((1, 2), r.signatures))}
         body = h.prove(OTHER, self.dev.get_everyday_branches(1), body, was)
         self.assertEqual(recs[OTHER].move(body), {'ok': True})

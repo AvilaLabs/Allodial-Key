@@ -1,5 +1,6 @@
-// What Java has no good way to do: adding to a secret key in constant time and signing with it (libsecp256k1), and
-// reading QR codes (the device's own reader, components/k_quirc).
+// What Java has no good way to do: adding to a secret key in constant time and signing with it (libsecp256k1), the
+// hash-based signatures (the device's own code, main/authority_hashsig.c), and reading QR codes (the device's own reader,
+// components/k_quirc).
 #include <jni.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,8 @@
 #include <secp256k1.h>
 #include <secp256k1_ecdh.h>
 #include <secp256k1_schnorrsig.h>
+
+#include "authority_hashsig.h"
 
 #define JAVA(type, name) JNIEXPORT type JNICALL Java_org_avilalabs_allodialkey_core_Native_##name
 
@@ -161,6 +164,172 @@ JAVA(jbyteArray, sign)(JNIEnv* env, jclass c, jbyteArray key, jbyteArray hash, j
     }
     return made;
 }
+
+JAVA(jbyteArray, hashKey)(JNIEnv* env, jclass c, jbyteArray secret)
+{
+    unsigned char s[32], pk[AUTH_HS_PK_LEN];
+    if (!secret || (*env)->GetArrayLength(env, secret) != 32) {
+        return NULL;
+    }
+    auth_hs_key_t key;
+    (*env)->GetByteArrayRegion(env, secret, 0, 32, (jbyte*)s);
+    auth_hs_key(s, &key);
+    auth_hs_public(&key, pk);
+    wipe(s, sizeof(s));
+    wipe(&key, sizeof(key));
+    jbyteArray made = (*env)->NewByteArray(env, sizeof(pk));
+    if (made) {
+        (*env)->SetByteArrayRegion(env, made, 0, sizeof(pk), (const jbyte*)pk);
+    }
+    return made;
+}
+
+// 32 bytes of the public key and the signature, which is checked before it goes out
+JAVA(jbyteArray, hashSign)(JNIEnv* env, jclass c, jbyteArray secret, jbyteArray hash, jbyteArray random)
+{
+    unsigned char s[32], h[32], r[AUTH_HS_N];
+    if (!secret || !hash || !random || (*env)->GetArrayLength(env, secret) != 32 || (*env)->GetArrayLength(env, hash) != 32
+        || (*env)->GetArrayLength(env, random) != AUTH_HS_N) {
+        return NULL;
+    }
+    unsigned char* out = malloc(AUTH_HS_PK_LEN + AUTH_HS_SIG_LEN);
+    if (!out) {
+        return NULL;
+    }
+    auth_hs_key_t key;
+    (*env)->GetByteArrayRegion(env, secret, 0, 32, (jbyte*)s);
+    (*env)->GetByteArrayRegion(env, hash, 0, 32, (jbyte*)h);
+    (*env)->GetByteArrayRegion(env, random, 0, AUTH_HS_N, (jbyte*)r);
+    auth_hs_key(s, &key);
+    auth_hs_public(&key, out);
+    unsigned char mixed[AUTH_HS_N], digest[32];
+    auth_hs_sig_t pieces;
+    auth_hs_random(&key, r, h, sizeof(h), mixed);
+    auth_hs_whole(out + AUTH_HS_PK_LEN, &pieces);
+    const bool right = auth_hs_sign_first(&key, out, h, sizeof(h), mixed, &pieces, digest, NULL)
+        && auth_hs_sign_again(&key, h, sizeof(h), mixed, &pieces, digest, NULL);
+    wipe(s, sizeof(s));
+    wipe(&key, sizeof(key));
+    jbyteArray made = right ? (*env)->NewByteArray(env, AUTH_HS_PK_LEN + AUTH_HS_SIG_LEN) : NULL;
+    if (made) {
+        (*env)->SetByteArrayRegion(env, made, 0, AUTH_HS_PK_LEN + AUTH_HS_SIG_LEN, (const jbyte*)out);
+    }
+    free(out);
+    return made;
+}
+
+JAVA(jboolean, hashVerify)(JNIEnv* env, jclass c, jbyteArray key, jbyteArray hash, jbyteArray signature)
+{
+    unsigned char k[AUTH_HS_PK_LEN], h[32];
+    if (!key || !hash || !signature || (*env)->GetArrayLength(env, key) != AUTH_HS_PK_LEN
+        || (*env)->GetArrayLength(env, hash) != 32 || (*env)->GetArrayLength(env, signature) != AUTH_HS_SIG_LEN) {
+        return JNI_FALSE;
+    }
+    (*env)->GetByteArrayRegion(env, key, 0, sizeof(k), (jbyte*)k);
+    (*env)->GetByteArrayRegion(env, hash, 0, 32, (jbyte*)h);
+    jbyte* s = (*env)->GetByteArrayElements(env, signature, NULL);
+    if (!s) {
+        return JNI_FALSE;
+    }
+    const bool ok = auth_hs_verify(k, h, sizeof(h), (const uint8_t*)s, AUTH_HS_SIG_LEN);
+    (*env)->ReleaseByteArrayElements(env, signature, s, JNI_ABORT);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+#ifdef ALLODIAL_TESTS
+// Only in the library that phone/test.sh makes: NIST's examples come with the three seeds of a key and with messages of any
+// length, so they need the standard's internal functions
+static unsigned char* bytes_of(JNIEnv* env, jbyteArray a, size_t* len)
+{
+    *len = (size_t)(*env)->GetArrayLength(env, a);
+    unsigned char* out = malloc(*len + 1);
+    if (out) {
+        (*env)->GetByteArrayRegion(env, a, 0, (jsize)*len, (jbyte*)out);
+    }
+    return out;
+}
+
+// The public key, and with a message and a randomizer the signature behind it.  'seeds' is SK.seed, SK.prf and PK.seed.
+JNIEXPORT jbyteArray JNICALL Java_org_avilalabs_allodialkey_core_Main_nistSign(JNIEnv* env, jclass c, jbyteArray seeds, jbyteArray message, jbyteArray r)
+{
+    unsigned char s[3 * AUTH_HS_N], rand[AUTH_HS_N];
+    if ((*env)->GetArrayLength(env, seeds) != sizeof(s) || (*env)->GetArrayLength(env, r) != sizeof(rand)) {
+        return NULL;
+    }
+    (*env)->GetByteArrayRegion(env, seeds, 0, sizeof(s), (jbyte*)s);
+    (*env)->GetByteArrayRegion(env, r, 0, sizeof(rand), (jbyte*)rand);
+    size_t len;
+    unsigned char *m = bytes_of(env, message, &len), *out = malloc(AUTH_HS_PK_LEN + AUTH_HS_SIG_LEN);
+    jbyteArray made = NULL;
+    if (m && out) {
+        auth_hs_key_t key;
+        auth_hs_sig_t pieces;
+        auth_hs_key_from_seeds(s, s + AUTH_HS_N, s + 2 * AUTH_HS_N, &key);
+        auth_hs_public(&key, out);
+        auth_hs_whole(out + AUTH_HS_PK_LEN, &pieces);
+        auth_hs_sign_internal(&key, m, len, rand, &pieces);
+        made = (*env)->NewByteArray(env, AUTH_HS_PK_LEN + AUTH_HS_SIG_LEN);
+        if (made) {
+            (*env)->SetByteArrayRegion(env, made, 0, AUTH_HS_PK_LEN + AUTH_HS_SIG_LEN, (const jbyte*)out);
+        }
+    }
+    free(m);
+    free(out);
+    return made;
+}
+
+// The public key and the signature with exactly this random part, as a device makes it after both sides had their say in it
+JNIEXPORT jbyteArray JNICALL Java_org_avilalabs_allodialkey_core_Main_deviceSign(JNIEnv* env, jclass c, jbyteArray secret, jbyteArray hash, jbyteArray r)
+{
+    unsigned char s[32], h[32], rand[AUTH_HS_N], digest[32];
+    if ((*env)->GetArrayLength(env, secret) != sizeof(s) || (*env)->GetArrayLength(env, hash) != sizeof(h)
+        || (*env)->GetArrayLength(env, r) != sizeof(rand)) {
+        return NULL;
+    }
+    (*env)->GetByteArrayRegion(env, secret, 0, sizeof(s), (jbyte*)s);
+    (*env)->GetByteArrayRegion(env, hash, 0, sizeof(h), (jbyte*)h);
+    (*env)->GetByteArrayRegion(env, r, 0, sizeof(rand), (jbyte*)rand);
+    unsigned char* out = malloc(AUTH_HS_PK_LEN + AUTH_HS_SIG_LEN);
+    if (!out) {
+        return NULL;
+    }
+    auth_hs_key_t key;
+    auth_hs_sig_t pieces;
+    auth_hs_key(s, &key);
+    auth_hs_public(&key, out);
+    auth_hs_whole(out + AUTH_HS_PK_LEN, &pieces);
+    const bool right = auth_hs_sign_first(&key, out, h, sizeof(h), rand, &pieces, digest, NULL)
+        && auth_hs_sign_again(&key, h, sizeof(h), rand, &pieces, digest, NULL);
+    jbyteArray made = right ? (*env)->NewByteArray(env, AUTH_HS_PK_LEN + AUTH_HS_SIG_LEN) : NULL;
+    if (made) {
+        (*env)->SetByteArrayRegion(env, made, 0, AUTH_HS_PK_LEN + AUTH_HS_SIG_LEN, (const jbyte*)out);
+    }
+    free(out);
+    return made;
+}
+
+// One wrong bit in that tree from now, while a signature is made (main/authority_hashsig.h)
+JNIEXPORT void JNICALL Java_org_avilalabs_allodialkey_core_Main_hashFault(JNIEnv* env, jclass c, jint tree, jboolean beside)
+{
+    auth_hs_fault_in = (uint32_t)tree;
+    auth_hs_fault_beside = beside;
+}
+
+JNIEXPORT jboolean JNICALL Java_org_avilalabs_allodialkey_core_Main_nistVerify(JNIEnv* env, jclass c, jbyteArray key, jbyteArray message, jbyteArray signature)
+{
+    unsigned char k[AUTH_HS_PK_LEN];
+    if ((*env)->GetArrayLength(env, key) != sizeof(k)) {
+        return JNI_FALSE;
+    }
+    (*env)->GetByteArrayRegion(env, key, 0, sizeof(k), (jbyte*)k);
+    size_t len, sig_len;
+    unsigned char *m = bytes_of(env, message, &len), *s = bytes_of(env, signature, &sig_len);
+    const bool ok = m && s && auth_hs_verify_internal(k, m, len, s, sig_len);
+    free(m);
+    free(s);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+#endif
 
 // The reader is kept from one picture to the next, as it learns how dark the codes are; without a picture it is put away
 JAVA(jbyteArray, readCode)(JNIEnv* env, jclass c, jbyteArray gray, jint width, jint height)

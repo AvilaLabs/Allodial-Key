@@ -81,14 +81,14 @@ void authority_message_hash(const char* context, const size_t context_len, const
 }
 
 void authority_replace_hash(const char* context, const size_t context_len, const uint32_t generation,
-    const uint8_t everyday_pubkey[AUTH_PUBKEY_LEN], uint8_t hash[AUTH_HASH_LEN])
+    const uint8_t everyday[AUTH_EVERYDAY_LEN], uint8_t hash[AUTH_HASH_LEN])
 {
     JADE_ASSERT(auth_context_valid(context, context_len));
     JADE_ASSERT(generation <= AUTH_INDEX_MAX);
-    JADE_ASSERT(everyday_pubkey);
+    JADE_ASSERT(everyday);
     JADE_ASSERT(hash);
 
-    uint8_t buf[1 + AUTH_CONTEXT_MAX_LEN + 4 + AUTH_PUBKEY_LEN];
+    uint8_t buf[1 + AUTH_CONTEXT_MAX_LEN + 4 + AUTH_EVERYDAY_LEN];
     size_t n = 0;
     buf[n++] = (uint8_t)context_len;
     memcpy(buf + n, context, context_len);
@@ -97,8 +97,8 @@ void authority_replace_hash(const char* context, const size_t context_len, const
     buf[n++] = (uint8_t)(generation >> 16);
     buf[n++] = (uint8_t)(generation >> 8);
     buf[n++] = (uint8_t)generation;
-    memcpy(buf + n, everyday_pubkey, AUTH_PUBKEY_LEN);
-    n += AUTH_PUBKEY_LEN;
+    memcpy(buf + n, everyday, AUTH_EVERYDAY_LEN);
+    n += AUTH_EVERYDAY_LEN;
     JADE_WALLY_VERIFY(wally_bip340_tagged_hash(buf, n, AUTH_TAG_REPLACE, hash, AUTH_HASH_LEN));
 }
 
@@ -208,9 +208,10 @@ bool authority_owner_pubkey(const uint8_t slot, const bool old,
 // The everyday private key for (wallet, generation, context): with one seed that seed's key, with n > 1
 // seeds the integer TH("authority/v0/everyday-multi", k_1 || ... || k_n) mod the curve order, k_i the
 // seed i's everyday key for the context, so every seed is needed to make it (refused if zero).
-// Caller has pushed 'key'.
-static bool everyday_seckey(const uint32_t wallet, const uint32_t generation, const char* context,
-    const size_t context_len, uint8_t key[AUTH_PRIVKEY_LEN])
+// 'secret' is what the hash-based half is made from: TH("authority/v0/everyday-hash", k_1 || c_1 || ... || k_n || c_n).
+// Caller has pushed 'key' and 'secret'.
+static bool everyday_secrets(const uint32_t wallet, const uint32_t generation, const char* context,
+    const size_t context_len, uint8_t key[AUTH_PRIVKEY_LEN], uint8_t secret[AUTH_HASH_LEN])
 {
     const uint8_t n = keychain_slot_count();
     uint32_t path[AUTH_EVERYDAY_PATH_LEN];
@@ -219,13 +220,20 @@ static bool everyday_seckey(const uint32_t wallet, const uint32_t generation, co
     SENSITIVE_PUSH(&derived, sizeof(derived));
     uint8_t keys[KEYCHAIN_SLOTS_MAX * AUTH_PRIVKEY_LEN];
     SENSITIVE_PUSH(keys, sizeof(keys));
+    uint8_t pairs[KEYCHAIN_SLOTS_MAX * (AUTH_PRIVKEY_LEN + AUTH_CHAIN_CODE_LEN)];
+    SENSITIVE_PUSH(pairs, sizeof(pairs));
+    size_t len = 0;
     bool ok = true;
     for (uint8_t slot = 1; ok && slot <= n; ++slot) {
         ok = derive_from_master(slot, false, path, AUTH_EVERYDAY_PATH_LEN, &derived);
         if (ok) {
             memcpy(keys + (size_t)(slot - 1) * AUTH_PRIVKEY_LEN, derived.priv_key + 1, AUTH_PRIVKEY_LEN);
+            memcpy(pairs + len, derived.priv_key + 1, AUTH_PRIVKEY_LEN);
+            memcpy(pairs + len + AUTH_PRIVKEY_LEN, derived.chain_code, AUTH_CHAIN_CODE_LEN);
+            len += AUTH_PRIVKEY_LEN + AUTH_CHAIN_CODE_LEN;
         }
     }
+    ok = ok && wally_bip340_tagged_hash(pairs, len, AUTH_TAG_EVERYDAY_HASH, secret, AUTH_HASH_LEN) == WALLY_OK;
     if (ok && n == 1) {
         memcpy(key, keys, AUTH_PRIVKEY_LEN);
     } else if (ok) {
@@ -236,80 +244,31 @@ static bool everyday_seckey(const uint32_t wallet, const uint32_t generation, co
             ok = secp256k1_ec_seckey_verify(wally_get_secp_context(), key); // fails only if the key is 0
         }
     }
+    SENSITIVE_POP(pairs);
     SENSITIVE_POP(keys);
     SENSITIVE_POP(&derived);
     return ok;
 }
 
-bool authority_everyday_pubkey(const uint32_t wallet, const uint32_t generation, const char* context,
-    const size_t context_len, uint8_t pubkey[AUTH_PUBKEY_LEN])
+bool authority_everyday_key(const uint32_t wallet, const uint32_t generation, const char* context,
+    const size_t context_len, uint8_t everyday[AUTH_EVERYDAY_LEN])
 {
     JADE_ASSERT(context);
-    JADE_ASSERT(pubkey);
-    uint8_t key[AUTH_PRIVKEY_LEN];
+    JADE_ASSERT(everyday);
+    uint8_t key[AUTH_PRIVKEY_LEN], secret[AUTH_HASH_LEN];
+    auth_hs_key_t hash_key;
     SENSITIVE_PUSH(key, sizeof(key));
-    const bool ok = everyday_seckey(wallet, generation, context, context_len, key) && xonly_from_privkey(key, pubkey);
+    SENSITIVE_PUSH(secret, sizeof(secret));
+    SENSITIVE_PUSH(&hash_key, sizeof(hash_key));
+    const bool ok = everyday_secrets(wallet, generation, context, context_len, key, secret)
+        && xonly_from_privkey(key, everyday);
+    if (ok) {
+        auth_hs_key(secret, &hash_key);
+        auth_hs_public(&hash_key, everyday + AUTH_PUBKEY_LEN);
+    }
+    SENSITIVE_POP(&hash_key);
+    SENSITIVE_POP(secret);
     SENSITIVE_POP(key);
-    return ok;
-}
-
-bool authority_chain_anchor(const uint32_t wallet, const uint32_t generation, const char* context,
-    const size_t context_len, const uint32_t series, const uint32_t length, uint8_t anchor[AUTH_HASH_LEN])
-{
-    JADE_ASSERT(anchor);
-    if (generation > AUTH_GENERATION_MAX || series > AUTH_SEQUENCE_MAX || length == 0 || length > AUTH_CHAIN_LENGTH_MAX) {
-        return false;
-    }
-    // From the chain codes, not the private keys: who can break the curve gets an everyday private key from the
-    // public one, and the chain is there for that day
-    const uint8_t n = keychain_slot_count();
-    uint32_t path[AUTH_EVERYDAY_PATH_LEN];
-    everyday_path(wallet, generation, context, context_len, path);
-    struct ext_key derived;
-    SENSITIVE_PUSH(&derived, sizeof(derived));
-    uint8_t seed_in[KEYCHAIN_SLOTS_MAX * sizeof(derived.chain_code) + 4];
-    SENSITIVE_PUSH(seed_in, sizeof(seed_in));
-    uint8_t x[AUTH_HASH_LEN];
-    SENSITIVE_PUSH(x, sizeof(x));
-    bool ok = true;
-    size_t len = 0;
-    for (uint8_t slot = 1; ok && slot <= n; ++slot) {
-        ok = derive_from_master(slot, false, path, AUTH_EVERYDAY_PATH_LEN, &derived);
-        if (ok) {
-            memcpy(seed_in + len, derived.chain_code, sizeof(derived.chain_code));
-            len += sizeof(derived.chain_code);
-        }
-    }
-    if (ok) {
-        seed_in[len++] = (uint8_t)(series >> 24);
-        seed_in[len++] = (uint8_t)(series >> 16);
-        seed_in[len++] = (uint8_t)(series >> 8);
-        seed_in[len++] = (uint8_t)series;
-        ok = wally_bip340_tagged_hash(seed_in, len, AUTH_TAG_CHAIN_SEED, x, sizeof(x)) == WALLY_OK;
-    }
-    // The tag hash is computed once, as a tagged hash is SHA256(SHA256(tag) || SHA256(tag) || data) and the chain is long
-    if (ok) {
-        uint8_t tag_hash[SHA256_LEN];
-        uint8_t buf[2 * SHA256_LEN + 4 + AUTH_HASH_LEN];
-        ok = wally_sha256((const unsigned char*)AUTH_TAG_CHAIN, strlen(AUTH_TAG_CHAIN), tag_hash, sizeof(tag_hash))
-            == WALLY_OK;
-        memcpy(buf, tag_hash, SHA256_LEN);
-        memcpy(buf + SHA256_LEN, tag_hash, SHA256_LEN);
-        for (uint32_t i = 1; ok && i <= length; ++i) {
-            buf[2 * SHA256_LEN] = (uint8_t)(i >> 24);
-            buf[2 * SHA256_LEN + 1] = (uint8_t)(i >> 16);
-            buf[2 * SHA256_LEN + 2] = (uint8_t)(i >> 8);
-            buf[2 * SHA256_LEN + 3] = (uint8_t)i;
-            memcpy(buf + 2 * SHA256_LEN + 4, x, AUTH_HASH_LEN);
-            ok = wally_sha256(buf, sizeof(buf), x, sizeof(x)) == WALLY_OK;
-        }
-        if (ok) {
-            memcpy(anchor, x, AUTH_HASH_LEN);
-        }
-    }
-    SENSITIVE_POP(x);
-    SENSITIVE_POP(seed_in);
-    SENSITIVE_POP(&derived);
     return ok;
 }
 

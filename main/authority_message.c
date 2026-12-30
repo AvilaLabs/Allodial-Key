@@ -86,18 +86,19 @@ static void put_hex(char* out, const uint8_t* in, const size_t n)
     out[2 * n] = '\0';
 }
 
-size_t auth_signup_statement(char* out, const size_t out_len, const uint8_t* key_set, const uint8_t* everyday_pubkey,
+size_t auth_signup_statement(char* out, const size_t out_len, const uint8_t* key_set, const uint8_t* everyday,
     const uint32_t generation, const uint8_t challenge[AUTH_CHALLENGE_LEN])
 {
-    if (!out || !key_set || !everyday_pubkey || !challenge || generation > AUTH_GENERATION_MAX) {
+    if (!out || !key_set || !everyday || !challenge || generation > AUTH_GENERATION_MAX) {
         return 0;
     }
-    char keys[65], everyday[65], chal[2 * AUTH_CHALLENGE_LEN + 1];
+    char keys[65], curve[65], hash[65], chal[2 * AUTH_CHALLENGE_LEN + 1];
     put_hex(keys, key_set, 32);
-    put_hex(everyday, everyday_pubkey, 32);
+    put_hex(curve, everyday, 32);
+    put_hex(hash, everyday + 32, 32);
     put_hex(chal, challenge, AUTH_CHALLENGE_LEN);
-    const int n = snprintf(out, out_len, "sign up keys %s everyday %s generation %u challenge %s", keys, everyday,
-        (unsigned)generation, chal);
+    const int n = snprintf(out, out_len, "sign up keys %s everyday %s hash %s generation %u challenge %s", keys, curve,
+        hash, (unsigned)generation, chal);
     return (n > 0 && (size_t)n < out_len && auth_message_valid(out, (size_t)n)) ? (size_t)n : 0;
 }
 
@@ -116,32 +117,19 @@ size_t auth_swap_statement(char* out, const size_t out_len, const uint32_t slot,
 }
 
 size_t auth_move_statement(char* out, const size_t out_len, const uint8_t* old_key_set, const uint8_t* key_set,
-    const uint8_t* everyday_pubkey, const uint32_t generation, const uint32_t sequence)
+    const uint8_t* everyday, const uint32_t generation, const uint32_t sequence)
 {
-    if (!out || !old_key_set || !key_set || !everyday_pubkey || generation > AUTH_GENERATION_MAX
+    if (!out || !old_key_set || !key_set || !everyday || generation > AUTH_GENERATION_MAX
         || sequence > AUTH_SEQUENCE_MAX) {
         return 0;
     }
-    char old_keys[65], keys[65], everyday[65];
+    char old_keys[65], keys[65], curve[65], hash[65];
     put_hex(old_keys, old_key_set, 32);
     put_hex(keys, key_set, 32);
-    put_hex(everyday, everyday_pubkey, 32);
-    const int n = snprintf(out, out_len, "move keys %s to %s everyday %s generation %u sequence %u", old_keys, keys,
-        everyday, (unsigned)generation, (unsigned)sequence);
-    return (n > 0 && (size_t)n < out_len && auth_message_valid(out, (size_t)n)) ? (size_t)n : 0;
-}
-
-size_t auth_chain_statement(char* out, const size_t out_len, const uint32_t generation, const uint32_t series,
-    const uint8_t* anchor, const uint32_t length)
-{
-    if (!out || !anchor || generation > AUTH_GENERATION_MAX || series > AUTH_SEQUENCE_MAX || length == 0
-        || length > AUTH_CHAIN_LENGTH_MAX) {
-        return 0;
-    }
-    char hex[65];
-    put_hex(hex, anchor, 32);
-    const int n = snprintf(out, out_len, "chain generation %u series %u anchor %s length %u", (unsigned)generation,
-        (unsigned)series, hex, (unsigned)length);
+    put_hex(curve, everyday, 32);
+    put_hex(hash, everyday + 32, 32);
+    const int n = snprintf(out, out_len, "move keys %s to %s everyday %s hash %s generation %u sequence %u", old_keys,
+        keys, curve, hash, (unsigned)generation, (unsigned)sequence);
     return (n > 0 && (size_t)n < out_len && auth_message_valid(out, (size_t)n)) ? (size_t)n : 0;
 }
 

@@ -55,8 +55,6 @@ C="python3 -m authority.cli --url http://127.0.0.1:8080 --device serial:/dev/tty
 $C signup shop.example
 $C signin shop.example
 $C contact shop.example me@example.org 1       # the last number has to grow each time
-$C chain shop.example 1 100                    # register a sign-in chain
-$C signin-chain shop.example
 $C replace shop.example 1
 ```
 

@@ -23,18 +23,18 @@ Version 0 is for testing. It can still change, until something real depends on i
 1. **The recognizer checks everything itself,** from its own record. It doesn't ask anyone else, and
    the record only has public data in it (section 7).
 2. **Owner actions need both owner signatures,** BIP340 and hash-based, over the same hash, from as
-   many of the account's seeds as its threshold (section 2). Everyday actions need one everyday
-   signature, until the recognizer's curve cutoff (section 6).
+   many of the account's seeds as its threshold (section 2). A sign-in needs both signatures of the
+   everyday key in the same way. One of the two is never enough, whatever the record looks like
+   (section 6).
 3. **Every owner action is a statement that a person can read.** The device shows the exact text
    before it signs, and the recognizer writes the same text itself and checks the signature against
    it. A person can't tell one key from another by looking, so if a statement names a key (sign-up,
-   a swap, a move) or something derived from one (a chain's anchor), the device makes it from keys
-   it derives itself. Otherwise malware on the holder's computer could put its own key in. For the
-   same reason, the device won't sign free text that begins like one of these statements (section
-   2). The one exception is the replacement, which isn't text. The device shows its fields instead
-   (DESIGN.md section 7).
-4. **Nothing can be used twice.** Sign-up and everyday sign-in answer a fresh challenge, a
-   hash-chain sign-in uses up a value, and everything else carries a number that has to grow. If an
+   a swap, a move), the device makes it from keys it derives itself. Otherwise malware on the
+   holder's computer could put its own key in. For the same reason, the device won't sign free text
+   that begins like one of these statements (section 2). The one exception is the replacement, which
+   isn't text. The device shows its fields instead (DESIGN.md section 7).
+4. **Nothing can be used twice.** Sign-up and sign-in answer a fresh challenge, and everything else
+   carries a number that has to grow. If an
    owner statement was signed but never delivered, it stays good until a later one with a higher
    number is accepted, so a computer that kept one back can still use it. Statements name the
    context and the number. They don't name the account.
@@ -59,17 +59,22 @@ Version 0 is for testing. It can still change, until something real depends on i
   is swapped (section 5).
 - **Account:** identified by the key set it was created with, which never changes afterwards. The
   recognizer doesn't learn which wallet this is or what other contexts the holder has.
+- **Everyday key:** two public keys of 32 bytes, one on the curve and one for hash-based signatures,
+  both made from the everyday branches of the account's seeds (DESIGN.md section 3). In this document
+  "the everyday key" is always both. The statements, the bodies and the record name them one after the
+  other, as `everyday` and `everyday_hash`.
 - **Challenge:** 16 random bytes from the recognizer, single use, valid for five minutes. It has to
   stay single use when the recognizer's clock is set back.
 - **Statement:** a message by the message rules (printable ASCII, 1 to 512 characters, no space at
   either end, no two together), signed as `TH("authority/v0/message", len(context) || context ||
   statement)`.
-- **Statements the protocol defines** begin with `sign up `, `sign in `, `contact `, `chain `, `swap
-  ` or `move `. The device signs a statement only through its own request for it (sections 3 and 5),
-  and refuses any other message that begins with one of these (or is exactly one of these words).
+- **Statements the protocol defines** begin with `sign up `, `sign in `, `contact `, `swap ` or
+  `move `. `chain ` is kept for the protocol too, though nothing uses it now. The device signs a
+  statement only through its own request for it (sections 3 and 5), and refuses any other message
+  that begins with one of these (or is exactly one of these words).
 - **Proof by the everyday key:** whoever brings a new everyday key to a recognizer has to have it. In
   a sign-up, a replacement and a move, the owner keys sign a hash `h`, which is that of the statement
-  or of the replacement. The new everyday key then signs (BIP340)
+  or of the replacement. The new everyday key then signs, with both of its halves,
 
   `TH("authority/v0/everyday-proof", account || h)`
 
@@ -84,7 +89,8 @@ Version 0 is for testing. It can still change, until something real depends on i
    (`authority_signup`). The device derives, for that context, the owner key pair from each seed it
    holds, and the everyday key for that generation, and composes the statement
 
-   `sign up keys <key set> everyday <everyday key> generation <g> challenge <challenge>`
+   `sign up keys <key set> everyday <curve key> hash <hash-based key> generation <g> challenge
+   <challenge>`
 
    It shows "Create an account at <context>", the wallet if not the first, the threshold and number
    of seeds ("2 of 3"), "Everyday key generation #g" and the challenge. After the holder approves,
@@ -95,14 +101,15 @@ Version 0 is for testing. It can still change, until something real depends on i
    that this is what the device signed, and that the everyday key is the one it holds. Then it adds
    the proof by the everyday key (section 2). The device has nothing to do with that one.
 3. The recognizer checks the challenge, that the generation is below 1024, that there are 1 to 15
-   key pairs and a threshold from 1 to their number, that every curve key and the everyday key is
-   the x of a point on the curve, that no two slots have the same curve key or the same hash-based
-   key, that no account exists for this key set, the signatures and the proof. It stores the key
-   pairs, the everyday key and its generation, under the key set as the account.
+   key pairs and a threshold from 1 to their number, that every curve key, that of the everyday key
+   too, is the x of a point on the curve, that no two slots have the same curve key or the same
+   hash-based key, that no account exists for this key set, the signatures and the proof. It stores
+   the key pairs, the everyday key and its generation, under the key set as the account.
 
-The key set names every hash-based key so that the curve signatures cover them. If it didn't,
-someone relaying the sign-up could keep the curve signatures and attach hash keys of their own, and
-they'd own the account once the curve is cut off.
+The key set names every hash-based key so that the curve signatures cover them, and the statement
+names the one of the everyday key. If they didn't, someone relaying the sign-up could keep the curve
+signatures and attach hash keys of their own, and once the curve is broken the account would be
+theirs.
 
 The signatures also cover the everyday key. So until the account changes, anyone who reads the
 record can check it without trusting whoever kept it. After that they can't, because the recognizer
@@ -117,19 +124,19 @@ same one, and a sign-in that only names the everyday key would take you into the
 The account is in the proof because a replacement doesn't name it. If it weren't, the proof from
 your replacement would fit a stranger's as well.
 
-Accounts from before the proof was asked for stay as they are. An app that doesn't send it yet is
-told that it needs an update.
+An app that still sends only half of an everyday key, or no proof, is told that it needs an update.
 
 
 ## 4. Sign-in
 
 1. The recognizer sends a challenge.
-2. The holder's computer signs, with the everyday key, the statement
+2. The holder's computer signs, with both halves of the everyday key, the statement
 
    `sign in challenge <challenge>`
 
    and sends it with the account.
-3. The recognizer checks the challenge and the everyday signature against the stored everyday key.
+3. The recognizer checks the challenge, and both signatures against the two keys it stored. If one is
+   missing or wrong, the sign-in is refused.
 
 The device isn't needed for this.
 
@@ -143,7 +150,7 @@ the device has the seeds for them.
 ### Replace the everyday key
 
 The holder does this when a computer or phone is lost. The device signs the replacement (DESIGN.md
-section 6) for generation `g` and the new everyday key.
+section 6) for generation `g` and both halves of the new everyday key.
 
 The recognizer accepts only `g` greater than the stored generation and at most 64 more. The old
 everyday key stops working at once. **A site must end the sessions it started with the old key.** A
@@ -166,18 +173,6 @@ sent to them.
 The device composes it from the address and the number (`authority_contact`) and shows "Set contact
 address at <context> to <address>" (or "Remove contact address") and "Sequence #n".
 
-### Register a hash chain
-
-`chain generation <g> series <s> anchor <anchor> length <n>`
-
-registers another way to sign in, in case the curve is broken (section 6). It's accepted only if `g`
-is the current generation and `s` is greater than the stored series (0 if none) and at most 1024
-more.
-
-The device derives the chain from the everyday key it holds, computes the anchor and composes the
-statement (`authority_chain`), showing "Register a sign-in chain at <context>", the series, the
-length and the generation.
-
 ### Swap a seed
 
 `swap slot <i> curve <curve key> hash <hash-based key> sequence <n>`
@@ -199,7 +194,7 @@ meet the threshold.
 The everyday key comes from all the account's seeds together (DESIGN.md section 3), so a generation
 made after a seed is replaced is a different key. The computer keeps the everyday branches it
 already has, so sign-in goes on working at recognizers not yet swapped. After a swap, replace the
-everyday key there too, before registering a new chain. The app and the command line do that right
+everyday key there too. The app and the command line do that right
 after each swap. Until it's done, the account has an everyday key that your seeds don't make any
 more, and a new computer can't be certain that the account is yours (see below). While a seed is
 lost, no new everyday generation can be made until it is replaced.
@@ -213,7 +208,8 @@ have to be registered with each other first (DESIGN.md section 6).
 
 ### Move to other keys
 
-`move keys <old key set> to <key set> everyday <everyday key> generation <g> sequence <n>`
+`move keys <old key set> to <key set> everyday <curve key> hash <hash-based key> generation <g>
+sequence <n>`
 
 gives the account a whole new key set, with any number of seeds and any threshold, and its everyday
 key, in one step. The holder does this to go from a seed on a computer to a device, or from one seed
@@ -229,7 +225,7 @@ shows that somebody has the new keys. An account moved to keys that nobody has w
 good.
 
 `g` follows the rule of a replacement and `n` that of a swap, with the same counter. The old keys
-and the old everyday key stop working at once, the sessions and the chain end, and the account keeps
+and the old everyday key stop working at once, the sessions end, and the account keeps
 its name.
 
 The device composes the statement from the keys it holds, as at sign-up, so it can only be asked to
@@ -274,9 +270,8 @@ again as well.
 
 ### Limits
 
-The device itself signs no generation above 1023 and no sequence or series above 2^20, and no chain
-longer than 10,000; the reference recognizer bounds the length the same way. It also takes no
-generation above 1023, at sign-up, in a replacement or in a move. Since the generation always grows,
+The device itself signs no generation above 1023 and no sequence above 2^20. A recognizer also takes
+no generation above 1023, at sign-up, in a replacement or in a move. Since the generation always grows,
 the list of earlier everyday keys in a record can't get longer than that.
 
 The app goes up by one each time, so you'd have to replace the everyday key about a thousand times to
@@ -288,48 +283,31 @@ seed, but the everyday key can't be replaced any more, and the account can't be 
 stolen, ask the site to close the account and make a new one with another seed.
 
 
-## 6. The curve cutoff and hash-chain sign-in
+## 6. If the curve is broken
 
-If the curve is broken some day, a recognizer can stop trusting signatures that only use it. Each
-one decides that for itself by setting a **cutoff date**. From then on it refuses everyday
-signatures. Owner actions work as before, because they have the hash-based signature as well. To
-sign in, the holder uses a hash chain. Somebody who hasn't registered one can still do that then,
-because it's an owner action.
+A quantum computer that's large enough could work out a private key from a public one on the curve.
+Then a curve signature would no longer show anything. That's why every key here has a second half that
+only depends on SHA-256, and why both have to sign each time, from the first day.
 
-Once the recognizer has seen a time past the cutoff, that holds for good, even if its clock is set
-back or it's started again with a later date. Otherwise, whoever can move the clock could bring back
-the signatures it no longer trusts. The reference writes it into its file beside the accounts, as
-`curve_ended`. If your clock was wrong and jumped past the cutoff, nothing undoes that by itself.
-Stop the recognizer, put the clock right, take the entry `curve_ended` out of the file, and start it
-again.
+So when that day comes, there's nothing to switch over. Whoever can forge the curve signature still
+lacks the hash-based one, at your sign-ins as well as at your owner actions, and your accounts stay
+yours without you doing anything. It also works the other way round. If somebody found a mistake in
+the hash-based signatures, they'd still need the one on the curve.
 
-**Hash-chain sign-in** (Lamport, 1981) uses SHA-256 alone. BIP32 gives every key a second secret
-beside it, the chain code. The holder's computer takes the chain codes `c_1` to `c_n` that come with
-each seed's everyday key for the context, and derives
+That only holds if a recognizer never takes one half alone. It mustn't treat a missing signature as
+one it doesn't have to check, and it mustn't take in a record that has only the curve key. The
+reference refuses to start with a file that has accounts like that, says so, and leaves the file as it
+is.
 
-    x_0 = TH("authority/v0/chain/seed", c_1 || ... || c_n || be32(s))
-    x_i = TH("authority/v0/chain", be32(i) || x_(i-1))      for i = 1 .. n
+Both signatures have to be over the same hash, and both have to fit the keys in the same record. Two
+halves that come from different sign-ins or different accounts are worth nothing together.
 
-It can't start from the private key, because somebody who breaks the curve can work that out from the
-everyday key the site has. Nothing public tells them the chain code. (In `x_n` the `n` is the length
-of the chain, not the number of seeds.)
+You can sign in as often as you like. The hash-based signature that's used here doesn't count what
+it has signed, so the same key can be on your computer and on your phone, and restoring an old backup
+does no harm. Section 11 has it byte by byte, and DESIGN.md section 8 says why this one was chosen.
 
-The computer registers the anchor `x_n` with an owner statement (section 5), which the device composes from
-the same derivation, so the anchor belongs to the everyday key it holds. The recognizer stores
-the anchor as the current value, at position `n`. To sign in, the computer sends the value one
-position lower; the recognizer hashes it back up, compares with the current value, and on a match
-stores the new value and position. It tries up to 16 positions, so that a sign-in lost on the way,
-which the computer counts as used, does not end the series. The record only has values that were
-already used, so someone who copies it can't sign in with them, and neither can someone who saw a
-sign-in go by. When the chain is running out, the owner registers a new series.
-
-The position is in each step's hash so the same value cannot serve at two positions. A chain belongs
-to one everyday generation; replacing the everyday key ends it.
-
-If someone intercepts a chain value before it arrives, they can use it themselves, as they could
-with a password, so the connection has to protect it. An everyday signature over a fresh challenge
-doesn't have that weakness. That's why the chain is only used after a cutoff. It can be registered
-and tested before then.
+It costs some room. A sign-in is about 34 kB in hex, where the curve signature alone would be 128
+characters.
 
 
 ## 7. What the recognizer stores
@@ -341,9 +319,8 @@ Per account:
 | account (the first key set) | yes |
 | per slot: owner key, hash-based owner key | yes: public keys, some of them maybe somebody else's (section 5) |
 | swap sequence | yes |
-| everyday key, generation, everyday keys before it | yes |
+| everyday key (both halves), generation, everyday keys before it | yes |
 | contact address, sequence | the address is the holder's choice to share |
-| chain: generation, series, current value, position | yes: used values only |
 | the sign-up statement and its signatures | yes: proves the record as it was at sign-up (section 3) |
 
 The sign-up statement's signatures take about 34 kB for each seed that signed, written as text. If
@@ -358,28 +335,27 @@ Version 0 runs over HTTP with JSON bodies, hex for bytes, under `/authority/v0/`
 
 | Request | Body | Reply |
 |---|---|---|
-| `GET info` | | `{context, challenge, cutoff}` |
-| `POST signup` | `{keys, threshold, everyday, generation, challenge, sigs, everyday_sig}` | `{ok, account}` |
-| `POST signin` | `{everyday, challenge, sig}` or `{account, challenge, sig}` | `{ok, account, generation}` |
-| `POST replace` | `{account, generation, everyday, sigs, everyday_sig}` | `{ok}` |
+| `GET info` | | `{context, challenge}` |
+| `POST signup` | `{keys, threshold, everyday, everyday_hash, generation, challenge, sigs, everyday_sig, everyday_hash_sig}` | `{ok, account}` |
+| `POST signin` | `{everyday, challenge, sig, hash_sig}` or `{account, challenge, sig, hash_sig}` | `{ok, account, generation}` |
+| `POST replace` | `{account, generation, everyday, everyday_hash, sigs, everyday_sig, everyday_hash_sig}` | `{ok}` |
 | `POST contact` | `{account, address, sequence, sigs}` | `{ok}` |
-| `POST chain` | `{account, generation, series, anchor, length, sigs}` | `{ok}` |
 | `POST swap` | `{account, slot, curve, hash, sequence, sigs}` | `{ok}` |
-| `POST move` | `{account, keys, threshold, everyday, generation, sequence, sigs, new_sigs, everyday_sig}` | `{ok}` |
-| `POST signin-chain` | `{account, value}` | `{ok, position}` |
+| `POST move` | `{account, keys, threshold, everyday, everyday_hash, generation, sequence, sigs, new_sigs, everyday_sig, everyday_hash_sig}` | `{ok}` |
 | `POST find` | `{curve}` | `{ok, accounts}` |
 
 `keys` is a list of 1 to 15 `{curve, hash}`, in slot order. `sigs` is a list of `{slot, sig,
-hash_sig}`, one per signing slot, slots counted from 1. `everyday_sig` is the proof by the everyday
-key in the same request (section 2), 64 bytes. Sign-in names the account by its everyday
-key, or by its id if the holder's program knows that. You need every owner key to work out the id,
-so a computer or a phone that wasn't there when the account was made would need the device for it.
-For this to work, no two accounts at a recognizer may hold the same everyday key. A `signup`,
-`replace` or `move` that brings a key some account has, or had before, is refused. If replaced keys
-were free to take, somebody who stole one could open an account with it, and a phone that hadn't
-heard of the change would sign in there. It also means that the same seeds make one account
-at a site, not one for each threshold. Other
-carriers (the passkey standard with secp256k1, for instance) can carry the same statements later.
+hash_sig}`, one per signing slot, slots counted from 1. A `sig` has 64 bytes and a `hash_sig` 17,088.
+`everyday_sig` and `everyday_hash_sig` are the proof by the everyday key in the same request
+(section 2). Sign-in names the account by the curve half of its everyday key, or by its id if the
+holder's program knows that. You need every owner key to work out the id, so a computer or a phone
+that wasn't there when the account was made would need the device for it. For this to work, no two
+accounts at a recognizer may hold the same everyday key. A `signup`, `replace` or `move` that brings
+a key some account has, or had before, is refused. If replaced keys were free to take, somebody who
+stole one could open an account with it, and a phone that hadn't heard of the change would sign in
+there. It also means that the same seeds make one account at a site, not one for each threshold.
+Other carriers (the passkey standard with secp256k1, for instance) can carry the same statements
+later.
 
 **What a body may be.** It's one JSON value as in RFC 8259, in UTF-8, and at most 1,200 KiB. That's
 room for a move with 15 seeds on both sides that all have to sign. A recognizer refuses it if a
@@ -394,6 +370,10 @@ here, and a field that needs one refuses them. Fields that the protocol doesn't 
 uses it up, whatever is wrong with the rest. Then come the other fields, the account and the
 signatures. So nobody gets as far as a look into the database, or at a hash-based signature, without
 a fresh challenge. If a sign-in is refused, the app has to ask for a new one.
+
+If you refuse a body before you've read it, take in what still comes and throw it away, for a second or
+two and up to a few megabytes. If you just close the connection, whoever is still sending sees it break
+off and may never get to read the reason.
 
 **What an app can rely on.** If it worked, the status is 200 and the body says `"ok": true`. If it
 was refused, the status is 400 or higher and the body is `{ok: false, error}` with a short reason
@@ -478,16 +458,32 @@ approve everything on the device except an everyday sign-in.
 The site has to show the link on a page. If it redirects to it straight away, there's nothing for
 the extension to read.
 
-**On a phone.** The Android app of [PHONE.md](PHONE.md) can sign in. Signing up and contact changes
-take the device and a computer. Beside the first link the page has a second,
-`allodialkey://authorize`, with the same query. The app checks it by the rules above, asks, and
-opens the return address in a browser with the body in it, as `?body=` and the JSON. The site
-answers this `GET` like the `POST`, by storing the body and redirecting at once to an address
-without it, with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. It should keep the
-query out of its logs. The browser may still keep the address in its history. Until the challenge is
-used or too old, the body is worth something to whoever began that sign-in. After that it still
-tells whoever reads it the public everyday key you have at that site, if the app named the account by
-it. They can recognize you there by it, but they can't sign in or sign up with it.
+**On a phone.** The Android app of [PHONE.md](PHONE.md) can sign in and make accounts. Contact changes
+take a computer. Beside the first link the page has a second, `allodialkey://authorize`, with the same
+query. The app checks it by the rules above, asks, and opens the return address in a browser with the
+answer behind it, as `#body=` and the JSON, percent-encoded.
+
+A browser sends the part behind `#` to no server. So no server on the way can cut it off for being too
+long or write it into a log. The site answers a `GET` of the return address with a small page. The
+script on that page takes the answer out of the address before it does anything else, and then posts
+it to the same address as the form of step 3. From there on it's the same as with a computer.
+
+That page handles a signed answer, so keep it as plain as you can.
+
+- The script is in a file of its own, and nothing comes from another site. The reference sends
+  `Content-Security-Policy: default-src 'none'; script-src 'self'; form-action 'self'; frame-ancestors
+  'none'; base-uri 'none'`.
+- It has `Referrer-Policy: same-origin`. With `no-referrer` the browser would name `null` as the origin
+  of the form, and you couldn't check anymore that it came from your own page.
+- If scripts are turned off, a sentence says that the page needs them.
+
+**The browser's history keeps the answer.** Chrome writes down the whole address before the script
+gets to run, and no page can take that back. So somebody who can look through the history finds the
+answer there. They can't do anything with it as long as the site keeps to three things. A challenge is
+good once, it's good for five minutes, and it's only good in the browser session that asked for it, by
+the cookie of step 1. That also has to be true for an answer that never reached the site. What the
+history still tells is your public everyday key at that site. Somebody could recognize you there by
+it, but they can't sign in with it.
 
 A malicious app on the phone could open that link itself, with a challenge it got from the site. If
 it received the signed answer, it would be in the holder's account, and Android has no reliable way
@@ -498,14 +494,13 @@ itself, with the name of its package below.
 This doesn't work from a private tab, because the answer opens in an ordinary one, and that isn't
 the one the site gave the challenge to.
 
-**After the curve cutoff** (section 6) there is no way to sign in through a browser yet. The site
-refuses the everyday signature that `signin` brings, and nothing in this section carries a value of
-a hash chain. This is open.
-
-**Large answers.** Each owner signature is about 34 kB of the body. A site has to take a form of 640
-KiB for `signup` and `contact`, or people whose sets need several signatures can't use them. Anyone
-can send you one, so put a limit on how much waits for its browser in step 4, all of them together.
-The reference stops at 64 MiB and drops the largest first.
+**Large answers.** Each pair of signatures is about 34 kB of the body, one for each seed that signs and
+one for the everyday key. So a site has to take a form of 64 KiB for `signin`, and one of 640 KiB for
+`signup` and `contact`, or people whose sets need several signatures can't use them. Anyone can send
+you one, so put a limit on how much waits for its browser in step 4, all of them together. The
+reference stops at 64 MiB and drops the largest first. The phone's app opens no address that is longer
+than 200,000 characters. That's enough for four seeds that sign, and if it ever isn't, the app says so
+and you do it on a computer.
 
 **Tor Browser.** You can't reach the local port from Tor Browser, because it sends even requests for
 your own computer through Tor, where they fail. The extension does work there (we tried it with 16.0.4
@@ -813,7 +808,7 @@ request, parameter and wallet that isn't in this table.
 | `authority_get_watchonly` | `wallet` 67726584, and `slot` if there are several seeds | `chain_code`, `pubkey` |
 | `authority_get_everyday` | `wallet` 67726584 or 83696576, `generation` | `branches`, a list with the chain code and private key of each seed |
 | `authority_sign` | `wallet` 67726584, `context`, `message`, `entropies`, and `signers` and `old` if there are several seeds | `signatures` |
-| `authority_replace` | `wallet` 67726584, `context`, `generation`, `entropies`, and `signers` and `old` if there are several seeds | `everyday_pubkey`, `signatures` |
+| `authority_replace` | `wallet` 67726584, `context`, `generation`, `entropies`, and `signers` and `old` if there are several seeds | `everyday_pubkey`, `everyday_hash`, `signatures` |
 
 Wallet 67726584 has the conversations and 83696576 the key that opens old messages. Nobody else has a
 public key from the second one, so nothing is ever signed with it. Your accounts at sites are in wallet

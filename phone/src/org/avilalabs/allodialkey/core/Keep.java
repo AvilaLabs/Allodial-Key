@@ -375,6 +375,26 @@ public final class Keep {
     /** The address that takes the answer back to the site. */
     public String signIn(SignIn asked) throws Trouble { return asked.answer(key()); }
 
+    /** The same for a new account, which the owner approves on the device. */
+    public String signUp(Device d, SignIn asked) throws IOException, Trouble, Device.Refusal {
+        if (compare(d.marks()) != Seeds.SAME) throw new Trouble(What.SEED_REPLACED);
+        return asked.answer(d.owner(), key(), generation);
+    }
+
+    /** And with the words of the seed. */
+    public String signUp(Seed s, SignIn asked) throws Trouble {
+        if (seeds.size() != 1) throw new Trouble(What.SEVERAL_SEEDS);
+        String[] out = {null};
+        ofWords(() -> {
+            if (compare(s.marks()) != Seeds.SAME) throw new Trouble(What.SEED_REPLACED);
+            out[0] = asked.answer(s.owner(), key(), generation);
+        });
+        return out[0];
+    }
+
+    /** Whether the words of a seed are enough to do that here. */
+    public boolean hasOneSeed() { return seeds.size() == 1; }
+
     // -- the key that Allodial Drive encrypts with (docs/PROTOCOL.md sections 12 and 14)
 
     private List<Errand.Key> made(int g) {

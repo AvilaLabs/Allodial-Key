@@ -42,10 +42,9 @@
 #define AUTH_TAG_CONTEXT "authority/v0/context"
 #define AUTH_TAG_MESSAGE "authority/v0/message"
 #define AUTH_TAG_REPLACE "authority/v0/replace"
-#define AUTH_TAG_CHAIN_SEED "authority/v0/chain/seed"
-#define AUTH_TAG_CHAIN "authority/v0/chain"
 #define AUTH_TAG_KEYSET "authority/v0/keyset"
 #define AUTH_TAG_EVERYDAY_MULTI "authority/v0/everyday-multi"
+#define AUTH_TAG_EVERYDAY_HASH "authority/v0/everyday-hash"
 #define AUTH_TAG_PASSWORD_SITE "authority/v0/password/site"
 #define AUTH_TAG_PASSWORD_MULTI "authority/v0/password/multi"
 #define AUTH_TAG_PASSKEY_SITE "authority/v0/passkey/site"
@@ -72,6 +71,7 @@
 #define AUTH_LOCK_ID_LEN 16
 #define AUTH_PASSWORD_NUMBER_MAX 1023u
 #define AUTH_PUBKEY_LEN 32
+#define AUTH_EVERYDAY_LEN 64 // of a public everyday key: the curve key, then the hash-based one
 #define AUTH_SIG_LEN 64
 #define AUTH_HASH_LEN 32
 #define AUTH_COMMITMENT_LEN 32
@@ -88,26 +88,20 @@ void authority_context_words(const char* context, size_t context_len, uint32_t w
 void authority_message_hash(
     const char* context, size_t context_len, const char* message, size_t message_len, uint8_t hash[AUTH_HASH_LEN]);
 
-// tagged_hash("authority/v0/replace", len(context) || context || be32(generation) || everyday_pubkey)
+// tagged_hash("authority/v0/replace", len(context) || context || be32(generation) || both halves of the everyday key)
 void authority_replace_hash(const char* context, size_t context_len, uint32_t generation,
-    const uint8_t everyday_pubkey[AUTH_PUBKEY_LEN], uint8_t hash[AUTH_HASH_LEN]);
-
-// The anchor of a sign-in chain (docs/PROTOCOL.md, section 6), from the BIP32 chain codes c_i that come with each
-// seed's everyday key for (wallet, generation, context):
-//   x_0 = TH("authority/v0/chain/seed", c_1 || ... || c_n || be32(series))
-//   x_i = TH("authority/v0/chain", be32(i) || x_(i-1)),  anchor = x_length
-// length is 1 to AUTH_CHAIN_LENGTH_MAX.
-bool authority_chain_anchor(uint32_t wallet, uint32_t generation, const char* context, size_t context_len,
-    uint32_t series, uint32_t length, uint8_t anchor[AUTH_HASH_LEN]);
+    const uint8_t everyday[AUTH_EVERYDAY_LEN], uint8_t hash[AUTH_HASH_LEN]);
 
 // Keys (all need an unlocked keychain).  The device holds a key set of n seeds, in slots 1 to n (keychain.h):
 // owner keys, the watch-only key and the everyday branches are per slot (1 to n); the everyday key for a
 // context is one key from all the seeds: with one seed its own key, with more
-// TH("authority/v0/everyday-multi", k_1 || ... || k_n) mod the curve order.  Owner keys (and only they) can
+// TH("authority/v0/everyday-multi", k_1 || ... || k_n) mod the curve order.  Its other half is the hash-based key made from
+// TH("authority/v0/everyday-hash", k_1 || c_1 || ... || k_n || c_n), c_i the chain codes that come with the k_i: who
+// breaks the curve has the private key, but not the chain codes.  Owner keys (and only they) can
 // come from the slot's old seed instead of its current one: 'old' says which, always given explicitly.
 bool authority_owner_pubkey(uint8_t slot, bool old, uint32_t wallet, const char* context, size_t context_len, uint8_t pubkey[AUTH_PUBKEY_LEN]);
-bool authority_everyday_pubkey(
-    uint32_t wallet, uint32_t generation, const char* context, size_t context_len, uint8_t pubkey[AUTH_PUBKEY_LEN]);
+bool authority_everyday_key(
+    uint32_t wallet, uint32_t generation, const char* context, size_t context_len, uint8_t everyday[AUTH_EVERYDAY_LEN]);
 bool authority_watchonly(uint8_t slot,
     uint32_t wallet, uint8_t chain_code[AUTH_CHAIN_CODE_LEN], uint8_t pubkey[AUTH_EC_PUBKEY_LEN]);
 bool authority_everyday_branch(uint8_t slot,

@@ -82,8 +82,6 @@ static inline const char* value_heading(const auth_request_t* r)
         return "Replace for";
     case AUTH_REQ_SIGNUP:
         return "Create an account at";
-    case AUTH_REQ_CHAIN:
-        return "Register a sign-in chain at";
     case AUTH_REQ_CONTACT:
         return r->address ? "Set contact address at" : "Remove contact address at";
     case AUTH_REQ_SWAP: {

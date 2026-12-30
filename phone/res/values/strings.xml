@@ -35,7 +35,7 @@
     <string name="without">Without a device</string>
     <string name="without_text">This phone gets your everyday key. With it you sign in at sites and make your passwords, as you would with a device.</string>
     <string name="without_cannot">What this phone can\'t do then</string>
-    <string name="without_1">It can\'t make a new account at a site. You need the computer for that.</string>
+    <string name="without_1">It can\'t make a new account at a site by itself. You enter the words of your seed for that each time.</string>
     <string name="without_2">It can\'t replace the everyday key when somebody else may have it. You do that on a computer, and may need the words of your seed there.</string>
     <string name="without_3">It can\'t make a password that only a device can make.</string>
     <string name="without_4">No device carries your list of sites to the computer and back. You do that with a code or a file.</string>
@@ -128,6 +128,13 @@
     <!-- a site asks the key to sign in -->
     <string name="sign_in">Sign in to %1$s?</string>
     <string name="sign_in_text">This phone signs you in with its everyday key. You don\'t need the device.</string>
+    <string name="sign_up">Make an account at %1$s?</string>
+    <string name="sign_up_device">Your owner key makes the account, so you approve this on the device.</string>
+    <string name="sign_up_words">Your owner key makes the account, and this phone doesn\'t keep that one. It needs the words of your seed for it.</string>
+    <string name="sign_up_number">Everyday key number %1$d</string>
+    <string name="sign_up_soon">The site waits five minutes for the answer.</string>
+    <string name="sign_up_why">Plug in the device to approve the account.</string>
+    <string name="words_account">They make the account at %1$s. The phone forgets them again after that.</string>
     <string name="sign_in_yes">Sign in</string>
     <string name="sign_in_back">You\'ll go back to %1$s afterwards.</string>
     <string name="sign_in_onion">This is an onion address. Only answer in the browser that goes through Tor, or others can see which one you use.</string>
@@ -336,7 +343,9 @@
     <string name="trouble_lock_seeds">This file was locked with seeds that the device doesn\'t have, or no longer has together. If one was replaced, the device needs to still have the old one.</string>
     <string name="trouble_newer_ask">The app asked in a way that this one doesn\'t know. Update both apps.</string>
     <string name="trouble_not_a_link">A page asked for something this app does not understand. Nothing was signed.</string>
-    <string name="trouble_elsewhere">Making an account and changing its contact address take the device. Do that on the computer.</string>
+    <string name="trouble_elsewhere">This phone can\'t change the contact address of an account. Do that on the computer.</string>
+    <string name="trouble_long_answer">The answer is too long for a browser on a phone. Do this on the computer.</string>
+    <string name="trouble_several_seeds">Your account needs more than one seed to sign for it. Make it on the computer.</string>
     <string name="trouble_no_browser">That browser could not be opened.</string>
     <string name="trouble_damaged">What the device says keeps arriving damaged. Try another cable.</string>
     <string name="trouble_bad_answer">The device answered with something this app does not know. One of the two may be too old.</string>
@@ -371,5 +380,6 @@
     <string name="trouble_not_kept">It could not be kept on this phone. %1$s</string>
     <string name="trouble_file">That file could not be read or written.</string>
     <string name="trouble_camera">The camera cannot be used. Allow it for Allodial Key in Android\'s settings.</string>
+    <string name="trouble_signed_wrong">The signature didn\'t come out right. Try again.</string>
     <string name="trouble_inside">Something in this app went wrong. %1$s</string>
 </resources>

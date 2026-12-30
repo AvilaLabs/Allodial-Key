@@ -43,9 +43,10 @@ it in and choose **Set up a new device**. It shows you the words of a new seed a
 and then it asks if this phone may have the everyday key. The seed is made on the device and the phone
 never sees it. To put the software on a board you need a computer.
 
-**Without a device** the phone can still sign you in and make your passwords. It can't make an account
-at a site, replace the everyday key or make a device-only password, and nothing carries the list for
-you. The app tells you this before you choose it. There are two ways to do it.
+**Without a device** the phone can still sign you in and make your passwords. To make an account at
+a site it needs the words of your seed each time (section 4). It can't replace the everyday key or
+make a device-only password, and nothing carries the list for you. The app tells you this before you
+choose it. There are two ways to do it.
 
 If your seed is on a computer ([DESIGN.md](DESIGN.md) section 4), choose **Connect a phone** there and
 enter the password of the seed. The computer shows a code, for two minutes at most. When the phone has
@@ -119,8 +120,18 @@ name and asks if you want to sign in there. If you say yes, the everyday key sig
 opens in your browser again, signed in. You don't need the device for this, even if you made the
 account on the computer. If you have several browsers, the app asks which one it's for.
 
-To make a new account you still need the computer and the device. The same goes for telling a site
-that you replaced the everyday key, and until it's been told it won't know the phone's new key.
+You can make a new account from the phone too. The app shows you the site's name and the number of
+your everyday key, and then the owner key has to sign. If you have a device, you plug it in and
+approve the account there, as you would on a computer. If you don't, you type the words of your seed,
+the phone signs with them and forgets them again. That only works with one seed. The site gives you
+five minutes for all this, so have the device or the words ready. After that you start again on its
+page.
+
+You still need the computer to change an account's contact address and to tell a site that you replaced
+the everyday key. Until it's been told, it won't know the phone's new key.
+
+Your browser's history keeps the answer that the app sent through it. Nobody can sign in with it, but
+it shows which site it was for and your public key there.
 
 We've tried this in Chrome on the emulator, and not yet in other browsers or on a real phone. How it
 works and what can go wrong is in [PROTOCOL.md](PROTOCOL.md) section 9.

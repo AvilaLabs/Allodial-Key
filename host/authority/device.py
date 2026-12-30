@@ -1023,7 +1023,7 @@ class Device:
         check(context, message)  # don't send what the device must refuse anyway
         if P.statement_start(message):
             raise MessageError('this is a protocol statement: the device signs it only through '
-                               'signup, chain, contact, swap or move, which build it from its own keys')
+                               'signup, contact, swap or move, which build it from its own keys')
         mh = message_hash(context, message)
         if screen.pages(screen.SIGN, wallet=wallet, context=context, message=message, hash32=mh,
                         **self._shown(slots, old)) is None:
@@ -1043,23 +1043,26 @@ class Device:
             raise MessageError('invalid generation')
 
         def expect_id(reply):
-            epk = reply.get('everyday_pubkey') if isinstance(reply, dict) else None
-            if not (isinstance(epk, bytes) and is_xonly_pubkey(epk)):
-                raise DeviceError(0, 'bad everyday key in reply')
-            return replace_hash(context, generation, epk)
+            return replace_hash(context, generation, self._everyday(reply))
 
         params = dict(self._base(wallet), context=context, generation=generation)
         reply, sigs = self._owner_signature('authority_replace', params, expect_id, expect_pubkey,
                                             expect_hash_pubkey, slots, old=old)
-        return reply['everyday_pubkey'], self._out(sigs)
+        return self._everyday(reply), self._out(sigs)
 
     @staticmethod
-    def _account_keys(reply, n: int, m: int, listed: bool) -> tuple:
+    def _everyday(reply) -> bytes:
+        """Both halves of the everyday key that the device made and names in its reply"""
+        both = [reply.get(f) for f in ('everyday_pubkey', 'everyday_hash')] if isinstance(reply, dict) else [None]
+        if not all(isinstance(k, bytes) and len(k) == 32 for k in both) or not is_xonly_pubkey(both[0]):
+            raise DeviceError(0, 'bad everyday key in reply')
+        return b''.join(both)
+
+    @classmethod
+    def _account_keys(cls, reply, n: int, m: int, listed: bool) -> tuple:
         """(key set, everyday key) of an account the device makes or moves: the key set is made here, from the key pairs
         the device reports, which are left in reply['all_keys']."""
-        epk = reply.get('everyday_pubkey') if isinstance(reply, dict) else None
-        if not (isinstance(epk, bytes) and is_xonly_pubkey(epk)):
-            raise DeviceError(0, 'bad keys in reply')
+        epk = cls._everyday(reply)
         keys = [(a, b) for a, b in reply['keys']] if listed else [(reply['pubkey'], reply['hash_pubkey'])]
         if len(keys) != n or listed and reply.get('threshold') != m or not all(
                 isinstance(a, bytes) and is_xonly_pubkey(a) and isinstance(b, bytes) and len(b) == hashsig.PK_LEN
@@ -1097,7 +1100,7 @@ class Device:
         reply, sigs = self._owner_signature('authority_signup', params,
                                             lambda r: message_hash(context, statement(r)),
                                             expect_pubkey, expect_hash_pubkey, slots, listed=n > 1)
-        return SignupResult(reply['all_keys'], m, reply['the_key_set'], reply['everyday_pubkey'], sigs)
+        return SignupResult(reply['all_keys'], m, reply['the_key_set'], self._everyday(reply), sigs)
 
     def move(self, context: str, old_key_set: bytes, generation: int, sequence: int, wallet: int = 0, slots=None, old_slots=(),
              key_set_info=None, old_keys=None) -> MoveResult:
@@ -1139,37 +1142,8 @@ class Device:
         except KeyMismatch as e:
             raise KeyMismatch('key', [olds.index(signers[i]) for i in e.signers]) from None
         by = dict(zip(signers, sigs))
-        return MoveResult(reply['all_keys'], m, reply['the_key_set'], reply['everyday_pubkey'],
+        return MoveResult(reply['all_keys'], m, reply['the_key_set'], self._everyday(reply),
                           [by[s] for s in slots], [by[s] for s in olds])
-
-    def chain(self, context: str, generation: int, series: int, length: int, wallet: int = 0,
-              expect_pubkey: bytes = None, expect_hash_pubkey: bytes = None, slots=ONE_SEED, old=()):
-        """Register a sign-in chain: the device derives the everyday key for (generation, context), the chain
-        from it (docs/PROTOCOL.md section 6) and its anchor, and signs the statement naming them.  Returns
-        (anchor, OwnerSignature or list); the caller compares the anchor with the one it computes from the same key."""
-        if not context_valid(context):
-            raise MessageError('invalid context')
-        if not (isinstance(generation, int) and 0 <= generation <= P.GENERATION_MAX):
-            raise MessageError('invalid generation')
-        if not (isinstance(series, int) and 0 <= series <= P.DEVICE_SEQUENCE_MAX):
-            raise MessageError('invalid series')
-        if not (isinstance(length, int) and 1 <= length <= P.CHAIN_LENGTH_MAX):
-            raise MessageError('invalid length')
-
-        def statement(reply):
-            anchor = reply.get('anchor') if isinstance(reply, dict) else None
-            if not (isinstance(anchor, bytes) and len(anchor) == 32):
-                raise DeviceError(0, 'bad anchor in reply')
-            return P.chain_statement(generation, series, anchor, length)
-
-        if screen.pages(screen.CHAIN, wallet=wallet, generation=generation, context=context, series=series,
-                        length=length, hash32=bytes(32), **self._shown(slots, old)) is None:
-            raise MessageError('the device cannot show this request')
-        params = dict(self._base(wallet), context=context, generation=generation, series=series, length=length)
-        reply, sigs = self._owner_signature('authority_chain', params,
-                                            lambda r: message_hash(context, statement(r)),
-                                            expect_pubkey, expect_hash_pubkey, slots, old=old)
-        return reply['anchor'], self._out(sigs)
 
     def contact(self, context: str, address: str, sequence: int, wallet: int = 0, expect_pubkey: bytes = None,
                 expect_hash_pubkey: bytes = None, slots=ONE_SEED, old=()):

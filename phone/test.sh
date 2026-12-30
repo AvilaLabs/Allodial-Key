@@ -10,7 +10,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT/classes" "$OUT/files" "$OUT/device"
 javac --release 17 -Xlint:all,-serial -Werror -d "$OUT/classes" "$HERE"/src/org/avilalabs/allodialkey/core/*.java \
     "$HERE"/debug/org/avilalabs/allodialkey/TcpLine.java "$HERE"/tests/*.java
-native "${CC:-gcc}" "$OUT/liballodialkey.so" -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux"
+native "${CC:-gcc}" "$OUT/liballodialkey.so" -DALLODIAL_TESTS -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux"
 run() { java -Xmx512m "-Djava.library.path=$OUT" -cp "$OUT/classes" "org.avilalabs.allodialkey.core.$1" "${@:2}"; }
 if [ "${1:-}" = device ]; then
     for seeds in 1 3; do

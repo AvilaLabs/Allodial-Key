@@ -127,7 +127,7 @@ class Program:
             if not branches:
                 raise SetupError(f'The inbox still has everyday key number {g + 1}, which this computer does not have.')
             holder.kept[g] = branches
-            keys[g] = holder.everyday_seckey(self.domain, g).hex()
+            keys[g] = holder.everyday_key(self.domain, g).private.hex()
         return self.call('yours', record=record, keys=keys)
 
     def close(self):
@@ -206,4 +206,4 @@ def key_from_device(dev, home: str, store, program: Program, generation: int):
     """An everyday key from before, for mail that came under it; the program keeps it, sealed."""
     holder, _ = _holder(dev, home, store)
     program.call('yours', record=holder.known[program.domain], keys={
-        generation: holder.everyday_seckey(program.domain, generation).hex()})
+        generation: holder.everyday_key(program.domain, generation).private.hex()})

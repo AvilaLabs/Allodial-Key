@@ -169,9 +169,9 @@ class DeviceTests(unittest.TestCase):
             with self.subTest(wallet=w, generation=g):
                 cc, k = self.dev.get_everyday(g, w)
                 self.assertEqual((cc, k), K.everyday_branch(SEED, w, g))
-                ek = K.everyday_seckey_from_branch(cc, k, 'bank.example')
-                self.assertEqual(xonly_pubkey(ek), K.everyday_pubkey(SEED, w, g, 'bank.example'))
-                self.assertNotEqual(xonly_pubkey(ek), K.owner_pubkey(SEED, w, 'bank.example'))
+                ek = K.EverydayKey.of([(cc, k)], 'bank.example')
+                self.assertEqual(ek.public, K.everyday_pubkey(SEED, w, g, 'bank.example'))
+                self.assertNotEqual(ek.public[:32], K.owner_pubkey(SEED, w, 'bank.example'))
 
     def test_passkeys_match_reference(self):
         ids = [check_passkey(self, self.dev, s, PK.secret([SEED], w, s), w)
@@ -248,17 +248,9 @@ class DeviceTests(unittest.TestCase):
                            BAD_PARAMETERS)
             self.rpc_error('authority_signup', {'context': 'a', 'generation': g, 'challenge': bytes(16),
                                                 'ae_host_commitment': hc}, BAD_PARAMETERS)
-            self.rpc_error('authority_chain', {'context': 'a', 'generation': g, 'series': 1, 'length': 3,
-                                               'ae_host_commitment': hc}, BAD_PARAMETERS)
         for field, value in (('sequence', 2**20 + 1), ('sequence', 2**63 - 1)):
             self.rpc_error('authority_contact', {'context': 'a', 'address': 'me@x', field: value,
                                                  'ae_host_commitment': hc}, BAD_PARAMETERS)
-        for series in (2**20 + 1, 2**63 - 1):
-            self.rpc_error('authority_chain', {'context': 'a', 'generation': 0, 'series': series, 'length': 3,
-                                               'ae_host_commitment': hc}, BAD_PARAMETERS)
-        for length in (0, 10001, 2**32):
-            self.rpc_error('authority_chain', {'context': 'a', 'generation': 0, 'series': 1, 'length': length,
-                                               'ae_host_commitment': hc}, BAD_PARAMETERS)
         self.dev.get_everyday(1023)          # the most is still given
 
     # -- owner signatures --------------------------------------------------
@@ -308,7 +300,7 @@ class DeviceTests(unittest.TestCase):
                     params['wallet'] = w
                 reply, sig = self.exchange('authority_replace', params, w, ctx, K.replace_hash(ctx, g, new),
                                            os.urandom(32))
-                self.assertEqual(reply['everyday_pubkey'], new)
+                self.assertEqual((reply['everyday_pubkey'], reply['everyday_hash']), (new[:32], new[32:]))
                 opk, hpk = K.owner_pubkey(SEED, w, ctx), K.owner_hash_key(SEED, w, ctx).public
                 self.assertTrue(verify_owner_replace(opk, hpk, ctx, g, new, *sig))
                 self.assertFalse(verify_owner_replace(opk, hpk, ctx, g + 1 if g < 1023 else 0, new, *sig))
@@ -323,18 +315,19 @@ class DeviceTests(unittest.TestCase):
         _, owner_hash = self.dev.get_owner_keys(ctx)        # ...with the owner's hash-based key
         bcc, bk = self.dev.get_everyday(0)
         old_sk = K.everyday_seckey_from_branch(bcc, bk, ctx)
-        old_pk = xonly_pubkey(old_sk)
-        current = old_pk  # what the verifier accepts day to day
+        old_pk = K.everyday_pubkey(SEED, 0, 0, ctx)
+        current = xonly_pubkey(old_sk)  # what the verifier accepts day to day
         msg = 'Log in at 09:00'
         self.assertTrue(verify(current, ctx, msg, schnorr_sign(message_hash(ctx, msg), old_sk, os.urandom(32))))
 
         new_pk, rsig = self.dev.replace(ctx, 1, expect_pubkey=owner, expect_hash_pubkey=owner_hash)
         self.assertTrue(verify_owner_replace(owner, owner_hash, ctx, 1, new_pk, *rsig))
-        current = new_pk
+        current = new_pk[:32]
         self.assertFalse(verify(current, ctx, msg, schnorr_sign(message_hash(ctx, msg), old_sk, os.urandom(32))))
         ncc, nk = self.dev.get_everyday(1)
         new_sk = K.everyday_seckey_from_branch(ncc, nk, ctx)
-        self.assertEqual(xonly_pubkey(new_sk), new_pk)
+        self.assertEqual(xonly_pubkey(new_sk), current)
+        self.assertEqual(K.EverydayKey.of([(ncc, nk)], ctx).public, new_pk)
         self.assertTrue(verify(current, ctx, msg, schnorr_sign(message_hash(ctx, msg), new_sk, os.urandom(32))))
         # The leaked branch cannot forge the replacement: only the owner key can
         forged = schnorr_sign(K.replace_hash(ctx, 2, old_pk), old_sk, os.urandom(32))

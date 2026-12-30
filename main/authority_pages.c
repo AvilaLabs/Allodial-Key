@@ -474,14 +474,6 @@ static void walk(walk_t* w, const auth_request_t* r)
         emit(w, "Confirm", "Create the account?\nID %s", id);
         return;
     }
-    case AUTH_REQ_CHAIN:
-        emit_value(w, "Sign-in Chain", "Register a sign-in chain at", r->context, r->context_len);
-        emit_wallet(w, "Sign-in Chain", r->wallet);
-        emit(w, "Sign-in Chain", "Series #%u,\nlength %u,\neveryday key\ngeneration #%u", (unsigned)r->series,
-            (unsigned)r->length, (unsigned)r->generation);
-        emit_signers(w, "Signing", r);
-        emit(w, "Confirm", "Register the chain?\nID %s", id);
-        return;
     case AUTH_REQ_CONTACT:
         emit_value(w, "Contact", r->address ? "Set contact address at" : "Remove contact address at", r->context,
             r->context_len);
@@ -612,7 +604,6 @@ static bool request_ok(const auth_request_t* r)
     switch (r->kind) {
     case AUTH_REQ_SIGN:
     case AUTH_REQ_REPLACE:
-    case AUTH_REQ_CHAIN:
     case AUTH_REQ_CONTACT:
     case AUTH_REQ_SWAP:
         if (!signers_ok(r)) {
@@ -660,7 +651,6 @@ static bool request_ok(const auth_request_t* r)
         return r->context && r->message;
     case AUTH_REQ_SHARE_KEY:
     case AUTH_REQ_REPLACE:
-    case AUTH_REQ_CHAIN:
     case AUTH_REQ_PASSWORD:
     case AUTH_REQ_MOVE:
     case AUTH_REQ_PASSKEY_NEW:

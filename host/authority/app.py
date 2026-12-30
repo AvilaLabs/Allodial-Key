@@ -51,7 +51,7 @@ this page, and the browser only waits for the answer.  Its browser extension
 the app to be open.
 
 State.  Approving sign-up, sign-in or a contact address changes nothing the
-holder keeps (no chain step, no new generation) except, at sign-up, the
+holder keeps (no new generation) except, at sign-up, the
 record of the account at that site (public keys: the account is named by the
 hash-based key too, which only the device can derive), kept with --device in
 the CLI's protocol-N.json in --home.  The software holder starts at
@@ -211,7 +211,7 @@ class HolderApp:
         return entry[1]
 
     def sign(self, request: dict) -> dict:
-        info = {'context': request['context'], 'challenge': request.get('challenge'), 'cutoff': None}
+        info = {'context': request['context'], 'challenge': request.get('challenge')}
         with self.signing:
             holder, close = self.make_holder()
             try:
