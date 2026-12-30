@@ -525,6 +525,46 @@
    "public_key": "7bdd11e5fdf7c226b6979ad712b9fe18d56b3cdcd5465c7a5f6cfd0a44a8a30ef4906ee8acbc1f104190f3fec8a1677a8e338e0b7a666038ca53c03ce5f115a9"
   }
  ],
+ "everyday_passkeys": [
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "generation": 0,
+   "site": "shop.example",
+   "salt": "000102030405060708090a0b0c0d0e0f",
+   "secret": "e2d3dc94a0979266e63107d07901307f297a2d6aeffb37b949b38f902bc3ec09",
+   "id": "000102030405060708090a0b0c0d0e0f0f0ee6251d610c58ceb3165aa33c42d0",
+   "private_key": "96867ba0ccc5c84884c9e419fefb0ee6d3c68f24dc64837c85575bd58b70357c",
+   "public_key": "66240e2f5ba28a642a643e883683950372bf7022fbae9720f0da4ff87290368a57183fff68f2c5b2b08a4b6a3de3aa2732c0b7eba3b2af8fd9cf4cf0506cfdb2"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "generation": 1,
+   "site": "mail.example",
+   "salt": "000102030405060708090a0b0c0d0e0f",
+   "secret": "2e427269f04a4e399970111f7f591e927770ac39bdd5bb539fc32f0a482168f4",
+   "id": "000102030405060708090a0b0c0d0e0f14d6c6bf53051ab79f41939494fe37b7",
+   "private_key": "39d09b576b87a9c9c00cbe5ac7630c34671e7f22edd968270acf90c4f0e42ce2",
+   "public_key": "7d6dc7c6ed4418fad804d0744a5f60ba0a638985e153a3ac9be32dc23ab60329205f840a1d3fe00ad5b95e6aae875c162f22ddca7b6dcdaa24e3f1b742f72284"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+   ],
+   "generation": 0,
+   "site": "shop.example",
+   "salt": "000102030405060708090a0b0c0d0e0f",
+   "secret": "4b69a211995934058534f6f39eacea819e931aaafab81276ac8d05c972aeadf2",
+   "id": "000102030405060708090a0b0c0d0e0f6a0d873123a3a8fb476c1aa52057e05f",
+   "private_key": "28a4e7e3380e0831d624ca4599263a35729075106c6bb700f55979de4c127f52",
+   "public_key": "b759844a50b56cfaabe0f06b535ef1a20bf9936054347a0598e6ebecfd94b7ef70a922dd287354783ee25c7158ac634f26c297952392e62f638a82895b582641"
+  }
+ ],
  "public_accounts": [
   {
    "words": [

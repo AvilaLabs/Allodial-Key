@@ -18,7 +18,7 @@ An entry:
 
 A passkey (docs/PASSKEYS.md) is an entry of its own kind: its id and site, the `user` number the site gave the account,
 which a sign-in has to bring and the seed cannot give again, the login, `generation`, `seeds` and `of` when it was made,
-and `changed` and `gone` as above.
+and `changed` and `gone` as above.  One made from the everyday key also has `kind`, "everyday".
 """
 
 import base64
@@ -119,8 +119,13 @@ def _hex(v, least: int, most: int) -> str:
     return v
 
 
+def kind_of(passkey: dict) -> str:
+    return passkey.get('kind', DEVICE)
+
+
 def _passkey(d) -> dict:
-    if set(d) != {'id', 'site', 'user', 'login', 'generation', 'seeds', 'of', 'changed', 'gone'} or not context_valid(d['site']) \
+    if set(d) - {'kind'} != {'id', 'site', 'user', 'login', 'generation', 'seeds', 'of', 'changed', 'gone'} \
+            or d.get('kind', EVERYDAY) != EVERYDAY or not context_valid(d['site']) \
             or clean_login(d['login']) != d['login'] or not isinstance(d['gone'], bool):
         raise ValueError('passkey')
     _hex(d['id'], passkeys.ID, passkeys.ID)
@@ -209,7 +214,7 @@ def _rank(e: dict) -> tuple:
 
 
 def _passkey_rank(e: dict) -> tuple:
-    text = f'{e["site"]}\n{e["user"]}\n{e["login"]}\n{e["generation"]}|{e["seeds"]}|{e["of"]}'
+    text = f'{e["site"]}\n{e["user"]}\n{e["login"]}\n{e["generation"]}|{e["seeds"]}|{e["of"]}' + ('|everyday' if 'kind' in e else '')
     return e['changed'], not e['gone'], hashlib.sha256(text.encode()).digest()
 
 
@@ -360,18 +365,18 @@ class Sites:
         self.entries[e['id']] = e
         return e
 
-    def add_passkey(self, passkey_id: bytes, site: str, user: bytes, login: str, now: Now) -> dict:
-        """One the device has just made.  An earlier one of the same account is of no more use in the list: a site asks for
-        it by its id if it wants it, and that is enough."""
+    def add_passkey(self, passkey_id: bytes, site: str, user: bytes, login: str, now: Now, kind: str = DEVICE) -> dict:
+        """One that was just made.  An earlier one of the same account and kind is of no more use in the list: a site asks
+        for it by its id if it wants it, and that is enough."""
         if len([e for e in self.passkeys.values() if not e['gone']]) >= PASSKEYS_MAX or len(self.passkeys) >= 2 * PASSKEYS_MAX:
             raise SitesError('The list has no room for another passkey.')
         for e in self.shown_passkeys():
-            if e['site'] == site and e['user'] == user.hex():
+            if (e['site'], e['user'], kind_of(e)) == (site, user.hex(), kind):
                 self.remove_passkey(e['id'])
         self.generation = max(self.generation, now.generation)
         login = ' '.join(''.join(c if _prints(c) else ' ' for c in login).split())[:LOGIN_MAX].strip()   # the site's own words
-        e = _later(_passkey({'id': passkey_id.hex(), 'site': site, 'user': user.hex(), 'login': login, **now.how(DEVICE),
-                             'changed': 0, 'gone': False}), self.generation)
+        e = _later(_passkey({'id': passkey_id.hex(), 'site': site, 'user': user.hex(), 'login': login, **now.how(kind),
+                             'changed': 0, 'gone': False, **({'kind': EVERYDAY} if kind == EVERYDAY else {})}), self.generation)
         self.passkeys[e['id']] = e
         return e
 

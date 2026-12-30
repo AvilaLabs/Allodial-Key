@@ -85,7 +85,8 @@ function begin(request, make) {
         'cross-platform', props: d.extensions.credProps === true })
   } else {
     // that it names some, and that none can be ours, is not the same as that it names none
-    Object.assign(ask, { ask: 'use', ids: ids(d.allowCredentials).slice(0, 200), sure: false })
+    Object.assign(ask, { ask: 'use', ids: ids(d.allowCredentials).slice(0, 200), sure: false,
+      check: d.userVerification === 'required' })
   }
   arrive({ id, make, ask, site, origin: from.origin, says: { is: 'wait' },
     other: make && algorithms.length > 0 && !algorithms.some(p => p.alg === ES256),

@@ -63,7 +63,8 @@ def _combine(secrets: list) -> bytes:
     return secrets[0] if len(secrets) == 1 else tagged_hash(MULTI_TAG, b''.join(secrets))
 
 
-def _below(branch, path: list) -> bytes:
+def below(branch, path: list) -> bytes:
+    """The secret at a path of hardened steps below an everyday branch."""
     chain, secret = branch
     k = int.from_bytes(secret, 'big')
     if not 0 < k < K.N or len(chain) != 32 or len(secret) != 32:
@@ -76,7 +77,7 @@ def _below(branch, path: list) -> bytes:
 def everyday_key(branches, site: str, number: int = 0) -> bytes:
     """What an everyday password is written from: `branches` are the everyday branches, one per seed."""
     path = _path(site, number)
-    return _combine([_below(b, path) for b in branches])
+    return _combine([below(b, path) for b in branches])
 
 
 def device_key(seeds, identity: int, site: str, number: int = 0) -> bytes:
@@ -88,7 +89,7 @@ def device_key(seeds, identity: int, site: str, number: int = 0) -> bytes:
 def list_key(branches) -> bytes:
     """What the list of sites is sealed with."""
     path = [i | K.HARDENED for i in K.name_words(LIST_TAG, '')]
-    return _combine([_below(b, path) for b in branches])
+    return _combine([below(b, path) for b in branches])
 
 
 def key_id(branches) -> str:

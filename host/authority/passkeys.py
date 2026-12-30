@@ -7,7 +7,14 @@ browsers and sites expect it.
   key = TH("authority/v0/passkey/key", b || salt), on NIST's P-256
 
 With several seeds b is TH("authority/v0/passkey/multi", k1 || ... || kn).  The device does this by
-itself, and secret() and key_of() are for a seed on this computer, and so that the tests can check the device."""
+itself, and secret() and key_of() are for a seed on this computer, and so that the tests can check the device.
+
+There is a second, weaker kind, for a phone without its device.  It comes from the everyday key, so whoever has that can use
+it.  All its tags are its own (EVERYDAY), and so is its place in the tree:
+
+  m/P'/w'/1'/g'/s0'/s1'/s2'/s3'   b, everyday_secret()
+
+An id says which of the two it is only to somebody who has b."""
 
 import base64
 import hashlib
@@ -15,40 +22,52 @@ import json
 import re
 
 from . import keys as K
+from . import passwords
 from .message import context_valid
 from .p256 import ORDER
 from .secp import tagged_hash
 
-SITE_TAG = 'authority/v0/passkey/site'
-MULTI_TAG = 'authority/v0/passkey/multi'
-ID_TAG = 'authority/v0/passkey/id'
-KEY_TAG = 'authority/v0/passkey/key'
+DEVICE, EVERYDAY = 'authority/v0/passkey/', 'authority/v0/everyday-passkey/'
 BRANCH = 4
 SALT, ID, DATA = 16, 32, 37
 IDS_MAX = 32                # that the device looks at in one request
 ES256 = -7                  # the one kind of signature made here, by the number sites ask for it with
 FLAGS = 0x1d                # present, verified by the PIN, can be backed up and is.  With a new key also 0x40
+UNCHECKED = 0x19            # the same, but nobody has checked who is there
 CREATE, GET = 'webauthn.create', 'webauthn.get'
 
 
 def secret(seeds, identity: int, site: str) -> bytes:
     if not context_valid(site) or not 1 <= len(seeds) <= K.SLOTS_MAX:
         raise ValueError('bad site or seeds')
-    path = [i | K.HARDENED for i in (K.PURPOSE, K._index(identity, 'wallet'), BRANCH, *K.name_words(SITE_TAG, site))]
+    path = [i | K.HARDENED for i in (K.PURPOSE, K._index(identity, 'wallet'), BRANCH, *K.name_words(DEVICE + 'site', site))]
     keys = [K.derive(s, path)[0].to_bytes(32, 'big') for s in seeds]
-    return keys[0] if len(keys) == 1 else tagged_hash(MULTI_TAG, b''.join(keys))
+    return keys[0] if len(keys) == 1 else tagged_hash(DEVICE + 'multi', b''.join(keys))
 
 
-def id_of(b: bytes, salt: bytes) -> bytes:
+def everyday_secret(branches, site: str) -> bytes:
+    """The b of the weaker kind.  `branches` are the everyday branches, one per seed."""
+    if not context_valid(site) or not 1 <= len(branches) <= K.SLOTS_MAX:
+        raise ValueError('bad site or branches')
+    path = [i | K.HARDENED for i in K.name_words(EVERYDAY + 'site', site)]
+    keys = [passwords.below(branch, path) for branch in branches]
+    return keys[0] if len(keys) == 1 else tagged_hash(EVERYDAY + 'multi', b''.join(keys))
+
+
+def id_of(b: bytes, salt: bytes, kind: str = DEVICE) -> bytes:
     if len(b) != 32 or len(salt) != SALT:
         raise ValueError('bad salt')
-    return salt + tagged_hash(ID_TAG, b + salt)[:ID - SALT]
+    return salt + tagged_hash(kind + 'id', b + salt)[:ID - SALT]
 
 
-def key_of(b: bytes, passkey_id: bytes) -> int:
-    if id_of(b, passkey_id[:SALT]) != passkey_id:
+def is_of(b: bytes, passkey_id: bytes, kind: str = DEVICE) -> bool:
+    return len(passkey_id) == ID and id_of(b, passkey_id[:SALT], kind) == passkey_id
+
+
+def key_of(b: bytes, passkey_id: bytes, kind: str = DEVICE) -> int:
+    if not is_of(b, passkey_id, kind):
         raise ValueError('not a passkey of these seeds')
-    d = int.from_bytes(tagged_hash(KEY_TAG, b + passkey_id[:SALT]), 'big')
+    d = int.from_bytes(tagged_hash(kind + 'key', b + passkey_id[:SALT]), 'big')
     if not 0 < d < ORDER:
         raise ValueError('no key: the device takes another salt')
     return d
@@ -73,9 +92,9 @@ def client_data(kind: str, challenge: str, origin: str, crossed: bool) -> bytes:
                       separators=(',', ':')).encode()
 
 
-def use_data(site: str) -> bytes:
+def use_data(site: str, flags: int = FLAGS) -> bytes:
     """The authenticator data of a sign-in.  Nobody counts them, so the number is 0."""
-    return hashlib.sha256(site.encode()).digest() + bytes([FLAGS]) + bytes(4)
+    return hashlib.sha256(site.encode()).digest() + bytes([flags]) + bytes(4)
 
 
 def _public(pubkey: bytes) -> bytes:

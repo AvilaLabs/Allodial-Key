@@ -139,8 +139,8 @@ def rows(sites, now) -> list:
     """What the program shows of each entry.  No password, and not how one is made."""
     out = [{'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': e['now']['kind'], 'changed': e['changed'] & S.ENDLESS,
             'changing': bool(e['before']), 'old': S.Sites.is_due(e, now) and not e['before'], 'passkey': False} for e in sites.shown()]
-    out += [{'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': S.DEVICE, 'changed': e['changed'] & S.ENDLESS,
-             'changing': False, 'old': now.is_old(e, S.DEVICE), 'passkey': True} for e in sites.shown_passkeys()]
+    out += [{'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': S.kind_of(e), 'changed': e['changed'] & S.ENDLESS,
+             'changing': False, 'old': now.is_old(e, S.kind_of(e)), 'passkey': True} for e in sites.shown_passkeys()]
     return sorted(out, key=lambda r: (r['site'], r['login'], r['passkey']))
 
 

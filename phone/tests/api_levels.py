@@ -23,16 +23,21 @@ def since(name, member):
     return min(found + [s for a in above if a in classes and (s := since(a, member)) is not None], default=None)
 
 
+# Classes that only a later Android opens, or that others ask for only there (Passkeys.state())
+LATER = {'org/avilalabs/allodialkey/' + c: 34 for c in ('PasskeyOffer', 'PasskeyActivity', 'Passkeys')}
 text = subprocess.run([dexdump, '-d', dex], capture_output=True, text=True, check=True).stdout
-used = set(re.findall(r'L([\w/$]+);\.([\w<>$]+):(\([^ ]*|[^ ]+)', text))
-bad = []
-for name, member, kind in sorted(used):
-    if name not in classes:
-        continue
-    s = since(name, member + kind if kind.startswith('(') else member)
-    if s is None and kind.startswith('('):
-        s = classes[name][0] if member == '<init>' else None
-    if (s is None or s > int(level)) and f'{name}.{member}' not in KNOWN:
-        bad.append(f'{name}.{member}{kind}: {s}')
-print(f'{len(used)} uses, {len(bad)} not on Android API {level}')
+bad, uses = [], 0
+for part in re.split(r"Class descriptor +: 'L", text)[1:]:
+    own = part.partition(';')[0]
+    level_here = max(int(level), LATER.get(own.partition('$')[0], 0))
+    for name, member, kind in sorted(set(re.findall(r'L([\w/$]+);\.([\w<>$]+):(\([^ ]*|[^ ]+)', part))):
+        uses += 1
+        if name not in classes:
+            continue
+        s = since(name, member + kind if kind.startswith('(') else member)
+        if s is None and kind.startswith('('):
+            s = classes[name][0] if member == '<init>' else None
+        if (s is None or s > level_here) and f'{name}.{member}' not in KNOWN:
+            bad.append(f'{own}: {name}.{member}{kind}: {s}')
+print(f'{uses} uses, {len(bad)} not on Android API {level}')
 sys.exit('\n'.join(bad) if bad else 0)

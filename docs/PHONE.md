@@ -137,7 +137,14 @@ We've tried this in Chrome on the emulator, and not yet in other browsers or on 
 works and what can go wrong is in [PROTOCOL.md](PROTOCOL.md) section 9.
 
 
-## 5. Allodial Drive and Messages
+## 5. Passkeys
+
+If you have a device, it can make and use passkeys for pages in Chrome on your phone, on Android 14 or
+later. You plug it in each time. The phone can also make a weaker kind by itself, which opens for
+whoever opens your phone. Both are described in [PASSKEYS.md](PASSKEYS.md), sections 7 and 8.
+
+
+## 6. Allodial Drive and Messages
 
 These two apps can ask this one for something. Drive gets the key it encrypts your files with, the one
 that Allodial Suite gets on a computer, and Messages can have your device sign for a conversation. The
@@ -149,13 +156,13 @@ nothing, and doesn't learn whether there's a key on this phone. What they can as
 [PROTOCOL.md](PROTOCOL.md) section 14.
 
 
-## 6. When it goes wrong
+## 7. When it goes wrong
 
 If you lose the phone, replace the everyday key on the computer, remove the phone there, and change
 the everyday passwords. Until you do, anyone who can open the phone's lock has all of them. That
 includes somebody who knows your lock code, and a program that you allowed to use Android's
 accessibility service, because it can read the screen and press buttons. They can't get the owner
-keys, the seed or the device-only passwords, because those aren't on the phone.
+keys, the seed, the device-only passwords or the passkeys your device made, because those aren't on the phone.
 
 It's the same if somebody takes the phone while the app is open, or a program has completely taken
 it over. They can get the everyday key from memory, as they could on a computer.
@@ -168,11 +175,11 @@ Sometimes the app can't open what it keeps, for instance because you removed the
 it offers to start over. Connect it again and it gets the sites back from the device.
 
 
-## 7. Building it
+## 8. Building it
 
 `phone/build.sh` needs Android's build tools, platform 36, the NDK and a JDK. It doesn't use Gradle
 and doesn't download anything. When it's done it checks the permissions, that no class uses the
-network, and that every call exists on Android 11.
+network, and that every call exists on Android 11, or on 14 in the part that answers for passkeys.
 
 ```
 phone/test.sh                  the tests that need no phone

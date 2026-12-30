@@ -251,15 +251,40 @@ public final class Sites {
         public boolean isOld(Now n) { return n.isOld(now); }
     }
 
-    /** A passkey (docs/PASSKEYS.md).  The phone uses none yet: it keeps them for the computer. */
-    static final class Passkey {
-        final String id, site, user, login, of;
+    /** A passkey (docs/PASSKEYS.md). */
+    public static final class Passkey {
+        public final String id, site, login;
+        final String user, of;
         final int generation, seeds;
         final long changed;
         final boolean gone;
+        /** Whether the device made it, or the phone from the everyday key. */
+        public final boolean device;
+
+        private Passkey(String id, String site, String user, String login, How how, long changed, boolean gone) {
+            this.id = id;
+            this.site = site;
+            this.user = user;
+            this.login = login;
+            this.generation = how.generation;
+            this.seeds = how.seeds;
+            this.of = how.of;
+            this.device = how.device;
+            this.changed = changed;
+            this.gone = gone;
+        }
+
+        /** What it was made with, as for a password. */
+        How how() { return new How(device, Style.LONG, generation, 0, seeds, of); }
+
+        /** Whether that seed or key was replaced since. */
+        public boolean isOld(Now n) { return n.isOld(how()); }
 
         Passkey(Object o) throws Json.Bad {
-            Map<?, ?> d = map(o, "id", "site", "user", "login", "generation", "seeds", "of", "changed", "gone");
+            device = !(o instanceof Map && ((Map<?, ?>) o).containsKey("kind"));
+            Map<?, ?> d = device ? map(o, "id", "site", "user", "login", "generation", "seeds", "of", "changed", "gone")
+                : map(o, "id", "site", "user", "login", "generation", "seeds", "of", "changed", "gone", "kind");
+            if (!device && !"everyday".equals(d.get("kind"))) throw new Json.Bad("passkey");
             id = text(d.get("id"));
             site = text(d.get("site"));
             user = text(d.get("user"));
@@ -286,6 +311,7 @@ public final class Sites {
             d.put("of", of);
             d.put("changed", changed);
             d.put("gone", gone);
+            if (!device) d.put("kind", "everyday");
             return d;
         }
 
@@ -296,8 +322,8 @@ public final class Sites {
         }
 
         private byte[] rank() {
-            return Bytes.sha256((site + '\n' + user + '\n' + login + '\n' + generation + '|' + seeds + '|' + of)
-                .getBytes(StandardCharsets.UTF_8));
+            return Bytes.sha256((site + '\n' + user + '\n' + login + '\n' + generation + '|' + seeds + '|' + of
+                + (device ? "" : "|everyday")).getBytes(StandardCharsets.UTF_8));
         }
     }
 
@@ -336,15 +362,49 @@ public final class Sites {
     }
 
     private Entry put(Entry e, String login, How now, How before, boolean gone) {
-        // later than what it replaces, whatever the clock
-        // when it is removed the seconds are later too, also with a newer key: the clock may have been ahead before, and
-        // untoldBy() would bring it back each time.  Not otherwise, or a date from the end of time would outlast the key
-        long key = (long) generation << CLOCK, clock = Math.max(System.currentTimeMillis() / 1000, gone ? (e.changed & ENDLESS) + 1 : 0);
-        clock = Math.min(clock, ENDLESS);
-        long at = Math.min(Math.max(key | clock, e.changed + 1), Math.max(key, e.changed) | ENDLESS);
-        e = new Entry(e.id, e.site, login, now, before, at, gone);
+        e = new Entry(e.id, e.site, login, now, before, later(e.changed, gone), gone);
         entries.put(e.id, e);
         return e;
+    }
+
+    /** The date of a change: later than what it replaces, whatever the clock.  When something is removed the seconds are later
+     * too, also with a newer key: the clock may have been ahead before, and untoldBy() would bring it back each time.  Not
+     * otherwise, or a date from the end of time would outlast the key. */
+    private long later(long changed, boolean gone) {
+        long key = (long) generation << CLOCK, clock = Math.max(System.currentTimeMillis() / 1000, gone ? (changed & ENDLESS) + 1 : 0);
+        clock = Math.min(clock, ENDLESS);
+        return Math.min(Math.max(key | clock, changed + 1), Math.max(key, changed) | ENDLESS);
+    }
+
+    public List<Passkey> shownPasskeys() {
+        List<Passkey> out = new ArrayList<>();
+        for (Passkey e : passkeys.values()) if (!e.gone) out.add(e);
+        out.sort(Comparator.comparing((Passkey e) -> e.site).thenComparing(e -> e.login).thenComparing(e -> e.id));
+        return out;
+    }
+
+    public List<Passkey> passkeysAt(String site) {
+        List<Passkey> out = shownPasskeys();
+        out.removeIf(e -> !e.site.equals(site));
+        return out;
+    }
+
+    /** One that was just made.  An earlier one of the same account and kind is of no more use in the list: a site asks for it by
+     * its id if it wants it, and that is enough. */
+    Passkey addPasskey(byte[] id, PasskeyRequest asked, Now now, boolean device) throws Trouble {
+        String user = Bytes.hex(asked.user);
+        if (shownPasskeys().size() >= PASSKEYS_MAX || passkeys.size() >= 2 * PASSKEYS_MAX) throw new Trouble(What.LIST_FULL);
+        for (Passkey e : passkeysAt(asked.site)) if (e.user.equals(user) && e.device == device) removePasskey(e.id);
+        generation = Math.max(generation, now.generation);
+        Passkey e = new Passkey(Bytes.hex(id), asked.site, user, asked.login, now.how(device, Style.LONG, 0), later(0, false), false);
+        passkeys.put(e.id, e);
+        return e;
+    }
+
+    public void removePasskey(String id) {
+        Passkey e = passkeys.get(id);
+        if (e == null || e.gone) return;
+        passkeys.put(id, new Passkey(id, e.site, "", "", e.how(), later(e.changed, true), true));
     }
 
     /** The lowest number never used at this site, whatever it was used for.  Nobody changes a password so often that the last
@@ -579,10 +639,11 @@ public final class Sites {
         return new Entry(Bytes.hex(hash).substring(0, 16), site, "", new How(false, Style.LONG, 0, number, 1, UNKNOWN), null, 1, true);
     }
 
-    /** What the everyday passwords in the list are made with. */
+    /** What the everyday passwords and passkeys in the list are made with. */
     Set<How> everyday() {
         Set<How> out = new HashSet<>();
         for (Entry e : shown()) for (How h : new How[] {e.now, e.before}) if (h != null && !h.device) out.add(h);
+        for (Passkey e : shownPasskeys()) if (!e.device) out.add(e.how());
         return out;
     }
 

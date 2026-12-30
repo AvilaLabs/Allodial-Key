@@ -41,8 +41,11 @@ final class ListPage extends Tab {
         say(on.getText(sites.isEmpty() ? R.string.none : R.string.passwords_text), R.color.mid, 8);
         int old = 0;
         for (Sites.Entry e : sites) if (e.before == null && e.isOld(Vault.keep.now())) old++;
+        for (Sites.Passkey e : Vault.keep.sites().shownPasskeys()) if (e.isOld(Vault.keep.now())) old++;
         if (old > 0) say(on.getResources().getQuantityString(R.plurals.old, old, old), R.color.copper, 10);
         drawNote();
+        int keys = Vault.keep.sites().shownPasskeys().size();
+        if (keys > 0) link(on.getResources().getQuantityString(R.plurals.passkeys, keys, keys), () -> on.go(new Passkeys.All(on)));
         if (sites.isEmpty()) {
             pill(Look.Pill.FULL, R.string.add, 24, () -> on.go(new Pages.Add(on, "")));
             return;

@@ -504,9 +504,9 @@ class Passkeys(Talking):
                           'crossed': False, 'user': PK.b64(user), 'login': login, 'exclude': [], 'usb': False, 'props': False,
                           **more})
 
-    def use(self, site, ids=(), address=None, sure=False, crossed=False):
+    def use(self, site, ids=(), address=None, sure=False, crossed=False, check=False):
         return self.talk({'ask': 'use', 'address': address or site.origin, 'site': site.name, 'challenge': site.challenge(),
-                          'crossed': crossed, 'ids': list(ids), 'sure': sure})
+                          'crossed': crossed, 'ids': list(ids), 'sure': sure, 'check': check})
 
     def list(self):
         return S.Sites.open(S.read(self.home), [BRANCH], 0, 0)
@@ -529,6 +529,29 @@ class Passkeys(Talking):
             self.assertEqual(site.signs_in(got[-1]['passkey']), b'\x01\xff')
         got = self.use(site, crossed=True)[-1]
         self.assertEqual(site.signs_in(got['passkey'], crossed=True), b'\x01\xff')
+
+    def test_one_made_without_the_device(self):
+        site, sites = Site(), self.list() if S.read(self.home) else S.Sites()
+        b = PK.everyday_secret([BRANCH], site.name)
+        passkey_id = PK.id_of(b, bytes(16), PK.EVERYDAY)
+        sites.add_passkey(passkey_id, site.name, b'\x07', 'me', S.Now(0, [BRANCH], []), S.EVERYDAY)
+        S.write(os.path.join(self.home, S.NAME), sites.seal([BRANCH], 0, 0))
+        key = p256.public(PK.key_of(b, passkey_id, PK.EVERYDAY))
+        self.assertRaises(ValueError, PK.key_of, b, passkey_id)
+        text, n = PK.b64(passkey_id), len(self.devices)
+        ask = [{'is': 'which', 'accounts': [{'id': text, 'login': 'me', 'weak': True}]}]
+        self.assertEqual(self.use(site), ask)               # never by itself
+        self.assertEqual(self.use(site, [text]), ask)
+        self.assertEqual([m['is'] for m in self.use(site, [text], sure=True, check=True)], ['error'])
+        (out,) = self.use(site, [text], sure=True)
+        r = {k: PK.unb64(v) for k, v in out['passkey']['response'].items()}
+        self.assertEqual((r['userHandle'], r['authenticatorData']), (b'\x07', PK.use_data(site.name, 0x19)))
+        signed = r['authenticatorData'] + hashlib.sha256(r['clientDataJSON']).digest()
+        self.assertTrue(p256.verify(key, hashlib.sha256(signed).digest(), r['signature']))
+        self.assertEqual(len(self.devices), n)              # and the device had no part in it
+        made = self.make(site, b'\x07', exclude=[text])[-1]['passkey']      # one of the device beside it
+        site.made(made)
+        self.assertEqual([a['weak'] for a in self.use(site)[0]['accounts']].count(True), 1)
 
     def test_below_the_site_and_on_this_computer(self):
         for origin, name in (('https://login.shop.example:8443', 'shop.example'), ('http://localhost:3000', 'localhost')):
@@ -559,7 +582,7 @@ class Passkeys(Talking):
         for made in one, two:
             site.asked = json.loads(PK.unb64(made['response']['clientDataJSON']))['challenge']
             site.made(made)
-        self.assertEqual(self.use(site), [{'is': 'which', 'accounts': [{'id': two['id'], 'login': 'a'}, {'id': one['id'], 'login': 'b'}]}])
+        self.assertEqual(self.use(site), [{'is': 'which', 'accounts': [{'id': two['id'], 'login': 'a', 'weak': False}, {'id': one['id'], 'login': 'b', 'weak': False}]}])
         for made, user in ((one, b'1'), (two, b'2')):
             self.assertEqual(site.signs_in(self.use(site, [made['id']], sure=True)[-1]['passkey']), user)
         self.make(site, b'1', 'b again')        # takes the place of the first in the list
@@ -692,7 +715,7 @@ class Passkeys(Talking):
     def test_each_extension_asks_its_own(self):
         look = {'ask': 'look', 'address': 'https://shop.example'}
         use = {'ask': 'use', 'address': 'https://shop.example', 'site': 'shop.example', 'challenge': 'AA', 'crossed': False,
-               'ids': [], 'sure': False}
+               'ids': [], 'sure': False, 'check': False}
         self.assertEqual(self.talk(look), [])
         self.assertEqual(self.talk(use, asks=helper.FIELDS), [])
         self.assertEqual(len(self.talk(use)), 1)

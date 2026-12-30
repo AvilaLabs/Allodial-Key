@@ -384,14 +384,15 @@ def unfinished(home: str, store) -> int:
         return 0
     try:
         sites = open_list(store, raw)
-        return -1 if sites is None else len(sites.due(now)) + sum(now.is_old(e, S.DEVICE) for e in sites.shown_passkeys())
+        return -1 if sites is None else len(sites.due(now)) + sum(now.is_old(e, S.kind_of(e)) for e in sites.shown_passkeys())
     except S.SitesError:
         return -1
 
 
 def prune(store, sites: S.Sites):
-    """Forget the earlier everyday keys that no password in the list needs."""
+    """Forget the earlier everyday keys that nothing in the list needs."""
     needed = [h for e in sites.shown() for h in (e['now'], e['before']) if h and h['kind'] == S.EVERYDAY]
+    needed += [e for e in sites.shown_passkeys() if S.kind_of(e) == S.EVERYDAY]
     for name in store.names('earlier'):
         identity, generation, _ = name.split('-')
         if identity == str(IDENTITY):

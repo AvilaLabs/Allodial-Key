@@ -42,6 +42,12 @@ final class PhonePage extends Tab {
         if (state == Filling.ON) soft(flow(12), R.string.chrome, () -> on.go(new Pages.Chrome(on)));
         for (Map.Entry<String, String> e : new ArrayList<>(Vault.keep.apps().entrySet())) app(e.getKey(), e.getValue());
 
+        section(R.string.passkeys);
+        int keys = Passkeys.state(on);
+        small(keys == Filling.NONE ? R.string.passkeys_none : keys == Filling.OFF ? R.string.passkeys_off : device ? R.string.passkeys_on
+            : R.string.passkeys_no_device);
+        if (keys == Filling.OFF) soft(flow(12), R.string.filling_turn_on, () -> Passkeys.turnOn(on));
+
         section(R.string.everyday);
         small(on.getString(R.string.everyday_text, Vault.keep.generation() + 1), R.color.mid, 4);
         small(R.string.everyday_lost);

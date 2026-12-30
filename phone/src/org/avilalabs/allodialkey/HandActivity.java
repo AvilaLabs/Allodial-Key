@@ -9,15 +9,12 @@ import org.avilalabs.allodialkey.core.Trouble;
 /** What Allodial Drive or Messages asks for, in front of that app.  It gets the answer as this activity's result, which only
  * the app that started it can get.  Whoever has no key on this phone yet sets it up here first. */
 public final class HandActivity extends MainActivity {
-    private static int there;       // how many of these are open
     private Errand errand;
     private String app;
     private Trouble bad;
 
-    static boolean isThere() { return there > 0; }
-
     @Override protected void onCreate(Bundle b) {
-        there++;
+        guests++;
         setResult(RESULT_CANCELED);
         app = Kin.caller(this);
         if (app == null) {
@@ -46,7 +43,7 @@ public final class HandActivity extends MainActivity {
     }
 
     @Override protected void onDestroy() {
-        there--;
+        guests--;
         if (errand != null && errand.many != null) errand.many.forget();
         super.onDestroy();
     }

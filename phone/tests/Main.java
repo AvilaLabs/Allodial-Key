@@ -180,6 +180,23 @@ public final class Main {
             same(Bytes.hex(EverydayKey.of(everyday, (String) d.get("context")).secret), d.get("secret"), "everyday secret");
             n++;
         }
+        for (Object o : (List<?>) all.get("everyday_passkeys")) {
+            Map<?, ?> d = (Map<?, ?>) o;
+            List<Branch> key = new ArrayList<>();
+            for (Object words : (List<?>) d.get("words")) key.add(step(master((String) words), P, 0, 1, ((Long) d.get("generation")).intValue()));
+            byte[] b = EverydayPasskeys.secret(key, (String) d.get("site")), id = EverydayPasskeys.id(b, unhex((String) d.get("salt"))),
+                k = EverydayPasskeys.key(b, id);
+            same(List.of(Bytes.hex(b), Bytes.hex(id), Bytes.hex(k), Bytes.hex(P256.publicKey(k))),
+                List.of(d.get("secret"), d.get("id"), d.get("private_key"), d.get("public_key")), "a passkey without the device");
+            check(P256.verify(P256.publicKey(k), id, P256.sign(k, id)) && !P256.verify(P256.publicKey(k), b, P256.sign(k, id)), "it signs");
+            id[31] ^= 1;
+            same(EverydayPasskeys.key(b, id), null, "and knows its own");
+            // what the phone has leads to none of the device's kind
+            for (Object other : (List<?>) all.get("passkeys"))
+                for (String site : new String[] {(String) d.get("site"), (String) ((Map<?, ?>) other).get("site")})
+                    same(EverydayPasskeys.key(EverydayPasskeys.secret(key, site), unhex((String) ((Map<?, ?>) other).get("id"))), null, "not the device's");
+            n++;
+        }
         for (Object o : (List<?>) all.get("passwords")) {
             Map<?, ?> d = (Map<?, ?>) o;
             List<Branch> everyday = new ArrayList<>();
@@ -1414,6 +1431,62 @@ public final class Main {
         } catch (IOException e) {
             checks++;
         }
+    }
+
+    /** What a page may ask for as a passkey, and that the answers are the ones a computer gives. */
+    static void passkeys(Path suffixes) throws Exception {
+        Address a = new Address(Files.newInputStream(suffixes));
+        for (String line : lines("passkeys.txt")) {
+            List<?> p = (List<?>) Json.read(utf8(line));
+            byte[] id = unhex((String) p.get(4)), user = unhex((String) p.get(7));
+            String origin = (String) p.get(0);
+            PasskeyRequest make = PasskeyRequest.read(true, Json.write(p.get(1)), origin, null, a),
+                use = PasskeyRequest.read(false, Json.write(p.get(2)), origin, null, a),
+                told = PasskeyRequest.read(false, Json.write(p.get(2)), origin, new byte[32], a);
+            same(make.login, p.get(3), "the name of the account");
+            same(Bytes.hex(make.user), p.get(7), "the account's number");
+            same(Json.read(utf8(make.made(id, unhex((String) p.get(5))))), p.get(9), "a new one");
+            same(Json.read(utf8(use.signed(id, unhex((String) p.get(6)), user))), p.get(10), "a sign-in");
+            same(Bytes.hex(use.hash()), p.get(8), "what is signed");
+            same(Bytes.hex(told.hash()), "00".repeat(32), "the browser's own word for that");
+        }
+        String good = "{\"challenge\":\"AAAA\",\"rpId\":\"shop.example\"}", empty = "{\"challenge\":\"AAAA\"}";
+        same(PasskeyRequest.read(false, empty, "https://www.shop.example", null, a).site, "www.shop.example", "a page that names no site means its own");
+        for (String origin : new String[] {"https://evil.example", "https://shop.example.evil.example", "https://evilshop.example", "https://example"})
+            trouble(What.OTHER_SITE, () -> PasskeyRequest.read(false, good, origin, new byte[32], a));
+        trouble(What.OTHER_SITE, () -> PasskeyRequest.read(false, good.replace("shop.example", "github.io"), "https://me.github.io", null, a));
+        for (String origin : new String[] {"http://shop.example", "null", "", "android:apk-key-hash:abc", "https://shop.example/x", "https://me@shop.example",
+            "https://shop.example@evil.example", "HTTPS://shop.example", null})
+            trouble(What.NO_PASSKEYS_HERE, () -> PasskeyRequest.read(false, good, origin, null, a));
+        for (String bad : new String[] {"", "[]", "{}", "{\"challenge\":\"A\"}", "{\"challenge\":1}", good.replace("AAAA", "A+=="), good.replace("shop.example", "a b"),
+            good.replace("}", ",\"allowCredentials\":{}}"), good.replace("}", ",\"allowCredentials\":[{}]}"), good.replace("}", ",\"allowCredentials\":[1]}")})
+            trouble(What.NOT_A_LINK, () -> PasskeyRequest.read(false, bad, "https://shop.example", null, a));
+        trouble(What.NOT_A_LINK, () -> PasskeyRequest.read(false, good, "https://shop.example", new byte[31], a));
+        String make = "{\"challenge\":\"AAAA\",\"rp\":{\"id\":\"shop.example\"},\"user\":{\"id\":\"AQ\",\"name\":\"me\"},\"pubKeyCredParams\":[{\"alg\":-7}]}";
+        check(PasskeyRequest.read(true, make, "https://shop.example", null, a).isNew, "a small one");
+        trouble(What.OTHER_KIND, () -> PasskeyRequest.read(true, make.replace("-7", "-257"), "https://shop.example", null, a));
+        trouble(What.NOT_A_LINK, () -> PasskeyRequest.read(true, make.replace("\"AQ\"", "\"\""), "https://shop.example", null, a));
+        trouble(What.NOT_A_LINK, () -> PasskeyRequest.read(true, good, "https://shop.example", null, a));
+
+        // the list: a new one of the same account takes the place of the earlier one, and what is removed stays away
+        Sites s = new Sites();
+        PasskeyRequest me = PasskeyRequest.read(true, make, "https://shop.example", null, a),
+            other = PasskeyRequest.read(true, make.replace("AQ", "Ag"), "https://shop.example", null, a);
+        s.addPasskey(unhex("01".repeat(32)), me, now(0), true);
+        s.addPasskey(unhex("02".repeat(32)), other, now(0), true);
+        s.addPasskey(unhex("03".repeat(32)), me, now(0), true);
+        s.addPasskey(unhex("04".repeat(32)), me, now(0), false);
+        s.addPasskey(unhex("05".repeat(32)), me, now(0), false);
+        java.util.Set<String> ids = new java.util.TreeSet<>();
+        for (Sites.Passkey e : s.passkeysAt("shop.example")) ids.add(e.id.substring(0, 2));
+        same(ids, new java.util.TreeSet<>(List.of("02", "03", "05")), "one of each kind for each account");
+        Sites older = s.copy();
+        s.removePasskey("02".repeat(32));
+        s.merge(older, false);
+        same(s.shownPasskeys().size(), 2, "it doesn't come back");
+        same(s.everyday().size(), 1, "the everyday key is needed for one");
+        same(s.passkeysAt("other.example").size(), 0, "none of another site");
+        same(json(Sites.carried(s.carry(KEY, 1), KEY)), json(s), "and it can be read again");
     }
 
     static Form<String> form(String... rows) {
@@ -2656,7 +2729,8 @@ public final class Main {
             Main::names, "passwords", (Act) Main::passwords,
             "lists", (Act) Main::lists, "changes", (Act) Main::changes, "codes", (Act) Main::codes, "pairing", (Act)
                 Main::pairing,
-            "addresses", (Act) () -> addresses(repo.resolve("phone/assets/public_suffix_list.dat")), "forms", (Act)
+            "addresses", (Act) () -> addresses(repo.resolve("phone/assets/public_suffix_list.dat")),
+            "passkeys", (Act) () -> passkeys(repo.resolve("phone/assets/public_suffix_list.dat")), "forms", (Act)
                 Main::forms,
             "carrying", (Act) Main::carrying, "links", (Act) Main::links, "cbor", (Act) Main::cbor, "wire", (Act) Main::wire, "opening", (Act) Main::opening, "keeping", (Act)
                 Main::keeping, "growing", (Act) Main::growing, "syncing", (Act) Main::syncing, "numbers", (Act)

@@ -93,18 +93,19 @@ public final class Passwords {
     static byte[] everydayKey(List<Branch> branches, String site, int number) {
         if (!nameValid(site) || number < 0 || number > NUMBER_MAX) throw new IllegalArgumentException("site or number");
         int[] w = Branch.words(TAG + "site", site);
-        return combined(branches, w[0], w[1], w[2], w[3], number);
+        return combined(TAG + "multi", branches, w[0], w[1], w[2], w[3], number);
     }
 
     /** What the list of sites is sealed with. */
-    static byte[] listKey(List<Branch> branches) { return combined(branches, Branch.words(TAG + "list", "")); }
+    static byte[] listKey(List<Branch> branches) { return combined(TAG + "multi", branches, Branch.words(TAG + "list", "")); }
 
-    private static byte[] combined(List<Branch> branches, int... path) {
+    /** What is at a path below the branches of all seeds, put together with this tag. */
+    static byte[] combined(String tag, List<Branch> branches, int... path) {
         if (branches.isEmpty() || branches.size() > SEEDS_MAX) throw new IllegalArgumentException("1 to 15 seeds");
         byte[][] keys = new byte[branches.size()][];
         for (int i = 0; i < keys.length; i++) keys[i] = branches.get(i).below(path);
         if (keys.length == 1) return keys[0];
-        byte[] out = Bytes.tagged(TAG + "multi", keys);
+        byte[] out = Bytes.tagged(tag, keys);
         Bytes.wipe(keys);
         return out;
     }

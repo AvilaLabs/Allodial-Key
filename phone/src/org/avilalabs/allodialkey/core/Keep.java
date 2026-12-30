@@ -733,6 +733,77 @@ public final class Keep {
         return came;
     }
 
+    // -- passkeys (docs/PASSKEYS.md)
+
+    /** Whether the list has one that the page's account has too, of the device or not, made with the seeds or the key of now. */
+    public boolean hasPasskey(PasskeyRequest asked, boolean device) {
+        for (Sites.Passkey e : sites.passkeysAt(asked.site))
+            for (byte[] id : asked.ids) if (e.device == device && e.id.equals(Bytes.hex(id)) && now().has(device) && !now().isOld(e.how())) return true;
+        return false;
+    }
+
+    /** The answer for the page, with the new passkey in the list, which has to be kept before the page hears of it.  Null if
+     * the account has one of this device already. */
+    public String makePasskey(Device d, PasskeyRequest asked) throws IOException, Trouble, Device.Refusal {
+        Device.Marks marks = d.marks();
+        Seeds seen = compare(marks);
+        if (seen != Seeds.SAME) throw new Trouble(What.SEED_REPLACED);
+        byte[][] made = d.newPasskey(asked.site, asked.ids);
+        if (made[1] == null) return null;
+        synchronized (this) {
+            if (d.isStopped()) throw new Trouble(What.CANCELLED);
+            startEmpty();
+            sites.addPasskey(made[0], asked, new Sites.Now(generation, key(), marks.now), true);
+        }
+        return asked.made(made[0], made[1]);
+    }
+
+    /** The same without the device, from the everyday key.  Whoever has that can sign in with it, so nobody gets here except by
+     * choosing it, and the phone's lock was opened for it just now. */
+    public String makePasskey(PasskeyRequest asked) throws Trouble {
+        if (hasPasskey(asked, false)) return null;
+        byte[] b = EverydayPasskeys.secret(key(), asked.site), id, k;
+        do {
+            id = EverydayPasskeys.id(b, Arrays.copyOf(Branch.random(), EverydayPasskeys.SALT));
+            k = EverydayPasskeys.key(b, id);
+        } while (k == null);
+        try {
+            startEmpty();
+            sites.addPasskey(id, asked, now(), false);
+            return asked.made(id, P256.publicKey(k));
+        } finally {
+            Bytes.wipe(b, k);
+        }
+    }
+
+    /** The answer that signs in with one of those.  NeedsKey if it takes an everyday key that only the device can give. */
+    public String usePasskey(PasskeyRequest asked, Sites.Passkey e) throws Trouble {
+        if (e.device || !e.site.equals(asked.site)) throw new IllegalArgumentException("another one");
+        List<Branch> from = keyOf(e.how());
+        if (from == null) throw new Trouble.NeedsKey(e.generation, e.how());
+        byte[] id = Bytes.unhex(e.id, PasskeyRequest.ID), b = EverydayPasskeys.secret(from, e.site), k = EverydayPasskeys.key(b, id);
+        try {
+            if (k == null) throw new Trouble(What.NO_PASSKEY);
+            return asked.signed(id, P256.sign(k, Bytes.join(PasskeyRequest.data(e.site, PasskeyRequest.FLAGS), asked.hash())),
+                Bytes.unhex(e.user, e.user.length() / 2));
+        } finally {
+            Bytes.wipe(b);
+            if (k != null) Bytes.wipe(k);
+        }
+    }
+
+    /** The answer that signs in, with one of `some`, or one that the page names. */
+    public String usePasskey(Device d, PasskeyRequest asked, List<Sites.Passkey> some) throws IOException, Trouble, Device.Refusal {
+        List<byte[]> ids = new ArrayList<>();
+        for (Sites.Passkey e : some) ids.add(Bytes.unhex(e.id, PasskeyRequest.ID));
+        for (byte[] id : asked.ids) if (ids.stream().noneMatch(i -> Arrays.equals(i, id))) ids.add(id);
+        if (ids.isEmpty()) throw new Trouble(What.NO_PASSKEY);
+        byte[][] used = d.usePasskey(asked.site, ids, asked.hash());
+        byte[] user = {};
+        for (Sites.Passkey e : some) if (e.id.equals(Bytes.hex(used[0]))) user = Bytes.unhex(e.user, e.user.length() / 2);
+        return asked.signed(used[0], used[1], user);
+    }
+
     /** A device-only password.  The device makes it from the seeds it has, or with every old seed it still keeps in its
      * place.  If the password was made from neither, it would be another one. */
     public String devicePassword(Device d, Sites.Entry e, boolean before) throws IOException, Trouble, Device.Refusal {

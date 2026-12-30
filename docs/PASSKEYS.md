@@ -134,9 +134,58 @@ left. The seed on your computer can't be erased before that list is empty. If yo
 passkey any more, remove it on the Passwords page, and it no longer counts.
 
 
-## 7. What it does not do
+## 7. On your phone
 
-It doesn't work on the phone yet.
+The app can answer for passkeys on Android 14 or later. You turn that on once: in the app, open
+Phone, find Passkeys and tap Turn it on, and Android shows you the switch. When a page in Chrome asks
+for a passkey, Android lists the apps that can answer. Choose Allodial Key, plug your device into the
+phone, and approve it there.
+
+The device makes the passkey, as it does on a computer, and the phone keeps nothing but the list. So
+a passkey you made at your desk works on the phone and the other way round, and whoever steals the
+phone can't sign in with any of them. It also means you need the device and the cable every time.
+
+Android asks the app before you've unlocked anything. The app answers with one line that says
+Allodial Key, the same for every site, so it doesn't give away where you have passkeys.
+
+The browser tells the app which page is asking. We only believe that from a browser whose certificate
+we've read from the maker's own copy, which so far is Chrome. Other browsers and apps don't get an
+answer. To check whether an app belongs to a site, the phone would have to ask that site, and this app
+has no internet access.
+
+
+## 8. Without the device
+
+The phone can also make a passkey by itself, from the everyday key. It's for people who have no
+device, and for sites where you'd rather not get it out. This kind is weaker. Whoever opens your
+phone can sign in there with it. The app never chooses it for you. It has its own button, with that
+sentence next to it.
+
+    m / P' / w' / 1' / g' / s0' / s1' / s2' / s3'     k, one for each seed
+
+    b    = k with one seed, TH("authority/v0/everyday-passkey/multi", k1 || ... || kn) with several
+    salt = 16 random bytes
+    id   = salt || the first 16 bytes of TH("authority/v0/everyday-passkey/id", b || salt)
+    key  = TH("authority/v0/everyday-passkey/key", b || salt)
+
+`s0` to `s3` come from the site's name with the tag `authority/v0/everyday-passkey/site`. The device's
+kind is behind `4'`, a hardened step beside the everyday branch, so nothing on the phone leads to it.
+The app can tell the two kinds apart by the second half of the id. The site can't.
+
+Your phone asks for your finger, your face or its code for every one of these sign-ins, also right
+after you've opened the app, because the answer tells the site that you were checked. Your computer
+has the everyday key as well, so it can sign in with these passkeys too. There it takes a click in
+the small window, and the answer says that nobody was checked. A site that insists on a check won't
+take that, and the app tells you so. The computer doesn't make passkeys of this kind.
+
+If a site has one of each kind, the weaker one is what counts, since either of them opens the account.
+
+If your phone is stolen, a new everyday key doesn't change anything at the sites. The app lists these
+passkeys along with the passwords you have to change. Sign in at each site, make a new one and take the
+old one away. The earlier everyday key stays on your computer and phone until nothing in the list needs it.
+
+
+## 9. What it does not do
 
 While the extension is on, you won't see passkeys suggested in the sign-in field, and sites show a
 button for it. Some sites use one passkey under several of their own names, with the standard's list
@@ -150,4 +199,6 @@ Malware on your computer can ask the device to sign in at any site. You'd see th
 screen, and if you approve it the malware has that session.
 
 We've tested it in Brave 149 and Chromium 151 on Linux, against a site made for the test that checks
-every field. It hasn't been tested on real sites yet.
+every field. On a phone we've tried both kinds in Chrome 124 on an emulator with Android 15. That
+version of Chrome only asks other apps when a hidden setting is on, and we don't know yet which later
+versions ask by themselves. It hasn't been tested on real sites or on a real phone yet.

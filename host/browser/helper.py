@@ -11,7 +11,7 @@ behind its length in 4 bytes.  It is given the address of a page and answers for
   {ask: make, address, site, challenge, crossed, user, login, exclude, usb, props}
                                              {is: passkey, passkey}, or {is: have}: the account has one of ours
   {ask: use, address, site, challenge, crossed, ids, sure}
-                                             {is: passkey, passkey}, {is: which, accounts: [{id, login}]}, or
+                                             {is: passkey, passkey}, {is: which, accounts: [{id, login, weak}]}, or
                                              {is: none, maybe}: not in the list, and whether `sure` could still find it
 
 `site` is the name the passkey is for, which has to belong to the address, and `passkey` what the page gets.  Before the answer there may be {is: device, phase}: something
@@ -39,7 +39,7 @@ FIELDS = {'look': {}, 'password': {'id': str, 'which': str}, 'add': {'login': st
           'sign': {'link': str}}
 PASSKEY = {'site': str, 'challenge': str, 'crossed': bool}
 PASSKEY_FIELDS = {'make': {**PASSKEY, 'user': str, 'login': str, 'exclude': list, 'usb': bool, 'props': bool},
-                  'use': {**PASSKEY, 'ids': list, 'sure': bool}}
+                  'use': {**PASSKEY, 'ids': list, 'sure': bool, 'check': bool}}
 
 
 class BadRequest(Exception):

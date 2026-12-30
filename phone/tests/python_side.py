@@ -17,11 +17,12 @@ from itertools import islice
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'host')
 sys.path.insert(0, HOST)
 
-from authority import aead, app as APP, asking, cbor, contacts as C, device, encryption, hashsig, keys as K, secp, passwords as W, protocol as P, sites as S     # noqa: E402
+from authority import aead, app as APP, asking, cbor, contacts as C, device, encryption, hashsig, keys as K, passkeys as PK, secp, passwords as W, protocol as P, sites as S     # noqa: E402
 from authority.holder import SoftwareHolder     # noqa: E402
 from authority.recognizer import Recognizer     # noqa: E402
 from browser import address     # noqa: E402
 from authority.secret_store import FileStore, StoreHolder, everyday_record, put_everyday     # noqa: E402
+from tests import p256     # noqa: E402
 from desktop import carry, computers, hot, phone, qr, replace      # noqa: E402
 
 WORDS = ['abandon ' * 11 + 'about', 'legal winner thank year wave sausage worth useful legal winner thank yellow',
@@ -65,6 +66,8 @@ def a_list(rng, n: int, clock=1_800_000_000) -> S.Sites:
         s.add_passkey(rng.randbytes(32), f's{i % 7}.example', rng.randbytes(rng.choice([0, 1, 16, 64])),
                       f'{rng.choice(LOGINS)} {i}', now(i % 3, rng.choice([1, 3]))) if i % 4 else \
             s.add_passkey(rng.randbytes(32), 'long.example', rng.randbytes(64), '', now(0, 1))
+        if i % 5 == 0:
+            s.add_passkey(rng.randbytes(32), f's{i % 7}.example', rng.randbytes(16), 'me', now(i % 3, 1), S.EVERYDAY)
     s.remove_passkey(s.shown_passkeys()[1]['id'])
     return s
 
@@ -301,6 +304,24 @@ def make(d: str):
         lines.append(f'{site} {host} {int(address.covers(site, host))}')
     write('covers.txt', '\n'.join(lines))
 
+    # what pages ask for as a passkey, and the answers that the helper on a computer gives them
+    lines = []
+    for i in range(60):
+        site, origin = rng.choice([('shop.example', 'https://shop.example'), ('shop.example', 'https://login.shop.example:8443'),
+                                   ('localhost', 'http://localhost:8080')])
+        key, pubkey, sig, user = rng.randbytes(32), rng.randbytes(64), rng.randbytes(rng.randint(60, 72)), rng.randbytes(rng.choice([1, 16, 64]))
+        challenge, props, others = PK.b64(rng.randbytes(rng.choice([16, 32, 33]))), rng.random() < .5, [rng.randbytes(n) for n in (16, 32, 64)]
+        named = [{'type': 'public-key', 'id': PK.b64(x), 'transports': ['internal']} for x in others[:rng.randrange(4)]]
+        new = {'rp': {'name': 'The shop', 'id': site}, 'user': {'id': PK.b64(user), 'name': rng.choice(LOGINS), 'displayName': 'Me'},
+               'challenge': challenge, 'pubKeyCredParams': [{'type': 'public-key', 'alg': a} for a in (-8, -7, -257)], 'timeout': 60000,
+               'excludeCredentials': named, 'authenticatorSelection': {'residentKey': 'required'}, 'extensions': {'credProps': True} if props else {}}
+        use = {'challenge': challenge, 'rpId': site, 'allowCredentials': named, 'userVerification': 'required'}
+        made = PK.created(site, key, pubkey, PK.client_data(PK.CREATE, challenge, origin, False), props=props)
+        client = PK.client_data(PK.GET, challenge, origin, False)
+        lines += [json.dumps([origin + rng.choice(['', '/']), new, use, S.clean_login(new['user']['name']), key.hex(), pubkey.hex(), sig.hex(), user.hex(),
+                              hashlib.sha256(client).hexdigest(), made, PK.signed(key, PK.use_data(site), sig, client, user)])]
+    write('passkeys.txt', '\n'.join(lines))
+
     with open(os.path.join(d, 'list1.sealed')) as f:
         raw = f.read()
     os.makedirs(os.path.join(d, 'codes'), exist_ok=True)
@@ -463,6 +484,26 @@ def signed(d: str, seeds: str):
     with open(os.path.join(d, 'signed.txt')) as f:
         lines = [[bytes.fromhex(x) for x in line.split()] for line in f]
     assert len(lines) == (3 if n == 1 else 9)
+    site, b = 'keys.example', PK.secret(SEEDS[:n], 0, 'keys.example')       # what the phone gave the page
+    with open(os.path.join(d, 'passkeys.txt')) as f:
+        made, *uses = map(json.loads, f)
+    key = PK.unb64(made['id'])
+    pubkey = p256.public(PK.key_of(b, key))
+    assert made == PK.created(site, key, pubkey, PK.client_data(PK.CREATE, 'AAAA', 'https://keys.example', False))
+    assert [PK.unb64(u['response'].pop('userHandle', '')) for u in uses] == [b'\x01', b''] and len(uses) == 2
+    for u in uses:
+        r = {k: PK.unb64(v) for k, v in u['response'].items()}
+        assert u['id'] == made['id'] and r['authenticatorData'] == PK.use_data(site)
+        assert r['clientDataJSON'] == PK.client_data(PK.GET, 'AAAA', 'https://keys.example', False)
+        assert p256.verify(pubkey, hashlib.sha256(r['authenticatorData'] + hashlib.sha256(r['clientDataJSON']).digest()).digest(), r['signature'])
+    with open(os.path.join(d, 'everyday-passkeys.txt')) as f:
+        made, used = map(json.loads, f)
+    key, r = PK.unb64(made['id']), {k: PK.unb64(v) for k, v in used['response'].items()}
+    g = next(g for g in range(8) if PK.is_of(PK.everyday_secret(branches(g, SEEDS[:n]), site), key, PK.EVERYDAY))
+    pubkey = p256.public(PK.key_of(PK.everyday_secret(branches(g, SEEDS[:n]), site), key, PK.EVERYDAY))
+    assert made == PK.created(site, key, pubkey, PK.client_data(PK.CREATE, 'AAAA', 'https://keys.example', False))
+    assert r['userHandle'] == b'\x01' and r['authenticatorData'] == PK.use_data(site) and not PK.is_of(b, key)
+    assert p256.verify(pubkey, hashlib.sha256(r['authenticatorData'] + hashlib.sha256(r['clientDataJSON']).digest()).digest(), r['signature'])
     for request, raw in lines:
         q = cbor.decode(request)
         p = q['params']

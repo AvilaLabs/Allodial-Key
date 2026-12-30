@@ -101,6 +101,7 @@
     <string name="key_newer">The everyday key was replaced on the computer. This phone gets the new one from the device.</string>
     <string name="key_earlier">This list was sealed with an earlier everyday key. The device can give it once more.</string>
     <string name="key_for_password">This password was made with an earlier everyday key. The device can give it once more.</string>
+    <string name="key_for_passkey">This passkey was made with an earlier everyday key.</string>
     <string name="seed_on_purpose">The seed is new on purpose</string>
     <string name="list_over">Go on without that list</string>
 
@@ -310,6 +311,40 @@
     <string name="help_7">Can this app go online?</string>
     <string name="help_7_text">No. It doesn\'t have permission to use the internet.</string>
 
+    <!-- passkeys -->
+    <string name="passkey">Passkey</string>
+    <string name="passkeys">Passkeys</string>
+    <plurals name="passkeys">
+        <item quantity="one">%1$d passkey</item>
+        <item quantity="other">%1$d passkeys</item>
+    </plurals>
+    <string name="passkeys_none">Passkeys need Android 14 or later.</string>
+    <string name="passkeys_no_device">When a site in Chrome asks for a passkey, this app can make it. This phone isn\'t connected to a signing device, so it can only make the kind that opens for whoever opens this phone.</string>
+    <string name="passkeys_off">When a site in Chrome asks for a passkey, this app can make it. You turn that on once in Android\'s settings.</string>
+    <string name="passkeys_on">When a site in Chrome asks for a passkey, choose Allodial Key in Android\'s list. If your device makes the passkey, you need it each time you sign in.</string>
+    <string name="passkeys_text">Your key makes these again whenever a site asks. Removing one here doesn\'t change anything at the site, so take it out of your account there as well.</string>
+    <string name="passkey_old">Made with a seed or an everyday key that was replaced. Make a new one at the site, and take this one out of your account there.</string>
+    <string name="passkey_sure">Remove it</string>
+    <string name="passkey_new">Make a passkey for %1$s</string>
+    <string name="passkey_use">Sign in to %1$s with a passkey</string>
+    <string name="passkey_login">The page calls the account %1$s.</string>
+    <string name="passkey_new_text">Your device makes it, so you need the device each time you sign in there on this phone.</string>
+    <string name="passkey_as">The account is %1$s.</string>
+    <string name="passkey_which">Which account?</string>
+    <string name="passkey_nameless">The one without a name</string>
+    <string name="passkey_have">This account has one of your passkeys already. You can sign in with that one.</string>
+    <string name="passkey_none">Your list has no passkey that fits here. If you made one with this device on a computer, sync with the device first.</string>
+    <string name="passkey_maybe">Your list has no passkey that fits here, but the device may know one that the list doesn\'t.</string>
+    <string name="passkey_ask">Ask the device</string>
+    <string name="passkey_no_device">This needs the device, and this phone isn\'t connected to one.</string>
+    <string name="passkey_with_device">Use the device</string>
+    <string name="passkey_weak">Made without the device</string>
+    <string name="passkey_weak_text">You can also make one without the device. Whoever opens this phone can sign in there with it.</string>
+    <string name="passkey_weak_new">Make it without the device</string>
+    <string name="passkey_weak_use">Made without the device. Your phone\'s lock is enough for it.</string>
+    <string name="passkey_unlock">The site wants to know that it\'s you.</string>
+    <string name="passkey_why">The page gets only what you approve on the device.</string>
+
     <!-- filling in, over another app -->
     <string name="fill_from">Fill in from Allodial Key</string>
     <string name="fill_app">Password</string>
@@ -365,6 +400,10 @@
     <string name="trouble_lock_seeds">This file was locked with seeds that the device doesn\'t have, or no longer has together. If one was replaced, the device needs to still have the old one.</string>
     <string name="trouble_newer_ask">The app asked in a way that this one doesn\'t know. Update both apps.</string>
     <string name="trouble_not_a_link">A page asked for something this app does not understand. Nothing was signed.</string>
+    <string name="trouble_no_passkeys_here">Passkeys work only for pages in Chrome with a secure address.</string>
+    <string name="trouble_other_site">This page asks for the passkey of another site. Nothing was signed.</string>
+    <string name="trouble_other_kind">This site only takes a kind of passkey that the device doesn\'t make.</string>
+    <string name="trouble_no_passkey">The device made none of the passkeys that this page would take.</string>
     <string name="trouble_elsewhere">This phone can\'t change the contact address of an account. Do that on the computer.</string>
     <string name="trouble_long_answer">The answer is too long for a browser on a phone. Do this on the computer.</string>
     <string name="trouble_several_seeds">Your account needs more than one seed to sign for it. Make it on the computer.</string>

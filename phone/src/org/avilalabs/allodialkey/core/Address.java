@@ -23,6 +23,9 @@ public final class Address {
         + "cloudapp.azure.com cloudfront.net amazonaws.com appspot.com co.uk org.uk com.au co.jp co.nz com.br "
         + "co.za co.in").split(" ")));
 
+    private static final java.util.regex.Pattern ORIGIN = java.util.regex.Pattern.compile(
+        "(https?)://([a-z0-9_-]+(?:\\.[a-z0-9_-]+)*)\\.?(?::[0-9]{1,5})?/?");
+
     private final Set<String> rules = new HashSet<>();
 
     /** With the public suffix list, https://publicsuffix.org/list/ */
@@ -45,6 +48,14 @@ public final class Address {
         if (!"https".equals(scheme) || domain == null || domain.length() > 300) return null;
         String host = domain.endsWith(".") ? domain.substring(0, domain.length() - 1) : domain;
         return host.matches("[a-z0-9_-]+(\\.[a-z0-9_-]+)*") ? host : null;
+    }
+
+    /** The host of an address as a browser writes it, if it is over https or a page of this phone itself (host() in address.py).
+     * Null otherwise. */
+    static String hostOf(String origin) {
+        java.util.regex.Matcher m = ORIGIN.matcher(origin);
+        if (origin.length() > 300 || !m.matches()) return null;
+        return m.group(1).equals("https") || m.group(2).equals("localhost") || m.group(2).equals("127.0.0.1") ? m.group(2) : null;
     }
 
     boolean shared(String name) {

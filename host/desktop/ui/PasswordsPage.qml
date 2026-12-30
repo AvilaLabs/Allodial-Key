@@ -284,7 +284,7 @@ Item {
                     Said { visible: row.moving; text: page.list.movingText; color: Theme.mid }
                     Said { visible: !row.changing && !row.moving && !row.waits && !row.trying && page.list.added === row.modelData.id; text: page.list.addedText; color: Theme.mid }
                     Password { visible: row.changing; site: row.modelData; which: 'before'; label: 'Old' }
-                    Words { visible: row.passkey; words: row.modelData.due === 'old' ? page.list.oldPasskeyText : page.list.passkeyText; Layout.fillWidth: true }
+                    Words { visible: row.passkey; words: row.modelData.due === 'old' ? page.list.oldPasskeyText : row.modelData.weak ? page.list.weakPasskeyText : page.list.passkeyText; Layout.fillWidth: true }
                     Password { visible: !row.passkey && !row.waits; site: row.modelData; label: row.changing || row.moving ? 'New' : '' }
                     RowLayout {
                         visible: row.changing

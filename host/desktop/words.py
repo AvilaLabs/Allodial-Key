@@ -233,7 +233,9 @@ MOVING = ('Sign in with the old password, change it there to this one, and then 
           'it in the settings of your account.')
 ADDED = 'For a new account, sign up with this password. If the account is there already, change its password at the site to this one.'
 PASSKEY = 'A [[passkey]]. The site keeps no secret of it, and only your seed can sign in there. Removing it here does not remove it at the site.'
-PASSKEY_OLD = 'It was made from a seed that has been replaced. Make a new [[passkey]] at the site, and take this one away there.'
+PASSKEY_WEAK = ('A [[passkey]] made without the device, from the [[everyday key]]. Whoever opens your phone or this computer can sign in there with it. If the '
+                'site has one of your device too, this one still opens the account.')
+PASSKEY_OLD = 'It was made from a seed or an everyday key that has been replaced. Make a new [[passkey]] at the site, and take this one away there.'
 BROWSER = 'An extension fills the passwords in, or signs in with the key where a site takes it, and only at the right address.'
 BROWSER_FOLDER = 'It is added in the browser itself, once, from this folder:'
 BROWSER_PASSKEYS = ('A second extension makes passkeys from your seed, for sites that take one. It answers in the place of the browser for '

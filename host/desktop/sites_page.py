@@ -69,6 +69,7 @@ class Passwords(QObject, Worker):
     deviceText = Property('QVariantList', lambda self: shown(words.DEVICE_ONLY), constant=True)
     addedText = Property(str, lambda self: words.ADDED, constant=True)
     passkeyText = Property('QVariantList', lambda self: shown(words.PASSKEY), constant=True)
+    weakPasskeyText = Property('QVariantList', lambda self: shown(words.PASSKEY_WEAK), constant=True)
     oldPasskeyText = Property('QVariantList', lambda self: shown(words.PASSKEY_OLD), constant=True)
     changeText = Property('QVariantList', lambda self: shown(words.CHANGE), constant=True)
     triesText = Property(str, lambda self: words.TRIES, constant=True)
@@ -602,7 +603,7 @@ def _open(raw: bytes, branches, generation: int) -> S.Sites:
 def _rows(sites, now: S.Now, waiting=()) -> list:
     begun = {e['id']: e for e in waiting if e['id']}
     keys = [{'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': 'passkey', 'style': '',
-             'due': 'old' if now.is_old(e, S.DEVICE) else ''} for e in sites.shown_passkeys()]
+             'due': 'old' if now.is_old(e, S.kind_of(e)) else '', 'weak': S.kind_of(e) == S.EVERYDAY} for e in sites.shown_passkeys()]
     keys += [{'id': moving.row_id(e), 'site': e['site'], 'login': e['login'], 'kind': 'move', 'style': '', 'due': 'move',
               'host': e['host']} for e in waiting if not e['id']]
     mine = [dict(_row(e, now), **({'due': 'moving', 'host': begun[e['id']]['host']} if e['id'] in begun else {}))

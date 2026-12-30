@@ -86,6 +86,7 @@ public final class OnDevice {
                 Main.same((before ? e.before : e.now).device ? phone.devicePassword(d, e, before)
                     : phone.password(e, before), w[2], line);
             }
+            passkeys(phone, d, dir);
             Main.trouble(What.REFUSED, () -> {
                 throw spoken(() -> d.passwordKey("shop.example", 0, true, 1));      // it has no old seed
             });
@@ -146,6 +147,38 @@ public final class OnDevice {
         }
     }
 
+    /** One for each of two accounts at a site, and a sign-in, which python_side.py checks.  They go again: the computer's list
+     * has to be as it was for what follows. */
+    private static void passkeys(Keep k, Device d, Path dir) throws Exception {
+        Address a = new Address(Files.newInputStream(Path.of("assets/public_suffix_list.dat")));
+        String make = "{\"challenge\":\"AAAA\",\"rp\":{\"id\":\"keys.example\"},\"user\":{\"id\":\"AQ\",\"name\":\"me\"},\"pubKeyCredParams\":[{\"alg\":-7}],\"excludeCredentials\":[%s]}",
+            use = "{\"challenge\":\"AAAA\",\"rpId\":\"keys.example\",\"allowCredentials\":[%s]}", none = "{\"type\":\"public-key\",\"id\":\"" + "A".repeat(43) + "\"}";
+        PasskeyRequest one = PasskeyRequest.read(true, String.format(make, none), "https://keys.example", null, a);
+        String made = k.makePasskey(d, one), id = (String) Sites.map(Json.read(Main.utf8(made))).get("id");
+        Sites.Passkey mine = k.sites().passkeysAt("keys.example").get(0);
+        Main.same(mine.login, "me", "it is in the list");
+        PasskeyRequest again = PasskeyRequest.read(true, String.format(make, none.replace("A".repeat(43), id)), "https://keys.example", null, a);
+        Main.check(k.hasPasskey(again, true) && !k.hasPasskey(again, false) && !k.hasPasskey(one, true), "and known there");
+        Main.same(k.makePasskey(d, again), null, "no second one for the same account");
+        PasskeyRequest in = PasskeyRequest.read(false, String.format(use, ""), "https://keys.example", null, a),
+            named = PasskeyRequest.read(false, String.format(use, none + "," + none.replace("A".repeat(43), id)), "https://keys.example", null, a),
+            strange = PasskeyRequest.read(false, String.format(use, none), "https://keys.example", null, a);
+        Files.write(dir.resolve("passkeys.txt"), List.of(made, k.usePasskey(d, in, List.of(mine)), k.usePasskey(d, named, List.of())));
+        Main.trouble(What.NO_PASSKEY, () -> k.usePasskey(d, strange, List.of()));
+        Main.trouble(What.NO_PASSKEY, () -> k.usePasskey(d, in, List.of()));
+        k.sites().removePasskey(mine.id);
+
+        // without the device, which can't use what comes of it
+        String weak = k.makePasskey(one), other = (String) Sites.map(Json.read(Main.utf8(weak))).get("id");
+        Sites.Passkey e = k.sites().passkeysAt("keys.example").get(0);
+        PasskeyRequest its = PasskeyRequest.read(false, String.format(use, none.replace("A".repeat(43), other)), "https://keys.example", null, a);
+        Main.check(!e.device && k.hasPasskey(PasskeyRequest.read(true, String.format(make, none.replace("A".repeat(43), other)), "https://keys.example", null, a), false),
+            "it is in the list");
+        Files.write(dir.resolve("everyday-passkeys.txt"), List.of(weak, k.usePasskey(in, e)));
+        Main.trouble(What.NO_PASSKEY, () -> k.usePasskey(d, its, List.of()));
+        k.sites().removePasskey(e.id);
+    }
+
     /** New keys for forty people in three apps.  python_side.py puts the rows together and reads them as a contact does. */
     private static void many(Device d, int seeds, Path dir) throws Exception {
         List<Object> signers = seeds == 1 ? List.of(1L) : List.of(3L, 1L), names = new ArrayList<>(), wallets = new ArrayList<>();
@@ -169,7 +202,8 @@ public final class OnDevice {
             names.subList(0, 39), "wallets", wallets, "random", p.get("random"), "signers", signers)).check(new Asked(file)));
         Main.trouble(What.OLD_NUMBER, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, Main.request("authority_replace_many", "names", names,
             "wallets", wallets, "random", Branch.random(), "signers", signers)).check(new Asked(file)));
-        // keys that aren't the device's own
+        moved(d, seeds, dir);
+        // keys that aren't the device's own.  It is told to stop then, and this connection is of no more use
         java.util.Map<String, Object> other = new java.util.LinkedHashMap<>();
         ((java.util.Map<?, ?>) wallets.get(0)).forEach((k, v) -> other.put((String) k, v));
         List<Object> changed = new ArrayList<>();
@@ -178,8 +212,6 @@ public final class OnDevice {
         other.put("generation", 4L);
         Main.trouble(What.OTHER_SEED, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, Main.request("authority_replace_many", "names",
             List.of(List.of("ben/3sz27b3v", 1L)), "wallets", List.of(other), "random", Branch.random(), "signers", signers)).ask(d, new Asked(file)));
-        Main.check(!d.marks().now.isEmpty(), "the device is free again");
-        moved(d, seeds, dir);
     }
 
     /** Contacts who have two other seeds, both of which have to sign.  Their words are typed into the phone. */
@@ -256,6 +288,10 @@ public final class OnDevice {
             }
             Files.write(dir.resolve("signed.txt"), out);
             many(d, seeds, dir);
+        }
+        try (Device d = new Device(new TcpLine("127.0.0.1", port))) {
+            kept(dir, "phone").unlock(d, () -> { });
+            Main.check(!d.marks().now.isEmpty(), "the device is free again");
         }
     }
 }

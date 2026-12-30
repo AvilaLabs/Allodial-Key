@@ -26,6 +26,7 @@ import org.avilalabs.allodialkey.core.Trouble.What;
 public class MainActivity extends Front {
     private static final int SAVE = 1, OPEN = 2, CAMERA = 3;
     static final int FILL = 4;
+    static int guests;              // how many questions of other apps are open: HandActivity and PasskeyActivity
     private final Deque<Page> pages = new ArrayDeque<>();
     private final Runnable start = this::start;
     private FrameLayout root;
@@ -60,7 +61,7 @@ public class MainActivity extends Front {
     /** Android opens this app when a device is plugged in.  While another app has its question open here, the device is for
      * that. */
     private boolean plugged(Intent i) {
-        return UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction()) && HandActivity.isThere();
+        return UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction()) && guests > 0;
     }
 
     /** A link on a site's page that asks the key to sign in.  Coming back from the list of recent apps gives it again. */

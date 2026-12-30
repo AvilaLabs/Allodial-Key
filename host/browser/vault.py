@@ -7,6 +7,7 @@ import os
 import urllib.parse
 
 from authority import app as A
+from authority import p256
 from authority import passkeys as PK
 from authority import passwords as W
 from authority import sites as S
@@ -123,8 +124,10 @@ class Vault:
             return {'is': 'passkey', 'passkey': PK.created(site, passkey_id, pubkey, client, usb, props)}
         return self._ask('make', make, self._window(login))
 
-    def use_passkey(self, address: str, site: str, challenge: str, crossed: bool, ids: list, sure: bool) -> dict:
-        """Sign in with one of the passkeys the page names, or if it names none, with one of those in the list."""
+    def use_passkey(self, address: str, site: str, challenge: str, crossed: bool, ids: list, sure: bool,
+                    check: bool) -> dict:
+        """Sign in with one of the passkeys the page names, or if it names none, with one of those in the list.  `check`: the
+        site takes it only if somebody was checked, as by a PIN."""
         client = _client(PK.GET, address, site, challenge, crossed)
         try:
             listed = [e for e in self._list()[0].shown_passkeys() if e['site'] == site]
@@ -139,11 +142,17 @@ class Vault:
                 return {'is': 'none', 'maybe': bool(ids)}
             ids = sorted(ids, key=lambda i: i not in users)[:PK.IDS_MAX]
         elif len(listed) > 1:
-            return {'is': 'which', 'accounts': [{'id': PK.b64(bytes.fromhex(e['id'])), 'login': e['login']} for e in listed]}
+            return _which(listed)
         elif not listed:
             return {'is': 'none', 'maybe': False}
         else:
             ids = list(users)
+        meant = [e for e in listed if bytes.fromhex(e['id']) in ids]
+        weak = [e for e in meant if S.kind_of(e) == S.EVERYDAY]
+        if weak and (len(ids) > 1 or not sure):
+            return _which(meant)        # nobody is asked on a device for these, so it takes a click here
+        if weak:
+            return self._use_everyday(weak[0], client, check)
         state, mark = hot.state(self._home, self._store())
         # after a move to a device, those that the seed here made still need it, until each is replaced at its site
         old = state == hot.LEAVING and any(hot.of_seed(e, mark) for e in listed if bytes.fromhex(e['id']) in ids)
@@ -151,6 +160,18 @@ class Vault:
         used, data, signature = self._ask('use', lambda dev: dev.use_passkey(site, ids, hashlib.sha256(client).digest(), IDENTITY),
                                           self._window(login), old)
         return {'is': 'passkey', 'passkey': PK.signed(used, data, signature, client, users.get(used, b''))}
+
+    def _use_everyday(self, e: dict, client: bytes, check: bool) -> dict:
+        """With one that was made from the everyday key, which is on this computer.  Nobody is checked, and the site is told."""
+        if check:
+            raise S.SitesError('This site wants proof that it is you, and a click here is none. Sign in on your phone, or with a '
+                               'passkey of the device.')
+        store = self._store()
+        branches = replace.key_of(store, e) or self._ask('earlier', lambda dev: replace.key_from_device(dev, store, e))
+        passkey_id, data = bytes.fromhex(e['id']), PK.use_data(e['site'], PK.UNCHECKED)
+        key = PK.key_of(PK.everyday_secret(branches, e['site']), passkey_id, PK.EVERYDAY)
+        signature = p256.sign(key, data + hashlib.sha256(client).digest())
+        return {'is': 'passkey', 'passkey': PK.signed(passkey_id, data, signature, client, bytes.fromhex(e['user']))}
 
     # -- underneath
 
@@ -244,6 +265,11 @@ def _client(kind: str, origin: str, site: str, challenge: str, crossed: bool) ->
     if not address.covers(site, address.host(origin)):
         raise S.SitesError(f'This page asks for {site[:80]}, which is another site. Nothing was signed.')
     return PK.client_data(kind, challenge, origin, crossed)
+
+
+def _which(listed: list) -> dict:
+    return {'is': 'which', 'accounts': [{'id': PK.b64(bytes.fromhex(e['id'])), 'login': e['login'],
+                                         'weak': S.kind_of(e) == S.EVERYDAY} for e in listed]}
 
 
 def _ids(texts: list) -> list:

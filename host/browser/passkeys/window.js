@@ -34,8 +34,10 @@ const SAYS = {
     : m.phase === 'unlock' ? ['Unlock the device', ['Enter the PIN on it.'], other()]
     : [m.make ? 'Make a passkey?' : 'Sign in?', [element('p', m.site, { className: 'address' }),
       ...(m.login ? ['Account name from the page: ' + short(m.login)] : []), 'The device shows the same name. Approve it there.'], other()],
-  which: m => ['Which account?', [element('p', m.site, { className: 'address' })],
-    ...m.accounts.map(a => button(short(a.login) || 'No name', tell('choose', { id: a.id }), 'soft')), other()],
+  // one made without the device is never used by itself, so it can be the only one here
+  which: m => [m.accounts.length > 1 ? 'Which account?' : 'Sign in?', [element('p', m.site, { className: 'address' }),
+    ...(m.accounts.some(a => a.weak) ? ['For a passkey made without the device, a click here is enough.'] : [])],
+    ...m.accounts.map(a => button((short(a.login) || 'No name') + (a.weak ? ' (without the device)' : ''), tell('choose', { id: a.id }), 'soft')), other()],
   none: m => ['No passkey in the list', [element('p', m.site, { className: 'address' }), m.maybe
     ? 'The list on this computer has none of those the site knows. If one was made on another computer, your ' +
       'key still knows it.' : 'There is none here that this site knows.'],

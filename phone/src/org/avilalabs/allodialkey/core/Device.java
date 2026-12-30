@@ -552,6 +552,39 @@ public final class Device implements Giver, AutoCloseable {
         return bytes(map(call("authority_get_password", params, WAIT_MS)).get("key"), 32);
     }
 
+    /** {id, public key} of a new passkey for a site.  The key is null if one of the ids in `exclude` is this device's: the
+     * account has one, and no other was made. */
+    byte[][] newPasskey(String site, List<byte[]> exclude) throws IOException, Trouble, Refusal {
+        Map<?, ?> r = passkey("authority_new_passkey", with("site", site, "exclude", few(exclude)));
+        byte[] id = bytes(r.get("id"), PasskeyRequest.ID), key = r.get("pubkey") == null ? null : bytes(r.get("pubkey"), 64);
+        if (key == null && !isIn(id, exclude)) throw new Trouble(What.BAD_ANSWER);
+        return new byte[][] {id, key};
+    }
+
+    /** {id, signature} by the first of these that this device made. */
+    byte[][] usePasskey(String site, List<byte[]> ids, byte[] hash) throws IOException, Trouble, Refusal {
+        Map<?, ?> r = passkey("authority_use_passkey", with("site", site, "ids", few(ids), "client_hash", hash));
+        byte[] id = bytes(r.get("id"), PasskeyRequest.ID), told = PasskeyRequest.data(site, PasskeyRequest.FLAGS);
+        Object signature = r.get("signature");
+        if (!isIn(id, ids) || !Arrays.equals(bytes(r.get("data"), told.length), told) || !(signature instanceof byte[])
+            || ((byte[]) signature).length < 8 || ((byte[]) signature).length > 72) throw new Trouble(What.BAD_ANSWER);
+        return new byte[][] {id, (byte[]) signature};
+    }
+
+    private static boolean isIn(byte[] id, List<byte[]> ids) { return ids.stream().anyMatch(i -> Arrays.equals(i, id)); }
+
+    private static List<Object> few(List<byte[]> ids) { return new ArrayList<>(ids.subList(0, Math.min(ids.size(), PasskeyRequest.IDS_MAX))); }
+
+    private Map<?, ?> passkey(String method, Map<String, Object> params) throws IOException, Trouble, Refusal {
+        try {
+            return map(call(method, params, WAIT_MS));
+        } catch (Refusal e) {
+            if (e.code == UNKNOWN_METHOD) throw new Trouble(What.OLD_SOFTWARE);
+            if ("No passkey of this device".equals(e.getMessage())) throw new Trouble(What.NO_PASSKEY);
+            throw e;
+        }
+    }
+
     /** The sealed list of sites it carries. */
     static final class Carried {
         final byte[] hash, raw;     // hash: zeros if there is none.  raw: empty then, and null if it was not wanted

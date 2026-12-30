@@ -128,6 +128,14 @@ def passkey(words: list, identity: int, site: str) -> dict:
             'private_key': key.to_bytes(32, 'big').hex(), 'public_key': p256.public(key).hex()}
 
 
+def everyday_passkey(words: list, generation: int, site: str) -> dict:
+    b = PK.everyday_secret([K.everyday_branch(K.bip39_seed(w), 0, generation) for w in words], site)
+    passkey_id = PK.id_of(b, SALT, PK.EVERYDAY)
+    key = PK.key_of(b, passkey_id, PK.EVERYDAY)
+    return {'words': words, 'generation': generation, 'site': site, 'salt': SALT.hex(), 'secret': b.hex(), 'id': passkey_id.hex(),
+            'private_key': key.to_bytes(32, 'big').hex(), 'public_key': p256.public(key).hex()}
+
+
 def public_account(words: list, identity: int, did: str) -> dict:
     key = plc.secret([K.bip39_seed(w) for w in words], identity, did)
     return {'words': words, 'identity': identity, 'did': did, 'private_key': key.hex(), 'public_key': plc.did_key(plc.public(key))}
@@ -268,6 +276,8 @@ def examples() -> dict:
                       password([ABANDON, LEGAL, ZOO], 0, 0, CONTEXT, 0)],
         'passkeys': [passkey([ABANDON], 0, CONTEXT), passkey([ABANDON], 1, 'mail.example'),
                      passkey([ABANDON, LEGAL, ZOO], 0, CONTEXT)],
+        'everyday_passkeys': [everyday_passkey([ABANDON], 0, CONTEXT), everyday_passkey([ABANDON], 1, 'mail.example'),
+                              everyday_passkey([ABANDON, LEGAL, ZOO], 0, CONTEXT)],
         'public_accounts': [public_account([ABANDON], 0, DID), public_account([ABANDON], 1, 'did:plc:' + 'a' * 24),
                             public_account([ABANDON, LEGAL, ZOO], 0, DID)],
         'encryption_keys': [encryption_key(w, g, 'program:allodial-suite') for w in ([ABANDON], [ABANDON, LEGAL]) for g in (0, 1)]
