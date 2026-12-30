@@ -11,20 +11,23 @@ import time
 import unittest
 from unittest import mock
 
-from PySide6.QtCore import QUrl
-from PySide6.QtQml import QQmlApplicationEngine
-
 from authority import passkeys as PK
 from authority.secret_store import FileStore
-from desktop import asking, hot, window
+from desktop import asking, hot
 from tests import p256
 from tests import test_desktop_window as V
 from tests import test_examples as E
+
+window = V.window
+if window:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlApplicationEngine
 
 WORDS = 'four rather plain words'
 ASKED = {'do': 'make', 'site': 'shop.example', 'login': 'me\n@shop.example', 'ids': [], 'client': ''}
 
 
+@unittest.skipUnless(window, 'PySide6-Essentials is not here')
 class Asking(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
