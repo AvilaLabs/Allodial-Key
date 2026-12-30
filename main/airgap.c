@@ -25,7 +25,7 @@
 
 // QR 'version' (ie size) used to display bcur codes, as for the other BC-UR displays:
 // version 6 for the usual short message, and the largest that scales well on the
-// screen for a long one (the 9,536-byte hash signature): fewer, denser codes.
+// screen for a long one (the 17,088-byte hash signature): fewer, denser codes.
 #define QR_VER_MID 6
 #if CONFIG_DISPLAY_WIDTH >= 320 && CONFIG_DISPLAY_HEIGHT >= 170
 #define QR_VER_HIGH 9

@@ -1363,6 +1363,7 @@ typedef struct {
     uint8_t count;
     bool multi;
     uint8_t signature[AUTH_SLOTS_MAX][AUTH_SIG_LEN];
+    uint8_t digest[AUTH_SLOTS_MAX][SHA256_LEN]; // of each hash signature as it was made the first time, not sent
     const uint8_t* hash_signature; // the whole hash signature, or NULL to have it fetched in parts
 } signature_reply_t;
 
@@ -1396,9 +1397,91 @@ void authority_signature_reply(const void* ctx, CborEncoder* container)
     JADE_ASSERT(cberr == CborNoError);
 }
 
-// The hash-based signature of signer i on reply->id into 'hsig', checked against its public key
+#ifdef CONFIG_LIBJADE
+uint32_t authority_no_memory_in = 0; // only for tests: the block whose count from now this is can't be had.  0: none
+#endif
+
+// NULL if there is no memory, unlike the device's own calls, which restart it then
+static void* room(const size_t len, const bool large)
+{
+#ifdef CONFIG_LIBJADE
+    if (authority_no_memory_in && --authority_no_memory_in == 0) {
+        return NULL;
+    }
+#endif
+    return large ? heap_caps_malloc_prefer(len, 2, MALLOC_CAP_DEFAULT | MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT) : malloc(len);
+}
+
+// All the memory that an exchange takes from its first reply to its last
+typedef struct {
+    auth_hs_sig_t hsig; // in pieces, since a board without PSRAM may not have 17 KB in one block
+    uint8_t part[HASH_SIG_PART_LEN];
+    signature_reply_t reply;
+    uint8_t* buf; // for the replies
+    size_t buf_len;
+    uint8_t* whole; // over QR only: the whole signature, which goes into one reply
+} signing_room_t;
+
+#define HASH_SIG_SCREEN 4096 // left free for the screen with the bar
+
+static void signing_room_free(signing_room_t* r)
+{
+    if (r) {
+        auth_hs_wipe(&r->hsig);
+        for (size_t i = 0; i < AUTH_HS_PIECES; ++i) {
+            free(r->hsig.piece[i]);
+        }
+        free(r->buf);
+        free(r->whole);
+        free(r);
+    }
+}
+
+// NULL if there isn't enough, and then nothing is left behind
+static signing_room_t* signing_room(const size_t buf_len, const bool whole)
+{
+    void* const screen = room(HASH_SIG_SCREEN, false);
+    signing_room_t* const r = room(sizeof(*r), false);
+    bool ok = screen && r;
+    if (r) {
+        memset(r, 0, sizeof(*r));
+        r->buf_len = whole ? AUTH_HS_SIG_LEN + 256 : buf_len > HASH_SIG_PART_LEN + 128 ? buf_len : HASH_SIG_PART_LEN + 128;
+        for (size_t i = 0; ok && i < AUTH_HS_PIECES; ++i) {
+            r->hsig.piece[i] = room(auth_hs_piece_len(i), false);
+            ok = r->hsig.piece[i] != NULL;
+        }
+        if (ok) {
+            r->buf = room(r->buf_len, whole);
+            r->whole = whole ? room(AUTH_HS_SIG_LEN, true) : NULL;
+            ok = r->buf && (r->whole || !whole);
+        }
+    }
+    free(screen);
+    if (!ok) {
+        signing_room_free(r);
+        return NULL;
+    }
+    return r;
+}
+
+// One bar over everything that is made: each signer's hash-based signature, twice
+typedef struct {
+    progress_bar_t bar;
+    unsigned runs, run;
+} signing_bar_t;
+
+static void signing_step(void* ctx, const unsigned done, const unsigned of)
+{
+    signing_bar_t* const b = ctx;
+    update_progress_bar(&b->bar, b->runs * of, b->run * of + done);
+}
+
+// The hash-based signature of signer i on reply->id into 'hsig': made for the first time and checked against its public key,
+// or made again and compared (authority_hashsig.h).  Nothing of it may go out before both have been done.
+#define HASH_SIG_WRONG "The signature didn't come out right. Try again."
 static bool hash_sign_one(const signing_t* sg, const uint32_t wallet, const char* context, const size_t context_len,
-    const commit_reply_t* reply, const uint8_t host_entropy[AUTH_ENTROPY_LEN], const size_t i, uint8_t* hsig)
+    const commit_reply_t* reply, const uint8_t host_entropy[AUTH_ENTROPY_LEN], const size_t i,
+    const auth_hs_sig_t* hsig, const bool again, uint8_t digest[SHA256_LEN], signing_bar_t* bar)
 {
     auth_hs_key_t hkey;
     SENSITIVE_PUSH(&hkey, sizeof(hkey));
@@ -1406,8 +1489,10 @@ static bool hash_sign_one(const signing_t* sg, const uint32_t wallet, const char
     bool ok = authority_owner_hashkey(sg->slots[i], sg->old[i], wallet, context, context_len, &hkey);
     if (ok) {
         auth_hs_randomizer(reply->hash_rdev[i], host_entropy, r);
-        auth_hs_sign(&hkey, reply->id, sizeof(reply->id), r, hsig);
-        ok = auth_hs_verify(reply->hash_pubkey[i], reply->id, sizeof(reply->id), hsig, AUTH_HS_SIG_LEN);
+        const auth_hs_progress_t progress = { .step = signing_step, .ctx = bar };
+        ok = again ? auth_hs_sign_again(&hkey, reply->id, sizeof(reply->id), r, hsig, digest, &progress)
+                   : auth_hs_sign_first(&hkey, reply->hash_pubkey[i], reply->id, sizeof(reply->id), r, hsig, digest, &progress);
+        ++bar->run;
     }
     SENSITIVE_POP(&hkey);
     return ok;
@@ -1419,17 +1504,29 @@ static bool hash_sign_one(const signing_t* sg, const uint32_t wallet, const char
 // the host's entropy, so neither side can steer it and the rest of it is
 // fully determined.  The hash signature is too large for one reply and goes
 // out in parts, each asked for in order (over QR, with one signer, it is in the reply itself).  With more than
-// one signer the signatures are made one at a time as they are asked for, so only one is ever in memory.
+// one signer the signatures are made one at a time as they are asked for, so only one is ever in memory.  Before the first
+// reply each of them has been made once and checked, so if one comes out wrong there, no curve signature has gone out either.
 static void owner_signature(jade_process_t* process, const uint32_t wallet, const char* context,
     const size_t context_len, const signing_t* sg, commit_reply_t* reply)
 {
     // The exchange belongs to the source that sent the request
     const jade_msg_source_t source = process->ctx.source;
-    uint8_t* hsig = NULL;
-    uint8_t* buf = NULL;
-    signature_reply_t* sreply = NULL;
+    signing_bar_t bar = { .runs = 2 * sg->count };
     uint8_t host_entropy[AUTH_SLOTS_MAX][AUTH_ENTROPY_LEN];
     SENSITIVE_PUSH(host_entropy, sizeof(host_entropy));
+    // Over QR the whole hash signature is in one reply, so it is one animated code rather than a round trip for each part
+#ifdef CONFIG_HAS_CAMERA
+    const bool whole = source == SOURCE_QR && !sg->multi;
+#else
+    const bool whole = false;
+#endif
+    // Before anything goes out, so that the exchange cannot stop halfway for want of memory
+    signing_room_t* const mem
+        = signing_room(512 + (size_t)sg->count * 128 + (size_t)(reply->has_key_set ? reply->n : 0) * 100, whole);
+    if (!mem) {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Not enough memory to sign");
+        goto cleanup;
+    }
     reply->count = sg->count;
     reply->multi = sg->multi;
     for (size_t i = 0; i < sg->count; ++i) {
@@ -1450,9 +1547,7 @@ static void owner_signature(jade_process_t* process, const uint32_t wallet, cons
             goto cleanup;
         }
     }
-    const size_t buf_len = 512 + (size_t)sg->count * 128 + (size_t)(reply->has_key_set ? reply->n : 0) * 100;
-    buf = JADE_MALLOC(buf_len);
-    jade_process_reply_to_message_result(&process->ctx, buf, buf_len, reply, authority_commit_reply);
+    jade_process_reply_to_message_result(&process->ctx, mem->buf, mem->buf_len, reply, authority_commit_reply);
 
     // Second message: the host reveals its entropy
     jade_process_load_in_message_from(process, source);
@@ -1483,7 +1578,7 @@ static void owner_signature(jade_process_t* process, const uint32_t wallet, cons
             goto cleanup;
         }
     }
-    sreply = JADE_CALLOC(1, sizeof(*sreply));
+    signature_reply_t* const sreply = &mem->reply;
     sreply->count = sg->count;
     sreply->multi = sg->multi;
     for (size_t i = 0; i < sg->count; ++i) {
@@ -1496,28 +1591,28 @@ static void owner_signature(jade_process_t* process, const uint32_t wallet, cons
             goto cleanup;
         }
     }
-    hsig = JADE_MALLOC(AUTH_HS_SIG_LEN);
-    if (sg->count == 1) {
-        // The one signature is made before the reply, so that a failure is an answer to this message
-        if (!hash_sign_one(sg, wallet, context, context_len, reply, host_entropy[0], 0, hsig)) {
-            jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Hash signature check failed");
+    gui_set_current_activity(make_progress_bar_activity("Signing", "Making it twice", &bar.bar));
+    for (size_t i = 0; i < sg->count; ++i) {
+        if (!hash_sign_one(sg, wallet, context, context_len, reply, host_entropy[i], i, &mem->hsig, false, sreply->digest[i], &bar)) {
+            jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, HASH_SIG_WRONG);
             goto cleanup;
         }
-#ifdef CONFIG_HAS_CAMERA
-        if (process->ctx.source == SOURCE_QR && !sg->multi) {
-            // Over QR the whole hash signature is in this reply, so it is one animated code
-            // rather than a round trip for each part (the exchange ends here)
-            const size_t qr_buf_len = AUTH_HS_SIG_LEN + 256;
-            uint8_t* const qr_buf = JADE_MALLOC_PREFER_SPIRAM(qr_buf_len);
-            sreply->hash_signature = hsig;
-            jade_process_reply_to_message_result(&process->ctx, qr_buf, qr_buf_len, sreply, authority_signature_reply);
-            free(qr_buf);
-            JADE_LOGI("Success");
-            goto cleanup;
-        }
-#endif
     }
-    jade_process_reply_to_message_result(&process->ctx, buf, buf_len, sreply, authority_signature_reply);
+    if (sg->count == 1) {
+        if (!hash_sign_one(sg, wallet, context, context_len, reply, host_entropy[0], 0, &mem->hsig, true, sreply->digest[0], &bar)) {
+            jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, HASH_SIG_WRONG);
+            goto cleanup;
+        }
+        if (whole) {
+            auth_hs_read(&mem->hsig, 0, AUTH_HS_SIG_LEN, mem->whole);
+            sreply->hash_signature = mem->whole;
+        }
+    }
+    jade_process_reply_to_message_result(&process->ctx, mem->buf, mem->buf_len, sreply, authority_signature_reply);
+    if (whole) {
+        JADE_LOGI("Success");
+        goto cleanup;
+    }
 
     for (size_t signer = 0; signer < sg->count; ++signer) {
         for (size_t part = 0; part < HASH_SIG_PARTS; ++part) {
@@ -1534,21 +1629,22 @@ static void owner_signature(jade_process_t* process, const uint32_t wallet, cons
                 goto cleanup;
             }
             if (part == 0 && sg->count > 1
-                && !hash_sign_one(sg, wallet, context, context_len, reply, host_entropy[signer], signer, hsig)) {
-                jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Hash signature check failed");
+                && !hash_sign_one(sg, wallet, context, context_len, reply, host_entropy[signer], signer, &mem->hsig, true,
+                    sreply->digest[signer], &bar)) {
+                jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, HASH_SIG_WRONG);
                 goto cleanup;
             }
             const size_t off = part * HASH_SIG_PART_LEN;
             const size_t len = (AUTH_HS_SIG_LEN - off < HASH_SIG_PART_LEN) ? AUTH_HS_SIG_LEN - off : HASH_SIG_PART_LEN;
-            jade_process_reply_to_message_bytes(&process->ctx, hsig + off, len);
+            auth_hs_read(&mem->hsig, off, len, mem->part);
+            const bytes_info_t bytes = { .data = mem->part, .size = len };
+            jade_process_reply_to_message_result(&process->ctx, mem->buf, mem->buf_len, &bytes, cbor_result_bytes_cb);
         }
     }
     JADE_LOGI("Success");
 
 cleanup:
-    free(hsig);
-    free(buf);
-    free(sreply);
+    signing_room_free(mem);
     SENSITIVE_POP(host_entropy);
 }
 

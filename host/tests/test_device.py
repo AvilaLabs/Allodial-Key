@@ -26,7 +26,7 @@ from authority import hashsig as hs
 from authority import passkeys as PK
 from authority import passwords as W
 from authority import locks, screen
-from authority.device import Device, DeviceError, OwnerSignature
+from authority.device import Device, DeviceError, OwnerSignature, SignatureWrong
 from authority.holder_store import HolderFile, HolderFileError, NotOurDevice, masked
 from authority.message import (MessageError, context_valid, message_hash, message_valid, verify, verify_owner_message,
                                verify_owner_replace)
@@ -36,6 +36,7 @@ from tests import p256
 MNEMONIC = 'abandon ' * 11 + 'about'
 SEED = K.bip39_seed(MNEMONIC)
 BAD_PARAMETERS = -32602
+INTERNAL_ERROR = -32603
 PROTOCOL_ERROR = -32001
 USER_CANCELLED = -32000
 HW_LOCKED = -32002
@@ -125,7 +126,7 @@ class DeviceTests(unittest.TestCase):
         self.assertTrue(ae_host_verify(expect_id, pk, r['signature'], rho, reply['signer_commitment']))
         hsig = b''.join(self.dev.call('authority_hash_signature', {'part': i})
                         for i in range(r['hash_signature_parts']))
-        self.assertEqual(hsig, hs.sign(hkey, expect_id, hs.randomizer(reply['hash_rdev'], rho)))
+        self.assertEqual(hsig, hs.sign_with(hkey, expect_id, hs.randomizer(reply['hash_rdev'], rho)))
         self.assertTrue(hs.verify(hkey.public, expect_id, hsig))
         return reply, OwnerSignature(r['signature'], hsig)
 
@@ -434,6 +435,43 @@ class DeviceTests(unittest.TestCase):
         self.dev.call('authority_signature', {'ae_host_entropy': rho})
         self.dev.call('authority_hash_signature', {'part': 0})
         self.rpc_error('get_version_info', None, PROTOCOL_ERROR)
+
+    def test_a_wrong_bit_while_signing(self):
+        """Nothing goes out, not the signature on the curve either (test_hashsig.py has every tree)."""
+        for tree, beside in ((1, False), (20, True), (34, True), (50, False), (55, True), (57, True), (100, False)):
+            with self.subTest(tree=tree, beside=beside):
+                try:
+                    self.dev.call('libjade_request', {'request': 'hash_fault', 'tree': tree, 'beside': beside})
+                except DeviceError:
+                    self.skipTest('only the software device can be made to do it')
+                rho = os.urandom(32)
+                self.dev.call('authority_sign', {'context': 'a', 'message': 'x', 'ae_host_commitment': ae_host_commit(rho)})
+                e = self.rpc_error('authority_signature', {'ae_host_entropy': rho}, INTERNAL_ERROR)
+                self.assertEqual(e.message, hs.WRONG)
+                self.assertIsNone(e.data)
+        self.dev.call('libjade_request', {'request': 'hash_fault', 'tree': 3, 'beside': True})
+        with self.assertRaisesRegex(SignatureWrong, 'nothing of it is used'):
+            self.dev.sign('a', 'x')
+        self.dev.sign('a', 'x', expect_pubkey=K.owner_pubkey(SEED, 0, 'a'))
+
+    def test_no_memory_to_sign(self):
+        """Whichever block is missing, the device says so before it sends anything, and goes on."""
+        for block in range(1, 40):
+            try:
+                self.dev.call('libjade_request', {'request': 'no_memory', 'block': block})
+            except DeviceError:
+                self.skipTest('only the software device can be made to do it')
+            try:
+                self.dev.call('authority_sign', {'context': 'a', 'message': 'x', 'ae_host_commitment': ae_host_commit(os.urandom(32))})
+            except DeviceError as e:
+                self.assertEqual((e.code, e.message), (INTERNAL_ERROR, 'Not enough memory to sign'))
+                self.assertEqual(self.dev.call('get_version_info')['JADE_STATE'], 'READY')
+            else:
+                break
+        self.assertEqual(block, 18)             # the screen, the answers, 14 pieces and the buffer were asked for before the first reply
+        self.dev.call('libjade_request', {'request': 'no_memory', 'block': 0})
+        self.rpc_error('get_version_info', None, PROTOCOL_ERROR)                # the exchange that did begin
+        self.dev.sign('a', 'x', expect_pubkey=K.owner_pubkey(SEED, 0, 'a'))
 
     def test_signature_without_sign(self):
         self.rpc_error('authority_signature', {'ae_host_entropy': os.urandom(32)})

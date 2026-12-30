@@ -10,6 +10,8 @@ import tempfile
 import time
 import unittest
 
+from authority import hashsig
+from authority.device import DeviceError, SignatureWrong
 from authority.holder_store import HolderFile
 from desktop import setup, words
 from desktop.bundle import Bundle
@@ -23,6 +25,7 @@ try:
     from PySide6.QtTest import QTest
 
     from desktop import window
+    from desktop.page import Worker
 except ImportError:
     window = None
 
@@ -39,6 +42,20 @@ def items(item):
     yield item
     for child in item.childItems():
         yield from items(child)
+
+
+@unittest.skipUnless(window, 'PySide6-Essentials is not installed')
+class SaidOnThePage(unittest.TestCase):
+
+    def test_a_signature_that_came_out_wrong(self):
+        def refused(e):
+            def work():
+                raise e
+            return Worker._outcome(work)
+        self.assertEqual(refused(SignatureWrong(-32603, "The signature didn't come out right, so nothing of it is used. Try again.")),
+                         ('error', "The signature didn't come out right, so nothing of it is used. Try again."))
+        self.assertEqual(refused(hashsig.Faulty(hashsig.WRONG)), ('error', "The signature didn't come out right. Try again."))
+        self.assertEqual(refused(DeviceError(-32603, 'Failed to commit')), ('error', 'The device refused: Failed to commit.'))
 
 
 @unittest.skipUnless(window, 'PySide6-Essentials is not installed')

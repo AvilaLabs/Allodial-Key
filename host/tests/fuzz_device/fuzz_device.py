@@ -46,7 +46,7 @@ TIMEOUT = 30
 MAXI = 2**31 - 1
 GENERATION_MAX = 1023           # the most the device signs or gives for a generation
 CTX_CHARS = set('abcdefghijklmnopqrstuvwxyz0123456789._:/@-')
-HASH_PARTS = 5  # (9536 + 2047) // 2048
+HASH_PARTS = 9  # (17088 + 2047) // 2048
 
 
 class Raw(bytes):
@@ -220,7 +220,8 @@ def ok_request(method, p):
     if method == 'authority_get_everyday':
         return all_ok(w, ok_index(p, 'generation', True, GENERATION_MAX))
     if method == 'authority_get_plc_key':
-        return all_ok(w, ok_did(p.get('did')))
+        last = p.get('from')        # the operation it is asked to follow, if there is one, has to be one that can be read
+        return all_ok(w, ok_did(p.get('did')), last is None or (None if isinstance(last, (Raw, DictList)) or read_op(last) else False))
     old = ok_old(method, p)
     if method in ('authority_get_password', 'authority_get_lock'):
         seeds = p.get('seeds') is None or is_int(p['seeds']) and p['seeds'] == 1 or (None if isinstance(p['seeds'], (Raw, DictList)) else False)

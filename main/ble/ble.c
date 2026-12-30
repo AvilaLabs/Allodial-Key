@@ -41,7 +41,7 @@
 
 // Connection interval asked of the central, in 1.25 ms units: 7.5 to 15 ms (NimBLE's
 // initial default is 30 to 50 ms).  Every indication waits for its confirmation, so the
-// interval sets the transfer rate of large replies such as the 9.5 KB hash signature.
+// interval sets the transfer rate of large replies such as the 17 KB hash signature.
 #define AUTH_BLE_CONN_ITVL_MIN 6
 #define AUTH_BLE_CONN_ITVL_MAX 12
 

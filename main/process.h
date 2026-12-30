@@ -29,9 +29,9 @@
 
 #ifdef CONFIG_HAS_CAMERA
 // The same for the air-gap QR source.  A reply over QR may carry the whole
-// 9,536-byte hash signature (see authority_rpc.c), which does not fit the
+// 17,088-byte hash signature (see authority_rpc.c), which does not fit the
 // serial and Bluetooth limit above.  Only the QR output queue is this large.
-#define MAX_QR_OUTPUT_MSG_SIZE (1024 * 10)
+#define MAX_QR_OUTPUT_MSG_SIZE (1024 * 18)
 #endif
 
 // Cbor encoding function prototype

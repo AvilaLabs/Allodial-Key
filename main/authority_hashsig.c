@@ -1,30 +1,34 @@
-// Stateless hash-based signatures for owner keys.  See authority_hashsig.h;
-// host/authority/hashsig.py is the reference and documents the parameters.
+// SLH-DSA-SHA2-128f (FIPS 205).  See authority_hashsig.h; host/authority/hashsig.py is the reference and
+// explains the parameters.
 #include "authority_hashsig.h"
 
 #include <string.h>
 
 #define N AUTH_HS_N
-#define H 21
-#define D 7
+#define H 66
+#define D 22
 #define HP 3
-#define K 36
+#define K 33
 #define A 6
-#define W 8
-#define LOGW 3
-#define L1 43
+#define W 16
+#define L1 32
 #define L2 3
 #define L (L1 + L2)
-#define FORS_BYTES 27
+#define MD_LEN 25
+#define TREE_LEN 8
+#define FEW_LEN ((A + 1) * N) // one few-time tree in a signature: the secret and its path
+#define LAYER_LEN ((L + HP) * N) // one layer: the one-time signature and the path of its key
+#define FEW_IN_PIECE 11
+#define LAYERS_IN_PIECE 2
+#define FEW_PIECES (K / FEW_IN_PIECE)
 #define LEAVES (1u << HP)
 
 enum { hs_WOTS_HASH, hs_WOTS_PK, hs_TREE, hs_FORS_TREE, hs_FORS_ROOTS, hs_WOTS_PRF, hs_FORS_PRF };
 
-_Static_assert(N + K * (A + 1) * N + D * (L + HP) * N == AUTH_HS_SIG_LEN, "signature length");
+_Static_assert(N + K * FEW_LEN + D * LAYER_LEN == AUTH_HS_SIG_LEN, "signature length");
 _Static_assert(HP * D == H, "layers");
-_Static_assert(K * A <= FORS_BYTES * 8, "few-time digest");
-
-static const char hs_TAG[] = "authority/v0/hashsig";
+_Static_assert(K * A <= MD_LEN * 8 && H - HP <= TREE_LEN * 8, "message digest");
+_Static_assert(FEW_PIECES * FEW_IN_PIECE == K && FEW_PIECES + D / LAYERS_IN_PIECE == AUTH_HS_PIECES, "pieces");
 
 // -- SHA-256 ------------------------------------------------------------------
 
@@ -136,6 +140,14 @@ void auth_hs_sha256(const uint8_t* data, size_t len, uint8_t out[32])
     hs_sha_final(&c, out);
 }
 
+static void hs_wipe(void* p, size_t len)
+{
+    volatile uint8_t* b = p;
+    while (len--) {
+        *b++ = 0;
+    }
+}
+
 static void hs_tagged_init(hs_sha_t* c, const char* tag)
 {
     uint8_t t[32];
@@ -145,17 +157,17 @@ static void hs_tagged_init(hs_sha_t* c, const char* tag)
     hs_sha_update(c, t, 32);
 }
 
-// -- tweakable hash -----------------------------------------------------------
+// -- the hashes of the standard (section 11.2.1) ---------------------------------
 
 typedef struct {
     uint32_t mid[8];
 } hs_ctx_t;
 
+// The first block is the same in every hash of a key
 static void hs_ctx_from_seed(const uint8_t pk_seed[N], uint32_t mid[8])
 {
     uint8_t blk[64] = { 0 };
     memcpy(blk, pk_seed, N);
-    memcpy(blk + N, hs_TAG, sizeof(hs_TAG) - 1);
     memcpy(mid, hs_IV, sizeof(hs_IV));
     hs_compress(mid, blk);
 }
@@ -176,7 +188,7 @@ static void hs_adrs(uint8_t out[22], uint8_t layer, uint64_t tree, uint8_t typ, 
     }
 }
 
-// T(pk_seed, hs_adrs, msg)[:N], starting from the key's first-block state
+// F, H, T and PRF, which are one and the same with SHA-256
 static void hs_thash(const hs_ctx_t* x, const uint8_t ad[22], const uint8_t* msg, size_t len, uint8_t out[N])
 {
     hs_sha_t c;
@@ -200,22 +212,17 @@ static void hs_thash_at(const hs_ctx_t* x, uint8_t layer, uint64_t tree, uint8_t
 
 // -- one-time keys ------------------------------------------------------------
 
-static void hs_digits(const uint8_t msg[N], uint8_t d[L])
+static void hs_digits(const uint8_t node[N], uint8_t d[L])
 {
     unsigned csum = 0;
-    for (int i = 0; i < L1; i++) {
-        unsigned v = 0;
-        for (int b = 0; b < LOGW; b++) {
-            const int j = LOGW * i + b; // bit j of msg followed by one zero bit
-            const unsigned bit = (j < 8 * N) ? (msg[j / 8] >> (7 - j % 8)) & 1 : 0;
-            v = (v << 1) | bit;
-        }
-        d[i] = (uint8_t)v;
-        csum += W - 1 - v;
+    for (int i = 0; i < N; i++) {
+        d[2 * i] = node[i] >> 4;
+        d[2 * i + 1] = node[i] & 15;
+        csum += 2 * (W - 1) - d[2 * i] - d[2 * i + 1];
     }
-    d[L1] = (uint8_t)((csum >> 6) & 7);
-    d[L1 + 1] = (uint8_t)((csum >> 3) & 7);
-    d[L1 + 2] = (uint8_t)(csum & 7);
+    d[L1] = (uint8_t)(csum >> 8);
+    d[L1 + 1] = (uint8_t)((csum >> 4) & 15);
+    d[L1 + 2] = (uint8_t)(csum & 15);
 }
 
 static void hs_chain(const hs_ctx_t* x, uint8_t v[N], unsigned start, unsigned steps, uint8_t layer, uint64_t tree,
@@ -267,6 +274,19 @@ static void hs_wots_pk_from_sig(
     hs_thash_at(x, layer, tree, hs_WOTS_PK, kp, 0, 0, tips, sizeof(tips), out);
 }
 
+#if defined(CONFIG_LIBJADE) || defined(ALLODIAL_TESTS)
+uint32_t auth_hs_fault_in = 0;
+bool auth_hs_fault_beside = false;
+static void hs_fault(uint8_t nodes[][N], const uint32_t leaf)
+{
+    if (auth_hs_fault_in && --auth_hs_fault_in == 0) {
+        nodes[auth_hs_fault_beside ? leaf ^ 1 : leaf][0] ^= 1;
+    }
+}
+#else
+#define hs_fault(nodes, leaf) ((void)0)
+#endif
+
 // A layer's tree: its root, and the authentication path for one leaf
 static void hs_layer_tree(const auth_hs_key_t* k, const hs_ctx_t* x, uint8_t layer, uint64_t tree, uint32_t leaf,
     uint8_t* auth, uint8_t root[N])
@@ -274,6 +294,9 @@ static void hs_layer_tree(const auth_hs_key_t* k, const hs_ctx_t* x, uint8_t lay
     uint8_t nodes[LEAVES][N];
     for (uint32_t i = 0; i < LEAVES; i++) {
         hs_wots_pk(k, x, layer, tree, i, nodes[i]);
+    }
+    if (auth) {
+        hs_fault(nodes, leaf);
     }
     for (uint32_t h = 0, count = LEAVES; h < HP; h++, count /= 2) {
         if (auth) {
@@ -307,9 +330,50 @@ static void hs_root_from_path(const hs_ctx_t* x, uint8_t node[N], const uint8_t*
     }
 }
 
+// -- the places in a signature ----------------------------------------------------
+
+size_t auth_hs_piece_len(const size_t piece)
+{
+    return piece ? (piece < FEW_PIECES ? FEW_IN_PIECE * FEW_LEN : LAYERS_IN_PIECE * LAYER_LEN) : N + FEW_IN_PIECE * FEW_LEN;
+}
+
+void auth_hs_whole(uint8_t sig[AUTH_HS_SIG_LEN], auth_hs_sig_t* pieces)
+{
+    for (size_t i = 0; i < AUTH_HS_PIECES; i++) {
+        pieces->piece[i] = sig;
+        sig += auth_hs_piece_len(i);
+    }
+}
+
+void auth_hs_read(const auth_hs_sig_t* sig, size_t from, size_t len, uint8_t* out)
+{
+    for (size_t i = 0; i < AUTH_HS_PIECES && len; i++) {
+        const size_t have = auth_hs_piece_len(i);
+        if (from < have) {
+            const size_t take = have - from < len ? have - from : len;
+            memcpy(out, sig->piece[i] + from, take);
+            out += take;
+            len -= take;
+            from = 0;
+        } else {
+            from -= have;
+        }
+    }
+}
+
+static uint8_t* hs_few_at(const auth_hs_sig_t* sig, const uint32_t t)
+{
+    return sig->piece[t / FEW_IN_PIECE] + (t < FEW_IN_PIECE ? N : 0) + (t % FEW_IN_PIECE) * FEW_LEN;
+}
+
+static uint8_t* hs_layer_at(const auth_hs_sig_t* sig, const unsigned layer)
+{
+    return sig->piece[FEW_PIECES + layer / LAYERS_IN_PIECE] + (layer % LAYERS_IN_PIECE) * LAYER_LEN;
+}
+
 // -- few-time layer -------------------------------------------------------------
 
-static uint32_t hs_fors_index(const uint8_t md[FORS_BYTES], uint32_t t)
+static uint32_t hs_fors_index(const uint8_t md[MD_LEN], uint32_t t)
 {
     uint32_t v = 0;
     for (uint32_t b = 0; b < A; b++) {
@@ -319,12 +383,13 @@ static uint32_t hs_fors_index(const uint8_t md[FORS_BYTES], uint32_t t)
     return v;
 }
 
-static void hs_fors_sign(const auth_hs_key_t* k, const hs_ctx_t* x, const uint8_t md[FORS_BYTES], uint64_t tree,
-    uint32_t kp, uint8_t* out, uint8_t roots[K * N])
+static void hs_fors_sign(const auth_hs_key_t* k, const hs_ctx_t* x, const uint8_t md[MD_LEN], uint64_t tree,
+    uint32_t kp, const auth_hs_sig_t* sig, uint8_t roots[K * N])
 {
     for (uint32_t t = 0; t < K; t++) {
         const uint32_t leaf = hs_fors_index(md, t);
         const uint32_t base = t << A;
+        uint8_t* const out = hs_few_at(sig, t);
         uint8_t nodes[1u << A][N];
         for (uint32_t i = 0; i < (1u << A); i++) {
             uint8_t s[N];
@@ -334,6 +399,7 @@ static void hs_fors_sign(const auth_hs_key_t* k, const hs_ctx_t* x, const uint8_
             }
             hs_thash_at(x, 0, tree, hs_FORS_TREE, kp, 0, base + i, s, N, nodes[i]);
         }
+        hs_fault(nodes, leaf);
         for (uint32_t h = 0, count = 1u << A; h < A; h++, count /= 2) {
             memcpy(out + N * (h + 1), nodes[(leaf >> h) ^ 1], N);
             for (uint32_t i = 0; i < count / 2; i++) {
@@ -344,16 +410,15 @@ static void hs_fors_sign(const auth_hs_key_t* k, const hs_ctx_t* x, const uint8_
             }
         }
         memcpy(roots + N * t, nodes[0], N);
-        out += (A + 1) * N;
     }
 }
 
 static void hs_fors_pk_from_sig(
-    const hs_ctx_t* x, const uint8_t* sig, const uint8_t md[FORS_BYTES], uint64_t tree, uint32_t kp, uint8_t out[N])
+    const hs_ctx_t* x, const auth_hs_sig_t* sig, const uint8_t md[MD_LEN], uint64_t tree, uint32_t kp, uint8_t out[N])
 {
     uint8_t roots[K * N];
     for (uint32_t t = 0; t < K; t++) {
-        const uint8_t* part = sig + t * (A + 1) * N;
+        const uint8_t* part = hs_few_at(sig, t);
         uint32_t idx = (t << A) + hs_fors_index(md, t);
         uint8_t node[N];
         hs_thash_at(x, 0, tree, hs_FORS_TREE, kp, 0, idx, part, N, node);
@@ -392,15 +457,26 @@ static void hs_tagged16(const char* tag, const uint8_t* a, size_t al, const uint
     memcpy(out, full, outlen);
 }
 
-void auth_hs_key(const uint8_t secret[32], auth_hs_key_t* key)
+void auth_hs_key_from_seeds(
+    const uint8_t sk_seed[N], const uint8_t sk_prf[N], const uint8_t pk_seed[N], auth_hs_key_t* key)
 {
-    hs_tagged16("authority/v0/hashsig/sk", secret, 32, NULL, 0, NULL, 0, key->sk_seed, N);
-    hs_tagged16("authority/v0/hashsig/prf", secret, 32, NULL, 0, NULL, 0, key->sk_prf, N);
-    hs_tagged16("authority/v0/hashsig/pkseed", secret, 32, NULL, 0, NULL, 0, key->pk_seed, N);
+    memcpy(key->sk_seed, sk_seed, N);
+    memcpy(key->sk_prf, sk_prf, N);
+    memcpy(key->pk_seed, pk_seed, N);
     hs_ctx_from_seed(key->pk_seed, key->mid);
     hs_ctx_t x;
     memcpy(x.mid, key->mid, sizeof(x.mid));
     hs_layer_tree(key, &x, D - 1, 0, 0, NULL, key->root);
+}
+
+void auth_hs_key(const uint8_t secret[32], auth_hs_key_t* key)
+{
+    uint8_t seeds[3][N];
+    hs_tagged16("authority/v0/slh-dsa/sk-seed", secret, 32, NULL, 0, NULL, 0, seeds[0], N);
+    hs_tagged16("authority/v0/slh-dsa/sk-prf", secret, 32, NULL, 0, NULL, 0, seeds[1], N);
+    hs_tagged16("authority/v0/slh-dsa/pk-seed", secret, 32, NULL, 0, NULL, 0, seeds[2], N);
+    auth_hs_key_from_seeds(seeds[0], seeds[1], seeds[2], key);
+    hs_wipe(seeds, sizeof(seeds));
 }
 
 void auth_hs_public(const auth_hs_key_t* key, uint8_t pk[AUTH_HS_PK_LEN])
@@ -412,25 +488,75 @@ void auth_hs_public(const auth_hs_key_t* key, uint8_t pk[AUTH_HS_PK_LEN])
 void auth_hs_device_part(const auth_hs_key_t* key, const uint8_t* msg, size_t msg_len,
     const uint8_t host_commitment[AUTH_HS_COMMITMENT_LEN], uint8_t rdev[AUTH_HS_N])
 {
-    hs_tagged16("authority/v0/hashsig/rdev", key->sk_prf, N, host_commitment, AUTH_HS_COMMITMENT_LEN, msg, msg_len,
+    hs_tagged16("authority/v0/slh-dsa/device-part", key->sk_prf, N, host_commitment, AUTH_HS_COMMITMENT_LEN, msg, msg_len,
         rdev, N);
 }
 
 void auth_hs_randomizer(
     const uint8_t rdev[AUTH_HS_N], const uint8_t host_entropy[AUTH_HS_ENTROPY_LEN], uint8_t r[AUTH_HS_N])
 {
-    hs_tagged16("authority/v0/hashsig/r", rdev, N, host_entropy, AUTH_HS_ENTROPY_LEN, NULL, 0, r, N);
+    hs_tagged16("authority/v0/slh-dsa/randomizer", rdev, N, host_entropy, AUTH_HS_ENTROPY_LEN, NULL, 0, r, N);
 }
 
-static void hs_h_msg(const uint8_t r[N], const uint8_t pk[AUTH_HS_PK_LEN], const uint8_t* msg, size_t len,
-    uint8_t md[FORS_BYTES], uint64_t* tree, uint32_t* leaf)
+// What is signed for a message: the pure kind with an empty context puts two zero bytes in front of it
+static const uint8_t hs_PURE[2] = { 0, 0 };
+
+void auth_hs_random(const auth_hs_key_t* key, const uint8_t random[N], const uint8_t* msg, const size_t len, uint8_t r[N])
 {
-    uint8_t out[32];
-    hs_tagged16("authority/v0/hashsig/msg", r, N, pk, AUTH_HS_PK_LEN, msg, len, out, 32);
-    memcpy(md, out, FORS_BYTES);
-    const uint32_t rest = ((uint32_t)out[FORS_BYTES] << 16) | ((uint32_t)out[FORS_BYTES + 1] << 8) | out[FORS_BYTES + 2];
-    *leaf = rest & (LEAVES - 1);
-    *tree = (rest >> HP) & ((1u << (H - HP)) - 1);
+    // PRF_msg, which is HMAC-SHA-256
+    uint8_t pad[64], full[32];
+    hs_sha_t s;
+    memset(pad, 0x36, sizeof(pad));
+    for (int i = 0; i < N; i++) {
+        pad[i] ^= key->sk_prf[i];
+    }
+    hs_sha_init(&s);
+    hs_sha_update(&s, pad, sizeof(pad));
+    hs_sha_update(&s, random, N);
+    hs_sha_update(&s, hs_PURE, sizeof(hs_PURE));
+    hs_sha_update(&s, msg, len);
+    hs_sha_final(&s, full);
+    for (int i = 0; i < 64; i++) {
+        pad[i] ^= 0x36 ^ 0x5c;
+    }
+    hs_sha_init(&s);
+    hs_sha_update(&s, pad, sizeof(pad));
+    hs_sha_update(&s, full, sizeof(full));
+    hs_sha_final(&s, full);
+    memcpy(r, full, N);
+    hs_wipe(pad, sizeof(pad));
+}
+
+// H_msg: the digest for the few-time layer, and the tree and the leaf at the bottom that sign it
+static void hs_h_msg(const uint8_t r[N], const uint8_t pk[AUTH_HS_PK_LEN], const bool pure, const uint8_t* msg,
+    const size_t len, uint8_t md[MD_LEN], uint64_t* tree, uint32_t* leaf)
+{
+    uint8_t inner[32], out[64];
+    hs_sha_t s;
+    hs_sha_init(&s);
+    hs_sha_update(&s, r, N);
+    hs_sha_update(&s, pk, AUTH_HS_PK_LEN);
+    if (pure) {
+        hs_sha_update(&s, hs_PURE, sizeof(hs_PURE));
+    }
+    hs_sha_update(&s, msg, len);
+    hs_sha_final(&s, inner);
+    for (uint8_t i = 0; i < 2; i++) { // MGF1
+        const uint8_t count[4] = { 0, 0, 0, i };
+        hs_sha_init(&s);
+        hs_sha_update(&s, r, N);
+        hs_sha_update(&s, pk, N);
+        hs_sha_update(&s, inner, sizeof(inner));
+        hs_sha_update(&s, count, sizeof(count));
+        hs_sha_final(&s, out + 32 * i);
+    }
+    memcpy(md, out, MD_LEN);
+    uint64_t t = 0;
+    for (int i = 0; i < TREE_LEN; i++) {
+        t = (t << 8) | out[MD_LEN + i];
+    }
+    *tree = t & (((uint64_t)1 << (H - HP)) - 1);
+    *leaf = out[MD_LEN + TREE_LEN] & (LEAVES - 1);
 }
 
 // The hypertree in two halves that share nothing but the signature buffer,
@@ -439,7 +565,8 @@ static void hs_h_msg(const uint8_t r[N], const uint8_t pk[AUTH_HS_PK_LEN], const
 // the trees of layers SPLIT..D-1 and the one-time signatures above SPLIT.
 // The second needs nothing from the first, so a two-core device runs them at
 // once; elsewhere they run one after the other.  Same bytes either way.
-#define SPLIT 2
+#define SPLIT 10
+#define HS_STEPS (D + 1) // each layer's tree, and the few-time layer
 
 typedef struct {
     const auth_hs_key_t* key;
@@ -447,13 +574,17 @@ typedef struct {
     const uint8_t* md;
     uint64_t tree;
     uint32_t leaf;
-    uint8_t* sig;
+    const auth_hs_sig_t* sig;
     uint8_t roots[D][N];
+    const auth_hs_progress_t* progress;
+    unsigned done, of; // steps of the task that asked: all of them, or only the low half if the other core has the rest
 } hs_job_t;
 
-static uint8_t* hs_layer_out(uint8_t* sig, unsigned layer)
+static void hs_step(hs_job_t* j)
 {
-    return sig + N + K * (A + 1) * N + layer * (L + HP) * N;
+    if (j->progress) {
+        j->progress->step(j->progress->ctx, ++j->done, j->of);
+    }
 }
 
 static void hs_layer_index(const hs_job_t* j, unsigned layer, uint64_t* tree, uint32_t* leaf)
@@ -467,7 +598,7 @@ static void hs_build(hs_job_t* j, unsigned layer)
     uint64_t t;
     uint32_t lf;
     hs_layer_index(j, layer, &t, &lf);
-    hs_layer_tree(j->key, &j->x, (uint8_t)layer, t, lf, hs_layer_out(j->sig, layer) + L * N, j->roots[layer]);
+    hs_layer_tree(j->key, &j->x, (uint8_t)layer, t, lf, hs_layer_at(j->sig, layer) + L * N, j->roots[layer]);
 }
 
 static void hs_wots_at(hs_job_t* j, unsigned layer, const uint8_t node[N])
@@ -475,13 +606,16 @@ static void hs_wots_at(hs_job_t* j, unsigned layer, const uint8_t node[N])
     uint64_t t;
     uint32_t lf;
     hs_layer_index(j, layer, &t, &lf);
-    hs_wots_sign(j->key, &j->x, node, (uint8_t)layer, t, lf, hs_layer_out(j->sig, layer));
+    hs_wots_sign(j->key, &j->x, node, (uint8_t)layer, t, lf, hs_layer_at(j->sig, layer));
 }
 
 static void hs_high(hs_job_t* j)
 {
     for (unsigned layer = SPLIT; layer < D; layer++) {
         hs_build(j, layer);
+        if (j->of == HS_STEPS) {
+            hs_step(j);
+        }
     }
     for (unsigned layer = SPLIT + 1; layer < D; layer++) {
         hs_wots_at(j, layer, j->roots[layer - 1]);
@@ -491,10 +625,12 @@ static void hs_high(hs_job_t* j)
 static void hs_low(hs_job_t* j)
 {
     uint8_t froots[K * N], node[N];
-    hs_fors_sign(j->key, &j->x, j->md, j->tree, j->leaf, j->sig + N, froots);
+    hs_fors_sign(j->key, &j->x, j->md, j->tree, j->leaf, j->sig, froots);
     hs_thash_at(&j->x, 0, j->tree, hs_FORS_ROOTS, j->leaf, 0, 0, froots, sizeof(froots), node);
+    hs_step(j);
     for (unsigned layer = 0; layer < SPLIT; layer++) {
         hs_build(j, layer);
+        hs_step(j);
     }
     hs_wots_at(j, 0, node);
     for (unsigned layer = 1; layer <= SPLIT; layer++) {
@@ -532,9 +668,13 @@ static void hs_run(hs_job_t* j)
     SemaphoreHandle_t done = xSemaphoreCreateBinary();
     hs_helper_t h = { .job = j, .done = done };
     TaskHandle_t t = NULL;
+    j->of = SPLIT + 1;
     if (stack && tcb && done) {
         t = xTaskCreateStaticPinnedToCore(hs_helper, "hashsig", HS_HELPER_STACK, &h,
             uxTaskPriorityGet(NULL), stack, tcb, 1 - xPortGetCoreID());
+    }
+    if (!t) {
+        j->of = HS_STEPS;
     }
     hs_low(j);
     if (t) {
@@ -558,48 +698,128 @@ static void hs_run(hs_job_t* j)
 #else
 static void hs_run(hs_job_t* j)
 {
+    j->of = HS_STEPS;
     hs_low(j);
     hs_high(j);
 }
 #endif
 
-void auth_hs_sign(const auth_hs_key_t* key, const uint8_t* msg, size_t msg_len, const uint8_t r[AUTH_HS_N],
-    uint8_t sig[AUTH_HS_SIG_LEN])
+static void hs_sign(const auth_hs_key_t* key, const bool pure, const uint8_t* msg, const size_t len, const uint8_t r[N],
+    const auth_hs_sig_t* sig, const auth_hs_progress_t* progress)
 {
-    hs_job_t j = { .key = key, .sig = sig };
+    hs_job_t j = { .key = key, .sig = sig, .progress = progress };
     memcpy(j.x.mid, key->mid, sizeof(j.x.mid));
-    uint8_t pk[AUTH_HS_PK_LEN], md[FORS_BYTES];
+    uint8_t pk[AUTH_HS_PK_LEN], md[MD_LEN];
     auth_hs_public(key, pk);
-    hs_h_msg(r, pk, msg, msg_len, md, &j.tree, &j.leaf);
+    hs_h_msg(r, pk, pure, msg, len, md, &j.tree, &j.leaf);
     j.md = md;
-    memcpy(sig, r, N);
+    memcpy(sig->piece[0], r, N);
     hs_run(&j);
 }
 
-bool auth_hs_verify(const uint8_t pk[AUTH_HS_PK_LEN], const uint8_t* msg, size_t msg_len, const uint8_t* sig,
-    size_t sig_len)
+void auth_hs_sign(const auth_hs_key_t* key, const uint8_t* msg, const size_t len, const uint8_t r[N], const auth_hs_sig_t* sig)
 {
-    if (!pk || !sig || sig_len != AUTH_HS_SIG_LEN || (!msg && msg_len)) {
-        return false;
-    }
+    hs_sign(key, true, msg, len, r, sig, NULL);
+}
+
+void auth_hs_sign_internal(
+    const auth_hs_key_t* key, const uint8_t* m, const size_t len, const uint8_t r[N], const auth_hs_sig_t* sig)
+{
+    hs_sign(key, false, m, len, r, sig, NULL);
+}
+
+static bool hs_verify(
+    const uint8_t pk[AUTH_HS_PK_LEN], const bool pure, const uint8_t* msg, const size_t len, const auth_hs_sig_t* sig)
+{
     hs_ctx_t x;
     hs_ctx_from_seed(pk, x.mid);
-    uint8_t md[FORS_BYTES], node[N];
+    uint8_t md[MD_LEN], node[N];
     uint64_t tree;
     uint32_t leaf;
-    hs_h_msg(sig, pk, msg, msg_len, md, &tree, &leaf);
-    const uint8_t* in = sig + N;
-    hs_fors_pk_from_sig(&x, in, md, tree, leaf, node);
-    in += K * (A + 1) * N;
+    hs_h_msg(sig->piece[0], pk, pure, msg, len, md, &tree, &leaf);
+    hs_fors_pk_from_sig(&x, sig, md, tree, leaf, node);
     for (uint8_t layer = 0; layer < D; layer++) {
+        const uint8_t* const in = hs_layer_at(sig, layer);
         hs_wots_pk_from_sig(&x, in, node, layer, tree, leaf, node);
-        in += L * N;
-        hs_root_from_path(&x, node, in, layer, tree, leaf);
-        in += HP * N;
+        hs_root_from_path(&x, node, in + L * N, layer, tree, leaf);
         leaf = (uint32_t)(tree & (LEAVES - 1));
         tree >>= HP;
     }
     return memcmp(node, pk + N, N) == 0;
+}
+
+bool auth_hs_verify_pieces(
+    const uint8_t pk[AUTH_HS_PK_LEN], const uint8_t* msg, const size_t len, const auth_hs_sig_t* sig)
+{
+    return hs_verify(pk, true, msg, len, sig);
+}
+
+void auth_hs_wipe(const auth_hs_sig_t* sig)
+{
+    for (size_t i = 0; i < AUTH_HS_PIECES; ++i) {
+        if (sig->piece[i]) {
+            hs_wipe(sig->piece[i], auth_hs_piece_len(i));
+        }
+    }
+}
+
+static void hs_digest(const auth_hs_sig_t* sig, uint8_t digest[32])
+{
+    hs_sha_t c;
+    hs_sha_init(&c);
+    for (size_t i = 0; i < AUTH_HS_PIECES; ++i) {
+        hs_sha_update(&c, sig->piece[i], auth_hs_piece_len(i));
+    }
+    hs_sha_final(&c, digest);
+}
+
+bool auth_hs_sign_first(const auth_hs_key_t* key, const uint8_t pk[AUTH_HS_PK_LEN], const uint8_t* msg, const size_t len,
+    const uint8_t r[N], const auth_hs_sig_t* sig, uint8_t digest[32], const auth_hs_progress_t* progress)
+{
+    hs_sign(key, true, msg, len, r, sig, progress);
+    hs_digest(sig, digest);
+    if (hs_verify(pk, true, msg, len, sig)) {
+        return true;
+    }
+    auth_hs_wipe(sig);
+    return false;
+}
+
+bool auth_hs_sign_again(const auth_hs_key_t* key, const uint8_t* msg, const size_t len, const uint8_t r[N],
+    const auth_hs_sig_t* sig, const uint8_t digest[32], const auth_hs_progress_t* progress)
+{
+    uint8_t now[32];
+    auth_hs_wipe(sig); // so that what was there can't pass for the second one
+    hs_sign(key, true, msg, len, r, sig, progress);
+    hs_digest(sig, now);
+    if (memcmp(now, digest, sizeof(now)) == 0) {
+        return true;
+    }
+    auth_hs_wipe(sig);
+    return false;
+}
+
+static bool hs_verify_whole(const uint8_t pk[AUTH_HS_PK_LEN], const bool pure, const uint8_t* msg, const size_t len,
+    const uint8_t* sig, const size_t sig_len)
+{
+    if (!pk || !sig || sig_len != AUTH_HS_SIG_LEN || (!msg && len)) {
+        return false;
+    }
+    auth_hs_sig_t pieces;
+    auth_hs_whole((uint8_t*)sig, &pieces); // nothing below writes to it
+    return hs_verify(pk, pure, msg, len, &pieces);
+}
+
+bool auth_hs_verify(
+    const uint8_t pk[AUTH_HS_PK_LEN], const uint8_t* msg, const size_t len, const uint8_t* sig, const size_t sig_len)
+{
+    return hs_verify_whole(pk, true, msg, len, sig, sig_len);
+}
+
+bool auth_hs_verify_internal(
+    const uint8_t pk[AUTH_HS_PK_LEN], const uint8_t* m, const size_t len, const uint8_t* sig, const size_t sig_len)
+{
+    return hs_verify_whole(pk, false, m, len, sig, sig_len);
 }
 
 #undef N
@@ -609,11 +829,16 @@ bool auth_hs_verify(const uint8_t pk[AUTH_HS_PK_LEN], const uint8_t* msg, size_t
 #undef K
 #undef A
 #undef W
-#undef LOGW
 #undef L1
 #undef L2
 #undef L
-#undef FORS_BYTES
+#undef MD_LEN
+#undef TREE_LEN
+#undef FEW_LEN
+#undef LAYER_LEN
+#undef FEW_IN_PIECE
+#undef LAYERS_IN_PIECE
+#undef FEW_PIECES
 #undef LEAVES
 #undef SPLIT
 #undef HS_HELPER_STACK

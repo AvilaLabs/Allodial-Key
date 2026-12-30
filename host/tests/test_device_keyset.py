@@ -8,9 +8,11 @@ set, the everyday key made from all seeds, the statements, and both signatures o
 build.  The same stories with one seed are in tests.test_device and tests.test_device_statements.
 """
 
+import itertools
 import os
 import unittest
 from hashlib import sha256
+from unittest import mock
 
 from authority import hashsig
 from authority import keys as K
@@ -18,13 +20,13 @@ from authority import passkeys as PK
 from authority import passwords as W
 from authority import protocol as P
 from authority import screen
-from authority.device import DeviceError, KeyMismatch
+from authority.device import DeviceError, KeyMismatch, SignatureWrong
 from authority.holder import DeviceHolder, HolderError
-from authority.message import MessageError, verify_owner_message, verify_owner_replace
+from authority.message import MessageError, message_hash, verify_owner_message, verify_owner_replace
 from authority.recognizer import Recognizer
-from authority.secp import ae_host_commit
+from authority.secp import ae_host_commit, schnorr_verify
 from tests import p256
-from tests.test_device import BAD_PARAMETERS, check_passkey, connect
+from tests.test_device import BAD_PARAMETERS, INTERNAL_ERROR, check_passkey, connect
 
 CTX = 'shop.example'
 MNEMONICS = ['abandon ' * 11 + 'about',
@@ -87,7 +89,6 @@ class KeySetDevice(unittest.TestCase):
         return pairs_of(self.seeds, wallet, context)
 
     def combos(self):
-        import itertools
         return list(itertools.combinations(range(1, self.N + 1), self.M))
 
     def check_sigs(self, context, statement, slots, sigs, wallet=0):
@@ -203,7 +204,7 @@ class KeySetDevice(unittest.TestCase):
         self.assertEqual(len(reply['signing']), self.M)
         self.dev.call('authority_signature', {'ae_host_entropies': rho})
         for signer in range(self.M):
-            for part in range(5):
+            for part in range(9):
                 self.dev.call('authority_hash_signature', {'signer': signer, 'part': part})
 
     # -- refusals -------------------------------------------------------------------------------------
@@ -282,6 +283,47 @@ class KeySetDevice(unittest.TestCase):
                           if self.M > 1 else {'signer': 0, 'part': 1})
         self.alive()
         self.assertGreaterEqual(parts, 1)
+
+    def test_a_wrong_bit_while_signing(self):
+        """What the check finds, it finds for every signer before anything goes out.  What only the comparison finds, it can find
+        when the signatures on the curve are out already.  They are thrown away, and nobody takes them without the other half."""
+        def fault(tree, beside):
+            try:
+                self.dev.call('libjade_request', {'request': 'hash_fault', 'tree': tree, 'beside': beside})
+            except DeviceError:
+                self.skipTest('only the software device can be made to do it')
+        rho = [os.urandom(32) for _ in range(self.M)]
+        for signer in range(self.M):
+            fault(signer * 55 + 40, False)
+            self.dev.call('authority_sign', {'context': CTX, 'message': 'hello',
+                                             'ae_host_commitments': [ae_host_commit(r) for r in rho]})
+            e = self.refused('authority_signature', {'ae_host_entropies': rho}, INTERNAL_ERROR)
+            self.assertEqual((e.message, e.data), (hashsig.WRONG, None))
+        seen, real = [], self.dev.call
+
+        def call(method, params=None, **kw):
+            r = real(method, params, **kw)
+            seen.append((method, params, r))
+            return r
+        slots = tuple(range(1, self.M + 1))
+        for run, signer in itertools.product((0, 1), range(self.M)):
+            seen.clear()
+            fault((run * self.M + signer) * 55 + 40, True)
+            with mock.patch.object(self.dev, 'call', call), self.assertRaises(SignatureWrong) as cm:
+                self.dev.contact(CTX, 'me@example.org', 3, slots=slots)
+            self.assertIn('nothing of it is used', cm.exception.message)
+            self.alive()
+            if self.M == 1:
+                continue
+            curve = next(r['signatures'] for m, _, r in seen if m == 'authority_signature')
+            self.assertEqual(sum(m == 'authority_hash_signature' for m, _, _ in seen), signer * 9)
+            h = message_hash(CTX, P.contact_statement('me@example.org', 3))
+            for slot, sig in zip(slots, curve):
+                pk, hpk = self.pairs()[slot - 1]
+                self.assertTrue(schnorr_verify(h, pk, sig))        # it is a good one, and still worth nothing
+                for half in (b'', None, bytes(hashsig.SIG_LEN)):
+                    self.assertFalse(verify_owner_message(pk, hpk, CTX, P.contact_statement('me@example.org', 3), sig, half))
+        self.dev.contact(CTX, 'me@example.org', 3, slots=slots)
 
     def test_statement_text_refused_as_free_text(self):
         hc = [ae_host_commit(os.urandom(32)) for _ in range(self.M)]
@@ -502,7 +544,6 @@ class OldSeeds(unittest.TestCase):
 
     def signer_sets(self):
         """(signers, old) for every set of signers and every non-empty set of them with an old seed"""
-        import itertools
         out = []
         for slots in itertools.combinations(range(1, self.N + 1), self.M):
             have = [x for x in slots if x in self.HAVE]
@@ -641,7 +682,7 @@ class OldSeeds(unittest.TestCase):
         self.assertEqual(r['keys'], [list(self.keys(x)) for x in slots])
         self.dev.call('authority_signature', {'ae_host_entropies': rho})
         for signer in range(self.M):
-            for part in range(5):
+            for part in range(9):
                 self.dev.call('authority_hash_signature', {'signer': signer, 'part': part})
 
     # -- the holder --------------------------------------------------------------------------------------------

@@ -8,7 +8,8 @@ import threading
 from PySide6.QtCore import Qt
 
 from authority.cli import FileDamaged
-from authority.device import USER_CANCELLED, DeviceBusy, DeviceError
+from authority.device import USER_CANCELLED, DeviceBusy, DeviceError, SignatureWrong
+from authority.hashsig import Faulty
 from authority.holder_store import HolderFileError, NotOurDevice
 from authority.secret_store import SecretStoreError
 from authority.sites import SitesError
@@ -80,6 +81,10 @@ class Worker:
             return 'error', f'The software for this board cannot be used: {e}.'
         except DeviceBusy:
             return 'error', 'Another program is using the device. Finish there and try again.'
+        except SignatureWrong as e:
+            return 'error', e.message
+        except Faulty as e:
+            return 'error', str(e)
         except DeviceError as e:
             if e.code == USER_CANCELLED:
                 return 'error', 'Stopped on the device. Nothing was changed.'

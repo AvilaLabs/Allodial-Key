@@ -437,6 +437,24 @@ void process_libjade_request(const cbor_msg_t* const ctx)
         libjade_watch_nvs(fail);
         jade_process_reply_to_message_ok_ex(ctx);
         return;
+    } else if (IS_JADE_REQUEST("hash_fault")) {
+        // One wrong bit in the tree with this number from now, while a hash-based signature is made (authority_hashsig.h)
+        uint32_t tree = 0;
+        bool beside = false;
+        if (rpc_get_uint32("tree", &params, &tree) && rpc_get_bool("beside", &params, &beside)) {
+            auth_hs_fault_in = tree;
+            auth_hs_fault_beside = beside;
+            jade_process_reply_to_message_ok_ex(ctx);
+            return;
+        }
+    } else if (IS_JADE_REQUEST("no_memory")) {
+        // The block with this number from now can't be had, while the device takes the memory to sign (authority_rpc.c)
+        uint32_t block = 0;
+        if (rpc_get_uint32("block", &params, &block)) {
+            authority_no_memory_in = block;
+            jade_process_reply_to_message_ok_ex(ctx);
+            return;
+        }
     } else if (IS_JADE_REQUEST("get_watched_nvs")) {
         const uint8_t* image = NULL;
         size_t image_len = 0;

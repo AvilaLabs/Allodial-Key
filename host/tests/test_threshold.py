@@ -16,7 +16,7 @@ import tempfile
 import threading
 import unittest
 
-from authority import cli
+from authority import cli, hashsig
 from authority import keys as K
 from authority import protocol as P
 from authority.holder import HolderError, SoftwareHolder, NotSure
@@ -113,13 +113,13 @@ class Vectors(unittest.TestCase):
         curves = ['9010efa4bd4b895a833584a85f022daccf3ebb98db627ab4100aa78a5fabeff9',
                   'b3fe4f8768052287c9e12ba639c552ceca08189d87759e2ae0d8adebdd0e3e9e',
                   '00c65570fee3edbd84b8edbc3486c027722a33c2699831a0978e0ac3820d2c4f']
-        hashes = ['8d07e8b15fa1e9eb51a2b5c6afaa8fbdeab7d79d5989b667405f15cf9ebc8abd',
-                  '0559f5572f98d97e38277b59066fd838f622e2d4ed9385a4f1f35da4a5ef506e',
-                  '1920bf55c6361bc4cb6ea4089908b724780fae834507e355f1ccadc100477aef']
+        hashes = ['63b9541e78083324d5a4c34ef275347ae0f322ed278dfb94b2310966309d533d',
+                  'e3dd804183641d5d4eb81b5299fa873805dd5327da0417d4a6c36dc8e634f79d',
+                  'b494034ccebfaa4d56e20f0a9cc4ac8a10858dfa49e773c93d272cbadc2bf245']
         pairs = [(K.owner_pubkey(s, 0, CTX), K.owner_hash_key(s, 0, CTX).public) for s in seeds]
         self.assertEqual([c.hex() for c, _ in pairs], curves)
         self.assertEqual([h.hex() for _, h in pairs], hashes)
-        self.assertEqual(K.key_set(pairs, 2).hex(), 'a519a87b4e3f626ca1a06a64f02b78e2c12e08887f941cf515ff7f700aa0217b')
+        self.assertEqual(K.key_set(pairs, 2).hex(), 'c77dadc82bb1e9b87987a517339429e020f3d029d22358499486c459138d6d4b')
         self.assertEqual(K.everyday_pubkey_from_seeds(seeds, 0, 0, CTX).hex(),
                          '3d90b3931cece3499b9fb6606c58ca2b99d8b6d9eb9ca941a908e3abc21b1459')
         self.assertEqual(K.everyday_pubkey_from_seeds(seeds, 0, 1, CTX).hex(),
@@ -204,6 +204,32 @@ class Threshold(Base):
                 for seq, slots in enumerate(itertools.combinations(range(1, n + 1), m), 1):
                     self.assertTrue(self.rec.contact(self.contact_body(list(slots), seq))['ok'], slots)
                 self.assertEqual(self.acct()['sequence'], len(list(itertools.combinations(range(n), m))))
+
+    def test_a_signature_on_the_curve_alone_is_worth_nothing(self):
+        """The device can stop after it has sent those of every signer, if a hash-based one comes out wrong the second time."""
+        def without(body, field='sigs'):
+            for left in range(len(body[field])):        # all of them, or only the last ones
+                for none in (None, '', '00' * hashsig.SIG_LEN, 'gone'):
+                    sigs = [dict(s, hash_sig=none) if i >= left else s for i, s in enumerate(body[field])]
+                    if none == 'gone':
+                        sigs = [{k: v for k, v in s.items() if v != 'gone'} for s in sigs]
+                    yield dict(body, **{field: sigs})
+        for n, m in CASES:
+            with self.subTest(n=n, m=m):
+                rec, h = self.make(n, m)
+                before = copy.deepcopy(rec.accounts)
+                asked = [(rec.contact, h.set_contact(self.info(), CTX, 'me@example.org', 1)),
+                         (rec.chain, h.register_chain(self.info(), CTX, 1, 3)), (rec.replace, h.replace(self.info(), CTX, 1))]
+                for ask, good in asked:
+                    for body in without(good):
+                        self.refused(ask(body), 'signature')
+                        rec.answered.clear()        # so that each is refused for its own fault
+                self.assertEqual(rec.accounts, before)
+                fresh = SoftwareHolder([new_seed() for _ in range(n)], threshold=m)
+                for body in without(fresh.signup(self.info(), CTX)):
+                    self.refused(rec.signup(body), 'signature')
+                    rec.answered.clear()
+                self.assertEqual(rec.accounts, before)
 
     def test_refusals(self):
         for n, m in CASES:

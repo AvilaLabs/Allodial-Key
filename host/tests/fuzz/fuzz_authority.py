@@ -574,7 +574,7 @@ def hs_mutations(rng, pk, msg, sig):
     kind = rng.randrange(14)
     if kind <= 3:
         pos = rng.choice([rng.randrange(len(sig)), rng.randrange(16), len(sig) - 1 - rng.randrange(16),
-                          16 + 112 * rng.randrange(36) + rng.choice([0, 15, 16, 111]), rng.randrange(len(sig))])
+                          16 + 112 * rng.randrange(hs.K) + rng.choice([0, 15, 16, 111]), rng.randrange(len(sig))])
         sig_ba[pos] ^= 1 << rng.randrange(8)
         return pk, msg, bytes(sig_ba), f'sigbit@{pos}'
     if kind == 4:
@@ -589,7 +589,7 @@ def hs_mutations(rng, pk, msg, sig):
         return pk, msg, bytes(sig_ba), f'swap-blocks {i},{j}'
     if kind == 6:
         return pk, msg, rng.choice([sig[:-1], sig + b'\0', sig[:16], b'', sig[:len(sig) // 2], sig + sig[:16], sig[1:], b'\0' + sig,
-                                    rng.randbytes(rng.choice([1, 31, 9535, 9537, 9600]))]), 'length'
+                                    rng.randbytes(rng.choice([1, 31, 9536, hs.SIG_LEN - 1, hs.SIG_LEN + 1, hs.SIG_LEN + 64]))]), 'length'
     if kind == 7:
         m = bytearray(msg or b'\0')
         if msg and rng.random() < .7:
@@ -632,7 +632,7 @@ def target_hashsig(rng, seconds, fnd):
                 py = hs.verify(pk, m, s)
                 stats['checks'] += 1
                 cv = None
-                if c is not None and len(s) <= 10000 and len(pk) == 32 and len(m) <= 3000:
+                if c is not None and len(s) <= 18000 and len(pk) == 32 and len(m) <= 3000:
                     cv = c.verify(pk, m, s)
                 if label == 'valid':
                     stats['valid_checked'] += 1

@@ -811,7 +811,7 @@ public final class Main {
                         made.add(way == Way.NO_SIGNATURE ? new byte[64] : Bytes.join(at, number(k.add(new java.math.BigInteger(1, e).multiply(d)))));
                     }
                     if (way == Way.FEWER_SIGNED) made.remove(0);
-                    r = map("signatures", made, "hash_signature_parts", 5);
+                    r = map("signatures", made, "hash_signature_parts", 9);
                     break;
                 default:        // it waits for the signatures made of hashes to be fetched
                     return new Object[] {map("id", m.get("id"), "error", map("code", -32001, "message", "Expecting 'authority_hash_signature'"))};

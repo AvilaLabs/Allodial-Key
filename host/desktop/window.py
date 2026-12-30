@@ -18,6 +18,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 
 from authority.cli import FileDamaged
 from authority.device import Device, DeviceBusy, DeviceError
+from authority.hashsig import Faulty
 from authority.holder_store import HolderFileError
 from authority.protocol import GENERATION_MAX, REPLACE_STEP
 from authority.secret_store import SecretStoreError, StoreHolder, get_everyday, make_store
@@ -537,7 +538,7 @@ class Key(QObject, Worker):
                 try:
                     telling.sign(dev, self._home, self._store(), context, seed)
                     signed += 1
-                except DeviceError as e:
+                except (DeviceError, Faulty) as e:
                     stopped = e
                     break
             if stopped and not signed:

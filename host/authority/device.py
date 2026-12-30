@@ -39,6 +39,11 @@ class DeviceError(Exception):
         self.data = data
 
 
+class SignatureWrong(DeviceError):
+    """A hash-based signature came out wrong on the device, which then sent nothing of it (docs/DESIGN.md section 8).  Whatever
+    had already come of the exchange is thrown away, and a new one is complete by itself."""
+
+
 class KeyMismatch(DeviceError):
     """The device answered an owner action with keys other than the ones expected for some signers (a seed
     replaced on the device that the recognizer has not been told about).  `signers` are the positions, in the
@@ -950,8 +955,10 @@ class Device:
                 if hsig[:hashsig.N] != hashsig.randomizer(rdevs[j], rhos[j]) or not hashsig.verify(hpks[j], rid, hsig):
                     raise DeviceError(0, 'anti-exfil check failed: hash signature rejected')
                 hsigs.append(hsig)
-        except BaseException:
+        except BaseException as e:
             self._abort_exchange()      # the device waits for the next message of the exchange: end it
+            if isinstance(e, DeviceError) and e.message == hashsig.WRONG:
+                raise SignatureWrong(e.code, "The signature didn't come out right, so nothing of it is used. Try again.") from None
             raise
         return reply, [OwnerSignature(s, h) for s, h in zip(sigs, hsigs)]
 

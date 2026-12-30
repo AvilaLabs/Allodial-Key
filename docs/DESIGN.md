@@ -223,17 +223,8 @@ counts, with a notice to the contact address, and that a certain set can cancel 
 like the recovery key of a vault. This isn't built.
 
 **How long it takes.** Each extra signer adds another pair of signatures, and the hash-based one is
-about 9.5 KB that the device has to make and send. At sign-up it also has to make a hash-based key
-for every seed. These were measured on the LilyGO T-Display over USB, one run each, with the test
-build that approves everything by itself after a short pause on every screen:
-
-| Set | Sign-up | Owner action |
-|---|---|---|
-| one seed | 4.7 s | 3.5 s |
-| 2 of 2 | 8.3 s | 6.4 s |
-| 2 of 3 | 8.8 s | 6.5 s |
-| 3 of 5 | 12.5 s | 9.1 s |
-| 8 of 15 | 31.0 s | 22.5 s |
+about 17 KB that the device has to make and send. At sign-up it also has to make a hash-based key
+for every seed. We haven't measured this on the board yet (section 8).
 
 **Replacing a seed on the device.** When you move to a new Bitcoin wallet, you keep the old one
 until it's empty. Here the new seed takes the slot, and the old one stays next to it, marked as old,
@@ -502,10 +493,10 @@ radio. This works for the T-Display S3 Pro with the camera, and for the emulator
   is typed on the device; unlock is `auth_user` and the holder exchange, with the same rules for
   wrong secrets (refused before they cost an attempt) and wrong PINs. A keychain unlocked over QR
   works for the QR transport only, and is locked again when the person leaves the loop.
-- **The whole hash signature in one reply.** Fetching it in 2 KB parts would be five more codes
+- **The whole hash signature in one reply.** Fetching it in 2 KB parts would be nine more codes
   shown and scanned. When `authority_signature` comes in over QR its reply also carries the whole
-  9,536-byte `hash_signature` (next to `signature` and `hash_signature_parts`), about 9.7 KB, shown
-  as about a hundred codes, of which the computer needs at least 73. Over USB and Bluetooth the
+  17,088-byte `hash_signature` (next to `signature` and `hash_signature_parts`), about 17.3 KB,
+  shown as about 170 codes, of which the computer needs at least 130. Over USB and Bluetooth the
   reply is unchanged. The host checks it exactly as it checks the parts.
 - **Round trips.** One is a request code scanned by the device and the reply code shown back, with a
   press of the device's top-left button once the computer has read it.
@@ -513,14 +504,13 @@ radio. This works for the T-Display S3 Pro with the camera, and for the emulator
   | Owner action | Round trips | Over USB |
   |---|---|---|
   | Unlock | 2: `auth_user` (reply `holder_get`), then `authority_holder` | 2 messages |
-  | Sign-up statement, contact change, chain | 2: the request, then `authority_signature` | 2 + 5 parts |
-  | Replace | 2: the request, then `authority_signature` | 2 + 5 parts |
+  | Sign-up statement, contact change, chain | 2: the request, then `authority_signature` | 2 + 9 parts |
+  | Replace | 2: the request, then `authority_signature` | 2 + 9 parts |
   | Watch-only key, owner keys, everyday key | 1 | 1 |
 
-  The second round trip of a signature has the long reply: about 9.7 KB, in about a hundred codes at
-  134 bytes each. The emulator, which shows them fast, takes about 12 s; on the device's screen at
-  the normal rate (about 0.45 s a code) a full pass takes about 45 s, and the computer may need more
-  than one pass.
+  The second round trip of a signature has the long reply: about 17.3 KB, in about 170 codes at 134
+  bytes each. At the normal rate of about 0.45 s a code, a full pass would take about 80 s on the
+  device's screen, and the computer may need more than one pass. That's worked out and not measured.
 - **The computer's side** is a page in the browser (`host/authority/webcam.py`): it shows the
   request and reads the answer with the webcam, through the firmware's own decoder. It has been
   tested with the emulator's screen as the webcam's picture, and not yet with a real webcam and
@@ -548,45 +538,84 @@ Everyday signatures only use the curve, because they have to be fast.
 
 ### The signature
 
-It's a hash-based signature that only uses SHA-256. The structure is that of SPHINCS+ (Bernstein et
-al., 2019), with our own parameters and our own tweakable hash, so it isn't the version that NIST
-standardized.
+It's SLH-DSA with the parameter set SHA2-128f, which NIST standardized in
+[FIPS 205](https://doi.org/10.6028/NIST.FIPS.205). It was called SPHINCS+ before that, and it only
+uses SHA-256. An earlier version of this project had a signature with the same structure and our own
+parameters. That one was smaller and faster, but we'd have been asking you to trust numbers that
+nobody else has studied. The standard has been reviewed by many people for years, and a site can
+check these signatures with software it already has, OpenSSL 3.5 for example.
 
 Simpler hash-based signatures have to keep track of which one-time keys they've used. If you
 restored one from a backup, it might use a key again, and that lets someone forge a signature. This
 kind is stateless, which means that it doesn't have to remember anything. A device you've restored
-from the seed signs the same as before.
+from the seed can go on signing safely.
 
 | | |
 |---|---|
-| Key | `m/P'/w'/2'/c0'/c1'/c2'/c3'` (hardened); its 32-byte private key seeds the scheme |
-| Hypertree | height 21, 7 layers of 8-leaf trees |
-| Few-time layer | 36 trees of 64 leaves |
-| One-time chains | w = 8, 46 chains |
-| Hash | `SHA256(pk_seed, tag, address, input)`, first 16 bytes (128-bit outputs: about 128 bits against today's computers, 64 against an ideal quantum search, the level of SPHINCS+-128) |
+| Key | `m/P'/w'/2'/c0'/c1'/c2'/c3'` (hardened); its 32-byte private key gives the three seeds of the standard |
+| What's signed | the pure form with an empty context, over the 32-byte hash of the statement |
 | Public key | 32 bytes |
-| Signature | 9,536 bytes |
-| Lifetime | parameters chosen for at most 2^20 signatures per key, a million owner actions per address. Up to there the few-time layer keeps about 130 bits on average. Nothing counts them or stops at that number |
+| Signature | 17,088 bytes |
 
-We chose the parameters to keep the wait as short as possible, counting both the signing and the
-sending, since the 115,200-baud serial link is the slowest part of the device. Measured on the
-LilyGO T-Display (ESP32 at 240 MHz):
+NIST puts this set in its security category 1, and says that a key may sign up to 2^64 messages.
+Section 11 of the standard explains what that means. We chose the fast set of the two with this key
+size, because the small one's signature is less than half as long but takes far more hashes to make,
+and the device would keep you waiting.
 
-| Step | Time |
-|---|---|
-| Both signatures, on the device's two cores | 0.79 s |
-| Sending the 9,536 bytes | 1.05 s |
-| From the host's entropy to the last byte | 1.85 s |
+Making a signature takes a little over 100,000 hashes and checking one about 6,200. It's made twice,
+as described below, so the device makes a little over 200,000 hashes on its two cores. We haven't
+measured on the board how long that takes, or how long it takes to send.
 
-Checking a signature takes about 1,500 hashes.
+**Memory.** The T-Display has little memory, and what's free is in pieces. So the device never
+needs a signature in one piece. It's kept in 14 pieces of at most 1,248 bytes. The device takes the
+memory for all of them after you've approved and before it sends anything, and for its answers as
+well. If it can't get it, it says so and signs nothing. Only a device with a camera ever puts the
+whole signature together, when it answers by QR code, and that's part of what it takes first.
 
-**Anti-exfil.** There's one value in the signature that the signer is free to choose, a 16-byte
+**Made twice.** Memory can flip a bit, and someone who has the device can make it do that, by
+lowering its voltage for a moment for example. That's dangerous while a signature of this kind is
+made. It's built from trees in 22 layers, and in each layer a one-time key signs the root of the tree
+below. The same one-time keys come up again in other signatures, which does no harm as long as they
+sign the same root each time. If a tree comes out wrong, its root is wrong too, and the one-time key
+above has now signed two different roots. Someone who has both signatures may be able to put a tree of
+their own under that key, and then sign what they like.
+
+The usual advice is to check a signature before you send it, and we do, but that isn't enough. We
+tried it by flipping one bit of one leaf while a signature was made. When it was the leaf that signs,
+the check refused the signature. When it was the one beside it, the check accepted it. A signature
+carries the nodes beside its own way up the tree, so that anyone can work out the root. The wrong node
+goes along with the others, the root that's worked out from it is the wrong root that was signed, and
+everything fits. That happened in the few-time trees and in every layer but the top one, whose root is
+held against the public key. Of the eight leaves in a tree of a layer, only one is on the way up, so
+the check would miss most of these faults.
+
+So the signer makes the signature a second time with the same randomizer. Everything in it is
+determined, so both have to be the same, and nothing is sent unless they are. If something is wrong,
+the signature is wiped, nothing of it is written down, and you read that it didn't come out right and
+that you can try again. When several seeds sign, each of their signatures has been made and checked
+once before the device sends anything. The second time comes when the computer asks for that signature,
+because there's only room for one. If it fails then, the computer already has the curve signatures. It
+throws them away, and nobody would accept them without the other half. The software signer does the
+same.
+
+This doesn't help against someone who can cause the same fault in both runs, or make the device skip
+the comparison. We don't claim to stop that.
+
+**Where we differ from the standard.** A program that checks a signature can't tell, and doesn't
+need to know. There are two things. The standard makes a new key from random bytes, and ours comes
+from your seed, or you couldn't restore it from your words. And the standard's signer makes the
+randomizer by itself, while the device makes it together with the computer, as described next.
+Because of that we say that these are SLH-DSA signatures that any standard program can check. We
+don't say that the device follows the standard in everything. When Allodial Key signs without a
+device, it makes the randomizer exactly as the standard says.
+
+**Anti-exfil.** There's one value in the signature that the signer is free to choose, the 16-byte
 randomizer, and dishonest firmware could use it to hide bits of the seed. So the device and the
 computer choose it together. With its commitment the device sends `rdev`, which is derived from its
 key, the host's commitment and the message. Then the host reveals its entropy, and the randomizer is
-`TH(rdev || host entropy)`. Neither side can steer that. Everything else in the signature follows
-from the key, the randomizer and the message, so the host can check every byte before it passes the
-signature on.
+a tagged hash of `rdev` and that entropy ([PROTOCOL.md](PROTOCOL.md) section 11). Neither side can
+steer that. Everything else in the signature follows from the key, the randomizer and the message,
+so the host can check every byte before it passes the signature on.
 
 
 ## 9. Open
@@ -654,4 +683,4 @@ first.
 - **QOP** (a Bitcoin proposal by the same author): a hash-based key beside the Schnorr key, so that
   a quantum forger gets nothing, from the start.
 - **SPHINCS+** (Bernstein, Hülsing, Kölbl, Niederhagen, Rijneveld, Schwabe, CCS 2019): the stateless
-  hash-based construction our signature follows.
+  hash-based signature that became SLH-DSA, which we use.

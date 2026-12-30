@@ -774,6 +774,51 @@ class Chain(Base):
             P.contact_statement('a b', 1)
 
 
+class OneHalf(Base):
+    """A computer that asks for the curve signatures and never for the others, or the other way round, has nothing (docs/DESIGN.md
+    section 8).  Every statement that owner keys sign, and both sides of a move."""
+
+    def requests(self):
+        h, info = self.h, self.info
+        yield 'signup', 'sigs', h.signup(info(), CTX)
+        self.signup()
+        yield 'replace', 'sigs', h.replace(info(), CTX, 1)
+        h.known[CTX]['generation'] = h.generation = 0
+        yield 'contact', 'sigs', h.set_contact(info(), CTX, 'me@example.org', 1)
+        yield 'contact', 'sigs', h.set_contact(info(), CTX, 'none', 1)
+        yield 'chain', 'sigs', h.register_chain(info(), CTX, 1, 5)
+        move = h.move(info(), CTX, SoftwareHolder([b'\x0b' * 64, b'\x0c' * 64], threshold=2), 1)
+        yield 'move', 'sigs', move
+        yield 'move', 'new_sigs', move
+        h.set_seed(1, b'\x0d' * 64, keep_old=True)
+        yield 'swap', 'sigs', h.swap(info(), CTX, 1)
+
+    def test_every_statement(self):
+        seen = set()
+        for name, field, body in self.requests():
+            seen.add(name)
+            before = copy.deepcopy(self.rec.accounts)
+            for half in 'sig', 'hash_sig':
+                other = body[field][0][half]
+                for what, value in (('left out', None), ('null', 'null'), ('empty', ''), ('zeros', '00' * (len(other) // 2)),
+                                    ('changed', flip(other)), ('too short', other[:-2]), ('the other half', body[field][0][
+                                        'hash_sig' if half == 'sig' else 'sig'])):
+                    for n in range(len(body[field])):               # in one signer's place, the others being whole
+                        sigs = [dict(s) for s in body[field]]
+                        sigs[n].pop(half)
+                        if value is not None:
+                            sigs[n][half] = None if value == 'null' else value
+                        with self.subTest(name, field=field, half=half, what=what, signer=n):
+                            self.refused(getattr(self.rec, name)(dict(body, **{field: sigs})))
+                            self.assertEqual(self.rec.accounts, before)
+                            self.rec.answered.clear()       # so that a sign-up is refused for its own fault
+            with self.subTest(name, field=field, whole=True):       # it was good but for that
+                rec = copy.copy(self.rec)
+                rec.accounts = copy.deepcopy(before)
+                self.assertTrue(getattr(rec, name)(body)['ok'])
+        self.assertEqual(seen, set(P.REQUESTS) - {'signin', 'signin-chain', 'find'})
+
+
 class Counters(Base):
     """Counters move in bounded steps, so none can be pushed to its ceiling to freeze the account
     (the reviewed attacks, turned around: the attack is refused and the owner can still act)."""

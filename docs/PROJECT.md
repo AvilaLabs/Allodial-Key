@@ -77,7 +77,8 @@ pairing and HTTPS use what their standards say, which includes P-256. Nothing el
 these.
 
 A quantum computer might break the curve one day. Every owner signature comes with a second one
-that's made only with SHA-256, and sites check both ([DESIGN.md](DESIGN.md) section 8).
+that's made only with SHA-256, by a method NIST has standardized, and sites check both
+([DESIGN.md](DESIGN.md) section 8).
 
 Nobody can reset a key for you. If someone could, then somebody else could talk them into doing it.
 If you're worried about depending on one seed, you can use several, as Bitcoin users do.

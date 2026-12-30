@@ -192,8 +192,8 @@ class QrTests(QrBase):
         self.assertEqual(reply['id'], mh)
         r = self.qdev.call('authority_signature', {'ae_host_entropy': rho})
         self.assertEqual(sorted(r), ['hash_signature', 'hash_signature_parts', 'signature'])
-        self.assertEqual(r['hash_signature_parts'], 5)
-        self.assertEqual(len(r['hash_signature']), 9536)
+        self.assertEqual(r['hash_signature_parts'], 9)
+        self.assertEqual(len(r['hash_signature']), hs.SIG_LEN)
         self.assertTrue(ae_host_verify(mh, OWNER_PUBKEY, r['signature'], rho, reply['signer_commitment']))
         self.assertEqual(r['hash_signature'][:hs.N], hs.randomizer(reply['hash_rdev'], rho))
         self.assertTrue(hs.verify(OWNER_HASH_PUBKEY, mh, r['hash_signature']))
@@ -266,7 +266,7 @@ class QrTests(QrBase):
         r = self.ctl.call('authority_signature', {'ae_host_entropy': rho})
         self.assertEqual(sorted(r), ['hash_signature_parts', 'signature'])
         parts = [self.ctl.call('authority_hash_signature', {'part': i}) for i in range(r['hash_signature_parts'])]
-        self.assertEqual(len(b''.join(parts)), 9536)
+        self.assertEqual(len(b''.join(parts)), hs.SIG_LEN)
         self.ctl.call('logout')
 
 
