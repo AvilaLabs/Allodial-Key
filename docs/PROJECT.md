@@ -171,9 +171,10 @@ person can have as many as they like.
 
 ## 8. Open questions
 
-Everyday keys only use the curve. If a site stops trusting the curve, you can sign in with a hash
-chain instead ([PROTOCOL.md](PROTOCOL.md) section 6). We'll have to see in use whether that's
-enough.
+Everyday signatures only use the curve. If a site stops trusting the curve, you can sign in with a
+hash chain instead ([PROTOCOL.md](PROTOCOL.md) section 6). We'll have to see in use whether that's
+enough. The keys that your files and passwords are encrypted with don't depend on the curve, but mail
+in the inbox does ([DESIGN.md](DESIGN.md) section 8).
 
 There's no way yet to give an account to someone else, or to sign in from a computer you've
 borrowed.

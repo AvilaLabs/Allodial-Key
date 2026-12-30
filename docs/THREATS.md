@@ -161,6 +161,13 @@ your list of sites, though not for the passwords ([PROTOCOL.md](PROTOCOL.md) sec
 says before you approve it.
 
 
+If you connect a program or a site that encrypts, the answer with its key goes through your browser,
+and the browser can keep the address it came with in its history. The answer is sealed, and only the
+program that asked can open it. But the seal is made on the curve, so somebody who has a copy of your
+browser's history and a quantum computer could open it one day. You can clear the history after you've
+connected something ([DESIGN.md](DESIGN.md) section 8).
+
+
 ## 7. Privacy
 
 Two sites can't tell from your keys that you're the same person, because each one gets a different

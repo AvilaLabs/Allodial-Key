@@ -624,7 +624,8 @@ answer below if they have a copy, because that is sealed on the curve.
    `ser` writes a point in 33 bytes. The nonce can be zero because each `seal` is used once.
 3. The browser goes back to the address with `#allodial-key=<answer>` behind it, in hex. A browser
    doesn't send that part to any server, and only the one who asked can open it. The page there takes
-   it out of the address right away. A site must never redirect from that address, because the browser
+   it out of the address right away, but the browser may still keep it in its history
+   ([DESIGN.md](DESIGN.md) section 8). A site must never redirect from that address, because the browser
    would take the answer along, and somebody else may have put their own public key in the link.
 
    If you said no, it's `#allodial-key=denied`. Anybody could send you to the address with that, so the

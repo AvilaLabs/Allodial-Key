@@ -623,6 +623,36 @@ a tagged hash of `rdev` and that entropy ([PROTOCOL.md](PROTOCOL.md) section 11)
 steer that. Everything else in the signature follows from the key, the randomizer and the message,
 so the host can check every byte before it passes the signature on.
 
+### What stays closed, and what doesn't
+
+A signature only has to hold while somebody checks it. Encryption is different, because a file that
+somebody copies today can be opened in thirty years. So it matters what each key is made from.
+
+These don't depend on the curve. They're made from your seed or your everyday secret with hashes, and
+nothing about them can be worked out from a public key.
+
+- The keys that sites and programs get for encryption ([PROTOCOL.md](PROTOCOL.md) section 12), and
+  so the files that Allodial Drive encrypts with them.
+- Passwords, and the list of sites with the passwords in it.
+- The key of a locked file ([LOCKS.md](LOCKS.md)).
+
+Three things do depend on it. Somebody who keeps a copy now and can break the curve later could read
+them.
+
+1. **Whatever is sealed to a public key.** That's how you write to somebody you share no secret with,
+   so mail in the inbox is sealed like that ([INBOX.md](INBOX.md)). To change it you'd need a key
+   exchange that a quantum computer can't break. There are some, but none of them uses only hashes, and
+   we don't take one that Bitcoin doesn't use.
+2. **Answers that go through the browser.** An answer with an encryption key, the key of a locked file or
+   the list of sites is sealed to a public key that the one who asks made for this one time. It's
+   behind the `#` of an address, so it doesn't leave your computer. But the browser can write that
+   address into its history. We tried it with Brave, and the answer was in the history file each time,
+   although the page had taken it out of the address at once. The page and the app can't prevent that.
+   Anyone who gets a copy of your browser profile has the sealed answer too, and some browsers copy
+   the history to their maker's servers if you turn on syncing. If you clear the history after you've
+   connected a program, it isn't there any more.
+3. **The Bluetooth connection.** Its pairing uses the P-256 curve.
+
 
 ## 9. Open
 
@@ -679,8 +709,10 @@ soldered on, as it is in some laptops, it's no use for this.
 We arrived at these parts of the design independently and then found that others had published them
 first.
 
-- **LNURL-auth (LUD-05)**: per-domain keys at `m/138'/l1/l2/l3/l4`, four non-hardened 32-bit indices
-  from a hash of the domain. Our owner branch has the same shape.
+- **LNURL-auth (LUD-05)**: per-domain keys at `m/138'/l1/l2/l3/l4`, where the four numbers come from
+  an HMAC of the domain, keyed with a private key of the wallet. Our owner branch has the same shape,
+  but its numbers come from a plain hash of the name, so that a watch-only key is enough to find the
+  key of a site.
 - **SLIP-0013**: per-URI authentication keys at `m/13'/...`, all hardened, from SHA256 of the URI.
   Trezor implements it.
 - **"Token meets Wallet"** (Hanzlik, Loss, Wagner, IEEE S&P 2023, ePrint 2022/084): BIP32-derived
