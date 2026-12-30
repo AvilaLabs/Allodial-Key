@@ -12,6 +12,7 @@ from authority import plc
 from authority.device import Device, DeviceError
 from authority.message import MessageError
 from authority.secp import ecdsa_host_commit, ecdsa_host_verify
+from tests import device_ecdsa
 from tests.plc_world import DID, account, other_key, sign
 from tests.test_device import BAD_PARAMETERS, MNEMONIC, PROTOCOL_ERROR, SEED, USER_CANCELLED, connect
 from tests.test_device_keyset import fixed_words
@@ -122,6 +123,12 @@ class PublicAccount(unittest.TestCase):
             seen.add(sig[:32])
             self.assertEqual(self.exchange(rho)[2], sig)      # the same request once more tells nothing new
         self.assertEqual(len(seen), 4)
+
+    def test_the_nonce_is_made_as_the_text_says(self):
+        for _ in range(4):
+            rho = os.urandom(32)
+            ident, r, sig = self.exchange(rho)
+            self.assertEqual((r['signer_commitment'], sig), device_ecdsa.sign(plc.secret([SEED], 0, DID), ident, rho))
 
     def test_other_entropy_or_message_ends_it(self):
         with self.assertRaises(DeviceError) as cm:

@@ -308,11 +308,7 @@ class _Handler(BaseHTTPRequestHandler):
         n = self.headers.get('Content-Length', '')
         if not (n.isascii() and n.isdigit() and int(n) <= OWNER_BODY_MAX):
             return self._json({'ok': False, 'error': 'bad length'})
-        try:
-            body = json.loads(self.rfile.read(int(n)))
-        except (ValueError, RecursionError):
-            body = None
-        self._json(self.site.rec.handle(name, body))
+        self._json(self.site.rec.handle(name, P.read_body(self.rfile.read(int(n)))))
 
     def _form(self, most: int = BODY_MAX):
         try:
@@ -362,10 +358,7 @@ class _Handler(BaseHTTPRequestHandler):
         """Park the answer; act only when the same browser comes back to /complete.  The answer may be in the address here, so
         the browser is sent on to one without it, and tells no other site of this one."""
         quiet, text = {'Referrer-Policy': 'no-referrer'}, form.get('body', '')
-        try:
-            body = json.loads(text)
-        except (ValueError, RecursionError):
-            body = None
+        body = P.read_body(text)
         if not isinstance(body, dict):
             return self._message(400, 'Refused', 'no answer from your key', headers=quiet)
         token = self.site.park(action, body, None, len(text))

@@ -117,6 +117,14 @@ the computer's random number. After you approve it returns its own commitment, t
 the hash it is going to sign. Then `authority_signature` works as it does for everything else
 ([DESIGN.md](DESIGN.md) section 7), so the computer can tell that the device didn't hide anything
 in the signature. The directory only takes ECDSA, and this is the ECDSA half of the same standard.
+
+The standard lets a device choose how it makes its own nonce, but asks it to say how. Here it's what
+libsecp256k1 does by itself, RFC 6979 with HMAC-SHA256. The computer's commitment `hc` goes in as
+the additional data of its section 3.6, so the input is `key || m || hc`, 32 bytes each, with `m`
+reduced modulo the order of the curve. Nothing else can put anything in that place. The key signs in
+these two requests only, and neither takes additional data from the computer. Examples are in
+`host/tests/vectors/ecdsa_device.json`.
+
 The second signature that would survive a quantum computer isn't there, since the directory has no
 place for it.
 

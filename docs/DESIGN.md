@@ -289,18 +289,27 @@ would have to come from the device, because the hash-based key has no public der
 | `authority_contact {wallet, context, address, sequence, ae_host_commitment}` | "Set contact address at" the context, the address, "Sequence #n" (or "Remove contact address"), ID | commitments, then both signatures |
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
 | `authority_move {wallet, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}` | "Move to this device the account at" the context, how many seeds and how many are needed if there are several, generation, sequence, which seeds sign for the new keys and which for the old, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
+| `authority_get_password {wallet, site, number, old, seeds}` | the site, the number unless it's 0, and if it's one from before a seed was replaced or others were added | the key that the password is written from ([PASSWORDS.md](PASSWORDS.md)) |
 | `authority_new_passkey {wallet, site, exclude}`, `authority_use_passkey {wallet, site, client_hash, ids}` | the site, and that a passkey is made or signs in there | the id and public key, or the id, authenticator data and signature ([PASSKEYS.md](PASSKEYS.md)) |
 | `authority_get_lock {wallet, name, id, label, seeds, old}` | the program and the label of the file, and that the computer can then open it | the key of that one file ([LOCKS.md](LOCKS.md)) |
 | `authority_get_plc_key {wallet, did, from}`, `authority_sign_plc {wallet, did, from, to, ae_host_commitment}` | the account's number, and that its key is given out; or every difference between the two records | the public key and its older ones in `from`, or a commitment, the public key and the hash, then the signature ([PUBLIC.md](PUBLIC.md)) |
+| `authority_list_holders {}` | nothing; it needs an unlocked device | the ids of the computers and phones that can unlock it |
+| `authority_add_holder {}` | that a computer is added, and then it asks for the PIN | `holder_store`, the id and the secret for the new one (below) |
+| `authority_remove_holder {id}` | "Remove computer?" and the start of its id | done, or refused if it's the last one |
 | `authority_get_list {part}` | nothing; it needs an unlocked device | the sealed list of sites it carries, 2048 bytes at a time, with the size and SHA-256 of the whole |
 | `authority_put_list {was, size, hash, part, data}` | nothing; the same | done, or refused if the list it replaces is no longer the one whose hash is `was`, or if there were too many: 20 at once, then one more every 10 minutes |
 
 With several seeds, each request that signs also takes `signers`, the slots that sign. There have to
 be exactly as many as the threshold, and if you leave it out it's the first ones. The screen says
 how many of how many sign and which. `old` lists the signers whose old seed is to sign, shown as
-"old"; a sign-up takes none. Each signer makes both signatures and has its own anti-exfil exchange,
-so the request carries a list of commitments and `authority_signature` a list of entropies. With one
-signer the messages are as in the table.
+"old"; a sign-up takes none. In requests that give out a key, such as `authority_get_pubkey` and
+`authority_get_password`, `old` is only true or false, since one seed or all of them are meant. Each
+signer makes both signatures and has its own anti-exfil exchange, so the request carries a list of
+commitments, `ae_host_commitments`, and `authority_signature` a list of entropies,
+`ae_host_entropies`. The parts of the hash-based signatures are then fetched one signer after the
+other, with `authority_hash_signature {part, signer}`. `signer` is the place in that list, from 0.
+With one signer the messages are as in the table, or have the form with lists if the computer sends
+a list of one.
 
 - Messages: 1 to 512 printable ASCII characters, no space at either end, no two together; signed
   hash `TH("authority/v0/message", len(context) || context || message)`.
@@ -324,8 +333,8 @@ signer the messages are as in the table.
 - The device chooses every line break and never breaks next to a space, so every space is visible;
   text it cannot show that way is refused.
 - Anti-exfil (this project's own standard, BIP340 part) on every owner signature, so a dishonest
-  device cannot leak the seed through nonces. The hash-based signature gets the same protection
-  (section 8).
+  device cannot leak the seed through nonces. The steps are below. The hash-based signature gets the
+  same protection (section 8).
 - An owner signature is an exchange: the request, then `authority_signature {ae_host_entropy}`,
   which returns the BIP340 signature and the number of parts of the hash-based one, then
   `authority_hash_signature {part}` for each part in order (2 KB each, since a reply is at most 3
@@ -352,6 +361,43 @@ signer the messages are as in the table.
   the check and restored if the PIN is right, and the last wrong one erases the device.
 - `wallet` is optional (default 0). Malformed input is refused. The exception is a text with a zero
   byte in it, which restarts the device. Jade does that on purpose.
+
+### The random number in a signature
+
+Every signature on the curve has a secret number in it, the nonce. If the device could choose it
+freely, dishonest software could choose it so that somebody who knows the trick reads a bit of the
+seed out of each signature. So the computer adds a random number of its own, in four steps. `d` is
+the owner's private key for the context, negated if its public key has an odd y. `pk` is that public
+key, `m` the hash that is signed, `G` the generator and `n` the order of the curve.
+
+1. The computer chooses 32 random bytes `rho` and sends only the commitment to them.
+
+       hc = TH("s2c/schnorr/data", rho)
+
+2. The device makes its own nonce from the key, the hash and that commitment, and sends the point
+   `R0 = k0 * G`, compressed. From then on it can't change `k0` any more.
+
+       t0 = d XOR TH("BIP0340/aux", hc)
+       k0 = TH("s2c/schnorr/nonce", t0 || pk || m || hc) mod n
+
+3. The computer checks that `R0` is a point and sends `rho`. The device checks it against `hc` and
+   signs as BIP340 says, with this nonce.
+
+       k = k0 + TH("s2c/schnorr/point", R0 || rho)
+
+4. The computer checks the signature, and that its nonce point has the x of `R0 + (k - k0) * G`. It
+   knows `R0` and `rho`, so it can work out that point itself.
+
+The device had to commit itself before it knew `rho`, so it can't steer the result. If something
+goes wrong halfway, the computer rejects the signature and nothing of it goes to the site. The
+device could still break off on purpose until it likes what comes out, which gives away a little
+each time. If your device often fails while it signs, don't trust it.
+
+The site gets an ordinary BIP340 signature and needn't know about any of this. For Bluesky accounts
+the device signs with ECDSA. There steps 1, 3 and 4 are the same with the tags `s2c/ecdsa/data` and
+`s2c/ecdsa/point`, and the device makes its own nonce in another way ([PUBLIC.md](PUBLIC.md) section
+3). The code is `host/authority/secp.py` for the computer and `main/authority.c` for the device.
+
 
 ### Making a seed
 
@@ -395,12 +441,15 @@ ones. We empty it at 32 now, and messages also carry a checksum both ways (`main
   something arrives that is not a whole message. The device keeps its last reply for 10 seconds, no
   longer because it may hold a secret, and answers `false` if it has none. What it says about bytes
   that it couldn't read is kept apart from that reply, so a `repeat` that arrives damaged can be sent
-  again. That way nothing is done twice, and you aren't asked twice on the screen.
+  again. That way nothing is done twice, and you aren't asked twice on the screen. `false` doesn't
+  say that nothing was done. The request may still wait for you, or its reply may be too old. So a
+  program must not send the request again by itself because of it.
 - **`cancel`** ends an exchange that waits for the computer's next message. The device doesn't answer
   it when nothing waits, or while it's being unlocked. In a signature, where it expects
   `authority_signature`, it answers with the same error as to any other message out of turn.
-- **A request that arrives in part** is rejected once nothing more has come for 3 seconds, and the
-  computer sends it again if the rejected bytes are as many as it sent.
+- **A request that arrives in part** is rejected once nothing more has come for 2 seconds, or 3 on
+  the first two Jade models, and the computer sends it again if the rejected bytes are as many as it
+  sent.
 
 This is for accidents. It won't stop somebody who has access to the cable. Bluetooth and the QR
 codes check what they carry themselves.
@@ -433,8 +482,8 @@ radio. This works for the T-Display S3 Pro with the camera, and for the emulator
 - **The whole hash signature in one reply.** Fetching it in 2 KB parts would be five more codes
   shown and scanned. When `authority_signature` comes in over QR its reply also carries the whole
   9,536-byte `hash_signature` (next to `signature` and `hash_signature_parts`), about 9.7 KB, shown
-  as about a hundred codes. Over USB and Bluetooth the reply is unchanged. The host checks it
-  exactly as it checks the parts.
+  as about a hundred codes, of which the computer needs at least 73. Over USB and Bluetooth the
+  reply is unchanged. The host checks it exactly as it checks the parts.
 - **Round trips.** One is a request code scanned by the device and the reply code shown back, with a
   press of the device's top-left button once the computer has read it.
 

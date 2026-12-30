@@ -182,8 +182,8 @@ python3 -m authority.cli --device qr unlock    # and every other command
 
 A page opens in your browser. It shows the request to the device's camera and reads the answer with
 your webcam. You need to have "Air gap (QR)" open on the device, and you press its top left button
-each time the page tells you to. An owner signature is 73 codes or more, so it takes most of a
-minute.
+each time the page tells you to. The device shows an owner signature as about a hundred codes, over
+and over, and the computer needs at least 73 of them, so it takes most of a minute.
 
 
 ## Tests

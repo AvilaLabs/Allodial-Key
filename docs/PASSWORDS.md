@@ -8,8 +8,9 @@ same ones can be made again whenever you need them, so they don't have to be sto
 A password still isn't as good as signing in with a key ([PROTOCOL.md](PROTOCOL.md)), because the
 site sees it every time you use it.
 
-The code is in `host/authority/passwords.py`, `host/authority/sites.py` and `main/authority.c`
-(`authority_password_key`). You use it from the app's Passwords page, or with `authority.cli
+The code is in `host/authority/passwords.py`, `host/authority/sites.py` and, on the device,
+`main/authority.c`. The computer asks the device with `authority_get_password`
+([DESIGN.md](DESIGN.md) section 7). You use it from the app's Passwords page, or with `authority.cli
 password SITE`.
 
 
@@ -248,7 +249,7 @@ If none does, have the site reset your password and choose Change password.
 Some changes to your keys mean that you have to change passwords too. If you replace the everyday
 key because it was stolen, whoever has it can still make all the old everyday passwords. The list
 shows which sites still have one. If you lost the computer and the device together, a new computer
-can't know how many everyday keys there had been. It then skips to number 17 when you replace the
+can't know how many everyday keys there had been. It then skips to #16 when you replace the
 key, so that it doesn't hand out one the thief already has. Device-only passwords aren't affected.
 
 If you add seeds, the everyday key is replaced as part of that, so the everyday passwords should be

@@ -119,6 +119,33 @@ class Basics(Base):
     def test_signin_unknown_account(self):
         self.refused(self.rec.signin(self.h.signin(self.info(), CTX)), 'unknown account')
 
+    def test_the_challenge_comes_first(self):
+        """Without a good one nobody learns whether an account exists, and a refused request has used it up"""
+        body = self.h.signin(self.info(), CTX)
+        self.refused(self.rec.signin(dict(body, challenge='00' * 16)), 'unknown challenge')
+        self.refused(self.rec.signin(body), 'unknown account')
+        self.refused(self.rec.signin(body), 'unknown challenge')
+        up = self.h.signup(self.info(), CTX)
+        self.refused(self.rec.signup(dict(up, keys=None)), '1 to 15 key pairs')
+        self.refused(self.rec.signup(up), 'unknown challenge')
+
+    def test_what_a_body_may_be(self):
+        deep = lambda n: '[' * n + ']' * n
+        for good in ('{}', '{"a":1}', ' {"a" : [ 1 , "x" , null, true ] }\n', '{"a":"\\ud83d\\ude00"}', deep(16), json.dumps([0] * 999),
+                     json.dumps({str(i): 0 for i in range(64)}), '{"a":18446744073709551615}'):
+            self.assertEqual(P.read_body(good), json.loads(good), good[:60])
+            self.assertEqual(P.read_body(good.encode()), json.loads(good), good[:60])
+        for bad in ('', '{', '{"a":1,"a":1}', '{"a":1,"\\u0061":2}', '{"x":{"a":1,"a":1}}', '{"a":NaN}', '{"a":Infinity}', '{"a":-Infinity}',
+                    '{"a":01}', '{"a":+1}', "{'a':1}", '{"a":1,}', '{"a":"\\ud800"}', '{"\\udc00":1}', '\ufeff{}', '{"a":"\n"}', '{} {}',
+                    deep(17), deep(100000), json.dumps([0] * 1000), json.dumps({str(i): 0 for i in range(65)})):
+            self.assertIsNone(P.read_body(bad), bad[:60])
+        for bad in (b'\xff', b'{"a":"\xc3"}', '{}'.encode('utf-16')):
+            self.assertIsNone(P.read_body(bad), bad)
+        for other in ('-0', '-1', '1.0', '1e0', '1E2', '99999999999999999999999', '9' * 5000):
+            n = P.read_body('{"n":%s}' % other)['n']
+            with self.assertRaises(P.ProtocolError, msg=other[:30]):
+                P.int_field(n, -10, 2**63)
+
     def test_challenge_single_use(self):
         self.signup()
         body = self.h.signin(self.info(), CTX)
@@ -780,9 +807,10 @@ class Counters(Base):
         with self.assertRaises(ValueError):
             h.signup(self.info(), CTX)                       # the holder will not sign it
         # and a recognizer refuses it even from a holder that does: build the body by hand
-        body = SoftwareHolder(SEED, 0, 1023).signup(self.info(), CTX)
         for g in (1024, 2**31 - 1):
+            body = SoftwareHolder(SEED, 0, 1023).signup(self.info(), CTX)
             self.refused(self.rec.signup(dict(body, generation=g)), 'bad generation')
+        body = SoftwareHolder(SEED, 0, 1023).signup(self.info(), CTX)
         self.assertEqual(self.rec.accounts, {})
         self.assertTrue(self.rec.signup(body)['ok'])         # 1023 is the most
         self.assertEqual(self.acct()['generation'], 1023)

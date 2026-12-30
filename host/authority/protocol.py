@@ -5,6 +5,7 @@ as TH("authority/v0/message", len(context) || context || statement).  The
 hash chain of section 6 uses the same tagged hash as the rest of the tree.
 """
 
+import json
 import re
 
 from .keys import INDEX_MAX, SLOTS_MAX
@@ -17,9 +18,10 @@ CHALLENGE_LEN = 16
 CHALLENGE_TTL = 300             # seconds
 CHAIN_SEED_TAG = 'authority/v0/chain/seed'
 CHAIN_TAG = 'authority/v0/chain'
-CHAIN_LENGTH_MAX = 10000        # this reference's bound, and the device's (the spec sets none)
+CHAIN_LENGTH_MAX = 10000        # as in docs/PROTOCOL.md section 5, and on the device
 CHAIN_SKIP = 16
 NO_CONTACT = 'none'
+DEPTH_MAX, VALUES_MAX, FIELDS_MAX = 16, 1000, 64     # of a request's JSON
 # Counters move in bounded steps, so that none can be driven to its ceiling and freeze the account
 GENERATION_MAX = 1023           # the device's own bound on any generation
 SIGNUP_GENERATION_MAX = 1023    # sign-up: a generation below 1024
@@ -36,6 +38,46 @@ class ProtocolError(ValueError):
 
 
 # -- fields ------------------------------------------------------------------
+
+def _number(text: str):
+    """A whole number from 0 up is an int.  Any other is a float, which no field takes."""
+    return int(text) if text[0] != '-' and len(text) <= 20 else float(text)
+
+
+def _fields(pairs: list) -> dict:
+    d = dict(pairs)
+    if len(d) != len(pairs) or len(d) > FIELDS_MAX:
+        raise ValueError('a field twice, or too many')
+    return d
+
+
+def _never(word: str):
+    raise ValueError(word)          # NaN and the like, which Python would take
+
+
+def read_body(raw):
+    """The JSON of a request (docs/PROTOCOL.md section 8), or None if it isn't such JSON."""
+    try:
+        v = json.loads(raw.decode() if isinstance(raw, bytes) else raw, object_pairs_hook=_fields, parse_int=_number,
+                       parse_constant=_never)
+        todo, values = [(v, 1)], 0
+        while todo:
+            one, depth = todo.pop()
+            values += 1
+            if values > VALUES_MAX:
+                return None
+            if isinstance(one, str):
+                one.encode()        # half of a pair of surrogates is no character
+            elif isinstance(one, (dict, list)):
+                if depth > DEPTH_MAX:
+                    return None
+                if isinstance(one, dict):
+                    ''.join(one).encode()
+                todo += [(x, depth + 1) for x in (one.values() if isinstance(one, dict) else one)]
+        return v
+    except (ValueError, RecursionError):
+        return None
+
 
 def hex_field(value, length: int, what: str = 'value') -> bytes:
     """Strict lowercase hex of exactly `length` bytes."""

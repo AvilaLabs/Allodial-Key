@@ -69,6 +69,7 @@ public final class Page extends Activity {
         Intent ask = new Intent("org.avilalabs.allodialkey.ASK").setPackage("org.avilalabs.allodialkey");
         ask.putExtra("version", 1).putExtra("action", i.getStringExtra("ask"));
         if (i.hasExtra("earlier")) ask.putExtra("earlier", i.getIntArrayExtra("earlier"));
+        if (i.hasExtra("id")) ask.putExtra("id", bytes(i.getStringExtra("id"))).putExtra("label", i.getStringExtra("label"));
         // the public key of the secret 5, which everybody knows
         if (i.hasExtra("request")) ask.putExtra("request", bytes(i.getStringExtra("request")));
         else ask.putExtra("to", bytes("022f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4"));

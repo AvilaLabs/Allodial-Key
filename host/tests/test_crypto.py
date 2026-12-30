@@ -1,4 +1,5 @@
 import csv
+import json
 import os
 import random
 import unittest
@@ -6,6 +7,7 @@ import unittest
 from authority import secp
 from authority import keys as K
 from authority.keys import bip39_seed, derive, master_key, HARDENED
+from tests import device_ecdsa
 
 HERE = os.path.dirname(__file__)
 
@@ -93,11 +95,12 @@ class AntiExfil(unittest.TestCase):
 
 
 class AntiExfilVectors(unittest.TestCase):
-    """Vectors from the Avila Labs anti-exfil standard (BIP340 part), produced
-    with the secp256k1 PR #1140 implementation."""
+    """Vectors from the Avila Labs anti-exfil standard, produced with the secp256k1 PR #1140 implementation.  The file is a
+    copy of the published one.  Its words "a device must produce these bytes" hold for the BIP340 cases here.  With ECDSA this
+    device makes its own nonce in another way, which the standard allows, so there the cases show what a computer accepts, and
+    ecdsa_device.json what the device makes."""
 
     def setUp(self):
-        import json
         with open(os.path.join(HERE, 'vectors', 'anti_exfil.json')) as f:
             v = json.load(f)
         self.v, self.ecdsa = v['bip340'], v['ecdsa']
@@ -136,6 +139,17 @@ class AntiExfilVectors(unittest.TestCase):
                         self.assertTrue(secp.ecdsa_verify(m, pk, sig))
                         high = sig[:32] + (secp.N - int.from_bytes(sig[32:], 'big')).to_bytes(32, 'big')
                         self.assertFalse(secp.ecdsa_verify(m, pk, high))
+
+    def test_ecdsa_as_the_device_does_it(self):
+        with open(os.path.join(HERE, 'vectors', 'ecdsa_device.json')) as f:
+            cases = json.load(f)['valid']
+        self.assertEqual([c['id'] for c in cases], [c['id'] for c in self.ecdsa['valid']])
+        for c, other in zip(cases, self.ecdsa['valid'], strict=True):
+            sk, m, rho, pk, r0, sig = (bytes.fromhex(c[k]) for k in ('sk', 'm', 'rho', 'pk', 'R0_bytes', 'sig'))
+            with self.subTest(id=c['id']):
+                self.assertEqual(device_ecdsa.sign(sk, m, rho), (r0, sig))
+                self.assertTrue(secp.ecdsa_host_verify(m, pk, sig, rho, r0))
+                self.assertNotEqual(c['R0_bytes'], other['R0_bytes'])
 
 
 class Bip32(unittest.TestCase):

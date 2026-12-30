@@ -57,7 +57,10 @@ bool show_authority_request_activity(const auth_request_t* req);
 //   authority_move           {wallet?, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}
 //                                                          -> {signing, keys, threshold, key_set, id, everyday_pubkey}
 //   then, after any of the last seven:
-//   authority_signature      {ae_host_entropy}             -> 64-byte BIP340 signature over id
+//   authority_signature      {ae_host_entropy}             -> {signature, hash_signature_parts}: the 64-byte BIP340
+//                                                             signature over id, and in how many parts the other one comes
+//                                                             (over QR also {hash_signature}, the whole of it)
+//   authority_hash_signature {part}                        -> the bytes of that part, asked for in order from 0
 //
 // A key set of n seeds with threshold m (keychain.h): 'signers' lists exactly m distinct slots (1 to n), the
 // first m if left out, and each signs the same id, both halves.  'old' (every signing request but the sign-up)

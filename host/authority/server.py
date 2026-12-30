@@ -50,11 +50,7 @@ class _Handler(BaseHTTPRequestHandler):
             n = -1
         if not 0 <= n <= BODY_MAX:
             return self._reply(400, {'ok': False, 'error': 'bad length'})
-        try:
-            body = json.loads(self.rfile.read(n))
-        except (ValueError, RecursionError):
-            body = None
-        r = self.recognizer.handle(name, body)
+        r = self.recognizer.handle(name, P.read_body(self.rfile.read(n)))
         self._reply(200 if r.get('ok') else 400, r)
 
     def log_message(self, *a):

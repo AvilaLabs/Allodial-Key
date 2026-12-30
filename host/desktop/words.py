@@ -132,7 +132,7 @@ HELP = {
                               'between. The inbox uses it now, and websites can add it.'),
         ('Is it a Bitcoin wallet?', 'No. It works like one, and holds an identity instead of coins. Use separate seed '
                                     'words for the two.'),
-        ('What does it cost?', 'The board, from about 8 dollars. The software is free, and there is no account.'),
+        ('What does it cost?', 'Only the board. The software is free, and there is no account.'),
     ],
     'board': [
         ('My board is not listed', 'It cannot be set up from here yet. The list of boards the software was written '
@@ -374,7 +374,7 @@ HOT = {         # starting without a device: the title, the text and the points 
              'The [[seed]] is then made and kept on this computer. It costs nothing, and can move to a device later.',
              ['Whoever breaks into this computer can take every account for good',
               'Nobody can give an account back, or stop the thief',
-              'A device from about 8 dollars keeps the seed where no program can reach it. It is strongly recommended']),
+              'A device keeps the seed where no program can reach it. It is strongly recommended']),
     'words': ('Write these words down', 'On paper, in this order. Whoever has them owns every account, and without them a broken '
                                         'computer loses all of it. Do not photograph or save them.', []),
     'confirm': ('Check the paper', 'Enter these words from it.', []),

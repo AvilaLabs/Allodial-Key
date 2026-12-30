@@ -252,10 +252,10 @@ class Recognizer:
             raise Refuse('the slots must hold different keys')
 
     def _signup(self, body):
+        challenge = self._consume(body)     # first, and used up by that: without one nobody gets any further
         pairs, threshold = self._new_keys(body)
         everyday = P.hex_field(body.get('everyday'), 32, 'everyday key')
         generation = P.int_field(body.get('generation'), 0, P.SIGNUP_GENERATION_MAX, 'generation')
-        challenge = self._consume(body)
         account = key_set(pairs, threshold)
         if account.hex() in self.accounts:
             raise Refuse('account exists')
@@ -277,6 +277,9 @@ class Recognizer:
         return self._run('signin', self._signin, body)
 
     def _signin(self, body):
+        challenge = self._consume(body)
+        if not self._curve_trusted():
+            raise Refuse('curve signatures are no longer accepted')
         if 'account' in body:
             account = self._account(body)[0].hex()
         else:           # from a computer or phone that has the everyday key and never saw the account made
@@ -286,9 +289,6 @@ class Recognizer:
             account = named[0]
         acct = self.accounts[account]
         sig = P.hex_field(body.get('sig'), 64, 'signature')
-        challenge = self._consume(body)
-        if not self._curve_trusted():
-            raise Refuse('curve signatures are no longer accepted')
         if not verify(bytes.fromhex(acct['everyday']), self.context, P.signin_statement(challenge), sig):
             raise Refuse('bad signature')
         return {'ok': True, 'account': account, 'generation': acct['generation']}
@@ -388,9 +388,13 @@ class Recognizer:
         everyday = P.hex_field(body.get('everyday'), 32, 'everyday key')
         generation = self._generation(body)
         sequence = P.int_field(body.get('sequence'), 0, SEQUENCE_MAX, 'sequence')
-        if not acct['generation'] < generation <= acct['generation'] + P.REPLACE_STEP:
+        if generation <= acct['generation']:
+            raise Refuse('generation must grow')
+        if generation > acct['generation'] + P.REPLACE_STEP:
             raise Refuse(f'generation must grow by at most {P.REPLACE_STEP}')
-        if not acct['swap_sequence'] < sequence <= acct['swap_sequence'] + P.SWAP_STEP:
+        if sequence <= acct['swap_sequence']:
+            raise Refuse('sequence must grow')
+        if sequence > acct['swap_sequence'] + P.SWAP_STEP:
             raise Refuse(f'sequence must grow by at most {P.SWAP_STEP}')
         self._sound(pairs, everyday)
         h = message_hash(self.context, P.move_statement(key_set_of(acct), key_set(pairs, threshold), everyday,

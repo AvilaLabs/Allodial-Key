@@ -95,9 +95,10 @@ Version 0 is for testing. It can still change, until something real depends on i
    that this is what the device signed, and that the everyday key is the one it holds. Then it adds
    the proof by the everyday key (section 2). The device has nothing to do with that one.
 3. The recognizer checks the challenge, that the generation is below 1024, that there are 1 to 15
-   key pairs and a threshold from 1 to their number, that no account exists for this key set, the
-   signatures and the proof. It stores the key pairs, the everyday key and its generation, under the key set
-   as the account.
+   key pairs and a threshold from 1 to their number, that every curve key and the everyday key is
+   the x of a point on the curve, that no two slots have the same curve key or the same hash-based
+   key, that no account exists for this key set, the signatures and the proof. It stores the key
+   pairs, the everyday key and its generation, under the key set as the account.
 
 The key set names every hash-based key so that the curve signatures cover them. If it didn't,
 someone relaying the sign-up could keep the curve signatures and attach hash keys of their own, and
@@ -292,7 +293,8 @@ stolen, ask the site to close the account and make a new one with another seed.
 If the curve is broken some day, a recognizer can stop trusting signatures that only use it. Each
 one decides that for itself by setting a **cutoff date**. From then on it refuses everyday
 signatures. Owner actions work as before, because they have the hash-based signature as well. To
-sign in, the holder uses a hash chain if they've registered one, or else the device.
+sign in, the holder uses a hash chain. Somebody who hasn't registered one can still do that then,
+because it's an owner action.
 
 Once the recognizer has seen a time past the cutoff, that holds for good, even if its clock is set
 back or it's started again with a later date. Otherwise, whoever can move the clock could bring back
@@ -373,8 +375,31 @@ For this to work, no two accounts at a recognizer may hold the same everyday key
 `replace` or `move` that brings a key some account has, or had before, is refused. If replaced keys
 were free to take, somebody who stole one could open an account with it, and a phone that hadn't
 heard of the change would sign in there. It also means that the same seeds make one account
-at a site, not one for each threshold. Refusals are `{ok: false, error}` with a short reason. Other
+at a site, not one for each threshold. Other
 carriers (the passkey standard with secp256k1, for instance) can carry the same statements later.
+
+**What a body may be.** It's one JSON value as in RFC 8259, in UTF-8, and at most 1 MiB. A recognizer
+refuses it if a field is in an object twice, also when one of them is written with escapes. Python
+and JavaScript would take the last one and other programs the first, so two of them could read the
+same request differently. It also refuses `NaN` and the like, a byte order mark, half of a surrogate
+pair, more than 16 levels, more than 1,000 values or more than 64 fields in an object. Every number
+in the protocol is a whole one from 0 up, written with digits only. So `-0`, `1.0` and `1e3` aren't
+numbers here, and a field that needs one refuses them. Fields that the protocol doesn't know are
+ignored.
+
+**The order.** In a sign-up and a sign-in the challenge is checked before anything else, and that
+uses it up, whatever is wrong with the rest. Then come the other fields, the account and the
+signatures. So nobody gets as far as a look into the database, or at a hash-based signature, without
+a fresh challenge. If a sign-in is refused, the app has to ask for a new one.
+
+**What an app can rely on.** If it worked, the status is 200 and the body says `"ok": true`. If it
+was refused, the status is 400 or higher and the body is `{ok: false, error}` with a short reason
+for a person. Which number it is and how the reason is worded can differ from site to site and
+change at any time, so an app must not decide anything by them. The reference answers 404 to a
+request it doesn't know and 400 to everything else. Another site may answer 409 if somebody else was
+faster, or 503 if it's busy. If the body isn't such JSON, because a proxy answered in the place of
+the site, say, the app only knows that it got no answer. The request may still have been carried
+out. After an owner action `find` tells.
 
 If you build on the reference in `host/authority/recognizer.py`, there are two things it doesn't
 deal with. Anyone can create as many accounts as they like, and it writes its whole file at each
@@ -642,8 +667,8 @@ nothing about the key that another name gets.
    For a site the name is its context, and the address is exactly
    `https://<context>/authority/v0/return/key`. That's the rule of section 9, so a page can only get
    the key of its own site. A program is called `program:` and then up to 40 small letters, digits
-   and hyphens. No site can have a name like that. Its address is `http://127.0.0.1:<port>/`, or the
-   same with `localhost`, with a port from 1024.
+   and hyphens, with a letter or digit at both ends. No site can have a name like that. Its address
+   is `http://127.0.0.1:<port>/`, or the same with `localhost`, with a port from 1024.
 2. The app asks you. If you say yes, it makes a key pair `e`, `E` of its own and seals the answer.
 
        shared = SHA256(ser(e * to))
@@ -660,10 +685,15 @@ nothing about the key that another name gets.
    one who asked should only stop waiting and let you ask again.
 
 The answer is a row of pairs, a generation in four bytes and its key in 32. The first is the one to
-encrypt with. The others are for opening what was encrypted before. If you have several seeds, there
-are also the keys made from only the first of them, because that's what your key was before you added
-the others. And there are the keys this name got from this computer before. The desktop app writes
-down each key it gives, because after you replace a seed nothing else could make the old one.
+encrypt with. The others are for opening what was encrypted before, and the newest generation comes
+first. Keep that order wherever you handle such a list, and never take a key of an earlier
+generation for newer than one of a later. Whoever stole an everyday key can make every key of its
+generation. If one of those counted as the newest, replacing the everyday key wouldn't shut them
+out. If you have several seeds, there are also the keys made from only the first of them, because
+that's what your key was before you added the others. And there are the keys this name got from this
+computer before. The desktop app writes down each key it gives, because after you replace a seed
+nothing else could make the old one. An answer has 300 keys at most, since it has to fit in an
+address. If there are more, the ones that were asked for go in first and then the newest.
 
 Several keys can have the same generation. That happens when you add a seed, or when two computers
 take the same number before they hear of each other. So the one who asks should store a short hash of
