@@ -19,11 +19,11 @@ import sys
 import time
 from typing import NamedTuple
 
-from . import cbor
+from . import aead, cbor
 from .secp import ae_host_commit, ae_host_verify, ecdsa_host_commit, ecdsa_host_verify, is_xonly_pubkey, parse_compressed
 from . import hashsig, locks, passkeys, passwords, plc, screen
 from . import protocol as P
-from .holder_store import HolderFileError, NotOurDevice, masked, proof
+from .holder_store import HolderFileError, NotOurDevice, answer_key, masked, proof
 from .keys import INDEX_MAX, key_set, replace_hash
 from .message import MessageError, check, context_valid, message_hash
 
@@ -37,6 +37,15 @@ class DeviceError(Exception):
         self.code = code
         self.message = message
         self.data = data
+
+
+class CableNeeded(DeviceError):
+    """A new computer gets its secret over a cable or by QR code, as there is nothing yet to seal it with.  Whoever records it
+    on its way through the air, and breaks the curve that Bluetooth pairs with, could open everything that is sealed with it."""
+
+    def __init__(self):
+        super().__init__(0, 'connect the cable for this')
+        self.args = ('connect the cable for this.  After that the device also works over Bluetooth',)
 
 
 class SignatureWrong(DeviceError):
@@ -91,6 +100,8 @@ DAMAGED = -32600
 # What may be asked of a device that has not proved itself: nothing in the answers is relied on.  auth_user() and
 # _holder_exchange() look after their own messages.
 UNPROVED = ('get_version_info', 'add_entropy', 'logout', 'cancel', 'auth_user', 'authority_holder', 'authority_prove')
+# their answers carry a secret, or in the case of the watch-only key what recognizes a person at every site
+SEALED = 'authority_get_watchonly', 'authority_get_everyday', 'authority_get_password', 'authority_get_lock'
 UNREAD_ID = '00'  # the id of the device's reply to bytes it could not read
 UNREAD_S = 5  # it gives up on a partial request after at most 3 seconds
 REPEAT_ID = 'again-'
@@ -252,7 +263,9 @@ class Device:
         self.on_noise = on_noise
         # A message over QR is two codes held up by hand, so the proof is left out there.  The secret is masked anyway.
         self.by_hand = getattr(transport, 'by_hand', False)
+        self.bluetooth = getattr(transport, 'bluetooth', False)
         self.holder, self.proved = None, False
+        self.shared = None      # (id, secret) of the holder that this device has shown it knows, for sealed answers
 
     @classmethod
     def serial(cls, path: str = '/dev/ttyUSB0', **kw):
@@ -383,6 +396,23 @@ class Device:
     def call(self, method: str, params=None, timeout: float = 600):
         if self.holder is not None and not self.proved and method not in UNPROVED:
             self.prove()
+        if method in SEALED and self.shared:
+            return self._sealed(method, params, timeout)
+        return self._call(method, params, timeout)
+
+    def _sealed(self, method: str, params, timeout: float):
+        """A request whose answer carries a secret.  It comes sealed with what this computer and the device share."""
+        (hid, secret), nonce = self.shared, os.urandom(32)
+        r = self._call(method, dict(params or {}, holder=hid, nonce=nonce), timeout)
+        theirs, sealed = (r.get('nonce'), r.get('sealed')) if isinstance(r, dict) else (None, None)
+        if not (isinstance(theirs, bytes) and len(theirs) == 32 and isinstance(sealed, bytes)):
+            raise DeviceError(0, 'the device did not seal its answer: update its firmware')
+        try:
+            return cbor.decode(aead.decrypt(answer_key(secret, hid, theirs, nonce), bytes(12), method.encode(), sealed))
+        except ValueError:
+            raise DeviceError(0, 'the answer was changed on its way from the device: nothing was taken') from None
+
+    def _call(self, method: str, params, timeout: float):
         self.next_id += 1
         rid = str(self.next_id)
         unread, again = 0, 0
@@ -436,7 +466,7 @@ class Device:
     def expect(self, holder):
         """From now on this has to be a device that made one of the secrets in `holder` (a HolderFile): it is made to
         prove that before anything of it is believed, once for this connection and again before a PIN is entered."""
-        self.holder, self.proved = holder, False
+        self.holder, self.proved, self.shared = holder, False, None
         return self
 
     def prove(self, holder=None, timeout: float = 10):
@@ -446,7 +476,7 @@ class Device:
         if self.by_hand:
             self.proved = True
             return
-        self.proved = False
+        self.proved, self.shared = False, None
         ids = holder.ids() if holder is not None else []
         if not ids:
             raise HolderFileError('this computer has no unlock secret for the device: do not enter a PIN on it')
@@ -466,7 +496,7 @@ class Device:
             theirs, shown = (r.get('nonce'), r.get('proof')) if isinstance(r, dict) else (None, None)
             if isinstance(theirs, bytes) and len(theirs) == 32 and isinstance(shown, bytes) \
                     and hmac.compare_digest(shown, proof(secret, hid, nonce, theirs)):
-                self.proved = True
+                self.proved, self.shared = True, (hid, secret)
                 return
         raise NotOurDevice
 
@@ -498,7 +528,9 @@ class Device:
         if not new and (not first or self.by_hand or self.version_info().get('JADE_HAS_PIN')):
             self.prove(holder)
         else:
-            self.proved = False
+            self.proved, self.shared = False, None
+            if self.bluetooth:
+                raise CableNeeded
         asking()
         result = self.call('auth_user', {'network': network, 'epoch': int(time.time()) if epoch is None else epoch},
                            timeout)
@@ -524,6 +556,7 @@ class Device:
                     self._cancel_holder()
                     raise NotOurDevice
                 holder.save(hid, secret)  # on disk before the device is told
+                self.shared = hid, secret
                 result = self.call('authority_holder', {'id': hid, 'stored': True}, timeout)
             else:
                 if not self.proved:     # it was taken for a new one, and wants the secret of one that is not
@@ -545,7 +578,7 @@ class Device:
                         f'no secret in {holder.path} for any of this device\'s holders '
                         f'({", ".join(i.hex() for i in ids)}): this computer cannot unlock it.  Use another holder, '
                         'or restore the device from its seed words (and set a new PIN).')
-                nonce = os.urandom(32)
+                nonce, self.shared = os.urandom(32), (hid, secret)
                 result = self.call('authority_holder', {'id': hid, 'nonce': nonce,
                                                         'secret': masked(secret, hid, theirs, nonce)}, timeout)
         return result
@@ -554,6 +587,8 @@ class Device:
         """Add a holder (this computer, or a second one): the device asks you to confirm and to enter
         the PIN on it, then sends a new secret, which is saved to 'holder' (a HolderFile) BEFORE the
         device is told it is stored.  The device must be unlocked.  Returns the new holder's id."""
+        if self.bluetooth:
+            raise CableNeeded
         before = set(holder.ids()) if holder is not None else set()
         if not self._holder_exchange(self.call('authority_add_holder', None, timeout), holder, timeout, True):
             raise DeviceError(0, 'the device did not add a holder')

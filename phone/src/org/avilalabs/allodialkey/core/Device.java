@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import org.avilalabs.allodialkey.core.Trouble.What;
@@ -46,10 +47,24 @@ public final class Device implements Giver, AutoCloseable {
     private long heard;             // when anything last arrived
     private String waiting;         // the id of the request whose reply is due, and its length in `sent`
     private volatile boolean cancelled;
+    private byte[] ourId, ourSecret;        // this phone's, once the device has shown that it knows the secret
+
+    // their answers carry a secret, or in the case of the watch-only key what recognizes a person at every site
+    private static final Set<String> SEALED = Set.of("authority_get_watchonly", "authority_get_everyday",
+        "authority_get_password", "authority_get_lock");
 
     public Device(Line line) { this.line = line; }
 
-    @Override public void close() { line.close(); }
+    @Override public void close() {
+        line.close();
+        ours(null, null);
+    }
+
+    private void ours(byte[] id, byte[] secret) {
+        Bytes.wipe(ourSecret);
+        ourId = id;
+        ourSecret = secret == null ? null : secret.clone();
+    }
 
     private static byte[] randomBytes(int n) {
         byte[] b = new byte[n];
@@ -196,6 +211,37 @@ public final class Device implements Giver, AutoCloseable {
     // -- asking for something
 
     Object call(String method, Map<String, Object> params, int millis) throws IOException, Trouble, Refusal {
+        return ourSecret != null && SEALED.contains(method) ? sealed(method, params, millis) : plainly(method, params, millis);
+    }
+
+    /** A request whose answer carries a secret.  It comes sealed with what this phone and the device share. */
+    private Object sealed(String method, Map<String, Object> params, int millis) throws IOException, Trouble, Refusal {
+        byte[] id = ourId, nonce = randomBytes(32);
+        Map<String, Object> all = new LinkedHashMap<>(params);
+        all.put("holder", id);
+        all.put("nonce", nonce);
+        Map<?, ?> r = map(plainly(method, all, millis));
+        Object box = r.get("sealed");
+        if (!(box instanceof byte[])) throw new Trouble(What.BAD_ANSWER);
+        byte[] secret = ourSecret;
+        if (secret == null) throw new Trouble(What.CANCELLED);
+        byte[] key = shared("answer", id, secret, bytes(r.get("nonce"), 32), nonce), plain;
+        try {
+            plain = Aead.open(key, new byte[12], Bytes.ascii(method), (byte[]) box);
+        } finally {
+            Bytes.wipe(key);
+        }
+        if (plain == null) throw new Trouble(What.BAD_ANSWER);
+        try {
+            return Cbor.decode(plain);
+        } catch (Cbor.Bad e) {
+            throw new Trouble(What.BAD_ANSWER);
+        } finally {
+            Bytes.wipe(plain);
+        }
+    }
+
+    private Object plainly(String method, Map<String, Object> params, int millis) throws IOException, Trouble, Refusal {
         String id = ids + ++nextId;
         byte[] data = framed(message(id, method, params));
         int unread = 0, again = 0;
@@ -367,6 +413,7 @@ public final class Device implements Giver, AutoCloseable {
         try {
             byte[] mine = bytes(((Map<?, ?>) store).get("id"), 16), secret = bytes(((Map<?, ?>) store).get("secret"), 32);
             to.keep(new Pairing(mine, secret, 0));
+            ours(mine, secret);
             if (!Boolean.TRUE.equals(call("authority_holder", with("id", mine, "stored", true), 30_000)))
                 throw new Trouble(What.NOT_UNLOCKED);
         } catch (Trouble t) {
@@ -382,6 +429,7 @@ public final class Device implements Giver, AutoCloseable {
         boolean ready = state.equals("READY");
         if (!ready && !state.equals("LOCKED")) throw new Trouble(What.NOT_SET_UP);
         prove(id, secret);
+        ours(id, secret);
         if (ready) return;
         unlocking.run();
         Object r = call("auth_user", with("network", "mainnet", "epoch", System.currentTimeMillis() / 1000), WAIT_MS);

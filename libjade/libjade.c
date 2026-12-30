@@ -373,6 +373,8 @@ void build_display_size_reply(const void* ctx, CborEncoder* container)
 #define CONST_STRNCMP(str, str_len, cmp_to) str_len == sizeof(cmp_to) - 1 && !strncmp(str, cmp_to, str_len)
 #define IS_JADE_REQUEST(name) CONST_STRNCMP(request, request_len, name)
 
+void libjade_pretend_bluetooth(bool on);
+
 void process_libjade_request(const cbor_msg_t* const ctx)
 {
     uint8_t buf[JADE_MSG_REPLY_LEN];
@@ -420,6 +422,10 @@ void process_libjade_request(const cbor_msg_t* const ctx)
             jade_process_reply_to_message_ok_ex(ctx);
             return;
         }
+    } else if (IS_JADE_REQUEST("pretend_bluetooth")) {
+        libjade_pretend_bluetooth(rpc_get_bool_or("on", &params, false));
+        jade_process_reply_to_message_ok_ex(ctx);
+        return;
     } else if (IS_JADE_REQUEST("get_nvs")) {
         uint8_t* output;
         size_t output_len;

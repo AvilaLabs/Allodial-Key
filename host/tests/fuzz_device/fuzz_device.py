@@ -34,7 +34,7 @@ from authority import keys as K
 from authority import passkeys as PK
 from authority import passwords as W
 from authority import locks, plc
-from authority.device import LIST_MAX, LIST_PART, TOO_OFTEN, Device
+from authority.device import LIST_MAX, LIST_PART, SEALED, TOO_OFTEN, Device
 from authority.holder_store import HolderFile, masked, proof, tag
 from authority.secp import ae_host_commit, ae_host_verify, ecdsa_host_commit, ecdsa_host_verify, xonly_pubkey
 from tests import p256
@@ -209,12 +209,20 @@ def ok_plc(p):
         and mine in now['rotationKeys'] and new['rotationKeys'][0] == mine
 
 
+def ok_seal(p):
+    """No computer is known to the device under test, so it can seal an answer for none"""
+    vs = p.get('holder'), p.get('nonce')
+    return None if any(isinstance(v, (Raw, DictList)) for v in vs) else vs == (None, None)
+
+
 def ok_request(method, p):
     """Whether the request obeys the rules (docs/DESIGN.md); None when the wire form is not a plain value.
     Only the fields the method reads count: others are ignored."""
     if not isinstance(p, dict):
         return False
     w = ok_index(p, 'wallet', False)
+    if method in SEALED:
+        w = all_ok(w, ok_seal(p))
     if method == 'authority_get_watchonly':
         return w
     if method == 'authority_get_everyday':
@@ -465,6 +473,8 @@ class Fuzzer:
                 p['exclude'] = ids + ([PK.id_of(b, r.randbytes(PK.SALT))] if r.random() < 0.5 else [])
         if method in ('authority_get_pubkey', 'authority_get_password', 'authority_get_lock') and r.random() < 0.2:
             p['old'] = False
+        if method in SEALED and r.random() < 0.1:
+            p.update(holder=r.randbytes(16), nonce=r.randbytes(32))
         return p
 
     def check_reference(self, method, p, result):

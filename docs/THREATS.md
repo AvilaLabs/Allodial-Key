@@ -188,8 +188,11 @@ A site can also see how many seeds your account has and how many of them have to
 unusual number, that makes you easier to recognize.
 
 Bluetooth is off unless you turn it on. While it's on, anyone nearby can tell that you have a
-device. A program on your computer can recognize your device while it's unlocked and ask whether a
-passkey was made by it, and a web page may be able to tell that the app is running. The browser
-extension for passkeys answers sites in the browser's own words, but it doesn't behave exactly like
-the browser, so a site that tries can probably tell that you have one. If you move your
-everyday key by QR code, it's shown on the screen, where a camera could pick it up.
+device. Somebody who records the connection and can break the P-256 curve one day could read at
+which sites you used it and what you approved. The keys and passwords that cross it are sealed a
+second time without any curve ([DESIGN.md](DESIGN.md) section 7), so those stay closed. A program on
+your computer can recognize your device while it's unlocked and ask whether a passkey was made by
+it, and a web page may be able to tell that the app is running. The browser extension for passkeys
+answers sites in the browser's own words, but it doesn't behave exactly like the browser, so a site
+that tries can probably tell that you have one. If you move your everyday key by QR code, it's shown
+on the screen, where a camera could pick it up.

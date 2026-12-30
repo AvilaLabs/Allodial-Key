@@ -503,6 +503,9 @@ void authority_add_holder_process(void* process_ptr)
         jade_process_reject_message(process, CBOR_RPC_HW_LOCKED, "Needs a wallet protected by a PIN");
         goto cleanup;
     }
+    if (holder_refuse_bluetooth(process)) {
+        goto cleanup;
+    }
     const size_t n = holder_count();
     if (n == 0 || n >= HOLDERS_MAX) {
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "No more holders can be added");
@@ -629,6 +632,11 @@ void auth_user_process(void* process_ptr)
             rslt = get_pin_load_keys(process, suppress_pin_change_confirmation);
         }
     } else {
+        // It ends with a new holder's secret, which only goes over a cable or by QR
+        if (holder_refuse_bluetooth(process)) {
+            goto cleanup;
+        }
+
         // Jade hw is not fully initialised - if we have an 'in-memory' mnemonic
         // then offer to persist that (with PIN and the key derived with a holder)
         if (!keychain_get()) {

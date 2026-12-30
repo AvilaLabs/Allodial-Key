@@ -43,6 +43,28 @@ bool holder_get(jade_process_t* process, const uint8_t* pin, size_t pin_len, hol
 // host confirms it has stored them; nothing is recorded here.
 bool holder_new(jade_process_t* process, uint8_t* id, uint8_t* secret);
 
+// An answer that carries a secret, for the computer it is for only.  It names one of its holder ids and a nonce
+// with the request, and gets {nonce, sealed}: the usual answer in ChaCha20-Poly1305, under a key that the two
+// make from the tag and both nonces.  This device's nonce is new for every answer, so no key is used twice.
+typedef struct {
+    bool on;
+    uint8_t id[HOLDER_ID_LEN];
+    uint8_t nonce[HOLDER_NONCE_LEN]; // the holder's
+} answer_seal_t;
+
+// What the request says about it, before anybody is asked anything.  False, and the message rejected, if the
+// holder is not known here, or the answer would go over Bluetooth without a seal.
+bool answer_seal_asked(jade_process_t* process, const CborValue* params, answer_seal_t* seal);
+// Encode the answer in buf (which needs ANSWER_SEAL_EXTRA bytes of room behind it), and send it, sealed if that was
+// asked for.  Clears buf.
+#define ANSWER_SEAL_EXTRA 16
+void answer_seal_reply(jade_process_t* process, const answer_seal_t* seal, const char* method, uint8_t* buf,
+    size_t buf_len, const void* reply, cbor_encoder_fn_t reply_fn);
+
+// A new holder's secret goes out in the clear, as nothing is shared before it, so never by Bluetooth.  True if the
+// message came that way: then it is rejected, and the screen says to use a cable.
+bool holder_refuse_bluetooth(jade_process_t* process);
+
 void holder_derive_aeskey(const uint8_t* pin, size_t pin_len, const uint8_t* id, const uint8_t* secret,
     uint8_t* aeskey, size_t aes_len);
 

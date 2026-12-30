@@ -528,6 +528,10 @@ void authority_get_watchonly_process(void* process_ptr)
     if (!get_indexes(process, &params, &wallet, NULL) || !get_slot(process, &params, &slot)) {
         goto cleanup;
     }
+    answer_seal_t seal;
+    if (!answer_seal_asked(process, &params, &seal)) {
+        goto cleanup;
+    }
     const auth_request_t req
         = { .kind = AUTH_REQ_WATCHONLY, .wallet = wallet, .slots = keychain_slot_count(), .slot = slot };
     if (!approve(process, &req)) {
@@ -539,8 +543,8 @@ void authority_get_watchonly_process(void* process_ptr)
         jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
         goto cleanup;
     }
-    uint8_t buf[128];
-    jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), &reply, authority_branch_reply);
+    uint8_t buf[160];
+    answer_seal_reply(process, &seal, "authority_get_watchonly", buf, sizeof(buf), &reply, authority_branch_reply);
     JADE_LOGI("Success");
 
 cleanup:
@@ -594,6 +598,10 @@ void authority_get_everyday_process(void* process_ptr)
     if (!get_indexes(process, &params, &wallet, &generation)) {
         goto cleanup;
     }
+    answer_seal_t seal;
+    if (!answer_seal_asked(process, &params, &seal)) {
+        goto cleanup;
+    }
     const uint8_t n = keychain_slot_count();
     seed_marks_t* const marks = JADE_CALLOC(1, sizeof(seed_marks_t));
     jade_process_free_on_exit(process, marks);
@@ -616,11 +624,11 @@ void authority_get_everyday_process(void* process_ptr)
     // With more than one seed there is one branch per seed, and the everyday key needs all of them.
     if (n == 1) {
         branch_reply_t reply = { .key_len = AUTH_PRIVKEY_LEN, .key_name = "privkey" };
-        uint8_t buf[128];
+        uint8_t buf[160];
         SENSITIVE_PUSH(&reply, sizeof(reply));
         SENSITIVE_PUSH(buf, sizeof(buf));
         if (authority_everyday_branch(1, wallet, generation, reply.chain_code, reply.key)) {
-            jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), &reply, authority_branch_reply);
+            answer_seal_reply(process, &seal, "authority_get_everyday", buf, sizeof(buf), &reply, authority_branch_reply);
             JADE_LOGI("Success");
         } else {
             jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
@@ -630,7 +638,7 @@ void authority_get_everyday_process(void* process_ptr)
         goto cleanup;
     }
     branches_reply_t* const reply = JADE_CALLOC(1, sizeof(*reply));
-    const size_t buf_len = 64 + (size_t)n * (AUTH_CHAIN_CODE_LEN + AUTH_PRIVKEY_LEN + 8);
+    const size_t buf_len = 64 + ANSWER_SEAL_EXTRA + (size_t)n * (AUTH_CHAIN_CODE_LEN + AUTH_PRIVKEY_LEN + 8);
     uint8_t* const buf = JADE_MALLOC(buf_len);
     SENSITIVE_PUSH(reply, sizeof(*reply));
     SENSITIVE_PUSH(buf, buf_len);
@@ -640,7 +648,7 @@ void authority_get_everyday_process(void* process_ptr)
         ok = authority_everyday_branch(slot, wallet, generation, reply->chain_code[slot - 1], reply->key[slot - 1]);
     }
     if (ok) {
-        jade_process_reply_to_message_result(&process->ctx, buf, buf_len, reply, authority_branches_reply);
+        answer_seal_reply(process, &seal, "authority_get_everyday", buf, buf_len, reply, authority_branches_reply);
         JADE_LOGI("Success");
     } else {
         jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
@@ -717,6 +725,10 @@ void authority_get_password_process(void* process_ptr)
     if (!get_origin(process, &params, &seeds, &olds)) {
         goto cleanup;
     }
+    answer_seal_t seal;
+    if (!answer_seal_asked(process, &params, &seal)) {
+        goto cleanup;
+    }
     const auth_request_t req = { .kind = AUTH_REQ_PASSWORD,
         .wallet = wallet,
         .context = site,
@@ -731,11 +743,11 @@ void authority_get_password_process(void* process_ptr)
 
     // On a hardened path of its own: it gives away no other password and no key
     uint8_t key[AUTH_PRIVKEY_LEN];
-    uint8_t buf[128];
+    uint8_t buf[160];
     SENSITIVE_PUSH(key, sizeof(key));
     SENSITIVE_PUSH(buf, sizeof(buf));
     if (authority_password_key(seeds, olds != 0, wallet, site, site_len, number, key)) {
-        jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), key, authority_password_reply);
+        answer_seal_reply(process, &seal, "authority_get_password", buf, sizeof(buf), key, authority_password_reply);
         JADE_LOGI("Success");
     } else {
         jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
@@ -781,6 +793,10 @@ void authority_get_lock_process(void* process_ptr)
     if (!get_origin(process, &params, &seeds, &olds)) {
         goto cleanup;
     }
+    answer_seal_t seal;
+    if (!answer_seal_asked(process, &params, &seal)) {
+        goto cleanup;
+    }
     const auth_request_t req = { .kind = AUTH_REQ_LOCK,
         .wallet = wallet,
         .context = name,
@@ -796,11 +812,11 @@ void authority_get_lock_process(void* process_ptr)
 
     // On a hardened path of its own, which the label is part of: it opens no other file, and none with another label
     uint8_t key[AUTH_PRIVKEY_LEN];
-    uint8_t buf[128];
+    uint8_t buf[160];
     SENSITIVE_PUSH(key, sizeof(key));
     SENSITIVE_PUSH(buf, sizeof(buf));
     if (authority_lock_key(seeds, olds != 0, wallet, name, name_len, id, label, label_len, key)) {
-        jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), key, authority_password_reply);
+        answer_seal_reply(process, &seal, "authority_get_lock", buf, sizeof(buf), key, authority_password_reply);
         JADE_LOGI("Success");
     } else {
         jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");

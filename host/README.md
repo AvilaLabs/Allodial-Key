@@ -167,6 +167,10 @@ bluetoothctl                 # power on, agent on, default-agent
 python3 -m authority.cli --device ble:AA:BB:CC:DD:EE:FF/random unlock
 ```
 
+Connect the cable the first time, to set the PIN or to add this computer. The computer gets its unlock
+secret then, and that never goes over Bluetooth. If this computer got its secret over Bluetooth with an
+earlier version, connect the cable, run `add-holder`, and remove the old one with `remove-holder`.
+
 The test build that approves everything by itself has a fixed address,
 `ble:AA:BB:CC:DD:EE:FF/public`.
 

@@ -11,6 +11,7 @@
 #include "../utils/cbor_rpc.h"
 
 #include <cbor.h>
+#include <mbedtls/chachapoly.h>
 #include <stdio.h>
 #include <sodium/utils.h>
 #include <string.h>
@@ -23,6 +24,7 @@
 #define HOLDER_TAG_SALT "authority/v0/holder/salt"
 #define HOLDER_TAG_PROOF "authority/v0/holder/proof"
 #define HOLDER_TAG_MASK "authority/v0/holder/mask"
+#define HOLDER_TAG_ANSWER "authority/v0/holder/answer"
 
 // Stretching rounds for the final key.  The strength is in the secret (256
 // random bits), not here: this only slows a PIN search for someone holding
@@ -173,6 +175,7 @@ static void holder_tag(const uint8_t* secret, uint8_t* tag)
 // What both sides of a connection make from the tag, which neither of them ever sends:
 //   the proof that the device has it: tagged_hash("authority/v0/holder/proof", tag || id || host nonce || device nonce)
 //   the mask over the secret:         tagged_hash("authority/v0/holder/mask",  tag || id || device nonce || host nonce)
+//   the key an answer is sealed with: tagged_hash("authority/v0/holder/answer", tag || id || device nonce || host nonce)
 static void holder_shared(const char* what, const uint8_t* tag, const uint8_t* id, const uint8_t* first,
     const uint8_t* second, uint8_t* out, const size_t out_len)
 {
@@ -294,6 +297,12 @@ bool holder_new(jade_process_t* process, uint8_t* id, uint8_t* secret)
     JADE_LOGI("Making new holder");
     get_random(secret, HOLDER_SECRET_LEN);
     get_random(id, HOLDER_ID_LEN);
+
+    // (this was refused before anybody entered anything; it must not happen here either)
+    if (jade_process_over_bluetooth(process)) {
+        jade_process_reject_message(process, CBOR_RPC_PROTOCOL_ERROR, "Connect the cable for this");
+        return false;
+    }
 
     // Hand the secret to the host; nothing is recorded by the caller until it confirms
     // it has stored it (else the wallet could be locked behind a secret nobody has)
@@ -442,6 +451,122 @@ void authority_prove_process(void* process_ptr)
 
 cleanup:
     return;
+}
+
+bool holder_refuse_bluetooth(jade_process_t* process)
+{
+    JADE_ASSERT(process);
+    if (!jade_process_over_bluetooth(process)) {
+        return false;
+    }
+#ifdef CONFIG_HAS_CAMERA
+    jade_process_reject_message(process, CBOR_RPC_PROTOCOL_ERROR, "Connect the cable for this, or use QR codes");
+    await_error_2("Connect the cable for", "this, or use QR codes");
+#else
+    jade_process_reject_message(process, CBOR_RPC_PROTOCOL_ERROR, "Connect the cable for this");
+    await_error_2("Connect the cable", "for this");
+#endif
+    return true;
+}
+
+bool answer_seal_asked(jade_process_t* process, const CborValue* params, answer_seal_t* seal)
+{
+    JADE_ASSERT(process && params && seal);
+    memset(seal, 0, sizeof(*seal));
+
+    if (!rpc_has_field_data("holder", params) && !rpc_has_field_data("nonce", params)) {
+        if (jade_process_over_bluetooth(process)) {
+            jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS,
+                "Over Bluetooth this only goes out sealed. Update the program on your computer");
+            return false;
+        }
+        return true;
+    }
+    if (!rpc_get_n_bytes("holder", params, sizeof(seal->id), seal->id)
+        || !rpc_get_n_bytes("nonce", params, sizeof(seal->nonce), seal->nonce)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid holder id or nonce");
+        return false;
+    }
+    holder_records_t records;
+    if (!load_records(&records) || find_record(&records, seal->id) < 0) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Unknown holder");
+        return false;
+    }
+    seal->on = true;
+    return true;
+}
+
+typedef struct {
+    const uint8_t* nonce;
+    const uint8_t* sealed;
+    size_t len;
+} sealed_answer_t;
+
+void sealed_answer_reply(const void* ctx, CborEncoder* container)
+{
+    JADE_ASSERT(ctx);
+    const sealed_answer_t* const r = (const sealed_answer_t*)ctx;
+
+    CborEncoder root;
+    CborError cberr = cbor_encoder_create_map(container, &root, 2);
+    JADE_ASSERT(cberr == CborNoError);
+    add_bytes_to_map(&root, "nonce", r->nonce, HOLDER_NONCE_LEN);
+    add_bytes_to_map(&root, "sealed", r->sealed, r->len);
+    cberr = cbor_encoder_close_container(container, &root);
+    JADE_ASSERT(cberr == CborNoError);
+}
+
+void answer_seal_reply(jade_process_t* process, const answer_seal_t* seal, const char* method, uint8_t* buf,
+    const size_t buf_len, const void* reply, const cbor_encoder_fn_t reply_fn)
+{
+    JADE_ASSERT(process && seal && method && buf && buf_len > ANSWER_SEAL_EXTRA && reply && reply_fn);
+
+    if (!seal->on) {
+        jade_process_reply_to_message_result(&process->ctx, buf, buf_len, reply, reply_fn);
+        wally_bzero(buf, buf_len);
+        return;
+    }
+
+    CborEncoder encoder;
+    cbor_encoder_init(&encoder, buf, buf_len - ANSWER_SEAL_EXTRA, 0);
+    reply_fn(reply, &encoder);
+    const size_t len = cbor_encoder_get_buffer_size(&encoder, buf);
+    JADE_ASSERT(len && len <= buf_len - ANSWER_SEAL_EXTRA);
+
+    uint8_t nonce[HOLDER_NONCE_LEN];
+    get_random(nonce, sizeof(nonce));
+    uint8_t key[SHA256_LEN];
+    SENSITIVE_PUSH(key, sizeof(key));
+    mbedtls_chachapoly_context ctx;
+    SENSITIVE_PUSH(&ctx, sizeof(ctx));
+    mbedtls_chachapoly_init(&ctx);
+
+    holder_records_t records;
+    const int idx = load_records(&records) ? find_record(&records, seal->id) : -1;
+    bool ok = idx >= 0;
+    if (ok) {
+        holder_shared(HOLDER_TAG_ANSWER, record_at(&records, idx) + HOLDER_ID_LEN, seal->id, nonce, seal->nonce, key,
+            sizeof(key));
+        // The key is for this one answer, so the cipher's own nonce can be zero
+        static const uint8_t ZERO[12] = { 0 };
+        ok = !mbedtls_chachapoly_setkey(&ctx, key)
+            && !mbedtls_chachapoly_encrypt_and_tag(
+                &ctx, len, ZERO, (const uint8_t*)method, strlen(method), buf, buf, buf + len);
+    }
+    mbedtls_chachapoly_free(&ctx);
+    SENSITIVE_POP(&ctx);
+    SENSITIVE_POP(key);
+
+    if (ok) {
+        const sealed_answer_t sealed = { .nonce = nonce, .sealed = buf, .len = len + ANSWER_SEAL_EXTRA };
+        const size_t out_len = sealed.len + sizeof(nonce) + 64;
+        uint8_t* const out = JADE_MALLOC(out_len);
+        jade_process_reply_to_message_result(&process->ctx, out, out_len, &sealed, sealed_answer_reply);
+        free(out);
+    } else {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to seal the answer");
+    }
+    wally_bzero(buf, buf_len);
 }
 
 void authority_list_holders_process(void* process_ptr)

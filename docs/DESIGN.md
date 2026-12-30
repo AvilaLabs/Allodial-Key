@@ -370,6 +370,35 @@ a list of one.
   in the clear, as nothing is shared before it, and the device records its tag only after the holder
   has said that it stored the secret. The software takes one only when it expects one, at a setup or
   when a holder is added, and never in the place of another.
+- **A new secret never goes by Bluetooth.** What protects a Bluetooth connection is a key exchange on
+  the P-256 curve. Somebody who records the traffic today and can break that curve one day would have
+  the secret, and with it everything that is sealed with it (next point). So the device refuses to
+  set a PIN or add a holder over Bluetooth and says to connect the cable, and the software says the
+  same before it asks. A device with a camera can also do it by QR code. After that, everything works
+  over Bluetooth.
+- **Answers that carry a secret come sealed.** These are the answers of `authority_get_everyday`,
+  `authority_get_password`, `authority_get_lock` and `authority_get_watchonly`. The last one isn't
+  a secret that signs anything, but with it somebody could recognize you at every site, and together
+  with the private key of one context it gives those of all the others in that branch. The request
+  takes two more fields, `holder`, which is one of the holder's ids, and `nonce`, 32 random bytes. The
+  answer is then `{nonce, sealed}` with a nonce of the device's own, and `sealed` is the usual answer
+  in ChaCha20-Poly1305 with
+
+      key = TH("authority/v0/holder/answer", tag || id || device nonce || host nonce)
+
+  a nonce of zeros for the cipher, and the name of the request as additional data. The device takes a
+  new random nonce for every answer and stores nothing about it, so no key is used twice, also after
+  the power was cut. A changed answer doesn't open, and neither does one that belongs to another
+  request. The software asks for this whenever the device has proved itself, over the cable as well. By
+  QR code there is no proof (it would be two more codes to hold up), so there the answers are only
+  sealed in the session that unlocked the device. Over Bluetooth the device refuses to answer these
+  four in any other way.
+- **What crosses Bluetooth without that seal.** The requests themselves, with the names of the sites
+  and the texts you approve, public keys and signatures, the ids of the holders, the marks of the seeds
+  and where they come from, the proof and the masked secret of an unlock, and the list of sites, which
+  is sealed already. Nobody can sign, open or unlock anything with these, but whoever breaks the
+  connection can see at which sites you used the device. The PIN is entered on the device and crosses
+  nothing.
 - Adding a holder asks for the PIN again, and counts it as an unlock does: an attempt is used before
   the check and restored if the PIN is right, and the last wrong one erases the device.
 - `wallet` is optional (default 0). Malformed input is refused. The exception is a text with a zero
@@ -651,7 +680,9 @@ them.
    Anyone who gets a copy of your browser profile has the sealed answer too, and some browsers copy
    the history to their maker's servers if you turn on syncing. If you clear the history after you've
    connected a program, it isn't there any more.
-3. **The Bluetooth connection.** Its pairing uses the P-256 curve.
+3. **The Bluetooth connection.** Its pairing uses the P-256 curve. The answers with a secret in them
+   are sealed a second time without any curve (section 7), so what's left to read is at which sites you
+   used the device and what you approved.
 
 
 ## 9. Open
@@ -693,7 +724,8 @@ and sign-in chains count for it ([PROTOCOL.md](PROTOCOL.md) section 6). Everyday
 hash-based form too. Whether that's worth it depends on how often they'd have to sign.
 
 **Bluetooth.** It's off until it is turned on in the device's settings, and every device then gives
-the same name, *Allodial Key*. We might take it out altogether.
+the same name, *Allodial Key*. Secrets cross it only under a seal of our own (section 7). We might
+still take it out altogether.
 
 **One seed for this and a Bitcoin wallet.** You can do that, because the purpose number keeps the
 two trees apart. If you use separate seeds, you lose less when one of them is lost or stolen.

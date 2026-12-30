@@ -9,9 +9,9 @@ import os
 import tempfile
 import unittest
 
-from authority import cbor
-from authority.device import DAMAGED, Device, DeviceError, framed
-from authority.holder_store import HolderFile, HolderFileError, NotOurDevice, OneHolder, masked, proof, tag
+from authority import aead, cbor
+from authority.device import DAMAGED, SEALED, CableNeeded, Device, DeviceError, framed
+from authority.holder_store import HolderFile, HolderFileError, NotOurDevice, OneHolder, answer_key, masked, proof, tag
 from authority.secp import tagged_hash
 from desktop import setup
 
@@ -22,6 +22,7 @@ ID, OTHER = b'\1' * 16, b'\4' * 16
 class Board:
     """The other end of the line, as the firmware has it: locked or not, with the tags of some secrets."""
     state = 'LOCKED'
+    plain = {'key': b'k' * 32, 'chain_code': b'c' * 32, 'privkey': b'p' * 32}      # what it would say if it sealed nothing
 
     def __init__(self, secrets: dict):
         self.tags = {i: tag(s) for i, s in secrets.items()}
@@ -77,6 +78,12 @@ class Board:
             return True
         if method == 'authority_list_holders' and self.state == 'READY':
             return {'ids': list(self.tags)}
+        if method in SEALED and self.state == 'READY':
+            if 'holder' not in p:
+                return self.plain
+            n = self.fresh()
+            key = tagged_hash('authority/v0/holder/answer', self.tags[p['holder']] + p['holder'] + n + p['nonce'])
+            return {'nonce': n, 'sealed': aead.encrypt(key, bytes(12), method.encode(), cbor.encode(self.plain))}
         return None if method == 'cancel' else no
 
 
@@ -106,6 +113,7 @@ class Wire(unittest.TestCase):
         a, b = b'\2' * 32, b'\3' * 32
         self.assertEqual(proof(bytes(32), ID, a, b).hex(), 'e9dfac65f7722b92071f6a6a403ca590aa331d6cfd6f6f32703ec5093881db46')
         self.assertEqual(masked(bytes(32), ID, a, b).hex(), '556d6a3b9745de48e39779c05147216177781637aebf59116fb1fea1bab6c00d')
+        self.assertEqual(answer_key(bytes(32), ID, a, b).hex(), '29115e65c1d0a9f2dae575f5754f2d84ff84963ad5be9e81d23491bdf3035a94')
 
     def test_the_real_one(self):
         board = Board({ID: self.secret})
@@ -273,6 +281,58 @@ class Wire(unittest.TestCase):
                 self.unlock(board)
             self.assertNotIn('authority_holder', board.heard())
 
+    def test_an_answer_with_a_secret_comes_sealed(self):
+        board = Board({ID: self.secret})
+        dev = Device(board)
+        dev.auth_user(holder=self.holder)
+        board.said.clear()
+        for _ in range(2):
+            self.assertEqual(dev.get_password_key('a.example'), b'k' * 32)
+            self.assertEqual(dev.get_lock_key('notes', b'f' * 16, 'a file'), b'k' * 32)
+        self.assertNotIn(b'k' * 32, b''.join(map(cbor.encode, board.said)))
+        asked = [p for m, p in board.asked if m in SEALED]
+        self.assertEqual((len(asked), len({p['nonce'] for p in asked}), {p['holder'] for p in asked}), (4, 4, {ID}))
+
+    def test_a_sealed_answer_that_was_changed(self):
+        def swapped(r):     # sealed for another request of ours
+            return earlier[0]
+        for change in (lambda r: dict(r, sealed=r['sealed'][:-1] + bytes([r['sealed'][-1] ^ 1])), lambda r: dict(r, sealed=b''),
+                       lambda r: dict(r, sealed=bytes([r['sealed'][0] ^ 1]) + r['sealed'][1:]), lambda r: dict(r, nonce=bytes(32)),
+                       lambda r: dict(r, nonce=bytes(31)), lambda r: {'nonce': r['nonce']}, lambda r: Board.plain, lambda r: True, swapped):
+            board = Board({ID: self.secret})
+            dev = Device(board)
+            dev.auth_user(holder=self.holder)
+            dev.get_password_key('a.example')
+            earlier = [board.said[-1]]
+            real = board.reply
+            board.reply = lambda m, p, change=change, real=real: change(real(m, p)) if m in SEALED else real(m, p)
+            with self.assertRaises(DeviceError):
+                dev.get_password_key('a.example')
+        # one kind of answer is not taken for another
+        board = Board({ID: self.secret})
+        dev = Device(board)
+        dev.auth_user(holder=self.holder)
+        real = board.reply
+        board.reply = lambda m, p: real('authority_get_lock' if m == 'authority_get_password' else m, p)
+        with self.assertRaises(DeviceError):
+            dev.get_password_key('a.example')
+
+    def test_a_new_secret_never_goes_by_bluetooth(self):
+        empty = HolderFile(self.holder.path + '-none')
+        for state, how in (('UNINIT', {'holder': empty}), ('UNINIT', {'new': True}), ('UNSAVED', {'new': True})):
+            board = LookAlike(state, {'auth_user': {'holder_store': {'id': OTHER, 'secret': b's' * 32}}})
+            board.bluetooth = True
+            with self.assertRaisesRegex(CableNeeded, 'connect the cable'):
+                self.unlock(board, **how)
+            self.assertNotIn('auth_user', board.heard())        # nobody chose words for nothing
+        board = Board({ID: self.secret})
+        board.bluetooth = True
+        self.assertTrue(self.unlock(board))     # one it knows already is fine
+        dev = Device(board).expect(self.holder)
+        with self.assertRaises(CableNeeded):
+            dev.add_holder(self.holder)
+        self.assertNotIn('authority_add_holder', board.heard())
+
     def test_a_pairing_file(self):
         board = Board({ID: self.secret})
         Device(board).prove(OneHolder(ID, self.secret))
@@ -374,6 +434,74 @@ class OnTheDevice(unittest.TestCase):
             self.dev.call('authority_holder', again)
         self.assertEqual(e.exception.message, 'Wrong holder secret')
         self.unharmed()
+
+    def bluetooth(self, on=True):
+        try:
+            self.dev.call('libjade_request', {'request': 'pretend_bluetooth', 'on': on})
+        except DeviceError:
+            self.skipTest('needs the software device')
+
+    def test_what_crosses_bluetooth(self):
+        """The answers that carry a secret, with everything that went over the line.  The device is told to take what comes as if it
+        came by Bluetooth, and the line belongs to somebody who has broken that."""
+        dev, passed = self.dev, []
+
+        class Air:
+            bluetooth = True
+
+            def write(self, data):
+                passed.append(data)
+                dev.t.write(data)
+
+            def read(self, timeout):
+                passed.append(dev.t.read(timeout))
+                return passed[-1]
+        self.assertTrue(dev.auth_user(holder=self.holder))
+        want = [dev.get_watchonly(), dev.get_everyday_branches(3), dev.get_password_key('shop.example'),
+                dev.get_lock_key('notes', b'f' * 16, 'a file')]
+        dev.call('logout')
+        self.bluetooth()
+        self.addCleanup(self.bluetooth, False)
+        air = Device(Air())
+        self.assertTrue(air.auth_user(holder=self.holder))
+        for _ in range(2):
+            self.assertEqual([air.get_watchonly(), air.get_everyday_branches(3), air.get_password_key('shop.example'),
+                              air.get_lock_key('notes', b'f' * 16, 'a file')], want)
+        everything = b''.join(passed)
+
+        def parts(x):
+            return [x] if isinstance(x, bytes) else [p for y in x for p in parts(y)] if isinstance(x, (list, tuple)) else []
+        secrets = [s for s in parts(want) + [self.secret, tag(self.secret)] if len(s) >= 32]
+        self.assertEqual(len(secrets), 8)
+        for s in secrets:
+            self.assertNotIn(s, everything)
+        # a program that does not ask for the seal gets nothing, and nobody is asked for an approval
+        for method, params in (('authority_get_watchonly', {}), ('authority_get_everyday', {'generation': 0}),
+                               ('authority_get_password', {'site': 'a.example', 'number': 0}),
+                               ('authority_get_lock', {'name': 'notes', 'id': b'f' * 16, 'label': 'a file'})):
+            for extra in ({}, {'holder': self.id}, {'nonce': bytes(32)}, {'holder': bytes(16), 'nonce': bytes(32)},
+                          {'holder': self.id, 'nonce': bytes(31)}, {'holder': self.id[:15], 'nonce': bytes(32)}):
+                with self.subTest(method=method, extra=extra):
+                    with self.assertRaises(DeviceError) as e:
+                        dev._call(method, dict(params, **extra), 30)       # `call` would ask for the seal by itself
+                    self.assertEqual(e.exception.code, BAD_PARAMETERS)
+        # what somebody else asks for with our id is sealed for us, and they cannot open it
+        r = dev._call('authority_get_password', {'site': 'shop.example', 'number': 0, 'holder': self.id, 'nonce': bytes(32)}, 30)
+        self.assertEqual(sorted(r), ['nonce', 'sealed'])
+        self.assertEqual(cbor.decode(aead.decrypt(answer_key(self.secret, self.id, r['nonce'], bytes(32)), bytes(12),
+                                                  b'authority_get_password', r['sealed'])), {'key': want[2]})
+
+    def test_no_new_secret_by_bluetooth(self):
+        self.assertTrue(self.dev.auth_user(holder=self.holder))
+        self.bluetooth()
+        self.addCleanup(self.bluetooth, False)
+        with self.assertRaisesRegex(DeviceError, 'Connect the cable for this'):
+            self.dev.call('authority_add_holder')
+        self.assertEqual(self.dev.list_holders(), [self.id])
+        self.dev.call('debug_clean_reset')
+        with self.assertRaisesRegex(DeviceError, 'Connect the cable for this'):
+            self.dev.call('auth_user', {'network': 'mainnet'})
+        self.assertFalse(self.dev.version_info()['JADE_HAS_PIN'])
 
     def test_in_the_middle_of_something(self):
         # while the device waits for the secret: it ends that, as any other message does, and no PIN try is counted

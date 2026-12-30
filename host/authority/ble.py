@@ -221,6 +221,7 @@ def write_size(mtu: int) -> int:
 # -- the ATT client -------------------------------------------------------
 
 class Link:
+    bluetooth = True        # no secret is taken over it that is not sealed (device.py)
     """ATT client over a packet socket (anything with send, recv, settimeout)
     and the transport the Device uses (write, read, close)."""
 

@@ -1500,7 +1500,52 @@ public final class Main {
 
     // the same in host/tests/test_holder.py
     static final String PROOF = "e9dfac65f7722b92071f6a6a403ca590aa331d6cfd6f6f32703ec5093881db46",
-        MASK = "556d6a3b9745de48e39779c05147216177781637aebf59116fb1fea1bab6c00d";
+        MASK = "556d6a3b9745de48e39779c05147216177781637aebf59116fb1fea1bab6c00d",
+        ANSWER = "29115e65c1d0a9f2dae575f5754f2d84ff84963ad5be9e81d23491bdf3035a94";
+
+    /** An answer that carries a secret comes sealed, for this phone only. */
+    static void sealing() throws Exception {
+        Opened real = new Opened();
+        List<Object> sealed = new ArrayList<>();
+        byte[] chain = mark32(5), key = mark32(6);
+        Function<Map<?, ?>, Map<String, Object>> right = m -> {
+            Map<?, ?> p = (Map<?, ?>) m.get("params");
+            byte[] with = Device.shared("answer", (byte[]) p.get("holder"), real.secret, real.nonce, (byte[]) p.get("nonce"));
+            return map("nonce", real.nonce, "sealed", Aead.seal(with, new byte[12], utf8((String) m.get("method")),
+                Cbor.encode(map("chain_code", chain, "privkey", key))));
+        };
+        List<Function<Map<String, Object>, Object>> wrong = List.of(r -> map("chain_code", chain, "privkey", key), r -> true,
+            r -> map("nonce", r.get("nonce")), r -> map("nonce", new byte[32], "sealed", r.get("sealed")),
+            r -> map("nonce", new byte[31], "sealed", r.get("sealed")), r -> map("nonce", r.get("nonce"), "sealed", new byte[0]),
+            r -> map("nonce", r.get("nonce"), "sealed", changed((byte[]) r.get("sealed"))),
+            r -> sealed.get(0));      // for another question of ours
+        Function<Map<?, ?>, Object[]> usual = real.fake.answer;
+        int[] bad = {-1};
+        Fake f = new Fake(m -> {
+            if (!m.get("method").equals("authority_get_everyday")) return usual.apply(m);
+            Map<String, Object> r = right.apply(m);
+            Object said = bad[0] < 0 ? r : wrong.get(bad[0]).apply(r);
+            if (bad[0] < 0) sealed.add(r);
+            return new Object[] {map("id", m.get("id"), "result", said)};
+        });
+        Device d = new Device(f);
+        d.open(real.id, real.secret, () -> { });
+        for (int i = 0; i < 2; i++) {
+            Branch b = d.everyday(0).get(0);
+            check(Arrays.equals(b.chain, chain) && Arrays.equals(b.key, key), "opened");
+        }
+        Map<?, ?> one = (Map<?, ?>) f.asked.get(f.asked.size() - 1).get("params"),
+            other = (Map<?, ?>) f.asked.get(f.asked.size() - 2).get("params");
+        check(Arrays.equals((byte[]) one.get("holder"), real.id), "it says for whom");
+        check(!Arrays.equals((byte[]) one.get("nonce"), (byte[]) other.get("nonce")), "a new number each time");
+        for (bad[0] = 0; bad[0] < wrong.size(); bad[0]++) trouble(What.BAD_ANSWER, () -> d.everyday(0));
+    }
+
+    private static byte[] changed(byte[] b) {
+        byte[] c = b.clone();
+        c[c.length - 1] ^= 1;
+        return c;
+    }
 
     static void opening() throws Exception {
         // what the computer makes too
@@ -1510,6 +1555,8 @@ public final class Main {
         Arrays.fill(b, (byte) 3);
         same(Bytes.hex(Device.shared("proof", id, new byte[32], a, b)), PROOF, "the proof");
         same(Bytes.hex(Device.shared("mask", id, new byte[32], a, b)), MASK, "the mask");
+        same(Bytes.hex(Device.shared("answer", id, new byte[32], a, b)), ANSWER, "the key of an answer");
+        sealing();
 
         Opened real = new Opened();
         real.open();

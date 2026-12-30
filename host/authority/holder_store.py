@@ -1,9 +1,9 @@
 """The holder's secrets: the second factor that unlocks the device.
 
 When a PIN is set the device makes a long random secret and hands it to this
-computer; at every unlock it asks for it back.  The secret is kept here, in a
-JSON file {holder id (hex): secret (hex)}, so nothing leaves the cable or
-Bluetooth link and nothing is on the internet.  Lose the file and the device
+computer, over a cable or by QR code and never by Bluetooth; at every unlock it
+asks for it back.  The secret is kept here, in a JSON file {holder id (hex):
+secret (hex)}, and nothing is on the internet.  Lose the file and the device
 can only be restored from the seed words.
 
 The file is 0600 in a directory made 0700, and every write replaces it
@@ -12,7 +12,8 @@ device is told the secret is safe only after save() returns.
 
 The device keeps a tag of the secret, which this computer can make too and nobody else can.  With it the device
 proves that it is the right one before anybody enters a PIN on it, and the secret goes back to it masked, so that
-a device that only passes messages on cannot read it (docs/DESIGN.md section 7).
+a device that only passes messages on cannot read it.  Answers of the device that carry a secret come sealed with it
+(docs/DESIGN.md section 7).
 """
 
 import json
@@ -49,6 +50,11 @@ def masked(secret: bytes, holder_id: bytes, device_nonce: bytes, host_nonce: byt
     """The secret as it goes to the device at an unlock."""
     mask = tagged_hash('authority/v0/holder/mask', tag(secret) + holder_id + device_nonce + host_nonce)
     return bytes(a ^ b for a, b in zip(secret, mask, strict=True))
+
+
+def answer_key(secret: bytes, holder_id: bytes, device_nonce: bytes, host_nonce: bytes) -> bytes:
+    """What the device seals an answer with that has a secret in it.  Both nonces are new for each."""
+    return tagged_hash('authority/v0/holder/answer', tag(secret) + holder_id + device_nonce + host_nonce)
 
 
 class OneHolder:
