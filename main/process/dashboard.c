@@ -111,8 +111,11 @@ void authority_sign_process(void* process_ptr);
 void authority_get_watchonly_process(void* process_ptr);
 void authority_get_everyday_process(void* process_ptr);
 void authority_get_password_process(void* process_ptr);
+void authority_get_lock_process(void* process_ptr);
 void authority_new_passkey_process(void* process_ptr);
 void authority_use_passkey_process(void* process_ptr);
+void authority_get_plc_key_process(void* process_ptr);
+void authority_sign_plc_process(void* process_ptr);
 void authority_replace_process(void* process_ptr);
 void authority_signup_process(void* process_ptr);
 void authority_chain_process(void* process_ptr);
@@ -418,10 +421,16 @@ static void dispatch_message(jade_process_t* process)
             task_function = authority_get_everyday_process;
         } else if (IS_METHOD("authority_get_password")) {
             task_function = authority_get_password_process;
+        } else if (IS_METHOD("authority_get_lock")) {
+            task_function = authority_get_lock_process;
         } else if (IS_METHOD("authority_new_passkey")) {
             task_function = authority_new_passkey_process;
         } else if (IS_METHOD("authority_use_passkey")) {
             task_function = authority_use_passkey_process;
+        } else if (IS_METHOD("authority_get_plc_key")) {
+            task_function = authority_get_plc_key_process;
+        } else if (IS_METHOD("authority_sign_plc")) {
+            task_function = authority_sign_plc_process;
         } else if (IS_METHOD("authority_replace")) {
             task_function = authority_replace_process;
         } else if (IS_METHOD("authority_signup")) {
@@ -767,7 +776,9 @@ static void handle_passphrase_prefs()
 
     // If user updated the passphrase settings, save the new settings
     if (freq != keychain_get_passphrase_freq() || type != keychain_get_passphrase_type()) {
-        keychain_set_passphrase_frequency(freq);
+        if (freq != keychain_get_passphrase_freq()) {
+            keychain_choose_passphrase_frequency(freq);
+        }
         keychain_set_passphrase_type(type);
         keychain_persist_key_flags();
     }

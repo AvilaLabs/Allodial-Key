@@ -36,7 +36,7 @@ final class Look {
         // nor anything of another app over what is read and pressed here
         if (Build.VERSION.SDK_INT >= 31) a.getWindow().setHideOverlayWindows(true);
         a.getWindow().setDecorFitsSystemWindows(false);
-        root.setFilterTouchesWhenObscured(true);
+        root.setFilterTouchesWhenObscured(true);        // Front does more
         root.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         root.setOnApplyWindowInsetsListener((v, in) -> {
             android.graphics.Insets i = in.getInsets(

@@ -29,11 +29,14 @@ from authority.holder import DeviceHolder, SoftwareHolder
 from authority.recognizer import Recognizer
 from authority.secret_store import FileStore, everyday_record, get_everyday, put_everyday
 from browser import address, helper, install, vault
-from desktop import signing
+from desktop import hot, signing
 from tests import p256
+from tests.listed import now, seen
 from tests.test_device import MNEMONIC
+from tests.test_examples import LEGAL
 
 SEED = K.bip39_seed(MNEMONIC)
+OLD = K.bip39_seed(LEGAL)       # which the device had before
 BRANCH = K.everyday_branch(SEED, 0, 0)
 CHROMIUM = f'chrome-extension://{helper.CHROMIUM_ID}/'
 
@@ -90,12 +93,12 @@ class FileDevice:
         return [K.everyday_branch(SEED, wallet, generation)]
 
     def seed_marks(self):
-        return ['22' * 8], {1: '11' * 8}
+        return now().marks, {1: hot.mark_of(OLD)}
 
     def get_password_key(self, site, number, wallet, old, seeds):
         self._approved()
         self.calls.append(('password', site, number, old))
-        return W.device_key([SEED], wallet, site, number)
+        return W.device_key([OLD if old else SEED], wallet, site, number)
 
     def get_list(self, unless=None):
         if self._has('nolist'):
@@ -209,6 +212,7 @@ class Talking(unittest.TestCase):
         self.home, self.found, self.devices = tmp.name, ['x'], []
         self.store = FileStore(self.home)
         put_everyday(self.store, 0, everyday_record(0, 0, [BRANCH]))
+        seen(self.home)
         self.sites = S.Sites()
 
     def save(self, generation=0):
@@ -248,11 +252,11 @@ class Helper(Talking):
         return self.ask('password', host, id=e, which=which)
 
     def test_look_and_password(self):
-        a = self.sites.add('shop.example', 0, 'me')['id']
-        b = self.sites.add('bank.example', 0, 'me')['id']
+        a = self.sites.add('shop.example', now(), 'me')['id']
+        b = self.sites.add('bank.example', now(), 'me')['id']
         self.save()
         self.assertEqual(self.ask('look', 'www.shop.example'), {'is': 'accounts', 'name': 'shop.example', 'accounts': [
-            {'id': a, 'site': 'shop.example', 'login': 'me', 'kind': 'everyday', 'changing': False}]})
+            {'id': a, 'site': 'shop.example', 'login': 'me', 'signs_in': 'me', 'kind': 'everyday', 'changing': False}]})
         self.assertEqual(self.password(a), {'is': 'password', 'password': everyday('shop.example')})
         self.assertEqual(self.ask('look', 'evil.example'), {'is': 'accounts', 'name': 'evil.example', 'accounts': []})
         for entry, host in ((b, 'shop.example'), (a, 'evil.example'), ('0' * 16, 'shop.example')):
@@ -262,15 +266,15 @@ class Helper(Talking):
         self.assertEqual(self.password(a, which='before')['is'], 'error')
 
     def test_changing(self):
-        a = self.sites.add('shop.example', 0)['id']
-        self.sites.change(a, 0, style=W.SYMBOL)
+        a = self.sites.add('shop.example', now())['id']
+        self.sites.change(a, now(), style=W.SYMBOL)
         self.save()
         self.assertTrue(self.ask('look')['accounts'][0]['changing'])
         self.assertEqual(self.password(a, which='before')['password'], everyday('shop.example'))
         self.assertEqual(self.password(a)['password'], everyday('shop.example', 1, style=W.SYMBOL))
 
     def test_device_only(self):
-        a = self.sites.add('bank.example', 0, kind=S.DEVICE)['id']
+        a = self.sites.add('bank.example', now(), kind=S.DEVICE)['id']
         self.save()
         self.flag('LOCKED')
         out = self.talk({'ask': 'password', 'address': 'https://bank.example', 'id': a, 'which': 'now'})
@@ -290,34 +294,46 @@ class Helper(Talking):
             self.found = found
             self.assertIn(said, self.password(a, 'bank.example')['text'])
 
+    def test_a_device_with_other_seeds_makes_nothing(self):
+        a = self.sites.add('bank.example', now(), kind=S.DEVICE)['id']
+        self.save()
+        for seen, says in ((['33' * 8], 'another seed'), (now(0, OLD).marks, 'have changed'), (now().marks, None)):
+            with open(os.path.join(self.home, 'computers.json'), 'w') as f:
+                json.dump({'names': {}, 'generation': 0, 'seeds': seen}, f)
+            out = self.password(a, 'bank.example')
+            self.assertEqual(out['is'], 'error' if says else 'password')
+            self.assertIn(says or '', out.get('text', ''))
+
     def test_after_the_everyday_key_was_replaced(self):
-        a = self.sites.add('shop.example', 0)['id']
+        a = self.sites.add('shop.example', now())['id']
         self.save()
         put_everyday(self.store, 0, everyday_record(0, 1, [K.everyday_branch(SEED, 0, 1)]))
         out = self.talk({'ask': 'look', 'address': 'https://shop.example'})
         self.assertEqual([m['is'] for m in out], ['device', 'accounts'])
         self.assertEqual(self.password(a)['password'], everyday('shop.example'))        # what the site still has
         self.assertEqual(len(self.devices), 1)      # asked once, and kept
-        self.assertEqual(get_everyday(self.store, '0-0', 'earlier')['generation'], 0)
+        self.assertEqual(self.store.names('earlier'), ['0-0-' + W.key_id([BRANCH])])
         self.assertIsNone(get_everyday(self.store, '0-0'))      # that name is the command line's
         self.assertEqual(S.Sites.head(S.read(self.home))['generation'], 0)      # looking writes nothing
         self.ask('add', 'new.example', login='', device=False)
         self.assertEqual(S.Sites.head(S.read(self.home))['generation'], 1)
 
     def test_keys_the_device_cannot_give(self):
-        a, b = self.sites.add('shop.example', 0)['id'], self.sites.add('bank.example', 0, kind=S.DEVICE)['id']
-        self.sites.seed_replaced(1)
+        before = now(0, OLD)
+        a, b = self.sites.add('shop.example', before)['id'], self.sites.add('bank.example', before, kind=S.DEVICE)['id']
+        c = self.sites.add('news.example', now(0, SEED, OLD), kind=S.DEVICE)['id']
         put_everyday(self.store, 0, everyday_record(0, 1, [K.everyday_branch(SEED, 0, 1)]))
         self.save(1)
         self.assertIn('seed that has since been replaced', self.password(a)['text'])
-        self.assertEqual(self.devices, [])
-        self.assertEqual(self.password(b, 'bank.example')['password'], device('bank.example'))
+        self.assertIn('does not have', self.password(c, 'news.example')['text'])
+        self.assertFalse([1 for d in self.devices for x in d.calls if x[0] == 'password'])     # never one that is wrong
+        self.assertEqual(self.password(b, 'bank.example')['password'], W.write(W.device_key([OLD], 0, 'bank.example', 0)))
         self.assertIn(('password', 'bank.example', 0, True), self.devices[-1].calls)       # from the old seed
         self.ask('add', 'new.example', login='', device=False)
-        self.assertEqual(S.Sites.open(S.read(self.home), [K.everyday_branch(SEED, 0, 1)], 0, 1).replaced, {1: 1})
+        asked = len(self.devices)
         self.save(2)            # sealed where the key is newer already
         self.assertIn('newer everyday key', self.ask('look')['text'])
-        self.assertEqual((len(self.devices), self.store.names('earlier')), (1, []))
+        self.assertEqual((len(self.devices), self.store.names('earlier')), (asked, []))
 
     def test_adding(self):
         out = self.ask('add', 'www.new.example', login=' me ', device=True)
@@ -368,7 +384,7 @@ class Helper(Talking):
             for host in 'evil.example', 'www.shop.example', 'shop.example:8443', 'shop.example.':
                 self.assertIn('another site', self.ask('sign', host, link=self.link())['text'], host)
             for link in (self.link(app='https://127.0.0.1:47110/authorize'), self.link(app='http://evil.example/authorize'),
-                         self.link(app='http://127.0.0.1:47110/approve'), self.link(action='replace'), 'x', 'http://[',
+                         self.link(app='http://127.0.0.1:47110/approve'), self.link(action='replace'), self.link(action='key', to='02' + '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'), 'x', 'http://[',
                          self.link() + '&context=evil.example', self.link(challenge='07'),
                          self.link(**{'return': 'https://shop.example/x'}), self.link(action='contact', address='a b'),
                          self.link(**{'return': 'https://evil.example/authority/v0/return/signin'})):
@@ -678,7 +694,7 @@ class Program(unittest.TestCase):
         home = os.path.join(self.tmp, 'home')
         put_everyday(FileStore(home), 0, everyday_record(0, 0, [BRANCH]))
         sites = S.Sites()
-        e = sites.add('bank.example', 0, kind=S.DEVICE)['id']
+        e = sites.add('bank.example', now(), kind=S.DEVICE)['id']
         S.write(os.path.join(home, S.NAME), sites.seal([BRANCH], 0, 0))
         with open(os.path.join(home, 'slow'), 'w'):
             pass

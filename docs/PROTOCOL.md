@@ -59,13 +59,21 @@ Version 0 is for testing. It can still change, until something real depends on i
   is swapped (section 5).
 - **Account:** identified by the key set it was created with, which never changes afterwards. The
   recognizer doesn't learn which wallet this is or what other contexts the holder has.
-- **Challenge:** 16 random bytes from the recognizer, single use, valid for five minutes.
+- **Challenge:** 16 random bytes from the recognizer, single use, valid for five minutes. It has to
+  stay single use when the recognizer's clock is set back.
 - **Statement:** a message by the message rules (printable ASCII, 1 to 512 characters, no space at
   either end, no two together), signed as `TH("authority/v0/message", len(context) || context ||
   statement)`.
 - **Statements the protocol defines** begin with `sign up `, `sign in `, `contact `, `chain `, `swap
   ` or `move `. The device signs a statement only through its own request for it (sections 3 and 5),
   and refuses any other message that begins with one of these (or is exactly one of these words).
+- **Proof by the everyday key:** whoever brings a new everyday key to a recognizer has to have it. In
+  a sign-up, a replacement and a move, the owner keys sign a hash `h`, which is that of the statement
+  or of the replacement. The new everyday key then signs (BIP340)
+
+  `TH("authority/v0/everyday-proof", account || h)`
+
+  where `account` is the 32 bytes of the account's name, which at sign-up is the key set.
 - Hex is lowercase. Numbers are decimal, without leading zeros.
 
 
@@ -84,18 +92,33 @@ Version 0 is for testing. It can still change, until something real depends on i
    pairs, the everyday key and the signatures.
 
    The computer rebuilds the key set and the statement from the keys the device reports. It checks
-   that this is what the device signed, and that the everyday key is the one it holds.
+   that this is what the device signed, and that the everyday key is the one it holds. Then it adds
+   the proof by the everyday key (section 2). The device has nothing to do with that one.
 3. The recognizer checks the challenge, that the generation is below 1024, that there are 1 to 15
-   key pairs and a threshold from 1 to their number, that no account exists for this key set, and
-   the signatures. It stores the key pairs, the everyday key and its generation, under the key set
-   as the account.
+   key pairs and a threshold from 1 to their number, that every curve key and the everyday key is
+   the x of a point on the curve, that no two slots have the same curve key or the same hash-based
+   key, that no account exists for this key set, the signatures and the proof. It stores the key
+   pairs, the everyday key and its generation, under the key set as the account.
 
 The key set names every hash-based key so that the curve signatures cover them. If it didn't,
 someone relaying the sign-up could keep the curve signatures and attach hash keys of their own, and
 they'd own the account once the curve is cut off.
 
-The signatures also cover the everyday key, so anyone who reads the record can check it without
-trusting whoever kept it.
+The signatures also cover the everyday key. So until the account changes, anyone who reads the
+record can check it without trusting whoever kept it. After that they can't, because the recognizer
+checks a replacement, a swap or a move when it arrives and doesn't keep its signatures. The sign-up
+statement then still names the first everyday key. Once a swap or a move has put in other owner keys,
+the pairs that the first key set was made of are gone too.
+
+The owner signatures only say which everyday key the holder wants, and anyone can name a key they
+saw somewhere. Without the proof, a stranger who saw your public everyday key for a site could sign
+up with it before you do. Your own sign-up would then be refused, since no two accounts may have the
+same one, and a sign-in that only names the everyday key would take you into the stranger's account.
+The account is in the proof because a replacement doesn't name it. If it weren't, the proof from
+your replacement would fit a stranger's as well.
+
+Accounts from before the proof was asked for stay as they are. An app that doesn't send it yet is
+told that it needs an update.
 
 
 ## 4. Sign-in
@@ -122,10 +145,14 @@ the device has the seeds for them.
 The holder does this when a computer or phone is lost. The device signs the replacement (DESIGN.md
 section 6) for generation `g` and the new everyday key.
 
-The recognizer accepts only `g` greater than the stored generation and at most 16 more. The old
+The recognizer accepts only `g` greater than the stored generation and at most 64 more. The old
 everyday key stops working at once. **A site must end the sessions it started with the old key.** A
 session records the everyday generation it was begun with, and is ended once the record's generation
 is greater (the reference site, `web.py`, does this on each request).
+
+The new everyday key adds its proof (section 2), and so it does in a move. The computer that sends
+the request may be another one than the one that has the key. So the proof is made where the key is,
+and kept with the owner signatures until they are sent.
 
 ### Set the contact address
 
@@ -172,8 +199,13 @@ meet the threshold.
 The everyday key comes from all the account's seeds together (DESIGN.md section 3), so a generation
 made after a seed is replaced is a different key. The computer keeps the everyday branches it
 already has, so sign-in goes on working at recognizers not yet swapped. After a swap, replace the
-everyday key there too, before registering a new chain. While a seed is lost, no new everyday
-generation can be made until it is replaced.
+everyday key there too, before registering a new chain. The app and the command line do that right
+after each swap. Until it's done, the account has an everyday key that your seeds don't make any
+more, and a new computer can't be certain that the account is yours (see below). While a seed is
+lost, no new everyday generation can be made until it is replaced.
+
+The new seed doesn't sign the swap. So anyone can swap your public keys into an account of their own.
+It costs you nothing at your account, but it shows up when you look for yours.
 
 An account could be given to someone else with a swap for each seed, but the statement would then
 name a key that another person's device derived, and rule 3 doesn't allow that. The devices would
@@ -210,18 +242,50 @@ between two devices isn't defined yet, for the same reason as with a swap.
 An account keeps the name it was created with through every swap, but a device that was restored
 from the words can only derive its current keys. So a new computer asks with one curve key (`find`),
 and the recognizer returns every account holding that key in a slot now, with its public record: the
-key pairs, the threshold and the counters. The contact address is left out. The request isn't
-signed, since someone who knows an owner key could already recognize it.
+key pairs, the threshold, the everyday key and the counters. The contact address is left out. The
+request isn't signed, since someone who knows an owner key could already recognize it.
 
-Anyone can put somebody else's public key in an account of their own. So the holder's software only
-accepts an account that has the number of seeds and the threshold it expects, and where every slot
-holds a key it can derive from a current or an old seed. If it doesn't know one of the slots, it
-asks.
+Anyone can put somebody else's public keys in an account of their own, and there are two ways. At
+sign-up only as many slots sign as the threshold, so the others can hold keys whose owners know
+nothing of it. And a swap isn't signed by the new keys, so if one signature is enough, all the slots
+can become yours one after the other. A stranger gets nothing of yours that way. But if you took such
+an account for your own, they'd still sign in there with their everyday key and see what you do in it,
+and the contact address would be theirs.
+
+So the holder's software takes an account by itself only if every slot holds a key it can derive from
+a current or an old seed, and one of these two is true as well.
+
+- The account's name is the key set of the pairs and the threshold it has now. The name commits to
+  every key pair, their order, their number and the threshold. The recognizer works it out itself at
+  sign-up, and as many of those keys as the threshold have to sign. So an account with that name was
+  made with your keys, and nobody else can make one. This holds until the first swap or move, after
+  which the name says nothing about the keys that are there.
+- Its everyday key is the one your seeds give for that generation. Nobody else can register that one,
+  because it has to sign too (section 3). If the computer doesn't have that generation, the device
+  asks you to give it. It's asked for three at most, since a stranger decides which one their account
+  has.
+
+If one account fits, it's taken, and the others are left out. If none does, you see them with the
+reason for each and have to pick one yourself. It can still be yours. That's so if a seed was replaced
+and the account has had no new everyday key since, or if a seed was lost and the recognizer hasn't
+heard of the new one. Your owner keys work there in both cases. The account's everyday key is then
+replaced before anything else is done with it, which shuts out whoever had it. Set the contact address
+again as well.
 
 ### Limits
 
 The device itself signs no generation above 1023 and no sequence or series above 2^20, and no chain
-longer than 10,000; the reference recognizer bounds the length the same way.
+longer than 10,000; the reference recognizer bounds the length the same way. It also takes no
+generation above 1023, at sign-up, in a replacement or in a move. Since the generation always grows,
+the list of earlier everyday keys in a record can't get longer than that.
+
+The app goes up by one each time, so you'd have to replace the everyday key about a thousand times to
+get there. Only the owner keys can sign a replacement, so somebody who stole the everyday key can't
+push the number up. A program that has taken over your computer can ask for a high one, but the
+device shows the number, and a recognizer takes at most 64 more at a time. So look at it before you
+approve. At an account that has reached 1023 you can still sign in, set the contact address and swap a
+seed, but the everyday key can't be replaced any more, and the account can't be moved. If that key is
+stolen, ask the site to close the account and make a new one with another seed.
 
 
 ## 6. The curve cutoff and hash-chain sign-in
@@ -229,16 +293,29 @@ longer than 10,000; the reference recognizer bounds the length the same way.
 If the curve is broken some day, a recognizer can stop trusting signatures that only use it. Each
 one decides that for itself by setting a **cutoff date**. From then on it refuses everyday
 signatures. Owner actions work as before, because they have the hash-based signature as well. To
-sign in, the holder uses a hash chain if they've registered one, or else the device.
+sign in, the holder uses a hash chain. Somebody who hasn't registered one can still do that then,
+because it's an owner action.
 
-**Hash-chain sign-in** (Lamport, 1981) uses SHA-256 alone. The holder's computer derives, from the
-everyday private key `k` for the context,
+Once the recognizer has seen a time past the cutoff, that holds for good, even if its clock is set
+back or it's started again with a later date. Otherwise, whoever can move the clock could bring back
+the signatures it no longer trusts. The reference writes it into its file beside the accounts, as
+`curve_ended`. If your clock was wrong and jumped past the cutoff, nothing undoes that by itself.
+Stop the recognizer, put the clock right, take the entry `curve_ended` out of the file, and start it
+again.
 
-    x_0 = TH("authority/v0/chain/seed", k || be32(s))
+**Hash-chain sign-in** (Lamport, 1981) uses SHA-256 alone. BIP32 gives every key a second secret
+beside it, the chain code. The holder's computer takes the chain codes `c_1` to `c_n` that come with
+each seed's everyday key for the context, and derives
+
+    x_0 = TH("authority/v0/chain/seed", c_1 || ... || c_n || be32(s))
     x_i = TH("authority/v0/chain", be32(i) || x_(i-1))      for i = 1 .. n
 
-and registers the anchor `x_n` with an owner statement (section 5), which the device composes from
-the same derivation, so the anchor is the one for the everyday key it holds. The recognizer stores
+It can't start from the private key, because somebody who breaks the curve can work that out from the
+everyday key the site has. Nothing public tells them the chain code. (In `x_n` the `n` is the length
+of the chain, not the number of seeds.)
+
+The computer registers the anchor `x_n` with an owner statement (section 5), which the device composes from
+the same derivation, so the anchor belongs to the everyday key it holds. The recognizer stores
 the anchor as the current value, at position `n`. To sign in, the computer sends the value one
 position lower; the recognizer hashes it back up, compares with the current value, and on a match
 stores the new value and position. It tries up to 16 positions, so that a sign-in lost on the way,
@@ -262,12 +339,12 @@ Per account:
 | Field | Public? |
 |---|---|
 | account (the first key set) | yes |
-| per slot: owner key, hash-based owner key | yes: public keys |
+| per slot: owner key, hash-based owner key | yes: public keys, some of them maybe somebody else's (section 5) |
 | swap sequence | yes |
-| everyday key, generation | yes |
+| everyday key, generation, everyday keys before it | yes |
 | contact address, sequence | the address is the holder's choice to share |
 | chain: generation, series, current value, position | yes: used values only |
-| the sign-up statement and its signatures | yes: proves the record |
+| the sign-up statement and its signatures | yes: proves the record as it was at sign-up (section 3) |
 
 Someone who steals all of it still can't sign anything or log in anywhere.
 
@@ -279,24 +356,50 @@ Version 0 runs over HTTP with JSON bodies, hex for bytes, under `/authority/v0/`
 | Request | Body | Reply |
 |---|---|---|
 | `GET info` | | `{context, challenge, cutoff}` |
-| `POST signup` | `{keys, threshold, everyday, generation, challenge, sigs}` | `{ok, account}` |
+| `POST signup` | `{keys, threshold, everyday, generation, challenge, sigs, everyday_sig}` | `{ok, account}` |
 | `POST signin` | `{everyday, challenge, sig}` or `{account, challenge, sig}` | `{ok, account, generation}` |
-| `POST replace` | `{account, generation, everyday, sigs}` | `{ok}` |
+| `POST replace` | `{account, generation, everyday, sigs, everyday_sig}` | `{ok}` |
 | `POST contact` | `{account, address, sequence, sigs}` | `{ok}` |
 | `POST chain` | `{account, generation, series, anchor, length, sigs}` | `{ok}` |
 | `POST swap` | `{account, slot, curve, hash, sequence, sigs}` | `{ok}` |
-| `POST move` | `{account, keys, threshold, everyday, generation, sequence, sigs, new_sigs}` | `{ok}` |
+| `POST move` | `{account, keys, threshold, everyday, generation, sequence, sigs, new_sigs, everyday_sig}` | `{ok}` |
 | `POST signin-chain` | `{account, value}` | `{ok, position}` |
 | `POST find` | `{curve}` | `{ok, accounts}` |
 
 `keys` is a list of 1 to 15 `{curve, hash}`, in slot order. `sigs` is a list of `{slot, sig,
-hash_sig}`, one per signing slot, slots counted from 1. Sign-in names the account by its everyday
+hash_sig}`, one per signing slot, slots counted from 1. `everyday_sig` is the proof by the everyday
+key in the same request (section 2), 64 bytes. Sign-in names the account by its everyday
 key, or by its id if the holder's program knows that. You need every owner key to work out the id,
 so a computer or a phone that wasn't there when the account was made would need the device for it.
-For this to work, no two accounts at a recognizer may hold the same everyday key. A `signup` or
-`replace` that brings a key another account has is refused, and so the same seeds make one account
-at a site, not one for each threshold. Refusals are `{ok: false, error}` with a short reason. Other
+For this to work, no two accounts at a recognizer may hold the same everyday key. A `signup`,
+`replace` or `move` that brings a key some account has, or had before, is refused. If replaced keys
+were free to take, somebody who stole one could open an account with it, and a phone that hadn't
+heard of the change would sign in there. It also means that the same seeds make one account
+at a site, not one for each threshold. Other
 carriers (the passkey standard with secp256k1, for instance) can carry the same statements later.
+
+**What a body may be.** It's one JSON value as in RFC 8259, in UTF-8, and at most 1 MiB. A recognizer
+refuses it if a field is in an object twice, also when one of them is written with escapes. Python
+and JavaScript would take the last one and other programs the first, so two of them could read the
+same request differently. It also refuses `NaN` and the like, a byte order mark, half of a surrogate
+pair, more than 16 levels, more than 1,000 values or more than 64 fields in an object. Every number
+in the protocol is a whole one from 0 up, written with digits only. So `-0`, `1.0` and `1e3` aren't
+numbers here, and a field that needs one refuses them. Fields that the protocol doesn't know are
+ignored.
+
+**The order.** In a sign-up and a sign-in the challenge is checked before anything else, and that
+uses it up, whatever is wrong with the rest. Then come the other fields, the account and the
+signatures. So nobody gets as far as a look into the database, or at a hash-based signature, without
+a fresh challenge. If a sign-in is refused, the app has to ask for a new one.
+
+**What an app can rely on.** If it worked, the status is 200 and the body says `"ok": true`. If it
+was refused, the status is 400 or higher and the body is `{ok: false, error}` with a short reason
+for a person. Which number it is and how the reason is worded can differ from site to site and
+change at any time, so an app must not decide anything by them. The reference answers 404 to a
+request it doesn't know and 400 to everything else. Another site may answer 409 if somebody else was
+faster, or 503 if it's busy. If the body isn't such JSON, because a proxy answered in the place of
+the site, say, the app only knows that it got no answer. The request may still have been carried
+out. After an owner action `find` tells.
 
 If you build on the reference in `host/authority/recognizer.py`, there are two things it doesn't
 deal with. Anyone can create as many accounts as they like, and it writes its whole file at each
@@ -305,7 +408,9 @@ database.
 
 It doesn't keep a list of the challenges it gave out. If it did, someone could ask for a huge number
 of them and push out everyone else's. Its challenge is the time, a random part and a seal made with
-a key of its own, and it only remembers the ones that came back.
+a key of its own, and it only remembers the ones that came back. It remembers them for five minutes
+longer than they're valid. If its clock is set back by more than that, it makes a new key, and every
+challenge from before ends.
 
 
 ## 9. In a browser
@@ -374,9 +479,12 @@ the extension to read.
 take the device and a computer. Beside the first link the page has a second,
 `allodialkey://authorize`, with the same query. The app checks it by the rules above, asks, and
 opens the return address in a browser with the body in it, as `?body=` and the JSON. The site
-answers this `GET` like the `POST`, by storing the body and redirecting, and should keep the query
-out of its logs. Until the challenge is used or too old, the body is worth something to whoever
-began that sign-in.
+answers this `GET` like the `POST`, by storing the body and redirecting at once to an address
+without it, with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. It should keep the
+query out of its logs. The browser may still keep the address in its history. Until the challenge is
+used or too old, the body is worth something to whoever began that sign-in. After that it still
+tells whoever reads it the public everyday key you have at that site, if the app named the account by
+it. They can recognize you there by it, but they can't sign in or sign up with it.
 
 A malicious app on the phone could open that link itself, with a challenge it got from the site. If
 it received the signed answer, it would be in the holder's account, and Android has no reliable way
@@ -386,6 +494,13 @@ itself, with the name of its package below.
 
 This doesn't work from a private tab, because the answer opens in an ordinary one, and that isn't
 the one the site gave the challenge to.
+
+**After the curve cutoff** (section 6) there is no way to sign in through a browser yet. The site
+refuses the everyday signature that `signin` brings, and nothing in this section carries a value of
+a hash chain. This is open.
+
+**Large answers.** Each owner signature is about 19 kB of the body. A site has to take a form of
+512 kB for `signup` and `contact`, or people with four seeds to sign with, or more, can't use them.
 
 **Tor Browser.** You can't reach the local port from Tor Browser, because it sends even requests for
 your own computer through Tor, where they fail. The extension does work there (we tried it with 16.0.4
@@ -397,10 +512,13 @@ that takes that port before your app does, or while your app isn't running, and 
 gets the sign-in links. It would see the context, the challenge and the action, and it could show
 you an Approve page of its own for something you didn't ask for. It can't sign anything, because it
 doesn't have the keys, and a signed answer is only ever posted to the site's own return address.
+But it could answer a request for an encryption key with a key of its own, and section 12 says how to
+notice that.
 
 So on a shared computer, start the app yourself, in your own session, before you use a site that
 needs it. A different port, or a socket that only you can reach, would be better. Version 0 doesn't
-have that.
+have that. You can start the app with `--port`, but sites don't look for it there, so that is only for
+tests and for a second copy. That one has to have a folder of its own.
 
 
 ## 10. What the protocol does not promise
@@ -527,3 +645,257 @@ TH("authority/v0/hashsig/rdev", sk_prf || commitment || message)[:16]`, the comp
 random bytes, and `R = TH("authority/v0/hashsig/r", rdev || random bytes)[:16]`. A program that
 signs by itself can use 16 random bytes. You don't need to know how `R` was made to check a
 signature.
+
+
+## 12. A key for encryption
+
+A signature shows a site who you are, but a site that encrypts your files before it stores them
+needs a key as well. Any site can ask the app for one, and so can a program on your computer. Each
+gets a key of its own, and you're asked first.
+
+    key_g = TH("authority/v0/encryption-key", k_g)
+
+`k_g` is your everyday key of generation `g` for the name that asks. It never leaves the app, and you
+can't work it out from `key_g`. So whoever gets the encryption key can't sign in with it, and it says
+nothing about the key that another name gets.
+
+1. The one who asks makes a key pair for this one time, and links to the app with the public key as
+   66 hex digits.
+
+   `http://127.0.0.1:47110/authorize?action=key&context=<name>&to=<public key>&return=<address>`
+
+   For a site the name is its context, and the address is exactly
+   `https://<context>/authority/v0/return/key`. That's the rule of section 9, so a page can only get
+   the key of its own site. A program is called `program:` and then up to 40 small letters, digits
+   and hyphens, with a letter or digit at both ends. No site can have a name like that. Its address
+   is `http://127.0.0.1:<port>/`, or the same with `localhost`, with a port from 1024.
+2. The app asks you. If you say yes, it makes a key pair `e`, `E` of its own and seals the answer.
+
+       shared = SHA256(ser(e * to))
+       seal   = TH("authority/v0/key-answer", shared || to || E || name)
+       answer = E || ChaCha20-Poly1305(seal, nonce 0, be32(g) || key_g || ...)
+
+   `ser` writes a point in 33 bytes. The nonce can be zero because each `seal` is used once.
+3. The browser goes back to the address with `#allodial-key=<answer>` behind it, in hex. A browser
+   doesn't send that part to any server, and only the one who asked can open it. The page there takes
+   it out of the address right away. A site must never redirect from that address, because the browser
+   would take the answer along, and somebody else may have put their own public key in the link.
+
+   If you said no, it's `#allodial-key=denied`. Anybody could send you to the address with that, so the
+   one who asked should only stop waiting and let you ask again.
+
+The answer is a row of pairs, a generation in four bytes and its key in 32. The first is the one to
+encrypt with. The others are for opening what was encrypted before, and the newest generation comes
+first. Keep that order wherever you handle such a list, and never take a key of an earlier
+generation for newer than one of a later. Whoever stole an everyday key can make every key of its
+generation. If one of those counted as the newest, replacing the everyday key wouldn't shut them
+out. If you have several seeds, there are also the keys made from only the first of them, because
+that's what your key was before you added the others. And there are the keys this name got from this
+computer before. The desktop app writes down each key it gives, because after you replace a seed
+nothing else could make the old one. An answer has 300 keys at most, since it has to fit in an
+address. If there are more, the ones that were asked for go in first and then the newest.
+
+Several keys can have the same generation. That happens when you add a seed, or when two computers
+take the same number before they hear of each other. So the one who asks should store a short hash of
+the key beside whatever it encrypts, or try every key of that generation. To see if there's a new
+key it has to compare the keys, not the numbers.
+
+After you replace the everyday key, the one who asks has to encrypt everything again with the new
+key. If it doesn't get an earlier key that it needs, it asks again with `&earlier=` and up to eight
+generations with commas between them. The ones that aren't on your computer come from your device, and
+you approve each one there. If you replaced a seed since then, the device gives another key for that
+generation, and only a computer that gave the old one before still has it.
+
+The one who asks isn't told when you replace the everyday key. If it keeps its key, it should ask
+again now and then, because until it does, it goes on with a key that somebody may have stolen.
+
+**Check the answer before you use it.** The answer doesn't say who made it. Somebody who shares your
+computer could take the port of the app first (section 9), and then they see the public key and can
+answer with a key of their own. If the one who asked encrypted with that, they could read it. So if
+it has a key already, that key has to be somewhere in the new answer. If it has no key but there are
+files, one of the keys has to open them. If neither is so, it must not encrypt anything with the
+answer before you've said that the key really is yours. The first key of all can't be checked like
+this. On a computer you share, start the app yourself before you ask for one.
+
+**What it doesn't stop.** A signature is good for one sign-in, but this key works until you replace
+the everyday key, and it always opens what was encrypted with it before. Whoever steals your everyday
+key can make it too. If a site's own page is changed to steal the key, it gets it, because the page
+is what asks.
+
+A program can't prove its name to the app. Any program on your computer can say that it's another
+one, and the app tells you so when it asks. It can't pass for a site that way, but approve it only if
+you just started it yourself.
+
+The browser extension doesn't do this. The app has to be open.
+
+## 13. Showing the list of sites
+
+The program `program:allodial-suite` can show your list of sites and send you to the app for one of
+them. It never gets a password or anything that makes one. No site can ask for this, and no other
+program can.
+
+A program can't prove its name, but this one has to prove that it got the encryption key of that name
+(section 12), which you approved then. With `key_g` the newest of those keys, it makes
+
+    ask    = TH("authority/v0/sites-ask", key_g)
+    proof  = HMAC-SHA256(ask, everything between the "?" and "&proof=")
+
+and links to the app.
+
+`http://127.0.0.1:47110/authorize?action=sites&context=program:allodial-suite&to=<public key>&return=<address>&list=<lists>&time=<seconds>&random=<32 hex digits>&proof=<64 hex digits>`
+
+`to` and `return` are those of section 12, with a new key pair each time. `time` is the time in
+seconds since 1970. `proof` comes last. The page with the link has to use the same host name as the
+link, `127.0.0.1` or `localhost`.
+
+`list` has the copies of the list that the program keeps, in base64url without padding and with commas
+between them, or nothing. Each has the form in which the device carries the list ([PASSWORDS.md](PASSWORDS.md) section 3),
+of up to 44,000 bytes, and together they have up to 60,000 characters. The app merges them into its own list as it
+does with the device's.
+
+**When a request counts.** The proof has to be right, the time within two minutes of the app's clock,
+and the app must not have answered the request before. It writes down the ones it answered, so setting
+the clock back doesn't bring one back. If any of that is wrong, nothing happens in the app, and the
+browser shows the same page whatever the reason was. So whoever asks without the proof doesn't learn
+if there's a list or if you ever said yes. After you replace the everyday key, or add a seed, the
+program has to ask for its new encryption key first.
+
+The app asks you the first time. After that it answers without a question until you replace the
+everyday key or take the yes back on the Passwords page, under Backup.
+
+**The answer** comes back like the one in section 12, behind `#allodial-key=`, in base64url without
+padding, or as `denied`. It's sealed the same way too, with the tag `authority/v0/sites-answer` in the
+place of `authority/v0/key-answer` and this inside.
+
+    00 || be32(length) || the list || JSON
+
+The list is sealed for the app, and the program only keeps it and sends it along the next time. The
+JSON is what it can show.
+
+| Field | What it says |
+|---|---|
+| `entries` | for each entry `id`, `site`, `login`, `kind` (`everyday` or `device`), `changed` in seconds since 1970, `changing` if you're in the middle of changing it, `old` if it was made with a key or a seed that was replaced, and `passkey` |
+| `waiting` | how many sites still have to be moved from an old app |
+| `unread` | how many of the lists that came along couldn't be read here, because this computer doesn't have the key with that number, or the list is from a newer version of the app. They may be fine, so the program should keep them |
+| `damaged` | how many are damaged, or sealed with another key than the one of that number here. That can also be the list of another seed |
+| `unpacked` | `too long` if the list would have more than 44,000 bytes. The length in front is zero then. The entries are all there and the app has kept everything, but the copy that the program has isn't the newest any more, and it should say so |
+| `gone` | true if the entry it asked for isn't in the list |
+
+**One entry.** With `&do=` in front of the proof the program sends you to the app to do something. `get`, `change`,
+`other` (the password doesn't work), `rename` and `remove` take `&entry=<id>`. The app opens the
+Passwords page with that entry. It doesn't do anything until you press a button there, and it shows no
+password by itself. When you choose to go back, the program gets the list as it is then.
+
+`add` can take `&about=`, with the site and the login that you typed in the program. The browser keeps
+addresses in its history, so they're sealed.
+
+    about = nonce || ChaCha20-Poly1305(TH("authority/v0/sites-about", key_g), nonce, {"site": .., "login": ..})
+
+It's in base64url without padding. The nonce is 12 random bytes, and spaces after the JSON fill it up
+to steps of 32 bytes. [examples.json](examples.json) has requests and answers under `sites_requests`.
+
+**What it doesn't stop.** Whoever has the encryption key of `program:allodial-suite` can ask for the
+list too, and so can a program that you gave that key to because it used the name. It learns where you have
+accounts and under which names, but no password. Once you've said yes to the list, it gets it without
+a question. If you gave the key to a program you don't trust, replace the everyday key. Whoever has
+your everyday key can make all of this, and most of your passwords as well.
+
+The program can ask for the key of a single locked file in the same way. That one comes from the seed
+and takes your approval every time ([LOCKS.md](LOCKS.md)).
+
+
+## 14. Two apps on the phone
+
+On Android there's no browser between the programs. Allodial Drive (`org.avilalabs.allodialsuite`) and
+Messages (`org.avilalabs.allodialmessages`) start the action `org.avilalabs.allodialkey.ASK` in the
+app `org.avilalabs.allodialkey` and wait for its result. They should name the app and check its
+certificate first, because another app could offer the same action.
+
+Android says who called. The app answers if that is one of these two names and the installed app is
+signed with exactly the certificates that this app is signed with. If Android doesn't name the caller,
+it gets nothing. This is checked again right before the answer goes out.
+
+The request has the number `version`, which is 1, and the text `action`. The answer is the byte string `answer`, and it
+starts with the byte 01. If you say no, or if anything is wrong, there's a canceled result with nothing
+in it.
+
+After the 01 comes what was asked for. In front of it there are always the marks of the seeds, so that the
+app can tell if they've changed, and behind each mark one byte for where that seed comes from.
+
+    n (1 byte) || n times (mark (8 bytes) || origin (1 byte)) || the rest
+
+| `origin` | Meaning |
+|---|---|
+| 0 | not known. That's so for every seed on a device, since a device doesn't say it yet |
+| 1 | the seed was on a phone or computer. The app says this if it has no device |
+
+A value that an app doesn't know counts as "not known". The byte helps against a mistake, such as moving your files
+to a seed that was on a computer before. It's no proof, since a hacked phone can put in any value.
+
+**Drive** sends the action `key`, `to`, a new public key of 33 bytes, and in `earlier` the numbers of up to 8 earlier
+keys that it needs. It gets the keys of `program:allodial-suite` from section 12, the same ones that a
+computer gives to that name. The part after the 01 is sealed for `to`.
+
+    e       = a new secret key, E = its public key
+    shared  = SHA-256(compressed point e * to)
+    key     = TH("authority/v0/key-answer-1", shared || to || E || "program:allodial-suite")
+    answer  = 01 || E || ChaCha20-Poly1305(key, nonce of zeros, n || marks and origins || pairs)
+
+The pairs are those of section 12, a number of 4 bytes and a key of 32 bytes each. The first one is the
+key to encrypt with. The tag isn't the one of section 12, so neither answer can be taken for the other.
+If an earlier key isn't on the phone, the app gets it from the device, or from the words of the seed if
+there's no device.
+
+examples.json has two of these answers under `phone_answers`.
+
+For the key of one locked file ([LOCKS.md](LOCKS.md)) Drive sends the action `lock`, `to`, `id` (16
+bytes), the text `label`, and if needed the number `seeds` and `old` as true. The answer is 01 and then
+the same as on a computer. It takes the device on the cable.
+
+**Messages** sends the action `device` and `request`, a CBOR map with `method` and `params`. It needs a
+device on the cable, and the device asks you each time as usual. The app takes the request apart and
+makes a new one for the device from the parts it understood. It refuses what it can't read, and every
+request, parameter and wallet that isn't in this table.
+
+| `method` | `params` | Result, in CBOR after the marks and origins |
+|---|---|---|
+| `authority_get_watchonly` | `wallet` 67726584, and `slot` if there are several seeds | `chain_code`, `pubkey` |
+| `authority_get_everyday` | `wallet` 67726584 or 83696576, `generation` | `branches`, a list with the chain code and private key of each seed |
+| `authority_sign` | `wallet` 67726584, `context`, `message`, `entropies`, and `signers` and `old` if there are several seeds | `signatures` |
+| `authority_replace` | `wallet` 67726584, `context`, `generation`, `entropies`, and `signers` and `old` if there are several seeds | `everyday_pubkey`, `signatures` |
+
+Wallet 67726584 has the conversations and 83696576 the key that opens old messages. Nobody else has a
+public key from the second one, so nothing is ever signed with it. Your accounts at sites are in wallet
+0, and no app can reach that one this way.
+
+The last two are signatures of your owner key, for one contact. The `context` has to be
+`chat/<name>/<random>`, or `chat/<random>` if the name has no letters or digits that fit. The name has
+up to 30 small letters and digits, with single hyphens inside it, and the random part has 8 signs out of
+`abcdefghjkmnpqrstuvwxyz023456789`. The only text that can be signed is this one, with up to 200 signs
+of plain ASCII between the quotes and a code of 12 signs.
+
+    Prove that it is you. About: "the new account number". Code 5AAQ-E3WQ-9RLB
+
+The app shows you the contact, what it's about and the code, or that the contact's phone will trust this
+phone from then on, with the number of the new key. The device then shows the same.
+
+A signature is an exchange (DESIGN.md section 8), and only the app has the cable, so it does the steps in
+between. Messages sends `entropies`, a new random number of 32 bytes for each seed that signs, and may
+name those seeds in `signers` and `old`. The app sends the device the commitments to these numbers, waits
+for the device's own, and only then sends the numbers. The result has the owner's public key (32 bytes),
+the device's commitment (33 bytes) and the signature (64 bytes) for each number, in the same order.
+
+The app checks each signature before it gives it to Messages. It has to be over what you were shown, and
+your random number has to be in it. The app can't know if the public key is the right one for that
+contact, because the device only says that it is. So Messages has to compare it with the one it
+works out from the watch-only key, and should check the signature once more.
+
+The app takes a random number for one request only, and remembers that after a restart. The same request
+may come again with the same number, and that's how Messages has to ask if the cable came out halfway.
+With new numbers each time, dishonest software on the device could break off until it likes the result,
+and hide something in that. So Messages should keep the numbers until it has the answer. The number of a
+new everyday key has to be higher than the last one signed for that contact on this phone.
+
+The device also makes a hash-based signature each time, but the app doesn't fetch it. Messages doesn't
+use it, and dishonest software could hide something in a part that nobody checks. If Messages needs it
+one day, the app has to check it as well.

@@ -98,7 +98,7 @@ def answer(d: dict, vault: Vault) -> dict:
     except ValueError:      # longer than a name in the list may be
         listed = ''
     return {'is': 'accounts', 'name': listed, 'accounts': [
-        {'id': e['id'], 'site': e['site'], 'login': e['login'], 'kind': e['now']['kind'],
+        {'id': e['id'], 'site': e['site'], 'login': e['login'], 'signs_in': e.get('signs_in', e['login']), 'kind': e['now']['kind'],
          'changing': e['before'] is not None} for e in found[:ACCOUNTS_MAX]]}
 
 

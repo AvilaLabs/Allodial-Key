@@ -7,16 +7,19 @@ import android.view.ViewGroup.LayoutParams;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.List;
+
 import org.avilalabs.allodialkey.core.Passwords.Style;
 import org.avilalabs.allodialkey.core.Sites;
 import org.avilalabs.allodialkey.core.Trouble;
 
 /** One site: its password, covered until it is asked for, and what can be done with it. */
 final class SitePage extends Page {
-    private static final int SHOWN_MS = 30_000;
+    private static final int SHOWN_MS = 30_000, TRIES = 5;      // passwords that the site could have, at a time
     private final String id;
     private final Handler later = new Handler(Looper.getMainLooper());
-    private String open, copied;    // "now" or "before"
+    private String open, copied;    // "now", "before" or "try" and which
+    private List<Sites.How> tries = List.of();      // how those are made that the site could have
     private String password;
     private boolean styles, sure;
 
@@ -37,14 +40,20 @@ final class SitePage extends Page {
         drawNote();
         if (e.before != null) {
             say(on.getText(R.string.change_text), R.color.ink, 20);
-            password(e, true, R.string.old_one);
-            password(e, false, R.string.new_one);
+            password(e.site, e.before, "before", on.getText(R.string.old_one));
+            password(e.site, e.now, "now", on.getText(R.string.new_one));
             pill(Look.Pill.FULL, R.string.change_done, 28, () -> act(() -> Vault.keep.sites().done(id)));
             pill(Look.Pill.PLAIN, R.string.change_undo, 6, () -> act(() -> Vault.keep.sites().undo(id)));
+            if (tries.isEmpty()) link(on.getText(R.string.neither_works), this::more);
+            tries(e);
             return;
         }
-        if (e.isOld(Vault.keep.generation())) say(on.getText(R.string.old_text), R.color.copper, 20);
-        password(e, false, 0);
+        if (e.isOld(Vault.keep.now())) say(on.getText(R.string.old_text), R.color.copper, 20);
+        password(e.site, e.now, "now", null);
+        if (!tries.isEmpty()) {
+            tries(e);
+            return;
+        }
         line(28);
         if (styles) {
             say(on.getText(R.string.style_text), R.color.mid, 20);
@@ -61,7 +70,8 @@ final class SitePage extends Page {
             return;
         }
         link(on.getText(R.string.change), () -> change(e.now.device, e.now.style));
-        link(on.getText(e.now.device ? R.string.make_here : R.string.make_device),
+        link(on.getText(R.string.does_not_work), this::more);
+        if (e.now.device || Vault.keep.hasDevice()) link(on.getText(e.now.device ? R.string.make_here : R.string.make_device),
             () -> change(!e.now.device, e.now.style));
         link(on.getText(R.string.refused), () -> {
             styles = true;
@@ -73,17 +83,39 @@ final class SitePage extends Page {
                 redraw();
                 return;
             }
-            act(() -> Vault.keep.sites().remove(id));
-            on.leave(this, on.getString(R.string.removed, e.site));
+            if (act(() -> Vault.keep.sites().remove(id))) on.leave(this, on.getString(R.string.removed, e.site));
         });
     }
 
-    private void password(Sites.Entry e, boolean before, int label) {
-        String which = before ? "before" : "now";
+    /** The other passwords that the site could have. */
+    private void tries(Sites.Entry e) {
+        if (tries.isEmpty()) return;
+        line(28);
+        say(on.getText(R.string.tries_text), R.color.ink, 20);
+        for (int i = 0; i < tries.size(); i++) {
+            Sites.How how = tries.get(i);
+            password(e.site, how, "try " + i, on.getString(how.device ? R.string.try_device : R.string.try_number, i + 1));
+            link(on.getText(R.string.try_worked), () -> act(() -> Vault.keep.sites().settle(id, how)));
+        }
+        line(28);
+        link(on.getText(R.string.tries_more), this::more);
+        link(on.getText(R.string.tries_close), this::back);
+    }
+
+    private void more() {
+        try {
+            tries = Vault.keep.couldBe(id, tries.size() + TRIES);
+            redraw();
+        } catch (Trouble t) {
+            trouble(t);
+        }
+    }
+
+    private void password(String site, Sites.How how, String which, CharSequence label) {
         boolean here = which.equals(open);
-        if (label != 0) small(on.getText(label), R.color.dim, 22);
+        if (label != null) small(label, R.color.dim, 22);
         CharSequence words = here ? password : on.getText(which.equals(copied) ? R.string.copied : R.string.covered);
-        TextView t = say(words, here ? R.color.ink : R.color.dim, label != 0 ? 4 : 24);
+        TextView t = say(words, here ? R.color.ink : R.color.dim, label != null ? 4 : 24);
         if (here) {
             t.setTypeface(Typeface.MONOSPACE);
             t.setTextSize(19);
@@ -93,7 +125,7 @@ final class SitePage extends Page {
         }
         LinearLayout row = Look.row(on);
         add(row, 12);
-        Look.add(row, Look.pill(on, Look.Pill.SOFT, on.getText(R.string.copy), () -> get(on, this, e, before, p -> {
+        Look.add(row, Look.pill(on, Look.Pill.SOFT, on.getText(R.string.copy), () -> get(on, this, site, how, p -> {
             Clip.copy(on, p);
             copied = which;
             cover();
@@ -104,7 +136,7 @@ final class SitePage extends Page {
                 cover();
                 return;
             }
-            get(on, this, e, before, p -> {
+            get(on, this, site, how, p -> {
                 password = p;
                 open = which;
                 copied = null;
@@ -134,18 +166,22 @@ final class SitePage extends Page {
     interface Use { void of(String password); }
 
     /** Make the password here, or have the device make it. */
-    static void get(MainActivity on, Page page, Sites.Entry e, boolean before, Use use) {
-        if ((before ? e.before : e.now).device) {
+    static void get(MainActivity on, Page page, String site, Sites.How how, Use use) {
+        if (how.device && !Vault.keep.hasDevice()) {
+            page.trouble(new Trouble(Trouble.What.NO_DEVICE));
+            return;
+        }
+        if (how.device) {
             String[] made = {null};
             on.go(new Cable(on, R.string.password_why, R.string.approve_password,
-                (k, d, other) -> made[0] = k.devicePassword(d, e, before), () -> use.of(made[0])));
+                (k, d, other, over) -> made[0] = k.devicePassword(d, site, how), () -> use.of(made[0])));
             return;
         }
         try {
-            use.of(Vault.keep.password(e, before));
+            use.of(Vault.keep.password(site, how));
         } catch (Trouble.NeedsKey k) {
-            on.go(Cable.key(on, R.string.key_for_password, k.generation, null,
-                () -> get(on, page, e, before, use)));
+            on.go(Cable.key(on, R.string.key_for_password, k, null,
+                () -> get(on, page, site, how, use)));
         } catch (Trouble t) {
             page.trouble(t);
         }
@@ -158,21 +194,26 @@ final class SitePage extends Page {
 
     private interface Act { void run() throws Trouble; }
 
-    private void act(Act a) {
+    /** Whether it was done and kept. */
+    private boolean act(Act a) {
         open = password = copied = null;
+        tries = List.of();
         sure = false;
         try {
             a.run();
             Vault.saveList(on);
             redraw();
+            return true;
         } catch (Trouble t) {
             trouble(t);
+            return false;
         }
     }
 
     @Override boolean back() {
-        if (!styles && !sure) return false;
+        if (!styles && !sure && tries.isEmpty()) return false;
         styles = sure = false;
+        tries = List.of();
         redraw();
         return true;
     }

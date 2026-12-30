@@ -63,9 +63,14 @@ static jade_msg_source_t last_message_source = SOURCE_NONE;
 // The last reply sent over the serial line, with its checksum, in case it arrives damaged
 #define KEEP_REPLY_TICKS (10000 / portTICK_PERIOD_MS)
 static SemaphoreHandle_t kept_reply_mutex = NULL;
-static uint8_t* kept_reply = NULL;
-static size_t kept_reply_len = 0;
-static TickType_t kept_reply_time = 0;
+// The last reply, and beside it the last rejection of something that could not be read: that may have been a damaged
+// 'repeat', and the reply that it asked for has to be there still
+typedef struct {
+    uint8_t* data;
+    size_t len;
+    TickType_t time;
+} kept_t;
+static kept_t kept_reply, kept_rejection;
 
 #ifdef CONFIG_BT_ENABLED
 static TaskHandle_t ble_handle;
@@ -146,6 +151,7 @@ void authority_branch_reply(const void* ctx, CborEncoder* container);
 void authority_branches_reply(const void* ctx, CborEncoder* container);
 void authority_password_reply(const void* ctx, CborEncoder* container);
 void authority_passkey_reply(const void* ctx, CborEncoder* container);
+void authority_plc_reply(const void* ctx, CborEncoder* container);
 void authority_keyset_reply(const void* ctx, CborEncoder* container);
 void authority_owner_keys_reply(const void* ctx, CborEncoder* container);
 void authority_signature_reply(const void* ctx, CborEncoder* container);
@@ -158,7 +164,7 @@ static bool reply_fn_is_allowed(const cbor_encoder_fn_t fn)
     return fn == cbor_result_boolean_cb || fn == cbor_result_bytes_cb || fn == cbor_result_string_cb
         || fn == cbor_result_uint64_cb || fn == build_version_info_reply || fn == holder_request_reply
         || fn == holder_ids_reply || fn == holder_proof_reply || fn == site_list_reply
-        || fn == authority_commit_reply || fn == authority_branch_reply || fn == authority_branches_reply || fn == authority_password_reply || fn == authority_passkey_reply || fn == authority_keyset_reply || fn == authority_owner_keys_reply
+        || fn == authority_commit_reply || fn == authority_branch_reply || fn == authority_branches_reply || fn == authority_password_reply || fn == authority_passkey_reply || fn == authority_plc_reply || fn == authority_keyset_reply || fn == authority_owner_keys_reply
         || fn == authority_signature_reply
 #ifdef CONFIG_LIBJADE
         || fn == build_display_size_reply
@@ -457,14 +463,43 @@ static void push_out(const uint8_t* data, const size_t size, const jade_msg_sour
     }
 }
 
-static void forget_reply(void)
+static void forget(kept_t* const kept)
 {
-    if (kept_reply) {
-        JADE_WALLY_VERIFY(wally_bzero(kept_reply, kept_reply_len));
-        free(kept_reply);
-        kept_reply = NULL;
-        kept_reply_len = 0;
+    if (kept->data) {
+        JADE_WALLY_VERIFY(wally_bzero(kept->data, kept->len));
+        free(kept->data);
+        kept->data = NULL;
+        kept->len = 0;
     }
+}
+
+static bool is_fresh(const kept_t* const kept)
+{
+    return kept->data && xTaskGetTickCount() - kept->time <= KEEP_REPLY_TICKS;
+}
+
+// That something could not be read as a request.  It can have the id of the last one, if it is about a piece of a damaged
+// 'repeat', which has that id in it
+static bool is_rejection(const uint8_t* const data, const size_t size)
+{
+    CborParser parser;
+    CborValue value, error, code;
+    int number = 0;
+    return cbor_parser_init(data, size, 0, &parser, &value) == CborNoError && rpc_get_map("error", &value, &error)
+        && cbor_value_map_find_value(&error, "code", &code) == CborNoError && cbor_value_is_integer(&code)
+        && cbor_value_get_int_checked(&code, &number) == CborNoError && number == CBOR_RPC_INVALID_REQUEST;
+}
+
+static bool has_id(const uint8_t* const data, const size_t size, const char* const id)
+{
+    CborParser parser;
+    CborValue value;
+    const char* its_id = NULL;
+    size_t its_id_len = 0;
+    if (cbor_parser_init(data, size, 0, &parser, &value) == CborNoError) {
+        rpc_get_id_ptr(&value, &its_id, &its_id_len);
+    }
+    return its_id_len && its_id_len == strlen(id) && !memcmp(its_id, id, its_id_len);
 }
 
 // A log line is not a reply: its map has one entry
@@ -481,11 +516,13 @@ void jade_process_push_out_message(const uint8_t* data, const size_t size, const
     uint8_t* const reply = JADE_MALLOC_PREFER_SPIRAM(size + WIRE_SUM_LEN);
     wire_add_sum(data, size, reply);
     JADE_SEMAPHORE_TAKE(kept_reply_mutex);
-    forget_reply();
-    kept_reply = reply;
-    kept_reply_len = size + WIRE_SUM_LEN;
-    kept_reply_time = xTaskGetTickCount();
-    push_out(kept_reply, kept_reply_len, source);
+    kept_t* const kept = is_rejection(data, size) ? &kept_rejection : &kept_reply;
+    forget(&kept_rejection); // the last one of either kind only: an old one says nothing about a new request
+    forget(kept);
+    kept->data = reply;
+    kept->len = size + WIRE_SUM_LEN;
+    kept->time = xTaskGetTickCount();
+    push_out(kept->data, kept->len, source);
     JADE_SEMAPHORE_GIVE(kept_reply_mutex);
 }
 
@@ -495,34 +532,32 @@ bool jade_process_repeat_reply(const char* id, const jade_msg_source_t source)
     if (source != SOURCE_SERIAL) {
         return false; // the others check what they carry
     }
-    bool repeated = false;
     JADE_SEMAPHORE_TAKE(kept_reply_mutex);
-    if (kept_reply && xTaskGetTickCount() - kept_reply_time <= KEEP_REPLY_TICKS) {
-        CborParser parser;
-        CborValue value;
-        const char* kept_id = NULL;
-        size_t kept_id_len = 0;
-        if (cbor_parser_init(kept_reply, kept_reply_len, 0, &parser, &value) == CborNoError) {
-            rpc_get_id_ptr(&value, &kept_id, &kept_id_len);
-        }
-        // or the last reply says that the request itself could not be read
-        if (kept_id_len
-            && ((kept_id_len == strlen(id) && !memcmp(kept_id, id, kept_id_len))
-                || (kept_id_len == 2 && !memcmp(kept_id, "00", 2)))) {
-            push_out(kept_reply, kept_reply_len, source);
-            repeated = true;
-        }
+    const kept_t* kept = NULL;
+    if (is_fresh(&kept_reply) && has_id(kept_reply.data, kept_reply.len, id)) {
+        kept = &kept_reply;
+    } else if (is_fresh(&kept_rejection)) {
+        kept = &kept_rejection; // the request itself could not be read
+    }
+    if (kept) {
+        push_out(kept->data, kept->len, source);
+    }
+    if (kept == &kept_reply) {
+        forget(&kept_rejection);
     }
     JADE_SEMAPHORE_GIVE(kept_reply_mutex);
-    return repeated;
+    return kept;
 }
 
 void jade_process_forget_old_reply(void)
 {
     // Called by the task that empties the queue, so it must not wait for one that fills it
     if (xSemaphoreTake(kept_reply_mutex, 0) == pdTRUE) {
-        if (kept_reply && xTaskGetTickCount() - kept_reply_time > KEEP_REPLY_TICKS) {
-            forget_reply();
+        if (!is_fresh(&kept_reply)) {
+            forget(&kept_reply);
+        }
+        if (!is_fresh(&kept_rejection)) {
+            forget(&kept_rejection);
         }
         JADE_SEMAPHORE_GIVE(kept_reply_mutex);
     }

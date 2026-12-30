@@ -40,7 +40,7 @@ final class ListPage extends Tab {
         title(on.getText(R.string.passwords));
         say(on.getText(sites.isEmpty() ? R.string.none : R.string.passwords_text), R.color.mid, 8);
         int old = 0;
-        for (Sites.Entry e : sites) if (e.before == null && e.isOld(Vault.keep.generation())) old++;
+        for (Sites.Entry e : sites) if (e.before == null && e.isOld(Vault.keep.now())) old++;
         if (old > 0) say(on.getResources().getQuantityString(R.plurals.old, old, old), R.color.copper, 10);
         drawNote();
         if (sites.isEmpty()) {
@@ -122,6 +122,7 @@ final class ListPage extends Tab {
     // -- the device
 
     @Override void above(LinearLayout foot) {
+        if (!Vault.keep.hasDevice()) return;
         Synced.State s = Vault.keep.state();
         LinearLayout row = Look.add(foot, Look.row(on), 0);
         row.setPadding(Look.dp(on, 24), Look.dp(on, 4), Look.dp(on, 24), 0);
@@ -147,7 +148,7 @@ final class ListPage extends Tab {
     // -- the sites
 
     private void copy(Sites.Entry e) {
-        SitePage.get(on, this, e, false, p -> {
+        SitePage.get(on, this, e.site, e.now, p -> {
             Clip.copy(on, p);
             copied = e.id;
             later.removeCallbacksAndMessages(null);
@@ -192,7 +193,7 @@ final class ListPage extends Tab {
             site.setContentDescription(e.site);
             login.setText(e.login);
             hide(login, e.login.isEmpty());
-            boolean due = e.before != null || e.isOld(Vault.keep.generation());
+            boolean due = e.before != null || e.isOld(Vault.keep.now());
             state.setText(e.before != null ? R.string.being_changed : due ? R.string.to_change : e.now.device
                 ? R.string.device_only : R.string.nothing);
             hide(state, state.length() == 0);

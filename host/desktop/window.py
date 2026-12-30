@@ -1,11 +1,14 @@
 """The desktop app's window (Qt Quick, from PySide6-Essentials).  The pages are in ui/, what they say in words.py, and
 what they do in setup.py, on a thread of its own so that the window never waits."""
 
+import contextlib
+import functools
 import gc
 import json
 import os
 import tempfile
 import threading
+import time
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon
@@ -13,6 +16,7 @@ from PySide6.QtNetwork import QNetworkProxy
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
+from authority.cli import FileDamaged
 from authority.device import Device, DeviceBusy, DeviceError
 from authority.holder_store import HolderFileError
 from authority.protocol import GENERATION_MAX, REPLACE_STEP
@@ -25,7 +29,8 @@ from .browsers import Browsers
 from .bundle import Bundle, BundleError
 from .hot_page import Hot
 from .inbox_page import Inbox
-from .page import Worker, local_path, shown
+from .page import Worker, local_path, of_a_file, shown
+from .public_page import Accounts
 from .sites_page import Passwords
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,6 +66,7 @@ class Setup(QObject, Worker):
     # -- what the page shows
 
     name = Property(str, lambda self: ORDER[self._step], notify=changed)
+    looks = Property(bool, lambda self: self._find is not setup.no_ports, constant=True)
     number = Property(int, lambda self: self._step + 1, notify=changed)
     count = Property(int, lambda self: len(ORDER), constant=True)
     title = Property(str, lambda self: words.STEPS[ORDER[self._step]][0], notify=changed)
@@ -173,13 +179,13 @@ class Key(QObject, Worker):
     told = Signal()             # a place was told of a new key, or was tried
     busy = Property(bool, lambda self: self._busy, notify=changed)
     phase = Property(str, lambda self: self._phase, notify=changed)
-    error = Property(str, lambda self: self._error, notify=changed)
+    error = Property(str, lambda self: self._error or self._info.get('damaged', ''), notify=changed)
 
     def __init__(self, home: str, store: str, open_device=None, ports=setup.ports, bundle: str = '',
-                 install=setup.install, fetch=release.get, release_key=None):
+                 install=setup.install, fetch=None, release_key=None):
         super().__init__()
         self._start()
-        self._bundle, self._install, self._fetch = bundle, install, fetch
+        self._bundle, self._install, self._fetch = bundle, install, fetch or functools.partial(release.get, home)
         self._release_key = release_key or release.KEY
         self._news = None           # a newer version for this device: {'path' or 'file', 'version'}
         self._home, self._store_kind = home, store
@@ -195,9 +201,12 @@ class Key(QObject, Worker):
         self.offered.connect(self._on_offered, Qt.QueuedConnection)
         self._timer = QTimer(self, interval=700, timeout=self._cable)     # the list of ports, not the device
         self.told.connect(self._on_told, Qt.QueuedConnection)
-        self._sending = False
+        self._sending, self._since = False, 0.0
+        self._closed = False        # the device's list was found not to open with the device's key
         self._post = QTimer(self, interval=20000, timeout=self._send_due)
-        self._through_tor = telling.load(home)['tor']
+        with contextlib.suppress(SecretStoreError, OSError):        # said when something is done
+            replace.heal(home, self._store())
+        self._through_tor = bool(telling.load(home)['tor'])
         self.browsers = Browsers(self, home, store)
         self.hot = Hot(self, home, store)       # a seed on this computer, in the place of a device or moving to one
 
@@ -205,8 +214,8 @@ class Key(QObject, Worker):
     working = Property(bool, lambda self: self._busy and (self._phase not in QUIET or self._next is not None) or
                        self.hot.asking, notify=changed)
     state = Property(str, lambda self: self._state, notify=changed)
-    title = Property(str, lambda self: words.DEVICE[self._state][0], notify=changed)
-    text = Property('QVariantList', lambda self: shown(words.DEVICE[self._state][1]), notify=changed)
+    title = Property(str, lambda self: self._words()[0], notify=changed)
+    text = Property('QVariantList', lambda self: shown(self._words()[1]), notify=changed)
     help = Property('QVariantList', lambda self: [{'ask': a, 'answer': b} for a, b in words.HELP['device']],
                     constant=True)
     ports = Property('QVariantList', lambda self: self._ports, notify=changed)
@@ -232,7 +241,8 @@ class Key(QObject, Worker):
     torText = Property('QVariantList', lambda self: shown(words.TELL_TOR), constant=True)
     spreadText = Property('QVariantList', lambda self: shown(words.SPREAD), constant=True)
     due = Property(int, lambda self: self._info.get('due', 0), notify=changed)
-    replaceText = Property('QVariantList', lambda self: shown(words.REPLACE), constant=True)
+    replaceText = Property('QVariantList', lambda self: shown(words.REPLACE + (words.REPLACE_FAR if computers.Book(self._home).unsure else '')),
+                           notify=changed)
     seedText = Property('QVariantList', lambda self: shown(
         words.HOT_TWIN if self.hot.twin else words.HOT_MOVE if self.hot.leaving else words.SEEDS_ADDED if self._info.get('grown')
         else words.OTHER_SEED if self._info.get('other') else words.SEED_REPLACED), notify=changed)
@@ -244,12 +254,15 @@ class Key(QObject, Worker):
     addTitle = Property(str, lambda self: words.ADD[0], constant=True)
     addText = Property('QVariantList', lambda self: shown(words.ADD[1]), constant=True)
 
+    def _words(self) -> tuple:
+        return words.DEVICE['off' if self._state == 'none' and self._find is setup.no_ports else self._state]
+
     def connected_before(self) -> bool:
         """Whether this computer has a device's secret, to open on this page instead of the setup."""
         try:
             return self.hot.state != hot.NONE or bool(StoreHolder(self._store()).ids())
-        except (SecretStoreError, OSError):
-            return False
+        except (SecretStoreError, OSError):     # the page says what is wrong.  Somebody new sees the setup
+            return any(os.path.exists(os.path.join(self._home, n)) for n in (computers.NAME, f'protocol-{replace.IDENTITY}.json'))
 
     # -- what the person does
 
@@ -293,11 +306,20 @@ class Key(QObject, Worker):
 
     @Slot()
     def sync(self):
+        self._sync()
+
+    def _sync(self, over: bool = False):
         def act(dev):
-            self._came = carry.sync(dev, self._home, self._store(), ask=lambda: self.heard.emit('earlier', 0))
+            replace.known(dev, self._home, (replace.SAME, replace.GROWN, replace.NEW))
+            self._came = carry.sync(dev, self._home, self._store(), ask=lambda: self.heard.emit('earlier', 0), over=over)
             if carry.state(self._home)[0] == carry.LATER:
                 raise setup.SetupError(words.SYNC_LATER)
         self.ask('sync', act)
+
+    @Slot()
+    def replaceList(self):
+        """The device's list does not open here, and its owner has been told what that can mean."""
+        self._sync(over=True)
 
     @Slot()
     def unlock(self):
@@ -309,23 +331,26 @@ class Key(QObject, Worker):
                 raise setup.SetupError('The device did not unlock. Three wrong PINs in a row erase it.')
         self._do('prove', work)
 
-    def ask(self, phase: str, act, shows=()):
+    def ask(self, phase: str, act, shows=(), seed_here=False):
         """Do something another page needs the device for, unlocking it first if need be.  With the seed on this computer
-        `act` gets that, once the person has seen what it `shows` and entered its password."""
+        `act` gets that, once the person has seen what it `shows` and entered its password.  `seed_here`: it takes that one although
+        a device's key is in use already."""
         def work(dev):
             if dev.call('get_version_info', timeout=5).get('JADE_STATE') == 'LOCKED':
                 if not dev.auth_user(holder=StoreHolder(self._store()), asking=lambda: self.heard.emit('unlock', 0)):
                     raise setup.SetupError('The device did not unlock. Three wrong PINs in a row erase it.')
                 self.heard.emit(phase, 0)
+            if phase in ('password', 'site'):
+                replace.known(dev, self._home)
             return act(dev)
         cannot = words.HOT_WAITS if self.hot.leaving and phase != 'everyday' else \
-            words.HOT_NEEDS if self.hot.here and phase == 'password' else ''
+            words.HOT_NEEDS if self.hot.here and phase in ('password', 'public') else ''
         if cannot and not self.working:
             self._error = cannot
             self.changed.emit()
         elif cannot:
             pass
-        elif self.hot.here:
+        elif self.hot.here or seed_here:
             if not self.working:
                 self._error = self._note = ''
                 self.hot.ask(list(shows), lambda seed: self._do(phase, act, seed))
@@ -334,8 +359,18 @@ class Key(QObject, Worker):
             self._do(phase, work)
         elif not self._busy:
             self._error = 'Several devices are plugged in. Leave only one.' if self._ports else \
+                'This needs the device, and the app was started without devices.' if self._find is setup.no_ports else \
                 'This needs the device. Plug it in, then try again.'
             self.changed.emit()
+
+    def _other_way(self) -> bool:
+        """Whether another window has changed the way to the places.  Then nothing goes out before that is seen here."""
+        tor = bool(telling.load(self._home)['tor'])
+        if self._busy or tor == self._through_tor:
+            return False
+        self._through_tor, self._error = tor, words.TELL_OTHER_WAY
+        self.changed.emit()
+        return True
 
     def _ask_places(self, contexts: list, act):
         """The same for telling places.  `act` also gets the seed on this computer, opened, if accounts move from it."""
@@ -417,12 +452,30 @@ class Key(QObject, Worker):
             return 'Removed. It can no longer unlock the device. Its everyday key works until that key is replaced.'
         self._do('remove', work)
 
+    closedList = Property(bool, lambda self: self._closed, notify=changed)
+    closedText = Property(str, lambda self: words.CLOSED_FIRST, constant=True)
+
     @Slot()
     def addEveryday(self):
+        self._add_everyday()
+
+    @Slot()
+    def addEverydayAnyway(self):
+        """The device's list does not open with its key, and its owner has been told what that can mean."""
+        self._add_everyday(anyway=True)
+
+    def _add_everyday(self, anyway: bool = False):
         def act(dev):       # the device's list tells which one the others have
-            least = computers.Book(self._home).generation
-            generation, branches = carry.newer(dev, least, GENERATION_MAX) or (least, None)
-            replace.move(dev, self._home, self._store(), generation=generation, branches=branches)
+            book, found = computers.Book(self._home), None
+            self._closed = False
+            try:
+                found = None if anyway else carry.newer(dev, book.known, GENERATION_MAX)
+            except carry.Closed:
+                self._closed = True
+                raise
+            generation, branches = found or (book.known, None)
+            # a pairing file has the other computer's name in it, and tells its number too
+            replace.move(dev, self._home, self._store(), generation, branches, unsure=not found and not book.names)
         self.ask('everyday', act, hot.shows_everyday(computers.Book(self._home).generation))
 
     @Slot(int)
@@ -430,25 +483,31 @@ class Key(QObject, Worker):
         """The one another computer has: its number is shown there, or on the device's list."""
         def act(dev):
             store, generation = self._store(), number - 1
-            if generation > computers.Book(self._home).generation + REPLACE_STEP:
+            if generation > computers.Book(self._home).known + REPLACE_STEP:
                 raise setup.SetupError('That number is too far ahead of the one here. Look at it again on the other '
                                        'computer.')
             branches = None
             if carry.listed(dev) == generation:     # anybody can write a number on a list: the key has to open it
-                _, branches = carry.newer(dev, generation, generation) or (None, None)
-                if not branches:
-                    carry.sync(dev, self._home, store, damaged=True)
-                    if carry.state(self._home)[0] == carry.LATER:
-                        raise setup.SetupError('The list on the device is damaged. ' + words.SYNC_LATER)
-                    raise setup.SetupError('The list on the device was damaged. The one here has taken its place, and '
-                                           'nothing else was changed.')
+                try:
+                    _, branches = carry.newer(dev, generation, generation) or (None, None)
+                except carry.Closed:
+                    if get_everyday(store, 0):
+                        carry.closed(self._home, store, dev.get_list()[0])
+                    raise
             replace.move(dev, self._home, store, generation, branches)
         self.ask('everyday', act)
 
     @Slot()
     def replaceEveryday(self):
-        take = replace.leave_computer if self.hot.leaving else replace.move
-        self.ask('everyday', lambda dev: take(dev, self._home, self._store()), hot.shows_everyday(self.everydayNumber))
+        leaving = self.hot.leaving
+
+        def act(dev):
+            if leaving:
+                replace.leave_computer(dev, self._home, self._store())
+                carry.carry_new(dev, self._home, self._store())
+            else:
+                carry.renew(dev, self._home, self._store())
+        self.ask('everyday', act, hot.shows_everyday(self.everydayNumber))
 
     @Slot(str)
     def tell(self, context: str):
@@ -461,12 +520,15 @@ class Key(QObject, Worker):
             telling.sign(dev, self._home, self._store(), context, seed)
             self.heard.emit('send', 0)
             telling.send(self._home, self._store(), context)
-        self._ask_places([context], act)
+        if not self._other_way():
+            self._ask_places([context], act)
 
     @Slot(bool)
     def tellAll(self, spread: bool):
         """Every place but the inbox, which its own page looks after."""
         todo = [p['name'] for p in self.places if p['due'] == 'here' and not p['inbox']]
+        if self._other_way():
+            return
 
         def act(dev, seed):
             telling.ready(self._home)
@@ -499,13 +561,14 @@ class Key(QObject, Worker):
                 telling.send(self._home, self._store(), context)
             finally:
                 self.told.emit()
-        self._work(work, 'send')
+        if not self._other_way():
+            self._work(work, 'send')
 
     @Slot(bool)
     def setTor(self, on: bool):
         if not self._busy:
             telling.set_tor(self._home, on)
-        self._through_tor = telling.load(self._home)['tor']
+        self._through_tor = bool(telling.load(self._home)['tor'])
         self.changed.emit()
 
     def begin(self):
@@ -514,9 +577,10 @@ class Key(QObject, Worker):
         self._post.start()
 
     def _send_due(self):
-        if self._sending or self._busy or not telling.due(self._home):
+        stuck = self._sending and time.monotonic() - self._since > 600     # that place may never let go
+        if self._sending and not stuck or self._busy or not telling.due(self._home):
             return
-        self._sending = True
+        self._sending, self._since = True, time.monotonic()
 
         def run():
             try:
@@ -536,13 +600,19 @@ class Key(QObject, Worker):
             self.changed.emit()
 
     def _told_so_far(self) -> dict:
-        return {'places': replace.told(self._home), 'waiting': telling.waiting(self._home), 'fewer': replace.fewer(self._home, self._store())}
+        store = self._store()
+        replace.heal(self._home, store)
+        try:
+            return {'places': replace.told(self._home), 'waiting': telling.waiting(self._home), 'fewer': replace.fewer(self._home, store)}
+        except FileDamaged as e:
+            return {'places': [], 'damaged': str(e)}
 
     def _place(self, context: str, url: str, done: bool) -> dict:
         inbox = bool(self.inbox) and context == self.inbox.domain
         waiting = self._info.get('waiting', {}).get(context)
         lost = self.hot.state == hot.NONE and context in self.hot.behind        # with the seed that was erased
         return {'name': context, 'fewer': 'yes' if context in self._info.get('fewer', []) else '', 'inbox': 'yes' if inbox else '', 'refused': waiting or '',
+                'again': 'yes' if waiting == telling.UNPROVED else '',
                 'due': '' if done else 'lost' if lost else 'waiting' if waiting == '' else
                 'here' if url or inbox else 'elsewhere'}
 
@@ -640,6 +710,7 @@ class Key(QObject, Worker):
         def work():
             if here:
                 note = None
+                replace.heal(self._home, self._store())
                 try:
                     note = act(seed)
                 finally:
@@ -647,6 +718,7 @@ class Key(QObject, Worker):
                 return
             try:
                 holder = StoreHolder(self._store())
+                replace.heal(self._home, holder.store)
                 with self._open(port) as dev:
                     dev.expect(holder)      # whatever is asked of it, it proves first that it is ours
                     try:
@@ -656,6 +728,8 @@ class Key(QObject, Worker):
                         raise
                     self._see(dev, note)
             except (DeviceBusy, OSError) as e:
+                if of_a_file(e):
+                    raise
                 self.seen.emit(json.dumps({'state': 'used' if isinstance(e, DeviceBusy) else
                                            'denied' if isinstance(e, PermissionError) else 'silent'}))
                 if phase != 'look':
@@ -725,6 +799,7 @@ class Key(QObject, Worker):
     def _on_seen(self, text: str):
         out = json.loads(text)
         self._state, self._info = out['state'], out
+        self._through_tor = bool(telling.load(self._home)['tor'])
         if 'hot' in out:
             self.hot.stands(out['hot'])
         if 'version' in out and not (self._news and 'file' in self._news and release.newer(self._news['version'], out['version'])):
@@ -742,7 +817,7 @@ class Key(QObject, Worker):
         if kind == 'strange' and self._state == 'locked':
             self._state = 'strange'
         if self._state == 'looking':
-            self._state = 'silent'
+            self._state = 'stuck' if text else 'silent'
         if not self._next:
             self.changed.emit()
         else:
@@ -772,10 +847,10 @@ def make_app(argv=()):
     return app
 
 
-def open_window(model: Setup, key: Key, passwords: Passwords, approvals: Approvals, inbox: Inbox) -> QQmlApplicationEngine:
+def open_window(model: Setup, key: Key, passwords: Passwords, approvals: Approvals, inbox: Inbox, accounts: Accounts) -> QQmlApplicationEngine:
     engine = QQmlApplicationEngine()
     engine.setInitialProperties({'model': model, 'key': key, 'passwords': passwords, 'approvals': approvals,
-                                 'inbox': inbox, 'hot': key.hot, 'browsers': key.browsers})
+                                 'inbox': inbox, 'accounts': accounts, 'hot': key.hot, 'browsers': key.browsers})
     engine.load(QUrl.fromLocalFile(os.path.join(UI, 'Main.qml')))
     if not engine.rootObjects():
         raise SystemExit('the window could not be made')

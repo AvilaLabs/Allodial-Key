@@ -3,7 +3,6 @@ package org.avilalabs.allodialkey.core;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,22 +13,25 @@ import org.avilalabs.allodialkey.core.Trouble.What;
 
 /** What this phone keeps: the unlock secret, the everyday keys and the list of sites, and what is done with them. */
 public final class Keep {
-    private static final int STEP = 16;     // no everyday key is further ahead of the one before (protocol.py)
+    private static final int STEP = 64;     // no everyday key is further ahead of the one before (protocol.py)
 
     private enum Seeds { SAME, NEW, MORE, OTHER }     // MORE: the same, and others after them
 
-    private byte[] id, secret;
+    private byte[] id = {}, secret = {};        // empty without a device
     private int wanted, generation = -1;        // the everyday key to ask for at first, and the one in use
-    // earlier ones too, while a password needs them
-    private final Map<Integer, List<Branch>> keys = new TreeMap<>();
+    // earlier ones too, while a password needs them.  Two of one number are possible: computers give the numbers out, and
+    // may not have heard of each other.  The one in use is the first of its number
+    private final Map<Integer, List<List<Branch>>> keys = new TreeMap<>();
     private List<byte[]> seeds = new ArrayList<>();         // the marks of the device's seeds when the key came
+    private final List<Errand.Key> given = new ArrayList<>();       // to Allodial Drive.  They outlast the keys they are made from
+    private Sites.Now now;
     private final Map<String, String> apps = new TreeMap<>();       // an app and its certificate: the site it is of
     private Sites sites;
     private byte[] file, text;      // the list as it was last sealed, and what was in it
-    private int fileKey;
+    private String fileKey = "";    // which key it was sealed with
     private Sites good;             // a copy of the list as it was then
     private Synced synced = Synced.NEVER;
-    private boolean unkept, damaged;
+    private boolean unkept;
 
     private Keep() { }
 
@@ -38,6 +40,48 @@ public final class Keep {
         k.take(p);
         return k;
     }
+
+    /** For somebody without a device, from the words of the seed. */
+    public static Keep of(Seed s, int g) throws Trouble {
+        Keep k = new Keep();
+        k.take(new Given(g, s.everyday(g), s.marks()), s);
+        k.wanted = g;
+        return k;
+    }
+
+    /** The same from the code of a computer that keeps the seed itself. */
+    public static Keep of(Brought.Inside c) throws Trouble {
+        Keep k = new Keep();
+        k.bring(c);
+        return k;
+    }
+
+    /** Take in such a code, on a phone that may have a key already.  How many sites its list added or changed. */
+    public int bring(Brought.Inside c) throws Trouble {
+        if (hasKey()) {
+            if (c.seeds.size() != seeds.size()) throw new Trouble(What.OTHER_CODE);
+            for (int i = 0; i < seeds.size(); i++)
+                if (!Arrays.equals(seeds.get(i), c.seeds.get(i))) throw new Trouble(What.OTHER_CODE);
+            if (c.generation < generation) throw new Trouble(What.OLD_CODE);
+            if (c.generation > generation + STEP) throw new Trouble(What.TOO_FAR);
+        }
+        Sites theirs = c.list.length == 0 ? null : Sites.carried(c.list, c.keys.get(0));
+        for (int i = c.keys.size() - 1; i >= 0; i--) {      // the one in use last, so that it comes first of its number
+            List<List<Branch>> some = keys.computeIfAbsent(c.numbers.get(i), g -> new ArrayList<>());
+            String id = Passwords.keyId(c.keys.get(i));
+            some.removeIf(key -> Passwords.keyId(key).equals(id));
+            some.add(0, c.keys.get(i));
+        }
+        seeds = new ArrayList<>(c.seeds);
+        generation = wanted = c.generation;
+        now = null;
+        unkept = true;
+        startEmpty();
+        return theirs == null ? 0 : sites.merge(theirs, false);
+    }
+
+    /** Whether this phone has the secret that unlocks a device. */
+    public boolean hasDevice() { return id.length > 0; }
 
     /** Connect again, as after the device was set up anew. */
     public void pair(Pairing p) throws Trouble {
@@ -55,35 +99,56 @@ public final class Keep {
 
     public int generation() { return generation; }
 
-    public boolean lacks(int g) { return !keys.containsKey(g); }
+    private List<List<Branch>> keys(int g) { return keys.getOrDefault(g, List.of()); }
+
+    /** The everyday key in use. */
+    private List<Branch> key() { return keys.get(generation).get(0); }
+
+    /** What a password made now is made with. */
+    public Sites.Now now() {
+        if (now == null) now = new Sites.Now(generation, key(), seeds);
+        return now;
+    }
+
+    /** Whether the key is still missing that a password, or this saved copy, was said to need. */
+    public boolean lacks(Trouble.NeedsKey need, byte[] copy) {
+        return need.how != null ? keyOf(need.how) == null : !opens(copy);
+    }
 
     /** The everyday key the computer told of, if this phone has none so new.  -1 if it has. */
     public int missing() { return wanted > generation ? wanted : -1; }
 
-    public Sites sites() { return sites; }
+    public Sites sites() {
+        if (sites != null) sites.generation = Math.max(sites.generation, generation);
+        return sites;
+    }
 
     public Map<String, String> apps() { return apps; }
 
     public void wipe() {
         Bytes.wipe(id, secret);
-        for (List<Branch> b : keys.values()) for (Branch x : b) x.wipe();
+        for (List<List<Branch>> g : keys.values()) for (List<Branch> b : g) for (Branch x : b) x.wipe();
         Bytes.wipe(text);
+        for (Errand.Key k : given) Bytes.wipe(k.key);
         keys.clear();
+        given.clear();
         sites = good = null;
     }
 
     // -- the secrets as bytes
 
     public byte[] secrets() {
-        if (sites != null) keys.keySet().removeIf(g -> g != generation && !sites.generations().contains(g));
+        if (sites != null) prune();
         Map<String, Object> d = new LinkedHashMap<>();
         List<Object> all = new ArrayList<>();
-        for (Map.Entry<Integer, List<Branch>> e : keys.entrySet()) {
-            List<Object> one = new ArrayList<>();
-            one.add(e.getKey());
-            for (Branch b : e.getValue()) one.add(Arrays.asList(b.chain, b.key));
-            all.add(one);
-        }
+        keys.forEach((g, some) -> {
+            for (List<Branch> key : some) {
+                List<Object> one = new ArrayList<>();
+                one.add(g);
+                for (Branch b : key) one.add(Arrays.asList(b.chain, b.key));
+                all.add(one);
+            }
+        });
         d.put("version", 1);
         d.put("id", id);
         d.put("secret", secret);
@@ -92,6 +157,9 @@ public final class Keep {
         d.put("keys", all);
         d.put("seeds", seeds);
         d.put("apps", apps);
+        List<Object> out = new ArrayList<>();
+        for (Errand.Key k : given) out.add(Arrays.asList(k.generation, k.key));
+        d.put("given", out);
         return Cbor.encode(d);
     }
 
@@ -111,11 +179,13 @@ public final class Keep {
                 for (Object b : one.subList(1, one.size())) {
                     branches.add(new Branch((byte[]) ((List<?>) b).get(0), (byte[]) ((List<?>) b).get(1)));
                 }
-                k.keys.put(((Long) one.get(0)).intValue(), branches);
+                k.keys.computeIfAbsent(((Long) one.get(0)).intValue(), g -> new ArrayList<>()).add(branches);
             }
             for (Object m : (List<?>) d.get("seeds")) k.seeds.add((byte[]) m);
             for (Map.Entry<?, ?> e : ((Map<?, ?>) d.get("apps")).entrySet())
                 k.apps.put((String) e.getKey(), (String) e.getValue());
+            if (d.containsKey("given")) for (Object g : (List<?>) d.get("given"))
+                k.given.add(new Errand.Key(((Long) ((List<?>) g).get(0)).intValue(), (byte[]) ((List<?>) g).get(1)));
             return k;
         } catch (Cbor.Bad | ClassCastException | NullPointerException | IndexOutOfBoundsException e) {
             throw new Trouble(What.INSIDE, "secrets");
@@ -124,43 +194,86 @@ public final class Keep {
 
     // -- the list
 
-    /** From the first so many seeds. */
-    private List<Branch> branches(int g, int seeds) throws Trouble {
-        List<Branch> b = keys.get(g);
-        if (b == null) throw new Trouble.NeedsKey(g);
-        if (b.size() < seeds) throw new Trouble(What.KEY_GONE);
-        return b.subList(0, seeds);
+    /** The everyday key that made a password, or null if it is not here. */
+    private List<Branch> keyOf(Sites.How how) {
+        for (List<Branch> key : keys(how.generation)) if (made(key, how)) return key.subList(0, how.seeds);
+        return null;
     }
 
-    /** How many seeds the everyday key in use is made from. */
-    private int size() { return keys.get(generation).size(); }
+    private static boolean made(List<Branch> key, Sites.How how) {
+        return key.size() >= how.seeds && Passwords.keyId(key.subList(0, how.seeds)).equals(how.of);
+    }
+
+    private static boolean made(Sites.How how, List<byte[]> seeds) {
+        return seeds.size() >= how.seeds && Passwords.seedsId(seeds.subList(0, how.seeds)).equals(how.of);
+    }
+
+    /** Forget the earlier keys that no password needs. */
+    private void prune() {
+        Set<Sites.How> needed = sites.everyday();
+        keys.forEach((g, some) -> some.removeIf(key -> !(g == generation && key == some.get(0))
+            && needed.stream().noneMatch(how -> how.generation == g && made(key, how))));
+        keys.values().removeIf(List::isEmpty);
+    }
 
     public Sites.Entry add(String site, String login, boolean device) throws Trouble {
-        return sites.add(site, generation, size(), login, device);
+        return sites.add(site, now(), login, device);
     }
 
     public Sites.Entry change(String id, boolean device, Passwords.Style style) throws Trouble {
-        return sites.change(id, generation, size(), device, style);
+        return sites.change(id, now(), device, style);
     }
 
     /** Open this phone's own list. */
     public void load(byte[] raw) throws Trouble {
         Sites.Head h = Sites.Head.read(raw);
-        if (lacks(h.generation)) throw new Trouble(What.SEALED_OTHERWISE);
-        sites = fitted(keys.get(h.generation), key -> Sites.open(h, key));
+        sites = opened(keys(h.generation), key -> Sites.open(h, key));
         good = sites.copy();
         file = raw;
         text = sites.text();
-        fileKey = h.generation;
+        fileKey = isOfNow(raw) ? Passwords.keyId(key()) : "";
     }
 
-    /** Whether a list is one for a key this phone has. */
+    /** To the list as it is kept, or null if none is. */
+    public void goBack(byte[] raw) throws Trouble {
+        if (raw != null) {
+            load(raw);
+            return;
+        }
+        sites = new Sites();
+        good = null;
+        file = text = null;
+        fileKey = "";
+    }
+
+    /** Whether a key this phone has opens this list. */
     public boolean opens(byte[] raw) {
         try {
-            return keys.containsKey(Sites.Head.read(raw).generation);
+            Sites.Head h = Sites.Head.read(raw);
+            return fits(keys(h.generation), key -> Sites.open(h, key));
         } catch (Trouble e) {
             return false;
         }
+    }
+
+    /** Whether the one in use does. */
+    public boolean isOfNow(byte[] raw) {
+        try {
+            Sites.Head h = Sites.Head.read(raw);
+            return h.generation == generation && fits(List.of(key()), key -> Sites.open(h, key));
+        } catch (Trouble e) {
+            return false;
+        }
+    }
+
+    /** Whatever is in it: the key was right. */
+    private static boolean fits(List<List<Branch>> some, Opener list) {
+        try {
+            opened(some, list);
+        } catch (Trouble t) {
+            return t.what != What.SEALED_OTHERWISE;
+        }
+        return true;
     }
 
     public void startEmpty() { if (sites == null) sites = new Sites(); }
@@ -169,7 +282,8 @@ public final class Keep {
     public int merge(byte[] raw) throws Trouble {
         Sites.Head h = Sites.Head.read(raw);
         if (h.generation > generation + STEP) throw new Trouble(What.LIST_DAMAGED);
-        Sites other = fitted(branches(h.generation, 1), key -> Sites.open(h, key));
+        if (!opens(raw)) throw new Trouble.NeedsKey(h.generation, null);
+        Sites other = opened(keys(h.generation), key -> Sites.open(h, key));
         startEmpty();
         return sites.merge(other, h.generation < generation);
     }
@@ -178,9 +292,10 @@ public final class Keep {
      * cannot be done, the list is again as it was. */
     public byte[] sealedList() throws Trouble {
         byte[] now = sites.text();
-        if (file != null && fileKey == generation && Arrays.equals(now, text)) return file;
+        List<Branch> key = key();
+        String id = Passwords.keyId(key);
+        if (file != null && fileKey.equals(id) && Arrays.equals(now, text)) return file;
         try {
-            List<Branch> key = keys.get(generation);
             byte[] raw = sites.seal(key, generation);
             if (raw.length > Sites.SIZE_MAX) throw new Trouble(What.LIST_FULL);
             check(now, () -> Sites.open(Sites.Head.read(raw), key));
@@ -191,7 +306,7 @@ public final class Keep {
         }
         good = sites.copy();
         text = now;
-        fileKey = generation;
+        fileKey = id;
         return file;
     }
 
@@ -201,15 +316,17 @@ public final class Keep {
 
     /** The device gives an everyday key made from all the seeds it has now, and a list from before some were added was
      * sealed with the one from the first of them (fitted() in sites.py). */
-    private static Sites fitted(List<Branch> key, Opener list) throws Trouble {
-        for (int n = key.size(); n > 1; n--) {
-            try {
-                return list.open(key.subList(0, n));
-            } catch (Trouble t) {
-                if (t.what != What.SEALED_OTHERWISE) throw t;
+    private static Sites opened(List<List<Branch>> some, Opener list) throws Trouble {
+        for (List<Branch> key : some) {
+            for (int n = key.size(); n > 0; n--) {
+                try {
+                    return list.open(key.subList(0, n));
+                } catch (Trouble t) {
+                    if (t.what != What.SEALED_OTHERWISE) throw t;
+                }
             }
         }
-        return list.open(key.subList(0, 1));
+        throw new Trouble(What.SEALED_OTHERWISE);
     }
 
     private static void check(byte[] text, Reader sealed) throws Trouble {
@@ -220,12 +337,14 @@ public final class Keep {
         throw new Trouble(What.UNREADABLE);
     }
 
-    /** An everyday password.  NeedsKey if it takes an earlier key that only the device can give. */
-    public String password(Sites.Entry e, boolean before) throws Trouble {
-        Sites.How how = before ? e.before : e.now;
+    /** An everyday password.  NeedsKey if it takes a key that only the device can give. */
+    public String password(Sites.Entry e, boolean before) throws Trouble { return password(e.site, before ? e.before : e.now); }
+
+    public String password(String site, Sites.How how) throws Trouble {
         if (how.device) throw new IllegalArgumentException("device only");
-        if (!keys.containsKey(how.generation) && !sites.gone(how.generation, how.seeds).isEmpty()) throw new Trouble(What.KEY_GONE);
-        byte[] key = Passwords.everydayKey(branches(how.generation, how.seeds), e.site, how.number);
+        List<Branch> from = keyOf(how);
+        if (from == null) throw new Trouble.NeedsKey(how.generation, how);
+        byte[] key = Passwords.everydayKey(from, site, how.number);
         try {
             return Passwords.write(key, how.style);
         } finally {
@@ -233,13 +352,86 @@ public final class Keep {
         }
     }
 
+    /** How the other passwords are made that the site could have, the likeliest first: not the one or two that the list says. */
+    public List<Sites.How> couldBe(String id, int most) throws Trouble {
+        List<Sites.How> more = new ArrayList<>();
+        keys.forEach((g, some) -> {
+            for (List<Branch> key : some) more.add(0, new Sites.Now(g, key, List.of()).how(false, Passwords.Style.LONG, 0));
+        });
+        Sites.Entry e = sites().get(id);
+        if (e == null) throw new Trouble(What.GONE);
+        int known = e.hows().size();
+        List<Sites.How> all = sites.couldBe(id, now(), more, known + most);
+        return new ArrayList<>(all.subList(known, all.size()));
+    }
+
     /** The address that takes the answer back to the site. */
-    public String signIn(SignIn asked) throws Trouble { return asked.answer(branches(generation, size())); }
+    public String signIn(SignIn asked) throws Trouble { return asked.answer(key()); }
+
+    // -- the key that Allodial Drive encrypts with (docs/PROTOCOL.md sections 12 and 14)
+
+    private List<Errand.Key> made(int g) {
+        List<Errand.Key> out = new ArrayList<>();
+        for (List<Branch> key : keys(g)) out.addAll(Errand.keys(g, key));
+        return out;
+    }
+
+    /** The earlier ones it asks for that nothing new is here of.  If it asks although it has all that are here, it means
+     * another one with the same number, from another computer. */
+    private List<Integer> lacking(Errand e) {
+        List<Integer> out = new ArrayList<>();
+        for (int g : e.earlier) if (g < generation && made(g).stream().allMatch(k -> k.isIn(given))) out.add(g);
+        return out;
+    }
+
+    public boolean lacks(Errand e) { return !lacking(e).isEmpty(); }
+
+    private void give(List<Errand.Key> some) {
+        for (Errand.Key k : some) {
+            if (k.isIn(given)) continue;
+            given.add(k);
+            unkept = true;
+        }
+    }
+
+    /** Get the earlier ones, from the device or the words of the seed.  Only what Drive gets is kept of them. */
+    void fetchGiven(Giver d, Errand e) throws IOException, Trouble, Device.Refusal {
+        for (int g : lacking(e)) {
+            Seeds seen = compare(d.marks());
+            if (seen != Seeds.SAME && seen != Seeds.MORE) throw new Trouble(What.SEED_REPLACED);
+            List<Branch> key = d.everyday(g);
+            synchronized (this) {
+                if (d.isStopped()) throw new Trouble(What.CANCELLED);
+                give(Errand.keys(g, key));
+            }
+            for (Branch b : key) b.wipe();
+        }
+    }
+
+    public void fetchGiven(Device d, Errand e, boolean asked) throws IOException, Trouble, Device.Refusal { fetchGiven(d, e); }
+
+    public void fetchGiven(Seed s, Errand e) throws Trouble { ofWords(() -> fetchGiven((Giver) s, e)); }
+
+    /** What Drive gets: the key to encrypt with first, and then every other one that it asked for or got before.  If there is
+     * a new one among them, this has to be kept before the answer goes out. */
+    public byte[] answer(Errand e) throws Trouble {
+        for (int g : e.earlier) if (g > generation) throw new Trouble(What.NOT_FOR_THIS);
+        List<Errand.Key> first = made(generation), all = new ArrayList<>(first);
+        for (int g : e.earlier) for (Errand.Key k : made(g)) if (!k.isIn(all)) all.add(k);
+        give(all);
+        List<Errand.Key> rest = new ArrayList<>(given);
+        rest.removeIf(k -> k.isIn(first.subList(0, 1)));
+        rest.sort((a, b) -> b.generation - a.generation);
+        rest.add(0, first.get(0));
+        return e.seal(Errand.from(hasDevice() ? Errand.NOT_KNOWN : Errand.ON_A_COMPUTER, seeds), rest);
+    }
 
     // -- the device
 
-    public void unlock(Device d, Runnable unlocking) throws IOException, Trouble,
-        Device.Refusal { d.open(id, secret, unlocking); }
+    public void unlock(Device d, Runnable unlocking) throws IOException, Trouble, Device.Refusal {
+        if (!hasDevice()) throw new Trouble(What.NO_DEVICE);
+        d.open(id, secret, unlocking);
+    }
 
     private Seeds compare(Device.Marks m) {
         if (seeds.isEmpty()) return Seeds.SAME;
@@ -259,13 +451,11 @@ public final class Keep {
         final int generation;
         List<Branch> key;
         final Device.Marks marks;
-        final Seeds seen;
 
-        Given(int generation, List<Branch> key, Device.Marks marks, Seeds seen) {
+        Given(int generation, List<Branch> key, Device.Marks marks) {
             this.generation = generation;
             this.key = key;
             this.marks = marks;
-            this.seen = seen;
         }
 
         /** Whether it opens this list.  One with something in it that this app does not know counts too: the key was
@@ -290,49 +480,99 @@ public final class Keep {
         }
     }
 
-    /** `otherSeed`: the person knows that the device has other seeds than before. */
-    private Given ask(Device d, int g, boolean otherSeed) throws IOException, Trouble, Device.Refusal {
-        if (keys.containsKey(g)) throw new Trouble(What.HAVE_KEY);
+    /** The key that a list needs, which none here opens.  `otherSeed`: the person knows that the device has other seeds
+     * than before.  `asking` hears when the person has to approve it. */
+    private Given ask(Giver d, int g, boolean otherSeed, Runnable asking) throws IOException, Trouble, Device.Refusal {
         Device.Marks marks = d.marks();
         Seeds seen = compare(marks);
-        if (g < generation && seen != Seeds.SAME && seen != Seeds.MORE) throw new Trouble(What.KEY_GONE);
-        if (g > generation && seen == Seeds.OTHER && !otherSeed) throw new Trouble(What.OTHER_SEED);
-        return new Given(g, d.everyday(g), marks, seen);
+        if (g < generation && seen != Seeds.SAME && seen != Seeds.MORE) throw new Trouble(What.SEED_REPLACED);
+        if (g == generation && seen == Seeds.SAME) throw new Trouble(What.SEALED_OTHERWISE);    // it would be the one here
+        if (g >= generation && seen == Seeds.OTHER && !otherSeed) throw new Trouble(What.OTHER_SEED);
+        asking.run();
+        return new Given(g, d.everyday(g), marks);
     }
 
-    /** Keep it; a newer one is used from now on. */
-    private void take(Given k) {
-        keys.put(k.generation, k.key);
-        unkept = true;
-        if (k.generation < generation) return;
-        for (int i = 0; i < seeds.size(); i++) {
-            if (i < k.marks.now.size() && Arrays.equals(seeds.get(i), k.marks.now.get(i))) continue;
-            for (Sites s : new Sites[] {sites, good}) if (s != null) s.seedReplaced(k.generation, i + 1);
-        }
+    /** From another thread: take nothing more from this device, whatever it still says. */
+    public synchronized void stop(Device d) { d.stop(); }
+
+    /** Keep it, and use it from now on, unless it is an earlier one.  One with the number of the key in use is of seeds
+     * that the device got since. */
+    private synchronized void take(Given k, Giver d) throws Trouble {
+        boolean use = k.generation >= generation;
+        put(k, d, use);
+        if (!use) return;
         generation = k.generation;
         seeds = new ArrayList<>(k.marks.now.subList(0, Math.min(k.key.size(), k.marks.now.size())));
+        now = null;
     }
 
-    /** Get the everyday key from the device that a password or a saved copy needs.  A newer one has to open the copy
-     * that told of it: anybody can write a number on a file, and the numbers do not go back. */
-    public void fetchKey(Device d, int g, boolean otherSeed, byte[] copy) throws IOException, Trouble, Device.Refusal {
-        Sites.Head h = copy != null ? Sites.Head.read(copy) : null;
-        if (g > generation && (h == null || h.generation != g || g > generation + STEP))
-            throw new Trouble(What.LIST_DAMAGED);
-        Given k = ask(d, g, otherSeed);
-        if (h != null && h.generation == g) {
-            if (!k.opens(key -> Sites.open(h, key))) {
-                k.only(0);
-                throw new Trouble(What.SEALED_OTHERWISE);
-            }
+    private synchronized void put(Given k, Giver d, boolean first) throws Trouble {
+        if (d.isStopped()) throw new Trouble(What.CANCELLED);
+        List<List<Branch>> some = keys.computeIfAbsent(k.generation, g -> new ArrayList<>());
+        some.add(first ? 0 : some.size(), k.key);
+        unkept = true;
+    }
+
+    /** Get the one that a password, or this saved copy, was said to need. */
+    public void fetchKey(Device d, Trouble.NeedsKey need, byte[] copy, boolean otherSeed) throws IOException, Trouble,
+        Device.Refusal {
+        if (need.how != null) fetchKey(d, need.how);
+        else fetchKey(d, copy, otherSeed);
+    }
+
+    /** The same from the words of the seed. */
+    public void fetchKey(Seed s, Trouble.NeedsKey need, byte[] copy) throws Trouble {
+        ofWords(() -> {
+            if (need.how != null) fetchKey(s, need.how);
+            else fetchKey(s, copy, false);
+        });
+    }
+
+    private interface Words { void use() throws IOException, Trouble, Device.Refusal; }
+
+    private static void ofWords(Words w) throws Trouble {
+        try {
+            w.use();
+        } catch (Trouble t) {
+            throw t.what == What.SEED_REPLACED || t.what == What.OTHER_SEED ? new Trouble(What.WORDS_OTHER) : t;
+        } catch (IOException | Device.Refusal e) {
+            throw new IllegalStateException(e);     // of a device
         }
-        take(k);
+    }
+
+    /** Get the everyday key from the device that made this password. */
+    void fetchKey(Giver d, Sites.How how) throws IOException, Trouble, Device.Refusal {
+        if (keyOf(how) != null) throw new Trouble(What.HAVE_KEY);
+        Device.Marks marks = d.marks();
+        Seeds seen = compare(marks);
+        if (seen != Seeds.SAME && seen != Seeds.MORE) throw new Trouble(What.SEED_REPLACED);
+        if (seen == Seeds.SAME && how.generation == generation) throw new Trouble(What.KEY_GONE);   // it gives the one here
+        Given k = new Given(how.generation, d.everyday(how.generation), marks);
+        boolean fits = made(k.key, how);
+        k.only(fits ? how.seeds : 0);
+        if (!fits) throw new Trouble(What.KEY_GONE);
+        put(k, d, false);
+    }
+
+    /** Get the one that a saved copy needs, which it has to open: anybody can write a number on a file, and the numbers do
+     * not go back. */
+    void fetchKey(Giver d, byte[] copy, boolean otherSeed) throws IOException, Trouble, Device.Refusal {
+        Sites.Head h = Sites.Head.read(copy);
+        if (h.generation > generation + STEP) throw new Trouble(What.LIST_DAMAGED);
+        if (opens(copy)) throw new Trouble(What.HAVE_KEY);
+        Given k = ask(d, h.generation, otherSeed, () -> { });
+        if (!k.opens(key -> Sites.open(h, key))) {
+            k.only(0);
+            throw new Trouble(What.SEALED_OTHERWISE);
+        }
+        take(k, d);
     }
 
     /** Get the one that the computer told of when it connected this phone.  The first one is that of the device's list
-     * instead, if that is newer: the computer may have been left behind. */
-    public void fetchPaired(Device d, boolean otherSeed) throws IOException, Trouble, Device.Refusal {
-        if (!hasKey()) {
+     * instead, if that is newer: the computer may have been left behind.  If the device's key does not open its list, a
+     * passphrase may have been mistyped just now, and the person has to say `over` to go on without that list. */
+    public void fetchPaired(Device d, boolean otherSeed, boolean over) throws IOException, Trouble, Device.Refusal {
+        if (!hasKey() && !over) {
             byte[] raw = {};
             try {
                 raw = d.getList(null).raw;
@@ -341,10 +581,14 @@ public final class Keep {
             }
             byte[] there = raw;
             int g = Sites.carriedGeneration(raw);
+            if (g < 0 && raw.length > 0) throw new Trouble(What.OTHER_LIST);
             if (g >= wanted || g >= 0 && wanted > STEP) {
-                Given k = ask(d, g, otherSeed);
-                if (k.opens(key -> Sites.carried(there, key)) || g == wanted && wanted <= STEP) take(k);
-                else k.only(0);
+                Given k = ask(d, g, otherSeed, () -> { });
+                if (!k.opens(key -> Sites.carried(there, key))) {
+                    k.only(0);
+                    throw new Trouble(What.OTHER_LIST);
+                }
+                take(k, d);
             }
         }
         // from here on the code is believed, but nobody can use up all the numbers with one
@@ -352,7 +596,7 @@ public final class Keep {
             if (!hasKey()) throw new Trouble(What.TOO_FAR);
             wanted = generation;
         }
-        if (missing() >= 0) take(ask(d, wanted, otherSeed));
+        if (missing() >= 0) take(ask(d, wanted, otherSeed, () -> { }), d);
     }
 
     /** Whether a key came that is not in what was last kept. */
@@ -375,67 +619,57 @@ public final class Keep {
         }
     }
 
-    /** Whether the device's list was damaged the last time, and this one took its place. */
-    public boolean damaged() { return damaged; }
-
     /** Make this list and the one the device carries the same.  How many sites here that adds or changes.  `asking`
-     * hears when the person has to approve an everyday key that the device's list is sealed with. */
-    public int sync(Device d, boolean otherSeed, Runnable asking) throws IOException, Trouble, Device.Refusal {
-        damaged = false;
+     * hears when the person has to approve an everyday key that the device's list is sealed with.  One that does not open
+     * stays where it is, until the person says with `over` that this phone's should take its place. */
+    public int sync(Device d, boolean otherSeed, boolean over, Runnable asking) throws IOException, Trouble, Device.Refusal {
         try {
             int[] n = {0};
-            for (int tries = 0; !trySync(d, otherSeed, asking, n); tries++)
+            for (int tries = 0; !trySync(d, otherSeed, over, asking, n); tries++)
                 if (tries == 1) throw new Trouble(What.BAD_ANSWER);
             return n[0];
         } catch (Trouble t) {
             if (t.what == What.OLD_SOFTWARE) synced = synced.but(Synced.State.OLD_SOFTWARE);
             if (t.what == What.NEWER_APP) synced = synced.but(Synced.State.NEWER_APP);
             if (t.what == What.TOO_LONG) synced = synced.but(Synced.State.TOO_LONG);
+            if (t.what == What.OTHER_LIST) synced = synced.but(Synced.State.CHANGED);
             throw t;
         }
     }
 
     /** False if the device got another list meanwhile. */
-    private boolean trySync(Device d, boolean otherSeed, Runnable asking, int[] n) throws IOException, Trouble,
-        Device.Refusal {
+    private boolean trySync(Device d, boolean otherSeed, boolean over, Runnable asking, int[] n) throws IOException,
+        Trouble, Device.Refusal {
         startEmpty();
         Device.Carried there = d.getList(synced.isOf(sealedList()) ? synced.device : null);
         byte[] hash = there.hash;
         if (there.raw != null) {
-            int g = Sites.carriedGeneration(there.raw);
+            int g = over ? -1 : Sites.carriedGeneration(there.raw);
             if (g > generation + STEP) g = -1;      // no key is so far ahead: somebody wants the numbers used up
-            boolean gone = false;                   // of a key that nobody has any more
-            if (g > generation || g >= 0 && sites.gone(g, 1).isEmpty() && !keys.containsKey(g)) {
-                asking.run();
+            // nothing is in it that is not here
+            boolean known = over || there.raw.length == 0 || Arrays.equals(there.hash, synced.device);
+            Opener list = key -> Sites.carried(there.raw, key);
+            if (g >= 0 && !known && !fits(keys(g), list)) {
                 try {
-                    Given k = ask(d, g, otherSeed);
+                    Given k = ask(d, g, otherSeed, asking);
                     // anybody the device was unlocked for can have put it there: its number counts if the key opens it
-                    if (k.opens(key -> Sites.carried(there.raw, key))) take(k);
+                    if (k.opens(list)) take(k, d);
                     else k.only(0);
-                } catch (Trouble t) {
-                    if (t.what != What.KEY_GONE) throw t;
-                    gone = true;
+                } catch (Trouble t) {       // of a key that nobody has any more, or of none
+                    if (t.what != What.SEED_REPLACED && t.what != What.SEALED_OTHERWISE) throw t;
                 }
-            } else if (g >= 0 && !keys.containsKey(g)) {
-                gone = true;
             }
             Sites theirs = null;
-            if (keys.containsKey(g)) {
-                try {
-                    theirs = fitted(keys.get(g), key -> Sites.carried(there.raw, key));
-                } catch (Trouble t) {
-                    if (t.what == What.NEWER_LIST) throw new Trouble(What.NEWER_APP);
-                }
+            try {
+                if (g >= 0) theirs = opened(keys(g), list);
+            } catch (Trouble t) {
+                if (t.what == What.NEWER_LIST) throw new Trouble(What.NEWER_APP);
             }
-            damaged |= theirs == null && !gone && there.raw.length > 0;
-            if (theirs != null) {
-                int came = sites.merge(theirs, g < generation);
-                sealedList();       // which has to work before the device's is replaced
-                n[0] += came;
-            }
+            if (theirs == null && !known) throw new Trouble(What.OTHER_LIST);
+            if (theirs != null) n[0] += merge(theirs, g < generation, d);
             if (theirs == null ? !sites.isEmpty() || there.raw.length > 0
                 : g != generation || !Arrays.equals(sites.text(), theirs.text())) {
-                List<Branch> key = keys.get(generation);
+                List<Branch> key = key();
                 byte[] ours = sites.carry(key, generation);
                 if (ours.length > Device.LIST_MAX) throw new Trouble(What.TOO_LONG);
                 check(sites.text(), () -> Sites.carried(ours, key));
@@ -447,17 +681,27 @@ public final class Keep {
         return true;
     }
 
-    /** A device-only password. */
+    private synchronized int merge(Sites theirs, boolean earlier, Device d) throws Trouble {
+        if (d.isStopped()) throw new Trouble(What.CANCELLED);
+        int came = sites.take(theirs, earlier);
+        sealedList();       // which has to work before the device's is replaced
+        return came;
+    }
+
+    /** A device-only password.  The device makes it from the seeds it has, or with every old seed it still keeps in its
+     * place.  If the password was made from neither, it would be another one. */
     public String devicePassword(Device d, Sites.Entry e, boolean before) throws IOException, Trouble, Device.Refusal {
-        Sites.How how = before ? e.before : e.now;
+        return devicePassword(d, e.site, before ? e.before : e.now);
+    }
+
+    public String devicePassword(Device d, String site, Sites.How how) throws IOException, Trouble, Device.Refusal {
         Device.Marks marks = d.marks();
-        Seeds seen = compare(marks);
-        if (seen != Seeds.SAME && seen != Seeds.MORE) throw new Trouble(What.SEED_REPLACED);
-        // it uses every old seed it has, so they have to be those that were replaced since
-        Set<Long> old = new HashSet<>(marks.old.keySet()), gone = sites.gone(how.generation, how.seeds);
-        old.removeIf(slot -> slot > how.seeds);
-        if (how.old && (old.isEmpty() || !gone.isEmpty() && !old.equals(gone))) throw new Trouble(What.KEY_GONE);
-        byte[] key = d.passwordKey(e.site, how.number, how.old, how.seeds);
+        List<byte[]> replaced = new ArrayList<>(marks.now);
+        marks.old.forEach((slot, mark) -> { if (slot > 0 && slot <= replaced.size()) replaced.set((int) (slot - 1), mark); });
+        boolean old = !made(how, marks.now);
+        if (old && !made(how, replaced))
+            throw new Trouble(compare(marks) == Seeds.OTHER ? What.SEED_REPLACED : What.KEY_GONE);
+        byte[] key = d.passwordKey(site, how.number, old, how.seeds);
         try {
             return Passwords.write(key, how.style);
         } finally {

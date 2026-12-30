@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The desktop app for Linux on x86-64, as a folder with an installer and as a .deb.
 #   build.sh OUT [FIRMWARE.zip]     FIRMWARE.zip: the software for the board that the app installs (desktop/bundle.py)
-# It holds this code, the signing library, and Qt from the wheels named in qt.txt, less what the window does not use.
-# Python itself and OpenSSL are the system's.  QT=DIR takes Qt from a folder it is installed in, and downloads nothing.
+# It holds this code, the libraries for signing and for reading QR codes, and Qt from the wheels named in qt.txt, less
+# what the window does not use.  Python itself and OpenSSL are the system's.  QT=DIR takes Qt from a folder it is installed in, and downloads nothing.
 set -euo pipefail
 umask 022
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,6 +21,7 @@ for part in authority browser desktop inbox; do
     (cd "$ROOT/host" && find $part -type f -not -path '*/__pycache__/*' -print0 | xargs -0 cp --parents -t "$APP/host")
 done
 cp "$ROOT/phone/assets/public_suffix_list.dat" "$APP/phone/assets/"
+ln -s ../../../phone/assets/public_suffix_list.dat "$APP/host/browser/passkeys/"
 cp "$ROOT/phone/res/font/inter.ttf" "$APP/phone/res/font/"
 rm -rf "$APP/host/desktop/firmware"
 if [ -n "$FIRMWARE" ]; then
@@ -29,6 +30,8 @@ if [ -n "$FIRMWARE" ]; then
 fi
 "$ROOT/host/curve/build.sh" "$APP/host/build"
 strip "$APP/host/build/libcurve.so"
+"$ROOT/host/qr/build.sh" "$WORK/qr"         # reads a copy of the list from a photo
+strip -o "$APP/host/build/libqrhost.so" "$WORK/qr/libqrhost.so"
 
 # Qt
 if [ -n "${QT:-}" ]; then
@@ -52,6 +55,8 @@ cp "$ROOT/COPYING" "$APP/licenses/allodial-key.txt"
 cp "$ROOT/LICENSE" "$APP/licenses/jade.txt"
 cp "$ROOT/phone/inter-LICENSE.txt" "$APP/licenses/inter.txt"
 cp "$ROOT/components/libwally-core/upstream/src/secp256k1/COPYING" "$APP/licenses/secp256k1.txt"
+cp "$ROOT/components/k_quirc/LICENSE" "$APP/licenses/k_quirc.txt"
+cp "$ROOT/components/cUR/LICENSE" "$APP/licenses/cur.txt"
 cp "$HERE/qt-license.txt" "$APP/licenses/qt.txt"
 cp "$HERE/allodial-key" "$HERE/allodial-key.desktop" "$HERE/install.sh" "$APP/"
 cp "$ROOT/host/desktop/ui/logo.svg" "$APP/allodial-key.svg"

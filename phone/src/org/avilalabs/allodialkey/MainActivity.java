@@ -1,8 +1,8 @@
 package org.avilalabs.allodialkey;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.hardware.usb.UsbManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.security.keystore.UserNotAuthenticatedException;
@@ -23,7 +23,7 @@ import org.avilalabs.allodialkey.core.Trouble;
 import org.avilalabs.allodialkey.core.Trouble.What;
 
 /** The app's window: a stack of pages, and what they share. */
-public final class MainActivity extends Activity {
+public class MainActivity extends Front {
     private static final int SAVE = 1, OPEN = 2, CAMERA = 3;
     static final int FILL = 4;
     private final Deque<Page> pages = new ArrayDeque<>();
@@ -39,6 +39,10 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Extra.hear(getIntent());
+        if (plugged(getIntent())) {
+            finish();
+            return;
+        }
         root = new FrameLayout(this);
         Look.window(this, root);
         Vault.LOCKED.add(start);
@@ -49,7 +53,14 @@ public final class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         Extra.hear(i);
-        asked(i);
+        if (plugged(i)) moveTaskToBack(true);
+        else asked(i);
+    }
+
+    /** Android opens this app when a device is plugged in.  While another app has its question open here, the device is for
+     * that. */
+    private boolean plugged(Intent i) {
+        return UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(i.getAction()) && HandActivity.isThere();
     }
 
     /** A link on a site's page that asks the key to sign in.  Coming back from the list of recent apps gives it again. */
@@ -72,13 +83,21 @@ public final class MainActivity extends Activity {
             }
         };
         if (tabs != null) {
+            afterUnlock = ask;
             tab(0);         // whatever was open: the question comes to the front, and once only
+            if (tabs == null || afterUnlock == null) return;        // that locked the app, and it asks once it is open
+            afterUnlock = null;
             ask.run();
         } else if (Vault.exists(this)) {
             afterUnlock = ask;
         } else {
             pages.peek().note(getText(R.string.fill_not_set_up));
         }
+    }
+
+    @Override public void onWindowFocusChanged(boolean has) {
+        super.onWindowFocusChanged(has);
+        if (has) Clip.sweep(this);
     }
 
     @Override protected void onStart() {
@@ -119,8 +138,7 @@ public final class MainActivity extends Activity {
         tabs = null;
         if (ready) {
             Vault.keep.startEmpty();        // if the app was stopped before a list came
-            tabs = new Tab[] {new ListPage(this), new PhonePage(this)};
-            tab(0);
+            home();
         } else {
             go(!Vault.exists(this) ? new Pages.Start(this) : Vault.keep == null ? new Pages.Unlock(this)
                 : new Pages.FirstKey(this));
@@ -132,10 +150,23 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** Where everything begins once the phone has its key and is unlocked. */
+    void home() {
+        tabs = new Tab[] {new ListPage(this), new PhonePage(this)};
+        tab(0);
+    }
+
+    /** This page and nothing else. */
+    void only(Page p) {
+        clear();
+        go(p);
+    }
+
     int tab() { return tab; }
 
     void tab(int i) {
         clear();
+        if (tabs == null) return;       // a page that went locked the app
         tab = i;
         go(tabs[i]);
     }
@@ -196,6 +227,7 @@ public final class MainActivity extends Activity {
 
     /** Keep everything on the phone, asking who is there if that was longer ago than a minute. */
     void save(Page p, Runnable then) {
+        if (Vault.keep == null) return;     // locked while the phone asked who it is.  The page to unlock it is there already
         try {
             Vault.save(this);
         } catch (UserNotAuthenticatedException e) {
@@ -256,10 +288,10 @@ public final class MainActivity extends Activity {
         if (how != RESULT_OK || data == null || data.getData() == null) return;
         Uri at = data.getData();
         try {
-            if (what == SAVE && copy != null) {
-                try (OutputStream out = getContentResolver().openOutputStream(at, "wt")) { out.write(copy); }
-                copy = null;
-                pages.peek().note(getText(R.string.copy_saved));
+            if (what == SAVE) {
+                // Android may have stopped the app meanwhile, and the file is there already, with nothing in it
+                if (copy != null || Vault.keep != null) writeCopy(at);
+                else afterUnlock = () -> writeCopy(at);
             } else if (what == OPEN) {
                 byte[] raw = read(at);
                 Runnable take = () -> Take.list(this, pages.peek(), raw);
@@ -269,6 +301,19 @@ public final class MainActivity extends Activity {
         } catch (IOException | RuntimeException e) {
             pages.peek().trouble(new Trouble(What.FILE));
         }
+    }
+
+    private void writeCopy(Uri at) {
+        try {
+            if (copy == null) copy = Vault.keep.sealedList();
+            try (OutputStream out = getContentResolver().openOutputStream(at, "wt")) { out.write(copy); }
+            pages.peek().note(getText(R.string.copy_saved));
+        } catch (Trouble t) {
+            pages.peek().trouble(t);
+        } catch (IOException | RuntimeException e) {
+            pages.peek().trouble(new Trouble(What.FILE));
+        }
+        copy = null;
     }
 
     private byte[] read(Uri at) throws IOException {

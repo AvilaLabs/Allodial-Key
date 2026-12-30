@@ -71,6 +71,8 @@ PRE_TTL = 600
 TOKEN_TTL = 300
 TABLE_MAX = 10000
 BODY_MAX = 1 << 16
+SIGNUP_BODY_MAX = 1 << 19    # the hash-based signatures of up to 15 seeds, in a form
+PARKED_MAX = 1 << 26         # bytes of all answers that wait for their browser
 OWNER_BODY_MAX = 1 << 20     # the hash-based signatures of up to 15 seeds, twice for a move
 COOKIE = 'sid'
 PRE_COOKIE = 'pre'
@@ -180,11 +182,15 @@ class Site:
             del self.bound[key]
             return b['expires'] >= self.now()
 
-    def park(self, action: str, body: dict, state) -> str:
+    def park(self, action: str, body: dict, state, size: int = 0) -> str:
         token = os.urandom(16).hex()
         with self.lock:
-            self._put(self.tokens, token, {'action': action, 'body': body, 'state': state,
+            self._put(self.tokens, token, {'action': action, 'body': body, 'state': state, 'size': size,
                                            'expires': self.now() + TOKEN_TTL})
+            waiting = sum(t['size'] for t in self.tokens.values())
+            while waiting > PARKED_MAX:
+                largest = max(self.tokens, key=lambda k: self.tokens[k]['size'])     # the oldest of them
+                waiting -= self.tokens.pop(largest)['size']
         return token
 
     def take_token(self, token):
@@ -302,18 +308,14 @@ class _Handler(BaseHTTPRequestHandler):
         n = self.headers.get('Content-Length', '')
         if not (n.isascii() and n.isdigit() and int(n) <= OWNER_BODY_MAX):
             return self._json({'ok': False, 'error': 'bad length'})
-        try:
-            body = json.loads(self.rfile.read(int(n)))
-        except (ValueError, RecursionError):
-            body = None
-        self._json(self.site.rec.handle(name, body))
+        self._json(self.site.rec.handle(name, P.read_body(self.rfile.read(int(n)))))
 
-    def _form(self):
+    def _form(self, most: int = BODY_MAX):
         try:
             n = int(self.headers.get('Content-Length', ''))
         except ValueError:
             n = -1
-        if not 0 <= n <= BODY_MAX:
+        if not 0 <= n <= most:
             return None
         q = urllib.parse.parse_qs(self.rfile.read(n).decode('utf-8', 'replace'), keep_blank_values=True)
         return {k: v[0] for k, v in q.items()}
@@ -322,7 +324,7 @@ class _Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlsplit(self.path)
         if u.path in (P.PATH + 'replace', P.PATH + 'swap', P.PATH + 'move'):
             return self._owner(u.path[len(P.PATH):])
-        form = self._form()
+        form = self._form(SIGNUP_BODY_MAX if u.path in (RETURN_PREFIX + 'signup', RETURN_PREFIX + 'contact') else BODY_MAX)
         if form is None:
             return self._message(400, 'Refused', 'bad request')
         if u.path == '/signout':
@@ -353,15 +355,14 @@ class _Handler(BaseHTTPRequestHandler):
                       f'<p><a href="{link}">Approve it with your key</a></p>', h)
 
     def _return(self, action: str, form: dict):
-        """Park the answer; act only when the same browser comes back to /complete."""
-        try:
-            body = json.loads(form.get('body', ''))
-        except ValueError:
-            body = None
+        """Park the answer; act only when the same browser comes back to /complete.  The answer may be in the address here, so
+        the browser is sent on to one without it, and tells no other site of this one."""
+        quiet, text = {'Referrer-Policy': 'no-referrer'}, form.get('body', '')
+        body = P.read_body(text)
         if not isinstance(body, dict):
-            return self._message(400, 'Refused', 'no answer from your key')
-        token = self.site.park(action, body, None)
-        self._redirect('/complete?token=' + token)
+            return self._message(400, 'Refused', 'no answer from your key', headers=quiet)
+        token = self.site.park(action, body, None, len(text))
+        self._redirect('/complete?token=' + token, quiet)
 
     def _complete(self, parked):
         site = self.site

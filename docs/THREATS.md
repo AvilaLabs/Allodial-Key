@@ -24,8 +24,18 @@ key, and it stops accepting the old one. They can also make the passwords that c
 everyday key, and somebody who has your password to a site can usually change it, so change those as
 soon as you can. It's the same with a phone.
 
-Even from a locked laptop they can find out which sites you use the key with, since those files
-aren't encrypted. The list for your passwords is. A key could also end up on the disk if the app
+If you connect a phone to a computer that has the seed itself, the everyday key goes across in a code
+on the screen. Somebody could take a picture of it, or a camera in the room could. The code is
+encrypted with 12 characters that the computer only shows once the code is gone. There are 2^60 ways
+to choose them, and each try takes 300,000 rounds of HMAC-SHA512. One RTX 4090 does about 10,000 tries
+a second, going by a published benchmark, so on average it would take 1.8 million years. With a
+million of those cards it's close to two years, and about 7 TWh of electricity. If somebody
+could have seen both the code and the characters, they have the everyday key. The page has a button to
+make a new one.
+
+Even from a locked laptop they can find out which sites you use the key with, which Bluesky accounts
+you protect and what you called your other computers, since those files aren't encrypted. The list
+for your passwords is. A key could also end up on the disk if the app
 crashes, or if the system runs short of memory while the key is in use. Encrypting the whole disk
 covers both. If you told the app to keep its keys in plain files (`--store files`), then disk
 encryption is the only thing protecting them.
@@ -40,7 +50,8 @@ of your files, or an old backup.
 
 Say someone steals your device. They need the PIN to use it, and it erases itself after three wrong
 ones. It also won't check a PIN until it gets a secret that's stored on your computer or phone, so
-with only the device they can't even start guessing.
+with only the device they can't even start guessing. They can see how many computers and phones have
+such a secret, because the device names each one by a random number when somebody plugs it in.
 
 It's different if they take your computer too, and it was unlocked. Now they have the secret. The
 device still only gives them three tries, but someone who knows how could copy the contents of its
@@ -88,6 +99,12 @@ You do have to trust the software on the device. Every signature has a random nu
 dishonest software could use that to give away the seed a little at a time. When the owner signs,
 the computer helps choose the number, so it would notice. Passkeys don't allow for that.
 
+Look at the number too when you replace an everyday key. The device shows `generation: #g`, and it
+should be one more than the last, or up to 16 on a new computer. Malware could ask for #1000 instead. The
+number can only go up, and at 1023 it ends. If you approve that, the sites you already use refuse
+the new key, because they take at most 64 more at a time. Accounts you make after that start with that
+number, and there you can't replace the key many times more ([PROTOCOL.md](PROTOCOL.md) section 5).
+
 The device doesn't ask you about everything. It carries your encrypted list of sites from one
 computer to the next, and while it's unlocked, malware can erase that list or put back an old one.
 Your other computers bring back what they know the next time you plug it in.
@@ -133,10 +150,15 @@ by email, someone who gets into your email can get in anyway.
 There's a problem with sign-in links that we haven't solved. The link sends your browser to the app,
 at an address on your computer that's always the same. If you share the computer, somebody else's
 program could be waiting there and get the request. It can't sign it, but it can see where you're
-signing in, or show you a page of its own. The browser extension doesn't use that address, so it's
-the better choice on a shared computer. It does rely on the browser, and a browser that's been taken
-over could sign you in without asking. On a Mac, the app also can't tell when a request comes from
-another user, so read what it says before you approve it.
+signing in, or show you a page of its own. When a site or a program asks for an encryption key, it could
+also answer with one of its own, and it could then read what gets encrypted with it. The one who asks
+has to check for that ([PROTOCOL.md](PROTOCOL.md) section 12). The browser extension doesn't use that address, so it's
+the better choice on a shared computer. When the app opens a site for you, the address is also in
+the list of running programs for a moment, where other users of the computer can read it. The
+extension does rely on the browser, and a browser that's been taken over could sign you in without
+asking. If you use Allodial Suite, a program that you once gave its encryption key to can also ask for
+your list of sites, though not for the passwords ([PROTOCOL.md](PROTOCOL.md) section 13). On a Mac, the app also can't tell when a request comes from another user, so read what it
+says before you approve it.
 
 
 ## 7. Privacy
@@ -151,10 +173,16 @@ spread it over about a week and use a separate Tor route for each site. If the k
 don't have a week, so tell them all at once. Passwords have the same problem, since you change them
 by hand at each site.
 
+The everyday key has a number, which goes up by one when you replace it, and it's the same number at
+every site. Most people will be at a low one, so it doesn't say much, but if you've replaced yours
+eleven times, two sites could tell that by comparing.
+
 A site can also see how many seeds your account has and how many of them have to sign. If you use an
 unusual number, that makes you easier to recognize.
 
 Bluetooth is off unless you turn it on. While it's on, anyone nearby can tell that you have a
 device. A program on your computer can recognize your device while it's unlocked and ask whether a
-passkey was made by it, and a web page may be able to tell that the app is running. If you move your
+passkey was made by it, and a web page may be able to tell that the app is running. The browser
+extension for passkeys answers sites in the browser's own words, but it doesn't behave exactly like
+the browser, so a site that tries can probably tell that you have one. If you move your
 everyday key by QR code, it's shown on the screen, where a camera could pick it up.

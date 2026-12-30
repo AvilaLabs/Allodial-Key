@@ -11,11 +11,11 @@
     <string name="again">Try again</string>
     <string name="back">Back</string>
     <string name="go_on">Continue</string>
-    <string name="not_unlocked">It was not unlocked.</string>
+    <string name="not_unlocked">It wasn\'t unlocked.</string>
 
     <!-- connecting this phone -->
     <string name="start">Your passwords, on this phone</string>
-    <string name="start_text">Allodial Key has to be set up on a computer first. This phone then gets its part from the computer and from the device.</string>
+    <string name="start_text">If you have an Allodial Key device, it was set up on a computer. This phone then gets its part from the computer and from the device.</string>
     <string name="start_1">On the computer, open Allodial Key with the device plugged in. Choose Device, then Add a phone.</string>
     <string name="start_2">Approve it on the device. The computer then shows a code for this phone to read.</string>
     <string name="connect">Connect</string>
@@ -29,6 +29,55 @@
     <string name="first_key_3">The device then asks whether to give the everyday key. Approve it there.</string>
     <string name="first_key_why">The device gives this phone the everyday key and the list of sites.</string>
     <string name="scan_again">Scan the code again</string>
+
+    <!-- without a device -->
+    <string name="start_without">I have no device</string>
+    <string name="without">Without a device</string>
+    <string name="without_text">This phone gets your everyday key. With it you sign in at sites and make your passwords, as you would with a device.</string>
+    <string name="without_cannot">What this phone can\'t do then</string>
+    <string name="without_1">It can\'t make a new account at a site. You need the computer for that.</string>
+    <string name="without_2">It can\'t replace the everyday key when somebody else may have it. You do that on a computer, and may need the words of your seed there.</string>
+    <string name="without_3">It can\'t make a password that only a device can make.</string>
+    <string name="without_4">No device carries your list of sites to the computer and back. You do that with a code or a file.</string>
+    <string name="from_computer">My computer has the key</string>
+    <string name="from_computer_1">On the computer, open Allodial Key. On the Device page, choose Connect a phone.</string>
+    <string name="from_computer_2">Point this phone at the code that it shows.</string>
+    <string name="from_computer_3">When the code is gone, the computer shows 12 characters. Type them here.</string>
+    <string name="scan">Scan the code</string>
+    <string name="characters">Now the characters</string>
+    <string name="characters_text">Tell the computer that the phone has read the code. It then shows 12 characters. Type them here.</string>
+    <string name="characters_hint">12 letters and digits</string>
+    <string name="characters_busy">Opening it.</string>
+    <string name="characters_seen">If you think that somebody saw both the code and the characters, make a new everyday key on the computer.</string>
+    <string name="from_words">Enter the words of my seed</string>
+    <string name="words">The words of your seed</string>
+    <string name="words_text">Only do this if no computer has your key. Whoever sees these words can take every account for good. The phone makes the everyday key from them and then forgets them. If your seed has a passphrase too, this doesn\'t work.</string>
+    <string name="words_again">This needs an earlier everyday key, and only the words of your seed can bring it back. The phone forgets them again after that.</string>
+    <string name="words_number">Word %1$d: %2$s</string>
+    <string name="words_back">Take the last one back</string>
+    <string name="used">Is this key in use somewhere?</string>
+    <string name="used_text">The words don\'t say how often you\'ve replaced the everyday key. If this phone guesses wrong, it makes other passwords and no site knows it.</string>
+    <string name="used_no">No, nowhere yet</string>
+    <string name="used_yes">Yes, on a computer I have</string>
+    <string name="used_lost">Yes, but I don\'t have that computer any more</string>
+    <string name="no_device">Your list of sites</string>
+    <string name="no_device_text">This phone has no device to carry the list. To bring changes from the computer, take a new code from it. To take changes there, save a copy below and open it on the computer.</string>
+    <string name="new_code">Take a new code</string>
+    <string name="connect_device">Connect a device</string>
+    <string name="connect_device_text">Do this once you have a device and have moved to it on the computer. You keep your list.</string>
+    <string name="ready_1_without">Tap Copy beside a site, then paste.</string>
+    <string name="ready_4">Save your list</string>
+    <string name="ready_4_text">No device keeps a copy of it. Save one from time to time, under This phone.</string>
+
+    <!-- setting up a device from this phone -->
+    <string name="new_device">Set up a new device</string>
+    <string name="new_device_text">The device needs to have the Allodial Key software on it already. If it doesn\'t, use a computer to put it there.</string>
+    <string name="new_device_1">Have paper and a pen ready. Plug the device into this phone.</string>
+    <string name="new_device_2">The device shows the words of a new seed. Write them down in order, then choose a PIN on it.</string>
+    <string name="new_device_3">It then asks whether to give this phone the everyday key. Approve it there.</string>
+    <string name="new_device_why">The seed is made on the device and stays there. This phone never sees it.</string>
+    <string name="new_words">Follow the device. Write its words on paper.</string>
+    <string name="new_pin">Choose a PIN on the device and enter it twice.</string>
 
     <!-- the camera -->
     <string name="scan_none">Nothing read yet.</string>
@@ -52,16 +101,17 @@
     <string name="key_earlier">This list was sealed with an earlier everyday key. The device can give it once more.</string>
     <string name="key_for_password">This password was made with an earlier everyday key. The device can give it once more.</string>
     <string name="seed_on_purpose">The seed is new on purpose</string>
+    <string name="list_over">Go on without that list</string>
 
     <!-- unlocking -->
     <string name="locked">Locked</string>
-    <string name="locked_text">Allodial Key locks itself after a minute in the background.</string>
+    <string name="locked_text">Allodial Key locks after a minute in the background.</string>
     <string name="unlock">Unlock</string>
     <string name="unlock_open">Unlock your passwords.</string>
-    <string name="unlock_keep">Unlock once more to keep the change.</string>
-    <string name="lost">What this phone keeps cannot be opened</string>
-    <string name="lost_text">Starting over removes the list, the everyday key and the unlock secret from this phone. Nothing is lost on the computer or the device. Once this phone is connected again, the list on the device brings the sites back.</string>
-    <string name="lost_more">Sites added or changed here since the last sync are lost, and so is what was said about which app belongs to which site.</string>
+    <string name="unlock_keep">Unlock again to save the change.</string>
+    <string name="lost">Your list can\'t be opened</string>
+    <string name="lost_text">Starting over removes the list, the everyday key and the unlock secret from this phone. Nothing is lost on the computer or the device. When you connect this phone again, you get your sites back from the device.</string>
+    <string name="lost_more">You\'ll lose sites you added or changed here since the last sync, and which app belongs to which site.</string>
     <string name="start_over">Start over</string>
 
     <!-- once it is set up -->
@@ -76,50 +126,76 @@
 
     <!-- a site asks the key to sign in -->
     <string name="sign_in">Sign in to %1$s?</string>
-    <string name="sign_in_text">The everyday key on this phone signs. The device is not needed.</string>
+    <string name="sign_in_text">This phone signs you in with its everyday key. You don\'t need the device.</string>
     <string name="sign_in_yes">Sign in</string>
-    <string name="sign_in_back">Then back to %1$s.</string>
-    <string name="sign_in_which">Which browser is it for?</string>
-    <string name="sign_in_which_text">Pick the one the site is open in.</string>
+    <string name="sign_in_back">You\'ll go back to %1$s afterwards.</string>
+    <string name="sign_in_which">Which browser is the site open in?</string>
+    <string name="sign_in_which_text">You\'ll be signed in there.</string>
+
+    <!-- another app of ours asks for something -->
+    <string name="hand_key">Give %1$s its key?</string>
+    <string name="hand_key_text">It encrypts your files with that key before they leave the phone. It can\'t sign you in anywhere with it or make your passwords.</string>
+    <string name="hand_key_more">The app can open those files until you replace the everyday key, and what it encrypted before stays open to it.</string>
+    <string name="hand_give">Give it</string>
+    <string name="sign_in_no">No</string>
+    <string name="hand_earlier">It also needs an earlier key, to open older files, and this phone doesn\'t have that one.</string>
+    <string name="hand_get_device">Get it from the device</string>
+    <string name="hand_get_words">Get it from the words of my seed</string>
+    <string name="hand_without">Give it the others</string>
+    <string name="hand_earlier_why">The device can make the earlier key once more.</string>
+    <string name="hand_device">%1$s needs your device</string>
+    <string name="hand_watch">It asks for the public keys of your conversations. With them it can work out your public key for each contact, and sign nothing.</string>
+    <string name="hand_everyday">It asks for the everyday key of your conversations, which writes and reads your messages. Your everyday key for sites and passwords is another one.</string>
+    <string name="hand_seal">It asks for the key that opens the old messages you keep.</string>
+    <string name="hand_replace">It wants to tell %1$s about your new everyday key for messages. The phone of %1$s will trust this phone from now on, and no longer the old one.</string>
+    <string name="hand_replace_number">Number of the new key: %1$d</string>
+    <string name="hand_prove">It wants to prove to %1$s that it\'s you. %1$s can show the proof to others.</string>
+    <string name="hand_about">About: %1$s</string>
+    <string name="hand_code">Code: %1$s</string>
+    <string name="hand_context">On the device this contact is called %1$s.</string>
+    <string name="hand_lock">It asks for the key of the file \u201c%1$s\u201d. With it this phone can open the file. A key that was given out once can\'t be taken back.</string>
+    <string name="hand_no_device">Only a device can do this, and this phone isn\'t connected to one. Go back and enter the words of your key in that app.</string>
+    <string name="hand_why">The app that asked gets only what you approve on the device.</string>
+    <string name="hand_approve">The device shows what it is about. Read it and approve it there.</string>
+    <string name="hand_bad">That can\'t be done here</string>
 
     <!-- the list -->
     <string name="passwords">Passwords</string>
-    <string name="passwords_text">Tap a site to see its password, or copy it straight away.</string>
-    <string name="none">There are no sites yet. Add one here, or add it on the computer and sync.</string>
+    <string name="passwords_text">Tap a site to see its password, or copy it from here.</string>
+    <string name="none">No sites yet. Add one here, or add it on the computer and sync.</string>
     <string name="copied_short">Copied</string>
     <string name="copy_of">Copy the password of %1$s</string>
-    <string name="card">Fill passwords in</string>
-    <string name="card_text">Android can offer the right password in apps and in Chrome, so nothing has to be copied.</string>
+    <string name="card">Fill in passwords automatically</string>
+    <string name="card_text">Android can offer the right password in apps and in Chrome, so you don\'t have to copy it.</string>
     <string name="not_now">Not now</string>
     <string name="sync">Sync</string>
     <string name="synced_never">Not synced with the device yet.</string>
-    <string name="synced_same">Same list as on the device.</string>
-    <string name="synced_nothing">Synced. There was nothing new for this phone.</string>
-    <string name="synced_damaged">The list on the device was damaged. The one here has taken its place.</string>
-    <string name="synced_changed">The device does not have the latest changes yet.</string>
+    <string name="synced_same">Up to date with the device.</string>
+    <string name="synced_nothing">Synced. Nothing had changed.</string>
+    <string name="synced_changed">The device doesn\'t have your latest changes yet.</string>
     <string name="find">Find a site</string>
     <string name="add_short">Add</string>
     <string name="being_changed">being changed</string>
     <string name="to_change">to change</string>
     <string name="device_only">device only</string>
     <plurals name="old">
-        <item quantity="one">One site still has a password from a key that was replaced.</item>
-        <item quantity="other">%1$d sites still have a password from a key that was replaced.</item>
+        <item quantity="one">One site still has a password from a key you replaced.</item>
+        <item quantity="other">%1$d sites still have a password from a key you replaced.</item>
     </plurals>
     <plurals name="list_taken">
-        <item quantity="one">One site was added or brought up to date.</item>
-        <item quantity="other">%1$d sites were added or brought up to date.</item>
+        <item quantity="one">One site was added or updated.</item>
+        <item quantity="other">%1$d sites were added or updated.</item>
     </plurals>
     <string name="list_known">Nothing in it was new.</string>
 
     <!-- adding a site -->
     <string name="add">Add a site</string>
-    <string name="site_hint">The site, such as shop.example</string>
-    <string name="login_hint">Signs in as (optional)</string>
+    <string name="site_hint">The site\'s address, such as shop.example</string>
+    <string name="login_hint">Your username or email there (optional)</string>
     <string name="device_only_ask">Make it device only</string>
-    <string name="device_only_text">For a bank and the like. The device then has to be plugged in and approve each time.</string>
+    <string name="device_only_text">Good for a bank. You\'ll have to plug the device in and approve it each time.</string>
     <string name="add_it">Add</string>
-    <string name="added">Added. Set this password at the site.</string>
+    <string name="added">Added. Now set this password at the site.</string>
 
     <!-- a site -->
     <string name="covered" translatable="false">••••••••••••</string>
@@ -129,110 +205,134 @@
     <string name="hide">Hide</string>
     <string name="copy">Copy</string>
     <string name="device_only_here">Device only</string>
-    <string name="old_text">This password comes from a key that was replaced. Give the site a new one.</string>
+    <string name="old_text">This password was made with a key you\'ve since replaced. Change it at the site.</string>
     <string name="change">Change password</string>
-    <string name="change_text">Set the new password at the site, where it may ask for the old one too. Then come back and say it is done.</string>
+    <string name="change_text">Set the new password at the site. It may ask for the old one too. Then come back here and confirm. If you changed it on a computer already, just say which one the site has.</string>
     <string name="old_one">Old</string>
     <string name="new_one">New</string>
-    <string name="change_done">The site has the new one</string>
+    <string name="change_done">I changed it at the site</string>
     <string name="change_undo">Keep the old one</string>
+    <string name="does_not_work">It doesn\'t work</string>
+    <string name="neither_works">Neither works</string>
+    <string name="tries_text">These are the other passwords this site could have, the likeliest first. Try them one at a time, because a site may lock you out after too many wrong ones. The app doesn\'t try any by itself. If none of them works, have the site reset your password and choose Change password here.</string>
+    <string name="try_number">%1$d</string>
+    <string name="try_device">%1$d, device only</string>
+    <string name="try_worked">This one worked</string>
+    <string name="tries_more">Show more</string>
+    <string name="tries_close">Close</string>
     <string name="make_device">Make it device only</string>
-    <string name="make_here">Make it on this phone</string>
-    <string name="refused">The site refuses it</string>
-    <string name="style_text">Some sites have rules of their own. Pick a kind that this one takes.</string>
+    <string name="make_here">Make it on this phone instead</string>
+    <string name="refused">The site won\'t accept it</string>
+    <string name="style_text">Some sites have their own rules for passwords. Pick a kind this one accepts.</string>
     <string name="style_long">20 characters, with dashes</string>
     <string name="style_plain">16 letters and digits</string>
-    <string name="style_symbol">16 with a symbol</string>
+    <string name="style_symbol">16 characters with a symbol</string>
     <string name="remove">Remove</string>
     <string name="remove_sure">Remove it from the list?</string>
     <string name="removed">%1$s is removed.</string>
 
     <!-- this phone -->
     <string name="this_phone">This phone</string>
-    <string name="sync_text">The device carries the list between this phone and the computer. Plug it in here after a change, then into the computer, or the other way round.</string>
+    <string name="sync_text">The device carries your list between this phone and the computer. After a change here, sync, then plug the device into the computer. It works the other way round too.</string>
     <string name="synced_today">Last synced today at %1$s.</string>
     <string name="synced_on">Last synced on %1$s at %2$s.</string>
     <string name="copy_saved">The copy is saved.</string>
     <string name="filling">Filling in</string>
-    <string name="filling_off">Android can offer these passwords in apps, and in Chrome.</string>
-    <string name="filling_on">Android offers these passwords in apps, and in Chrome. This app has to be unlocked for it, unless that was done within the last minute.</string>
+    <string name="filling_off">Android can offer your passwords in apps and in Chrome.</string>
+    <string name="filling_on">Android offers your passwords in apps and in Chrome. You unlock this app first, unless you did in the last minute.</string>
     <string name="chrome">How to turn it on in Chrome</string>
-    <string name="chrome_text">Chrome has to be told too.</string>
+    <string name="chrome_text">You have to turn it on in Chrome as well.</string>
     <string name="chrome_1">In Chrome, open the menu, then Settings.</string>
     <string name="chrome_2">Choose Autofill services.</string>
     <string name="chrome_3">Choose Autofill using another service.</string>
     <string name="chrome_restart">Chrome may ask to restart.</string>
-    <string name="filling_none">This phone cannot fill in passwords.</string>
+    <string name="filling_none">This phone can\'t fill in passwords.</string>
     <string name="filling_turn_on">Turn it on</string>
     <string name="app_forget">Forget</string>
     <string name="app_forget_said">Forget that %1$s belongs to %2$s</string>
     <string name="everyday">Everyday key</string>
-    <string name="everyday_text">Number %1$d is on this phone. It makes every password here that is not device only.</string>
-    <string name="everyday_lost">If the phone is lost, replace that key on the computer.</string>
+    <string name="everyday_text">This phone has number %1$d. It makes all of your passwords except the device only ones.</string>
+    <string name="everyday_lost">If you lose the phone, replace this key on the computer.</string>
     <string name="copies">Copies</string>
-    <string name="copies_text">A copy of the list, for keeping. It is sealed and holds no passwords.</string>
+    <string name="copies_text">A backup of your list of sites. It\'s encrypted and has no passwords in it.</string>
     <string name="save_copy">Save a copy</string>
     <string name="open_copy">Open a copy</string>
     <string name="connection">Connection</string>
     <string name="connect_again">Connect again</string>
-    <string name="connect_again_text">For when the device was set up anew, or no longer knows this phone. The list stays.</string>
+    <string name="connect_again_text">Use this if the device was set up again or doesn\'t recognize this phone. You keep your list.</string>
     <string name="forget">Forget everything on this phone</string>
     <string name="forget_text">This removes the list, the everyday key and the unlock secret from this phone. The device and the computer keep theirs.</string>
-    <string name="forget_more">Sites added or changed here since the last sync are lost, unless a copy was saved.</string>
+    <string name="forget_more">You\'ll lose sites you added or changed here since the last sync, unless you saved a copy.</string>
     <string name="forget_yes">Forget everything</string>
 
     <!-- help -->
     <string name="help_1">What is this app for?</string>
-    <string name="help_1_text">It makes the passwords of the sites in the list, shows them, copies them and fills them in. It also signs in with the key at sites that take one. Setting up the device, replacing keys and email are done on the computer.</string>
+    <string name="help_1_text">It makes the passwords for your sites, and you can see them, copy them or have them filled in. It can also sign you in at sites that take your key. You set up the device, replace keys and read email on the computer.</string>
     <string name="help_2">Does the device have to be plugged in?</string>
-    <string name="help_2_text">Not for most passwords. It is needed for sites marked device only, and to sync.</string>
+    <string name="help_2_text">Not for most passwords. You need it for sites marked device only, and to sync.</string>
     <string name="help_3">What does device only mean?</string>
-    <string name="help_3_text">The device makes that password itself, and only after an approval on its screen. For a bank and the like.</string>
+    <string name="help_3_text">Only the device can make that password, and you approve it on its screen. It\'s good for a bank.</string>
     <string name="help_4">How does a change get to the computer?</string>
-    <string name="help_4_text">The device carries it. Plug it in here and choose Sync, then plug it into the computer with Allodial Key open there.</string>
+    <string name="help_4_text">The device carries it. Plug it in here and tap Sync, then plug it into the computer with Allodial Key open.</string>
     <string name="help_5">Where are the passwords kept?</string>
-    <string name="help_5_text">Nowhere. Each is made from the everyday key when it is needed. Only the list of sites is kept, sealed.</string>
+    <string name="help_5_text">They aren\'t kept. The everyday key makes each one again when you need it. The phone only keeps your list of sites, encrypted.</string>
     <string name="help_6">What if this phone is lost?</string>
-    <string name="help_6_text">Its screen lock protects what is on it. On the computer, replace the everyday key and remove this phone, then change the passwords the list marks.</string>
+    <string name="help_6_text">Whoever has it still needs to get past the screen lock. On the computer, replace the everyday key and remove this phone. Then change the passwords that the list marks.</string>
     <string name="help_7">Can this app go online?</string>
-    <string name="help_7_text">No. It has no permission to use the internet.</string>
+    <string name="help_7_text">No. It doesn\'t have permission to use the internet.</string>
 
     <!-- filling in, over another app -->
     <string name="fill_from">Fill in from Allodial Key</string>
     <string name="fill_app">Password</string>
-    <string name="fill_page">This is the site the browser is at.</string>
+    <string name="fill_page">This is the site your browser is on.</string>
     <string name="fill_into">For the app %1$s.</string>
     <string name="fill_as">Fill in %1$s</string>
     <string name="fill_old">Fill in %1$s, the old password</string>
     <string name="fill_new">Fill in %1$s, the new password</string>
-    <string name="fill_device">The password of %1$s is device only. Copy it in Allodial Key.</string>
+    <string name="fill_device">The password for %1$s is device only. Copy it in Allodial Key.</string>
     <string name="fill_open">Open Allodial Key</string>
-    <string name="fill_none">No site in the list fits</string>
-    <string name="fill_none_page">The page is at %1$s.</string>
+    <string name="fill_none">No site in your list matches</string>
+    <string name="fill_none_page">You\'re on %1$s.</string>
     <string name="fill_none_app">The app is %1$s.</string>
-    <string name="fill_pick">Which site is this app of?</string>
-    <string name="fill_pick_text">It gets the password of the site picked here, now and from now on. Any app can give itself any name, so pick only for one that surely belongs to the site.</string>
+    <string name="fill_pick">Which site is this app for?</string>
+    <string name="fill_pick_text">The app will get this site\'s password from now on. An app can call itself anything, so only pick a site if you\'re sure the app belongs to it.</string>
     <string name="fill_cannot">Nothing to fill in</string>
-    <string name="fill_browser">This app opens the pages of any site, and it does not say which one is in front. Copy the password in Allodial Key instead.</string>
-    <string name="fill_not_set_up">Allodial Key is not connected on this phone yet.</string>
+    <string name="fill_browser">This app can open any site, and Allodial Key can\'t be sure which one you\'re on. Copy the password from Allodial Key instead.</string>
+    <string name="fill_not_set_up">Allodial Key isn\'t connected on this phone yet.</string>
 
     <!-- what can go wrong: trouble_ and the names in core/Trouble.java -->
-    <string name="trouble_not_a_site">That is not the name of a site. It looks like shop.example.</string>
-    <string name="trouble_login_long">The name to sign in with can have 100 characters, and only ones that can be seen.</string>
-    <string name="trouble_in_list">That site is in the list already, with the same name to sign in with.</string>
+    <string name="trouble_not_a_site">That isn\'t a site\'s address. It should look like shop.example.</string>
+    <string name="trouble_login_long">A username can have up to 100 characters, and no invisible ones.</string>
+    <string name="trouble_in_list">You already have that site with the same username.</string>
     <string name="trouble_list_full">The list is full.</string>
-    <string name="trouble_too_many">That site has had all the passwords one site can have.</string>
-    <string name="trouble_changing">That password is being changed already.</string>
-    <string name="trouble_gone">There is no list on this phone, or the site is not in it any more.</string>
-    <string name="trouble_not_a_list">That is not a list of sites from Allodial Key.</string>
-    <string name="trouble_sealed_otherwise">That list was sealed by another device, or it is damaged.</string>
-    <string name="trouble_newer_list">That list has something in it this app does not know. The app may be too old for it.</string>
+    <string name="trouble_too_many">This site can\'t have any more new passwords.</string>
+    <string name="trouble_changing">You\'re already changing that password.</string>
+    <string name="trouble_gone">There\'s no list on this phone, or the site isn\'t in it any more.</string>
+    <string name="trouble_not_a_list">That isn\'t a list from Allodial Key.</string>
+    <string name="trouble_sealed_otherwise">That list belongs to another device, or it\'s damaged.</string>
+    <string name="trouble_newer_list">That list has something in it this app doesn\'t know. You may need a newer version of the app.</string>
     <string name="trouble_list_damaged">That list is damaged. Nothing was taken from it.</string>
     <string name="trouble_unreadable">The list could not be read back once it was sealed. The one from before was kept.</string>
     <string name="trouble_other_identity">That list belongs to another identity.</string>
     <string name="trouble_key_gone">That needs a key made from a seed that was replaced, and the device does not have it any more. Use the site\'s own way to reset the password.</string>
-    <string name="trouble_not_a_pairing">Those codes do not connect a phone. On the computer, choose Device, then Add a phone.</string>
+    <string name="trouble_not_a_pairing">Those codes do not connect a phone. On the computer, choose Device, then Add a phone. If the computer has the seed itself, choose Connect a phone.</string>
+    <string name="trouble_characters">Those aren\'t the characters for this code. Look at the computer once more. If they\'re gone there, start again with a new code.</string>
+    <string name="trouble_newer_code">That code is from a newer version of Allodial Key. Update this app.</string>
+    <string name="trouble_old_code">This phone has a newer everyday key than that computer. Nothing was taken from the code.</string>
+    <string name="trouble_other_code">That code is for another seed than the one this phone knows. Nothing was taken from it. To use the other key, forget everything on this phone first.</string>
+    <string name="trouble_words_missing">A seed has 12, 15, 18, 21 or 24 words.</string>
+    <string name="trouble_words_wrong">These words don\'t belong together. One of them is wrong, or two have changed places.</string>
+    <string name="trouble_words_other">These are the words of another seed than the one this phone knows.</string>
+    <string name="trouble_no_device">Only a device can do that, and this phone isn\'t connected to one.</string>
+    <string name="trouble_has_key">This device is already set up. To use it here, connect this phone with the computer. If you no longer need what is on it, erase it on the device first.</string>
     <string name="trouble_too_far">Those codes name an everyday key too far ahead of what this phone and the device have. Nothing was taken from them. On the computer, plug the device in and sync, then add the phone once more.</string>
+    <string name="trouble_not_for_this">The app asked for something that it may not have. Nothing was given to it.</string>
+    <string name="trouble_signers">The app counted on another number of seeds than your device needs for a signature. Nothing was signed.</string>
+    <string name="trouble_used_random">The app used a random number again that it had used for something else. Nothing was signed. Ask again in that app.</string>
+    <string name="trouble_old_number">This phone already had this key or a newer one signed for this contact. Nothing was signed now.</string>
+    <string name="trouble_bad_signature">The device signed something else than what this phone showed, or not in the way it has to. The signature was thrown away. If it happens again, the software on the device may not be ours.</string>
+    <string name="trouble_lock_seeds">This file was locked with seeds that the device doesn\'t have, or no longer has together. If one was replaced, the device needs to still have the old one.</string>
+    <string name="trouble_newer_ask">The app asked in a way that this one doesn\'t know. Update both apps.</string>
     <string name="trouble_not_a_link">A page asked for something this app does not understand. Nothing was signed.</string>
     <string name="trouble_elsewhere">Making an account and changing its contact address take the device. Do that on the computer.</string>
     <string name="trouble_no_browser">That browser could not be opened.</string>
@@ -254,12 +354,17 @@
     <string name="trouble_seed_replaced">A seed was replaced on the device, or this is another device. Do what the computer says about it first, then sync here again.</string>
     <string name="trouble_other_seed">This device has another seed than the one this phone knew. If a word or the passphrase was entered wrongly, set the device up again with the right ones. If the seed is new on purpose, continue, and the passwords made with the old one are marked for changing.</string>
     <string name="trouble_old_software">The device\'s software is too old to carry the list.</string>
-    <string name="trouble_newer_app">The list on the device is from a newer version of this app.</string>
+    <string name="trouble_newer_app">The list on the device is from a newer version of this app, so update this one.</string>
+    <string name="list_none_here">This phone has no list yet to put in its place. Sync at your computer first, then here again.</string>
+    <string name="list_over_why">If you go on, the list on this phone takes that one\'s place.</string>
     <string name="trouble_too_long">The list is too long for the device to carry.</string>
     <string name="trouble_later">The device takes no more changes to its list for now. Nothing is lost. Sync again in ten minutes.</string>
+    <string name="trouble_other_list">The device has a list of sites that doesn\'t open with its key. It may be from other seed words, or a word or the passphrase was entered wrongly on the device this time. If you use a passphrase, enter it again there.</string>
     <string name="trouble_not_synced">The list was not synced. %1$s</string>
     <string name="trouble_have_key">This phone has that key already.</string>
     <string name="trouble_no_screen_lock">This phone has no screen lock. The lock is what keeps the passwords safe if someone else picks the phone up, so turn one on in Android\'s settings first.</string>
+    <string name="covered_by">Something of another app is over this one. Close that first.</string>
+    <string name="fill_needs_key">This password was made with an earlier everyday key. Open Allodial Key and show the password there once. That brings the key back, and after that it can be filled in here.</string>
     <string name="trouble_key_lost">Android no longer has the key that sealed what this app kept. That happens when the screen lock of the phone is removed.</string>
     <string name="trouble_not_kept">It could not be kept on this phone. %1$s</string>
     <string name="trouble_file">That file could not be read or written.</string>

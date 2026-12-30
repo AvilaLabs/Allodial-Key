@@ -25,7 +25,7 @@ from authority import keys as K
 from authority import hashsig as hs
 from authority import passkeys as PK
 from authority import passwords as W
-from authority import screen
+from authority import locks, screen
 from authority.device import Device, DeviceError, OwnerSignature
 from authority.holder_store import HolderFile, HolderFileError, NotOurDevice, masked
 from authority.message import (MessageError, context_valid, message_hash, message_valid, verify, verify_owner_message,
@@ -214,6 +214,29 @@ class DeviceTests(unittest.TestCase):
         self.rpc_error('authority_get_password', {'site': 'a'}, BAD_PARAMETERS)
         self.assertEqual(self.dev.call('authority_get_password', dict(good, old=False))['key'],
                          W.device_key([SEED], 0, 'bank.example'))
+
+    def test_keys_of_locked_files_match_reference(self):
+        a, b = bytes(16), bytes(range(16))
+        given = set()
+        for w, name, file, label in [(0, 'program:allodial-suite', a, 'Taxes 2026.pdf'), (0, 'program:allodial-suite', b, 'Taxes 2026.pdf'),
+                                     (0, 'program:allodial-suite', a, 'Shopping list'), (0, 'program:other', a, 'Taxes 2026.pdf'),
+                                     (3, 'x' * 64, b, 'W' * 60), (MAXI, 'a', a, 'a')]:
+            with self.subTest(wallet=w, name=name, label=label):
+                key = self.dev.get_lock_key(name, file, label, w)
+                self.assertEqual(key, locks.file_key([SEED], w, name, file, label))
+                given.add(key)
+        self.assertEqual(len(given), 6)
+        good = {'name': 'program:allodial-suite', 'id': a, 'label': 'Taxes 2026.pdf'}
+        for bad in ({'name': 'Program'}, {'name': ''}, {'name': 'x' * 65}, {'name': 'a\0b'}, {'name': 7}, {'id': a[:15]}, {'id': a + b'x'},
+                    {'id': 'x' * 16}, {'id': None}, {'label': ''}, {'label': 'x' * 61}, {'label': ' x'}, {'label': 'a  b'}, {'label': 'a\nb'},
+                    {'label': 'a\0b'}, {'label': 'caf\u00e9'}, {'label': b'Taxes'}, {'old': True}, {'old': 1}, {'seeds': 0}, {'seeds': 2},
+                    {'wallet': 2**31}):
+            with self.subTest(bad=bad):
+                self.rpc_error('authority_get_lock', dict(good, **bad), BAD_PARAMETERS)
+        for left in good:
+            self.rpc_error('authority_get_lock', {k: v for k, v in good.items() if k != left}, BAD_PARAMETERS)
+        self.assertEqual(self.dev.call('authority_get_lock', dict(good, old=False, seeds=1))['key'],
+                         locks.file_key([SEED], 0, *good.values()))
 
     def test_generations_above_1023_refused(self):
         """Counters stay far below any ceiling a recognizer could be driven to (docs/PROTOCOL.md section 5)."""

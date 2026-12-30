@@ -8,14 +8,18 @@ public class Trouble extends Exception {
         NOT_A_LIST, SEALED_OTHERWISE, NEWER_LIST, OTHER_IDENTITY, KEY_GONE,
         LIST_DAMAGED, UNREADABLE,
         // codes from the computer
-        NOT_A_PAIRING, TOO_FAR,
+        NOT_A_PAIRING, TOO_FAR, CHARACTERS, NEWER_CODE, OLD_CODE, OTHER_CODE,
+        // the words of a seed
+        WORDS_MISSING, WORDS_WRONG, WORDS_OTHER, NO_DEVICE, HAS_KEY,
+        // another app of ours
+        NOT_FOR_THIS, NEWER_ASK, LOCK_SEEDS, SIGNERS, USED_RANDOM, OLD_NUMBER, BAD_SIGNATURE,
         // a link from a site
         NOT_A_LINK, ELSEWHERE, NO_BROWSER,
         // the device
         DAMAGED, BAD_ANSWER, REFUSED, STOPPED, LOCKED_ITSELF, NOT_OURS, NO_SECRET, NOT_UNLOCKED, NOT_SET_UP, SILENT,
         UNPLUGGED, CANCELLED, SEVERAL, USB_REFUSED, USB_STRANGE, SEED_REPLACED, OTHER_SEED, HAVE_KEY,
         // the list it carries
-        OLD_SOFTWARE, NEWER_APP, TOO_LONG, LATER, NOT_SYNCED,
+        OLD_SOFTWARE, NEWER_APP, TOO_LONG, LATER, NOT_SYNCED, OTHER_LIST,
         // the phone
         NO_SCREEN_LOCK, KEY_LOST, NOT_KEPT, FILE, CAMERA, INSIDE
     }
@@ -29,13 +33,16 @@ public class Trouble extends Exception {
         this.what = what;
     }
 
-    /** An everyday key that is not here, which the device can give. */
+    /** An everyday key that is not here, which the device may be able to give. */
     public static final class NeedsKey extends Trouble {
         public final int generation;
+        /** The password it is for.  Null if it is for a list. */
+        public final Sites.How how;
 
-        public NeedsKey(int generation) {
+        public NeedsKey(int generation, Sites.How how) {
             super(What.KEY_GONE, "generation " + generation);
             this.generation = generation;
+            this.how = how;
         }
     }
 }

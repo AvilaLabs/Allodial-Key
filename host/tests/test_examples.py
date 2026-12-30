@@ -11,14 +11,20 @@ import json
 import os
 import sys
 import unittest
+import urllib.parse
 
-from authority import hashsig
+from authority import aead
+from authority import asking as Q
+from authority import encryption as N
+from authority import hashsig, locks
 from authority import keys as K
 from authority import message as M
 from authority import passkeys as PK
 from authority import passwords as W
+from authority import plc
 from authority import protocol as P
-from authority.secp import schnorr_sign, xonly_pubkey
+from authority.secp import G, point_mul, schnorr_sign, ser_compressed, tagged_hash, xonly_pubkey
+from desktop import hot
 from tests import p256
 from tests.test_device import connect
 
@@ -28,6 +34,7 @@ LEGAL = 'legal winner thank year wave sausage worth useful legal winner thank ye
 ZOO = 'zoo ' * 11 + 'wrong'
 LONG = 'abandon ' * 23 + 'art'
 CONTEXT = 'shop.example'
+DID = 'did:plc:abcdefghijklmnopqrstuvwx'
 CHALLENGE = bytes(range(16))
 AUX, RANDOMIZER, SALT = bytes(32), bytes(16), bytes(range(16))      # fixed here so that signatures repeat; never fixed in use
 
@@ -50,9 +57,10 @@ def one_seed(words: str, passphrase: str, identity: int, generation: int, contex
 def account(words: list, threshold: int) -> dict:
     seeds = [K.bip39_seed(w) for w in words]
     pairs = [(K.owner_pubkey(s, 0, CONTEXT), K.owner_hash_key(s, 0, CONTEXT).public) for s in seeds]
-    secret = K.everyday_seckey_from_branches([K.everyday_branch(s, 0, 0) for s in seeds], CONTEXT)
+    branches = [K.everyday_branch(s, 0, 0) for s in seeds]
+    secret = K.everyday_seckey_from_branches(branches, CONTEXT)
     everyday, name = xonly_pubkey(secret), K.key_set(pairs, threshold)
-    x0 = P.chain_seed(secret, 1)
+    x0 = P.chain_seed(K.everyday_codes(branches, CONTEXT), 1)
     statements = {
         'sign_up': P.signup_statement(name, everyday, 0, CHALLENGE),
         'sign_in': P.signin_statement(CHALLENGE),
@@ -67,6 +75,25 @@ def account(words: list, threshold: int) -> dict:
         'statements': {k: {'text': s, 'hash': M.message_hash(CONTEXT, s).hex()} for k, s in statements.items()},
         'replace_hash': K.replace_hash(CONTEXT, 1, everyday).hex(),
     }
+
+
+def everyday_proofs(words: list, threshold: int) -> dict:
+    """docs/PROTOCOL.md section 2: what the new everyday key signs in the three requests that bring one.  The key set stays the
+    same here in the move, so that each depends on nothing but the seeds."""
+    seeds = [K.bip39_seed(w) for w in words]
+    name = K.key_set([(K.owner_pubkey(s, 0, CONTEXT), K.owner_hash_key(s, 0, CONTEXT).public) for s in seeds], threshold)
+    secret = K.everyday_seckey_from_branches([K.everyday_branch(s, 0, 1) for s in seeds], CONTEXT)
+    everyday = xonly_pubkey(secret)
+    sign_up, move = P.signup_statement(name, everyday, 1, CHALLENGE), P.move_statement(name, name, everyday, 1, 1)
+    owners = {'sign_up': M.message_hash(CONTEXT, sign_up), 'replace': K.replace_hash(CONTEXT, 1, everyday),
+              'move': M.message_hash(CONTEXT, move)}
+    out = {}
+    for k, h in owners.items():
+        proof = K.proof_hash(name, h)
+        out[k] = {'owners_sign': h.hex(), 'hash': proof.hex(), 'everyday_sig': schnorr_sign(proof, secret, AUX).hex()}
+    out['sign_up']['text'], out['move']['text'] = sign_up, move
+    return {'words': words, 'threshold': threshold, 'context': CONTEXT, 'challenge': CHALLENGE.hex(), 'generation': 1,
+            'account': name.hex(), 'everyday_key': everyday.hex(), **out}
 
 
 def password(words: list, identity: int, generation: int, site: str, number: int) -> dict:
@@ -90,6 +117,11 @@ def passkey(words: list, identity: int, site: str) -> dict:
             'private_key': key.to_bytes(32, 'big').hex(), 'public_key': p256.public(key).hex()}
 
 
+def public_account(words: list, identity: int, did: str) -> dict:
+    key = plc.secret([K.bip39_seed(w) for w in words], identity, did)
+    return {'words': words, 'identity': identity, 'did': did, 'private_key': key.hex(), 'public_key': plc.did_key(plc.public(key))}
+
+
 def signatures() -> dict:
     seed = K.bip39_seed(ABANDON)
     key, digest = K.owner_hash_key(seed, 0, CONTEXT), M.message_hash(CONTEXT, 'hello')
@@ -100,6 +132,64 @@ def signatures() -> dict:
         'owner_hash_key': key.public.hex(), 'randomizer': RANDOMIZER.hex(),
         'hash_signature': hashsig.sign(key, digest, RANDOMIZER).hex(),
     }
+
+
+def encryption_key(words: list, generation: int, name: str) -> dict:
+    """docs/PROTOCOL.md section 12, with fixed key pairs"""
+    keys = N.keys_for(name, [(generation, [K.everyday_branch(K.bip39_seed(w), 0, generation) for w in words])])
+    asks, ours = 5, 7
+    to = ser_compressed(point_mul(G, asks))
+    return {'words': words, 'identity': 0, 'name': name, 'keys': [[g, k.hex()] for g, k in keys],
+            'asks': {'private_key': asks.to_bytes(32, 'big').hex(), 'to': to.hex()}, 'answers': {'private_key': ours.to_bytes(32, 'big').hex()},
+            'answer': N.seal(to, name, keys, ours).hex()}
+
+
+def phone_answer(words: list, generation: int, origin: int) -> dict:
+    """docs/PROTOCOL.md section 14, what Allodial Drive gets on a phone, with fixed key pairs"""
+    seeds, name = [K.bip39_seed(w) for w in words], 'program:allodial-suite'
+    keys = N.keys_for(name, [(generation, [K.everyday_branch(s, 0, generation) for s in seeds])])
+    marks, asks, ours = [bytes.fromhex(hot.mark_of(s)) for s in seeds], 5, 7
+    to, at = ser_compressed(point_mul(G, asks)), ser_compressed(point_mul(G, ours))
+    shared = hashlib.sha256(ser_compressed(point_mul(G, asks * ours))).digest()
+    key = tagged_hash('authority/v0/key-answer-1', shared + to + at + name.encode())
+    plain = bytes([len(marks)]) + b''.join(m + bytes([origin]) for m in marks) + b''.join(g.to_bytes(4, 'big') + k for g, k in keys)
+    return {'words': words, 'generation': generation, 'marks': [m.hex() for m in marks], 'origin': origin, 'keys': [[g, k.hex()] for g, k in keys],
+            'asks': {'private_key': asks.to_bytes(32, 'big').hex(), 'to': to.hex()}, 'answers': {'private_key': ours.to_bytes(32, 'big').hex()},
+            'answer': (b'\1' + at + aead.encrypt(key, bytes(12), b'', plain)).hex()}
+
+
+def sites_request(words: list, generation: int) -> dict:
+    """docs/PROTOCOL.md section 13, with a fixed key pair, time, random part and nonce.  The list stands for any bytes: only the app
+    opens a real one."""
+    key = N.keys_for(Q.NAME, [(generation, [K.everyday_branch(K.bip39_seed(w), 0, generation) for w in words])])[0][1]
+    asks, ours, carried = 5, 7, b'AKL1' + bytes(range(32))
+    typed = {'site': 'shop.example', 'login': 'me@mail.example'}
+    to, about = ser_compressed(point_mul(G, asks)).hex(), Q.about(typed, key, bytes(range(12)))
+    begin = {'action': 'sites', 'context': Q.NAME, 'to': to, 'return': 'http://127.0.0.1:7391/'}
+    end = {'time': 1800000000, 'random': CHALLENGE.hex()}
+    shown = {'entries': [{'id': 'ab' * 8, 'site': 'shop.example', 'login': 'me@mail.example', 'kind': 'everyday', 'changed': 1800000000,
+                          'changing': False, 'old': False, 'passkey': False}], 'waiting': 0, 'unread': 0, 'damaged': 0}
+    queries = {'list': {**begin, 'list': Q.to_text(carried), **end}, 'entry': {**begin, 'list': '', **end, 'do': 'get', 'entry': 'ab' * 8},
+               'add': {**begin, 'list': '', **end, 'do': 'add', 'about': about}}
+    return {'words': words, 'generation': generation, 'encryption_key': key.hex(), 'ask': Q.key_of(key).hex(),
+            'asks': {'private_key': asks.to_bytes(32, 'big').hex(), 'to': to}, 'answers': {'private_key': ours.to_bytes(32, 'big').hex()},
+            'typed': typed, 'nonce': bytes(range(12)).hex(), 'about': about, 'carried': carried.hex(),
+            'queries': {k: Q.prove(urllib.parse.urlencode(q), key) for k, q in queries.items()},
+            'shown': shown, 'answer': Q.seal({'to': to, 'context': Q.NAME}, carried, shown, ours)}
+
+
+def locked_file(words: list, name: str, file: bytes, label: str) -> dict:
+    """docs/LOCKS.md, with fixed key pairs"""
+    asks, ours = 5, 7
+    to, key = ser_compressed(point_mul(G, asks)).hex(), locks.file_key([K.bip39_seed(w) for w in words], 0, name, file, label)
+    program = N.keys_for(name, [(0, [K.everyday_branch(K.bip39_seed(w), 0, 0) for w in words])])[0][1]
+    query = Q.prove(f'action=lock&context={name}&to={to}&return=http://127.0.0.1:7391/&id={file.hex()}'
+                         f'&label={Q.label(label, program, bytes(12))}&time=1800000000&random={"ab" * 16}', program)
+    request = Q.read(query, program)
+    return {'words': words, 'identity': 0, 'name': name, 'id': file.hex(), 'label': label, 'hash': locks.file_hash(name, file, label).hex(),
+            'key': key.hex(), 'encryption_key': program.hex(), 'request': query,
+            'asks': {'private_key': asks.to_bytes(32, 'big').hex(), 'to': to}, 'answers': {'private_key': ours.to_bytes(32, 'big').hex()},
+            'answer': Q.seal_file_key(request, len(words), key, ours)['answer']}
 
 
 def examples() -> dict:
@@ -116,11 +206,20 @@ def examples() -> dict:
         ],
         'accounts': [account([ABANDON], 1), account([ABANDON, LEGAL, ZOO], 2)],
         'signatures': signatures(),
+        'everyday_proofs': [everyday_proofs([ABANDON], 1), everyday_proofs([ABANDON, LEGAL, ZOO], 2)],
         'passwords': [password([ABANDON], 0, 0, CONTEXT, 0), password([ABANDON], 0, 0, CONTEXT, 1),
                       password([ABANDON], 0, 1, CONTEXT, 0), password([ABANDON], 1, 0, 'mail.example', 0),
                       password([ABANDON, LEGAL, ZOO], 0, 0, CONTEXT, 0)],
         'passkeys': [passkey([ABANDON], 0, CONTEXT), passkey([ABANDON], 1, 'mail.example'),
                      passkey([ABANDON, LEGAL, ZOO], 0, CONTEXT)],
+        'public_accounts': [public_account([ABANDON], 0, DID), public_account([ABANDON], 1, 'did:plc:' + 'a' * 24),
+                            public_account([ABANDON, LEGAL, ZOO], 0, DID)],
+        'encryption_keys': [encryption_key([ABANDON], 0, 'program:allodial-suite'), encryption_key([ABANDON], 1, CONTEXT),
+                            encryption_key([ABANDON, LEGAL], 0, CONTEXT)],
+        'phone_answers': [phone_answer([ABANDON], 0, 1), phone_answer([ABANDON, LEGAL], 1, 0)],
+        'locked_files': [locked_file([ABANDON], 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf'),
+                         locked_file([ABANDON, LEGAL, ZOO], 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf')],
+        'sites_requests': [sites_request([ABANDON], 0), sites_request([ABANDON, LEGAL], 1)],
     }
 
 
@@ -165,10 +264,16 @@ class Examples(unittest.TestCase):
                 got, data, sig = dev.use_passkey(e['site'], [passkey_id], client, e['identity'])
                 self.assertEqual(got, passkey_id)
                 self.assertTrue(p256.verify(bytes.fromhex(e['public_key']), hashlib.sha256(data + client).digest(), sig))
+            for e in self.file['public_accounts']:
+                seeds(e['words'])
+                self.assertEqual(dev.get_plc_key(e['did'], e['identity']), e['public_key'])
             for e in self.file['passwords']:
                 seeds(e['words'])
                 key = dev.get_password_key(e['site'], e['number'], e['identity'])
                 self.assertEqual((key.hex(), W.write(key)), (e['device_key'], e['device']))
+            for e in self.file['locked_files']:
+                seeds(e['words'])
+                self.assertEqual(dev.get_lock_key(e['name'], bytes.fromhex(e['id']), e['label'], e['identity']).hex(), e['key'])
             dev.call('debug_clean_reset')
 
 

@@ -14,6 +14,8 @@ Item {
     signal passwords()
     required property var inbox
     signal addInbox()
+    required property var accounts
+    signal addAccount()
     property bool adding: false
     property bool phone: false          // what is being added
     property bool replacing: false
@@ -129,7 +131,7 @@ Item {
 
                 Pill {
                     visible: text !== '' && !page.working
-                    text: ({ locked: 'Unlock', strange: 'Open pairing file', blank: 'Set it up', silent: 'Look again', used: 'Look again', denied: 'Look again' })[page.key.state] ?? ''
+                    text: ({ locked: 'Unlock', strange: 'Open pairing file', blank: 'Set it up', silent: 'Look again', stuck: 'Look again', used: 'Look again', denied: 'Look again' })[page.key.state] ?? ''
                     Layout.topMargin: 24
                     onClicked: {
                         switch (page.key.state) {
@@ -271,18 +273,17 @@ Item {
                             RowLayout {
                                 id: still
                                 required property string modelData
-                                property bool sure: false
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 36
                                 spacing: 12
                                 Text { text: still.modelData; color: Theme.ink; font.pixelSize: 15; textFormat: Text.PlainText; elide: Text.ElideMiddle; Layout.fillWidth: true }
-                                Pill {
-                                    plain: !still.sure
-                                    soft: still.sure
+                                Twice {
+                                    plain: !sure
+                                    soft: sure
                                     enabled: !page.working
-                                    text: still.sure ? 'Its account may be lost. Leave it?' : 'Leave it behind'
+                                    text: sure ? 'Its account may be lost. Leave it?' : 'Leave it behind'
                                     Accessible.name: text + ' ' + still.modelData
-                                    onClicked: if (still.sure) page.hot.leaveBehind(still.modelData); else still.sure = true
+                                    onAgreed: page.hot.leaveBehind(still.modelData)
                                 }
                             }
                         }
@@ -293,12 +294,12 @@ Item {
                         }
                         RowLayout {
                             id: wipe
-                            property bool sure: false
+                            property alias sure: erase.sure
                             visible: page.hot.erasable
                             onVisibleChanged: sure = false
                             Layout.topMargin: 12
                             spacing: 8
-                            Pill { soft: true; text: wipe.sure ? 'Erase it for good' : 'Erase the old seed'; enabled: !page.working && !page.hot.busy; onClicked: if (wipe.sure) page.hot.erase(); else wipe.sure = true }
+                            Twice { id: erase; soft: true; text: sure ? 'Erase it for good' : 'Erase the old seed'; enabled: !page.working && !page.hot.busy; onAgreed: page.hot.erase() }
                             Pill { visible: wipe.sure; plain: true; text: 'Cancel'; onClicked: wipe.sure = false }
                         }
                         Line {}
@@ -320,6 +321,7 @@ Item {
                         Layout.topMargin: 12
                         onClicked: page.key.addEveryday()
                     }
+                    GoOn { key: page.key; visible: !page.key.everyday && page.key.closedList; enabled: !page.working }
                     Pill {
                         visible: page.key.everyday && !page.replacing && !page.key.seedReplaced
                         enabled: !page.working
@@ -370,12 +372,12 @@ Item {
                         Layout.fillWidth: true
                         Layout.topMargin: 12
                         spacing: 12
-                        Said { text: page.key.due === 1 ? 'One password is still to be changed.' : page.key.due + ' passwords are still to be changed.'; color: Theme.copper }
+                        Said { text: page.key.due === 1 ? 'One password or passkey is still to be changed.' : page.key.due + ' passwords and passkeys are still to be changed.'; color: Theme.copper }
                         Pill { soft: true; text: 'See which'; enabled: !page.working; onClicked: page.passwords() }
                     }
                     Said {
                         visible: page.key.oldSeed && !page.key.seedReplaced && page.key.everyday
-                        text: page.key.due !== 0 || page.key.places.some(p => p.due) ? 'Leave the old seed on the device until all of this is done.'
+                        text: page.key.due !== 0 || page.key.places.some(p => p.due) || page.accounts.behind ? 'Leave the old seed on the device until all of this is done.'
                             : 'Nothing on this computer needs the old seed any more. Once that is so on the others too, remove it on the device, under Options.'
                         color: Theme.ink; Layout.topMargin: 12
                     }
@@ -399,7 +401,16 @@ Item {
                     }
                     Line {}
                     ColumnLayout {
-                        visible: !page.inbox.added
+                        visible: !page.accounts.some
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Head { text: 'Bluesky accounts' }
+                        Words { words: page.accounts.offer; Layout.fillWidth: true; Layout.topMargin: 6 }
+                        Pill { soft: true; text: 'Protect an account'; enabled: !page.working; Layout.topMargin: 12; onClicked: page.addAccount() }
+                        Line {}
+                    }
+                    ColumnLayout {
+                        visible: !page.inbox.added && !page.inbox.damaged
                         Layout.fillWidth: true
                         spacing: 0
                         Head { text: 'Email inbox' }

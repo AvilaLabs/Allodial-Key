@@ -10,20 +10,23 @@ that key.  Whoever publishes a version of their own puts theirs there."""
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
 import sys
-import urllib.request
 
+from authority import transport
 from authority.message import verify_owner_message
 
+from . import telling
 from .bundle import Bundle, BundleError
+from .setup import SetupError
 
 KIND = 'allodial-key firmware 1'
 CONTEXT = 'allodial-key.release'
 KEY = None          # (curve key, hash-based key) in hex: none yet, so nothing is offered from the network
-URL = 'https://github.com/Connoravila1/Allodial-Key/releases/latest/download/'
+URL = 'https://github.com/AvilaLabs/Allodial-Key/releases/latest/download/'
 NAME = 'firmware.json'
 LIST_MAX, FILE_MAX = 100_000, 8 << 20
 
@@ -96,26 +99,28 @@ def check(raw: bytes, key=None) -> dict:
     return d
 
 
-def get(name: str, most: int, url: str = None) -> bytes:
+def get(home: str, name: str, most: int, url: str = None) -> bytes:
+    """One file of the newest release, through Tor if everything goes through that."""
     try:
-        with urllib.request.urlopen(urllib.request.Request((url or URL) + name, headers={'User-Agent': 'allodial-key'}),
-                                    timeout=30) as r:
-            raw = r.read(most + 1)
-    except (OSError, ValueError):
+        with transport.opener(telling.ready(home), follow=True).open((url or URL) + name, timeout=30) as r:
+            raw = transport.body(r, most, 900)
+    except SetupError as e:
+        raise ReleaseError(str(e)) from None
+    except (OSError, ValueError, http.client.HTTPException):
         raise ReleaseError('The releases could not be reached. Try again later.') from None
     if len(raw) > most:
         raise ReleaseError('The release is damaged.')
     return raw
 
 
-def look(board: str, have: str, fetch=get, key=None):
+def look(board: str, have: str, fetch, key=None):
     """The file for this board in the newest release, with its version, or None if it is not newer."""
     d = check(fetch(NAME, LIST_MAX), key)
     f = next((f for f in d['files'] if f['board'] == board), None)
     return dict(f, version=d['version']) if f and newer(d['version'], have) else None
 
 
-def download(file: dict, path: str, fetch=get) -> Bundle:
+def download(file: dict, path: str, fetch) -> Bundle:
     """Get the file `look` named, and nothing else in its place."""
     raw = fetch(file['name'], file['size'])
     if len(raw) != file['size'] or hashlib.sha256(raw).hexdigest() != file['sha256']:

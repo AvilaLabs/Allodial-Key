@@ -1,6 +1,7 @@
 """The list of sites and their passwords, without a window.  The everyday key is read anew for each thing done, and what
 this computer cannot make is asked of the device, as the app's own page does it (desktop/sites_page.py)."""
 
+import contextlib
 import hashlib
 import os
 import urllib.parse
@@ -13,9 +14,8 @@ from authority.device import USER_CANCELLED, Device, DeviceBusy, DeviceError
 from authority.holder import DeviceUnavailable
 from authority.holder_store import HolderFileError, NotOurDevice
 from authority.protocol import ProtocolError
-from authority.secret_store import (SecretStoreError, StoreHolder, everyday_record, get_everyday, make_store,
-                                    put_everyday, record_branches)
-from desktop import carry, hot, replace, setup, signing
+from authority.secret_store import SecretStoreError, StoreHolder, make_store
+from desktop import carry, copies, hot, replace, setup, signing
 
 from . import address
 
@@ -32,7 +32,8 @@ class Vault:
 
     def accounts(self, name: str) -> list:
         """The entries for this host, and no word of any other."""
-        return address.closest(self._list()[0].shown(), name)
+        found = address.closest(self._list()[0].shown(), name)
+        return [dict(e, signs_in=S.signs_in(e, found)) for e in found]
 
     def add(self, name: str, login: str, device_only: bool) -> dict:
         try:
@@ -41,11 +42,22 @@ class Vault:
             raise S.SitesError('This address is too long for the list.') from None
         self._list()        # if this needs the device, then before the app has to wait for the lock
         with S.locked(self._home):
-            sites, record = self._list()
-            branches = record_branches(record)
-            entry = sites.add(site, record['generation'], login, S.DEVICE if device_only else S.EVERYDAY, seeds=len(branches))
-            S.write(os.path.join(self._home, S.NAME), sites.seal(branches, IDENTITY, record['generation']))
+            sites, now = self._list()
+            entry = sites.add(site, now, login, S.DEVICE if device_only else S.EVERYDAY)
+            raw = self._save(sites, now)
+        self._copy(sites, raw, now)
         return entry
+
+    def _save(self, sites, now) -> bytes:
+        raw = sites.seal(now.branches, IDENTITY, now.generation)
+        S.write(os.path.join(self._home, S.NAME), raw)
+        return raw
+
+    def _copy(self, sites, raw: bytes, now):
+        """The copy that the person has the app keep in a folder.  If it cannot be made now, the app does it later."""
+        with contextlib.suppress(OSError):
+            store = self._store()
+            copies.keep(self._home, sites, raw, copies.Box(now, lambda g: replace.keys(store, g)))
 
     def password(self, name: str, entry_id: str, which: str) -> str:
         """The password of an entry, `now` or `before`, if the entry is one of this host's."""
@@ -55,12 +67,11 @@ class Vault:
         if not how:
             raise S.SitesError('The list has changed. Open this again.')
         if how['kind'] == S.DEVICE:
-            gone = sites.gone(how['generation'], how['seeds'])
-            key = self._ask('password', lambda dev: replace.password_key(dev, entry['site'], how, gone))
+            key = self._ask('password', lambda dev: replace.password_key(dev, entry['site'], how))
         else:
-            branches = self._branches(how['generation'], how['seeds'], sites.gone(how['generation'], how['seeds']),
-                                      lambda b: b[:how['seeds']])
-            key = W.everyday_key(branches[:how['seeds']], entry['site'], how['number'])
+            store = self._store()
+            branches = replace.key_of(store, how) or self._ask('earlier', lambda dev: replace.key_from_device(dev, store, how))
+            key = W.everyday_key(branches, entry['site'], how['number'])
         return W.write(key, how['style'])
 
     def sign(self, origin: str, link: str) -> tuple:
@@ -86,20 +97,21 @@ class Vault:
                      usb: bool, props: bool) -> dict:
         """A new passkey for an account the page names.  It is in the list before the page hears of it."""
         client = _client(PK.CREATE, address, site, challenge, crossed)
-        user, exclude, (sites, record) = PK.unb64(user), _ids(exclude), self._list()
-        mine = [e for e in sites.shown_passkeys() if e['seeds'] == len(record_branches(record)) and not sites.old_passkey(e)]
+        user, exclude, (sites, now) = PK.unb64(user), _ids(exclude), self._list()
+        mine = [e for e in sites.shown_passkeys() if now.is_made(e, S.DEVICE)]
         if {bytes.fromhex(e['id']) for e in mine} & set(exclude):
             return {'is': 'have'}       # one from before a seed was replaced or added does not count
 
         def make(dev):
+            marks = dev.seed_marks()[0]
             passkey_id, pubkey = dev.new_passkey(site, exclude, IDENTITY)
             if pubkey is None:
                 return {'is': 'have'}
             with S.locked(self._home):
-                sites, record = self._list()
-                branches = record_branches(record)
-                sites.add_passkey(passkey_id, site, user, login, record['generation'], len(branches))
-                S.write(os.path.join(self._home, S.NAME), sites.seal(branches, IDENTITY, record['generation']))
+                sites, now = self._list()
+                sites.add_passkey(passkey_id, site, user, login, S.Now(now.generation, now.branches, marks))
+                raw = self._save(sites, now)
+            self._copy(sites, raw, now)
             try:        # the device carries the account's number, which its seed cannot give again
                 carry.sync(dev, self._home, self._store())
             except (DeviceError, OSError, S.SitesError, SecretStoreError, setup.SetupError):
@@ -134,39 +146,31 @@ class Vault:
     # -- underneath
 
     def _list(self):
-        """The list, and the record of the everyday key as it is now."""
-        record = get_everyday(self._store(), IDENTITY)
-        if not record:
+        """The list, and what a password would be made with now."""
+        store = self._store()
+        now = replace.current(self._home, store)
+        if not now:
             raise S.SitesError('The everyday key is not on this computer yet. Open Passwords in the app.')
         raw = S.read(self._home)
         if raw is None:
-            return S.Sites(), record
+            return S.Sites(), now
         head = S.Sites.head(raw)
         if head['identity'] != IDENTITY:
             raise S.SitesError('That list belongs to another identity.')
-        def opened(branches):
-            return S.fitted(branches, lambda b: S.Sites.open(raw, b, IDENTITY, head['generation']))
-        return opened(self._branches(head['generation'], cut=lambda b: opened(b)[0]))[1], record
+        generation = head['generation']
+        keys = replace.keys(store, generation)
+        if not keys and generation > now.generation:        # it becomes the one this computer uses
+            raise S.SitesError('This needs a newer everyday key than this computer has. Open Passwords in the app.')
+        # one before it comes from the device again, and is kept as far as the list was sealed with it
+        new = [] if keys else [self._ask('earlier', lambda dev: dev.get_everyday_branches(generation, IDENTITY))]
+        branches, sites = S.opened_by(keys or new, lambda b: S.Sites.open(raw, b, IDENTITY, generation))
+        if new:
+            replace.keep(store, generation, branches)
+        sites.generation = now.generation
+        return sites, now
 
     def _store(self):
         return make_store(self._store_kind, self._home)
-
-    def _branches(self, generation: int, seeds: int = 1, gone=(), cut=None) -> list:
-        """An everyday key.  An earlier one may have to come from the device, and is then kept, as `cut` leaves it: the
-        device gives it made from all the seeds it has now.  A later one is for the app to bring here: it becomes the one
-        this computer uses."""
-        store = self._store()
-        found = replace.earlier(store, generation, seeds)
-        if found:
-            return found
-        if gone:
-            raise S.SitesError('That password was made from a seed that has since been replaced, on a computer this '
-                               'one has not heard from. Use the site\'s own way to reset it.')
-        if generation > get_everyday(store, IDENTITY)['generation']:
-            raise S.SitesError('This needs a newer everyday key than this computer has. Open Passwords in the app.')
-        branches = cut(self._ask('earlier', lambda dev: dev.get_everyday_branches(generation, IDENTITY)))
-        put_everyday(store, f'{IDENTITY}-{generation}', everyday_record(IDENTITY, generation, branches), 'earlier')
-        return branches
 
     def _ask(self, phase: str, act):
         """Do something with the device, unlocking it first if need be."""
@@ -185,6 +189,8 @@ class Vault:
             if dev.call('get_version_info', timeout=5).get('JADE_STATE') == 'LOCKED':
                 if not dev.auth_user(holder=holder, asking=lambda: self._say('unlock')):
                     raise S.SitesError('The device did not unlock. Three wrong PINs in a row erase it.')
+            if phase != 'use':      # the device looks for a passkey of its own by itself
+                replace.known(dev, self._home, (replace.SAME,) if phase == 'make' else (replace.SAME, replace.GROWN))
             self._say(phase)
             return act(dev)
 

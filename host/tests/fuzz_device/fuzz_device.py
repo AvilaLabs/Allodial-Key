@@ -33,10 +33,12 @@ from authority import cbor
 from authority import keys as K
 from authority import passkeys as PK
 from authority import passwords as W
+from authority import locks, plc
 from authority.device import LIST_MAX, LIST_PART, TOO_OFTEN, Device
 from authority.holder_store import HolderFile, masked, proof, tag
-from authority.secp import ae_host_commit, ae_host_verify, xonly_pubkey
+from authority.secp import ae_host_commit, ae_host_verify, ecdsa_host_commit, ecdsa_host_verify, xonly_pubkey
 from tests import p256
+from tests.plc_world import account, other_key, pds, sign
 
 MNEMONIC = 'abandon ' * 11 + 'about'
 SEED = K.bip39_seed(MNEMONIC)
@@ -147,7 +149,7 @@ def ok_old(method, p):
         return None
     if v is None:
         return True
-    return v is False if method in ('authority_get_pubkey', 'authority_get_password') else v == []
+    return v is False if method in ('authority_get_pubkey', 'authority_get_password', 'authority_get_lock') else v == []
 
 
 def ok_list(v, *fine):
@@ -177,6 +179,36 @@ def ours(ids, site, wallet):
     return [i for i in ids or [] if PK.id_of(b, i[:PK.SALT]) == i]
 
 
+def ok_did(v):
+    if isinstance(v, (Raw, DictList)):
+        return None
+    return plc.did_valid(v)
+
+
+def read_op(v):
+    """The operation in these bytes, if they are the one way to write it and the device can show it."""
+    try:
+        op = cbor.decode(v)
+        return op if plc.encode(plc.check(op)) == v else None
+    except (plc.PlcError, cbor.CborError, EOFError, ValueError, TypeError, KeyError):
+        return None
+
+
+def ok_plc(p):
+    """Whether the device may sign 'to' after 'from'."""
+    if not isinstance(p, dict):
+        return False
+    given = p.get('from'), p.get('to')
+    first = all_ok(ok_index(p, 'wallet', False), ok_did(p.get('did')), ok_bytes(p.get('ae_host_commitment'), 32),
+                   *(None if isinstance(v, (Raw, DictList)) else type(v) is bytes for v in given))
+    if not first:
+        return first
+    now, new = map(read_op, given)
+    mine = plc.did_key(plc.public(plc.secret([SEED], p.get('wallet') or 0, p['did'])))
+    return bool(now and new) and 'sig' in now and 'sig' not in new and new['prev'] == plc.cid(now) \
+        and mine in now['rotationKeys'] and new['rotationKeys'][0] == mine
+
+
 def ok_request(method, p):
     """Whether the request obeys the rules (docs/DESIGN.md); None when the wire form is not a plain value.
     Only the fields the method reads count: others are ignored."""
@@ -187,10 +219,16 @@ def ok_request(method, p):
         return w
     if method == 'authority_get_everyday':
         return all_ok(w, ok_index(p, 'generation', True, GENERATION_MAX))
+    if method == 'authority_get_plc_key':
+        return all_ok(w, ok_did(p.get('did')))
     old = ok_old(method, p)
-    if method == 'authority_get_password':
-        return all_ok(w, ok_context(p.get('site')), ok_index(p, 'number', True, W.NUMBER_MAX), old,
-                      p.get('seeds') is None or is_int(p['seeds']) and p['seeds'] == 1 or (None if isinstance(p['seeds'], (Raw, DictList)) else False))
+    if method in ('authority_get_password', 'authority_get_lock'):
+        seeds = p.get('seeds') is None or is_int(p['seeds']) and p['seeds'] == 1 or (None if isinstance(p['seeds'], (Raw, DictList)) else False)
+        if method == 'authority_get_password':
+            return all_ok(w, ok_context(p.get('site')), ok_index(p, 'number', True, W.NUMBER_MAX), old, seeds)
+        label = p.get('label')
+        return all_ok(w, ok_context(p.get('name')), ok_bytes(p.get('id'), locks.ID), old, seeds,
+                      None if isinstance(label, (Raw, DictList)) else locks.label_valid(label))
     if method == 'authority_new_passkey':
         return all_ok(w, ok_context(p.get('site')), ok_ids(p.get('exclude', []), p.get('site'), p.get('wallet'), 0))
     if method == 'authority_use_passkey':
@@ -258,7 +296,7 @@ def mutate(rng, params):
             p.pop(rng.choice(keys), None)
         elif what < 0.75:
             p[rng.choice(['wallet', 'generation', 'context', 'message', 'ae_host_commitment', 'ae_host_entropy',
-                          'part', 'id', 'secret', 'extra', 'ids', 'stored', 'old', 'seeds', 'exclude', 'client_hash', 'site', ''])] = wild(rng)
+                          'part', 'id', 'secret', 'extra', 'ids', 'stored', 'old', 'seeds', 'exclude', 'client_hash', 'site', 'did', 'from', 'to', ''])] = wild(rng)
         elif what < 0.85:
             k = rng.choice(keys)
             v = p.get(k)
@@ -361,8 +399,8 @@ class Fuzzer:
         twenty levels, before any handler runs: that is not counted as a finding, but the device must still answer
         the next request, and anything it does answer must be right."""
         r = self.rng
-        method = r.choice(['authority_get_pubkey', 'authority_get_watchonly', 'authority_get_everyday', 'authority_get_password',
-                           'authority_new_passkey', 'authority_use_passkey', 'authority_sign', 'authority_replace'])
+        method = r.choice(['authority_get_pubkey', 'authority_get_watchonly', 'authority_get_everyday', 'authority_get_password', 'authority_get_lock',
+                           'authority_new_passkey', 'authority_use_passkey', 'authority_get_plc_key', 'authority_sign', 'authority_replace'])
         p = self.valid_params(method)
         v = r.choice([1, b'', 'a', {}])
         for _ in range(r.choice([5, 12, 17, 19, 25, 60, 200, 300])):
@@ -408,6 +446,13 @@ class Fuzzer:
             p.update(site=r.choice(['a', 'bank.example', 'x' * 64]), number=r.choice([0, 1, 9, W.NUMBER_MAX]))
             if r.random() < 0.3:
                 p['seeds'] = 1
+        if method == 'authority_get_lock':
+            p.update(name=r.choice(['a', 'program:allodial-suite', 'x' * 64]), id=r.randbytes(locks.ID),
+                     label=r.choice(['a', 'Taxes 2026.pdf', 'W' * 60, 'a b c ' * 9 + 'z']))
+            if r.random() < 0.3:
+                p['seeds'] = 1
+        if method == 'authority_get_plc_key':
+            p['did'] = 'did:plc:' + ''.join(r.choice('abcxyz234567') for _ in range(24))
         if method in ('authority_new_passkey', 'authority_use_passkey'):
             p['site'] = r.choice(['a', 'bank.example', 'x' * 64])
             b = PK.secret([SEED], p.get('wallet', 0), p['site'])
@@ -417,7 +462,7 @@ class Fuzzer:
                 r.shuffle(p['ids'])
             elif r.random() < 0.6:
                 p['exclude'] = ids + ([PK.id_of(b, r.randbytes(PK.SALT))] if r.random() < 0.5 else [])
-        if method in ('authority_get_pubkey', 'authority_get_password') and r.random() < 0.2:
+        if method in ('authority_get_pubkey', 'authority_get_password', 'authority_get_lock') and r.random() < 0.2:
             p['old'] = False
         return p
 
@@ -431,6 +476,10 @@ class Fuzzer:
                 ok = (result['chain_code'], result['pubkey']) == tuple(K.watchonly_key(SEED, w))
             elif method == 'authority_get_password':
                 ok = result['key'] == W.device_key([SEED], w, p['site'], p['number'])
+            elif method == 'authority_get_lock':
+                ok = result['key'] == locks.file_key([SEED], w, p['name'], p['id'], p['label'])
+            elif method == 'authority_get_plc_key':
+                ok = result == {'pubkey': plc.public(plc.secret([SEED], w, p['did']))}
             elif method == 'authority_new_passkey':
                 known, b = ours(p.get('exclude'), p['site'], w), PK.secret([SEED], w, p['site'])
                 ok = result == {'id': known[0]} if known else result['id'] not in p.get('exclude', []) \
@@ -463,8 +512,8 @@ class Fuzzer:
             elif want:
                 self.check_reference(method, p, v)
         elif kind == 'error' and want and v.get('message') != 'Request cannot be displayed' and method in ('authority_get_pubkey', 'authority_get_watchonly',
-                                                    'authority_get_everyday', 'authority_get_password',
-                                                    'authority_new_passkey', 'authority_use_passkey'):
+                                                    'authority_get_everyday', 'authority_get_password', 'authority_get_lock',
+                                                    'authority_new_passkey', 'authority_use_passkey', 'authority_get_plc_key'):
             self.findings.add('wrong-refusal', f'{method} refused a valid request: {v}', self.last)
         if kind == 'error' and not isinstance(v, dict):
             self.findings.add('malformed-reply', repr(v)[:100], self.last)
@@ -472,6 +521,49 @@ class Fuzzer:
             # the device is now waiting for authority_signature; the harness took the 'commit' reply only
             self.resync()
         return kind
+
+    # -- the record of a public account ----------------------------------------------------------------
+
+    def public_account(self):
+        """A record and what is to come after it, with something wrong in one of them now and then, down to its bytes."""
+        r = self.rng
+        did, wallet = 'did:plc:' + ''.join(r.choice('abcxyz234567') for _ in range(24)), r.choice([0, 0, 0, 1, MAXI])
+        mine, rho = plc.did_key(plc.public(plc.secret([SEED], wallet, did))), r.randbytes(32)
+
+        def op(prev, first):
+            keys = r.sample([other_key(i) for i in range(5)], r.randint(0, 4))
+            keys.insert(0 if first else r.randint(0, len(keys)), mine)
+            return account(keys, prev, r.sample(['at://a.example', 'at://b.example', 'https://' + 'W' * 240], r.randint(0, 3)),
+                           {n: other_key(r.randrange(9)) for n in r.sample(['atproto', 'x', 'y' * 200], r.randint(0, 3))},
+                           {**pds(r.choice(['https://a.example', 'https://b.example'])), **({'x': {'type': 'T', 'endpoint': 'E' * 250}} if r.random() < .3 else {})})
+        now = sign(op(r.choice([None, 'b' + 'a' * 58]), False), 1)
+        new = op(plc.cid(now), r.random() < .9)
+        p = {'did': did, 'from': plc.encode(now), 'to': plc.encode(new), 'ae_host_commitment': ecdsa_host_commit(rho)}
+        if wallet:
+            p['wallet'] = wallet
+        if r.random() < 0.6:
+            p = mutate(r, p)
+        want = ok_plc(p)
+        kind, rep = self.rpc('authority_sign_plc', p)
+        self.count(f'authority_sign_plc:{kind}')
+        if kind == 'error':
+            if want and rep.get('message') != 'Request cannot be displayed':
+                self.findings.add('wrong-refusal', f'authority_sign_plc refused a valid request: {rep}', self.last)
+            return
+        if want is False:
+            self.findings.add('wrong-accept', 'authority_sign_plc answered a request that breaks the rules', self.last)
+        if not want:
+            return self.resync()
+        ident = hashlib.sha256(p['to']).digest()
+        entropy = rho if r.random() < 0.8 else wild(r)
+        kind, out = self.rpc('authority_signature', {'ae_host_entropy': entropy})
+        right = entropy == rho and p['ae_host_commitment'] == ecdsa_host_commit(rho)
+        if (kind == 'result') != right:
+            self.findings.add('wrong-accept' if kind == 'result' else 'wrong-refusal', f'entropy: {out}', self.last)
+        elif kind == 'result' and (rep['id'] != ident or plc.did_key(rep['pubkey']) != plc.did_key(plc.public(plc.secret([SEED], p.get('wallet') or 0, p['did'])))
+                                   or not ecdsa_host_verify(ident, rep['pubkey'], out['signature'], rho, rep['signer_commitment'])):
+            self.findings.add('wrong-result', 'the signature of an operation is not right', self.last)
+        self.resync()
 
     # -- the sign exchange ---------------------------------------------------------------------------
 
@@ -872,14 +964,16 @@ class Fuzzer:
     def iteration(self):
         r = self.rng.random()
         if r < 0.40:
-            self.single(self.rng.choice(['authority_get_pubkey', 'authority_get_watchonly', 'authority_get_everyday', 'authority_get_password',
-                                         'authority_new_passkey', 'authority_use_passkey']))
+            self.single(self.rng.choice(['authority_get_pubkey', 'authority_get_watchonly', 'authority_get_everyday', 'authority_get_password', 'authority_get_lock',
+                                         'authority_new_passkey', 'authority_use_passkey', 'authority_get_plc_key']))
         elif r < 0.50:
             self.single(self.rng.choice(['authority_sign', 'authority_replace', 'authority_move']))
         elif r < 0.60:
             self.deep()
-        elif r < 0.68:
+        elif r < 0.64:
             self.list_round()
+        elif r < 0.70:
+            self.public_account()
         elif r < 0.78:
             self.blind()
         elif r < 0.93:

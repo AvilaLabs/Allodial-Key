@@ -15,13 +15,14 @@ import org.avilalabs.allodialkey.core.Trouble.What;
 /** Talks to the device: CBOR messages with a checksum, as host/authority/device.py and docs/DESIGN.md section 7 have
  * them.
  * For one thread, but for cancel(). */
-public final class Device implements AutoCloseable {
+public final class Device implements Giver, AutoCloseable {
     public static final int STOPPED = -32000, LOCKED = -32002, TOO_OFTEN = -32004, UNKNOWN_METHOD = -32601;
     static final int LIST_PART = 2048, LIST_MAX = 28608;     // of the list it carries (main/list_store.h)
     // ids: of its reply to bytes it could not read, and of ours
     private static final String UNREAD = "00", AGAIN = "again-";
-    private static final int UNREAD_MS = 5000, QUIET_MS = 500, REPEATS_MAX = 5, WAIT_MS = 600_000, LIST_MS = 20_000,
+    private static final int UNREAD_MS = 5000, QUIET_MS = 500, REPEATS_MAX = 5, LIST_MS = 20_000, SETUP_MS = 3_600_000,
         BUFFER_MAX = 1 << 17;
+    static final int WAIT_MS = 600_000, BAD_PARAMETERS = -32602;
     private static final byte[] SUM = {0x63, 's', 'u', 'm', 0x44};
 
     /** What the device answered instead of a result. */
@@ -105,7 +106,10 @@ public final class Device implements AutoCloseable {
                 hurt = true;
                 continue;
             }
-            boolean whole = m.get("id") instanceof String && sumOk(Arrays.copyOf(buffer, r.at));
+            // Behind something damaged only a checksum tells a message from a piece of one: the bytes of the damaged
+            // one's own checksum can look like the head of a shorter message that has none.
+            boolean whole = m.get("id") instanceof String && sumOk(Arrays.copyOf(buffer, r.at))
+                && (m.containsKey("sum") || !hurt);
             drop(r.at);
             if (whole) return m;
             if (!m.containsKey("log")) hurt = true;     // a damaged reply, or a piece of one
@@ -147,7 +151,8 @@ public final class Device implements AutoCloseable {
     private static int rejected(Map<?, ?> m) {
         Object e = m.get("error"), n = e instanceof Map ? ((Map<?, ?>) e).get("data") : null;
         String text = n instanceof byte[] ? new String((byte[]) n, java.nio.charset.StandardCharsets.ISO_8859_1) : "";
-        return UNREAD.equals(m.get("id")) && text.matches("[0-9]{1,8}") ? Integer.parseInt(text) : -1;
+        boolean unread = UNREAD.equals(m.get("id")) || e instanceof Map && Long.valueOf(-32600).equals(((Map<?, ?>) e).get("code"));
+        return unread && text.matches("[0-9]{1,8}") ? Integer.parseInt(text) : -1;
     }
 
     private Map<?, ?> readMessage(long until) throws IOException, Trouble, Silence {
@@ -155,9 +160,9 @@ public final class Device implements AutoCloseable {
             if (cancelled) throw new Trouble(What.CANCELLED);
             Map<?, ?> m = take();
             if (m != null) {
-                if (repeatSent > 0 && rejected(m) == repeatSent) {
+                if (repeatSent > 0 && rejected(m) >= 0 && rejected(m) != sent) {
                     repeatSent = 0;
-                    askAgain();     // that request was damaged itself
+                    askAgain();     // that request was damaged itself, and this may be about a piece of it
                     continue;
                 }
                 if (((String) m.get("id")).startsWith(AGAIN)) {
@@ -231,11 +236,16 @@ public final class Device implements AutoCloseable {
         }
     }
 
-    /** From another thread: stop waiting, and tell the device. */
+    /** From another thread: stop waiting, and tell the device, which may take a while. */
     public void cancel() {
         cancelled = true;
         sayCancel();
     }
+
+    /** From another thread: nothing that it gives is taken any more.  cancel() is still to come. */
+    void stop() { cancelled = true; }
+
+    @Override public boolean isStopped() { return cancelled; }
 
     private void sayCancel() {
         try {
@@ -246,12 +256,12 @@ public final class Device implements AutoCloseable {
 
     // -- what a phone asks
 
-    private static byte[] bytes(Object o, int n) throws Trouble {
+    static byte[] bytes(Object o, int n) throws Trouble {
         if (!(o instanceof byte[]) || ((byte[]) o).length != n) throw new Trouble(What.BAD_ANSWER);
         return (byte[]) o;
     }
 
-    private static Map<?, ?> map(Object o) throws Trouble {
+    static Map<?, ?> map(Object o) throws Trouble {
         if (!(o instanceof Map)) throw new Trouble(What.BAD_ANSWER);
         return (Map<?, ?>) o;
     }
@@ -287,19 +297,88 @@ public final class Device implements AutoCloseable {
         throw new Trouble(What.NOT_OURS);
     }
 
-    /** Wait until it answers, which takes a moment after it was plugged in, make sure that it is ours, and unlock it if
-     * need be.  `unlocking` hears when the person has to enter the PIN. */
-    public void open(byte[] id, byte[] secret, Runnable unlocking) throws IOException, Trouble, Refusal {
-        Object state = null;
-        for (int tries = 0; state == null; tries++) {
+    /** What it says of itself, once it answers, which takes a moment after it was plugged in. */
+    private Map<?, ?> info() throws IOException, Trouble {
+        for (int tries = 0; ; tries++) {
             try {
                 Object info = call("get_version_info", with("nonblocking", true), 1500);
-                state = info instanceof Map ? ((Map<?, ?>) info).get("JADE_STATE") : null;
+                if (info instanceof Map && ((Map<?, ?>) info).get("JADE_STATE") != null) return (Map<?, ?>) info;
+            } catch (Refusal e) {       // nobody knows yet whose device this is
+                throw new Trouble(What.BAD_ANSWER);
             } catch (Trouble e) {
                 if (e.what != What.SILENT && e.what != What.DAMAGED || tries == 11) throw e;
             }
-            if (tries == 11 && state == null) throw new Trouble(What.SILENT);
+            if (tries == 11) throw new Trouble(What.SILENT);
         }
+    }
+
+    /** Who hears how setUp() gets on. */
+    public interface Steps {
+        /** The person chooses the words, and after that the PIN. */
+        void words();
+
+        void pin();
+
+        /** Keep this before it returns: only then the device is told that it is kept. */
+        void keep(Pairing p) throws Trouble;
+    }
+
+    /** Set up one that has the software and no key: the seed and the PIN are chosen on it (first_unlock in
+     * host/desktop/setup.py).  It is unlocked after that. */
+    public void setUp(Steps to) throws IOException, Trouble, Refusal {
+        if (!Boolean.FALSE.equals(info().get("JADE_HAS_PIN"))) throw new Trouble(What.HAS_KEY);
+        String id = ids + ++nextId, look = "";
+        byte[] data = framed(message(id, "auth_user", with("network", "mainnet", "epoch", System.currentTimeMillis() / 1000)));
+        waiting = id;
+        sent = data.length;
+        repeats = repeatSent = 0;
+        Object r = null;
+        try {
+            write(data);
+            to.words();
+            boolean chosen = false;
+            for (long until = now() + SETUP_MS; ; ) {
+                Map<?, ?> m;
+                try {
+                    m = readMessage(now() + 1000);
+                } catch (Silence e) {
+                    if (now() > until) throw new Trouble(What.NOT_UNLOCKED);
+                    look = ids + ++nextId;      // answered at once, whatever the device is showing
+                    write(framed(message(look, "get_version_info", with("nonblocking", true))));
+                    continue;
+                }
+                Object result = m.get("result");
+                if (id.equals(m.get("id"))) {
+                    if (m.containsKey("error")) throw new Trouble(What.STOPPED);
+                    r = result;
+                    break;
+                }
+                if (!chosen && look.equals(m.get("id")) && result instanceof Map
+                    && "UNSAVED".equals(((Map<?, ?>) result).get("JADE_STATE"))) {
+                    chosen = true;
+                    to.pin();
+                }
+            }
+        } finally {
+            waiting = null;
+        }
+        Object store = r instanceof Map ? ((Map<?, ?>) r).get("holder_store") : null;
+        if (!(store instanceof Map)) throw new Trouble(What.STOPPED);
+        try {
+            byte[] mine = bytes(((Map<?, ?>) store).get("id"), 16), secret = bytes(((Map<?, ?>) store).get("secret"), 32);
+            to.keep(new Pairing(mine, secret, 0));
+            if (!Boolean.TRUE.equals(call("authority_holder", with("id", mine, "stored", true), 30_000)))
+                throw new Trouble(What.NOT_UNLOCKED);
+        } catch (Trouble t) {
+            sayCancel();
+            throw t;
+        }
+    }
+
+    /** Wait until it answers, make sure that it is ours, and unlock it if
+     * need be.  `unlocking` hears when the person has to enter the PIN. */
+    public void open(byte[] id, byte[] secret, Runnable unlocking) throws IOException, Trouble, Refusal {
+        Object state = info().get("JADE_STATE");
         boolean ready = state.equals("READY");
         if (!ready && !state.equals("LOCKED")) throw new Trouble(What.NOT_SET_UP);
         prove(id, secret);
@@ -329,12 +408,14 @@ public final class Device implements AutoCloseable {
     static final class Marks {
         final List<byte[]> now = new ArrayList<>();
         final Map<Long, byte[]> old = new LinkedHashMap<>();
+        long threshold;     // how many seeds sign, 0 if it does not say
     }
 
-    Marks marks() throws IOException, Trouble, Refusal {
+    @Override public Marks marks() throws IOException, Trouble, Refusal {
         Map<?, ?> r = map(call("authority_get_keyset", null, 10_000));
         Marks out = new Marks();
         for (Object m : list(r.get("marks"))) out.now.add(bytes(m, 8));
+        if (r.get("threshold") instanceof Long) out.threshold = (Long) r.get("threshold");
         List<?> slots = list(r.get("old")), marks = list(r.get("old_marks"));
         if (out.now.isEmpty() || !((Object) (long) out.now.size()).equals(r.get("slots")) || slots.size()
             != marks.size()) {
@@ -348,8 +429,12 @@ public final class Device implements AutoCloseable {
     }
 
     /** The everyday branches of a generation, one per seed.  The person approves it. */
-    List<Branch> everyday(int generation) throws IOException, Trouble, Refusal {
-        Map<?, ?> r = map(call("authority_get_everyday", with("generation", generation), WAIT_MS));
+    @Override public List<Branch> everyday(int generation) throws IOException, Trouble, Refusal {
+        return branches(call("authority_get_everyday", with("generation", generation), WAIT_MS));
+    }
+
+    static List<Branch> branches(Object answer) throws Trouble {
+        Map<?, ?> r = map(answer);
         List<Branch> out = new ArrayList<>();
         if (r.containsKey("branches")) {
             for (Object b : list(r.get("branches"))) {
@@ -432,7 +517,7 @@ public final class Device implements AutoCloseable {
         if (e instanceof Refusal) {
             long code = ((Refusal) e).code;
             return code == STOPPED ? new Trouble(What.STOPPED) : code == LOCKED ? new Trouble(What.LOCKED_ITSELF)
-                : new Trouble(What.REFUSED, e.getMessage());
+                : new Trouble(What.REFUSED, Sites.plain("" + e.getMessage(), 100));
         }
         return e instanceof IOException ? new Trouble(What.UNPLUGGED) : new Trouble(What.INSIDE,
             e.getClass().getSimpleName());

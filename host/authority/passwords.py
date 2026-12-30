@@ -9,6 +9,7 @@ number, 0 at first, give the same password again.
 With several seeds the secret is TH("authority/v0/password/multi", k1 || ... || kn): every seed is needed.
 """
 
+import hashlib
 import re
 from urllib.parse import urlsplit
 
@@ -22,6 +23,7 @@ TEXT_TAG = 'authority/v0/password/text'
 LIST_TAG = 'authority/v0/password/list'
 BRANCH = 3
 NUMBER_MAX = 1023
+ID = 6              # bytes of a mark that tells one key from another
 LETTERS = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'     # base58: nothing looks like another
 # Xk3mPq-9vRt2b-HnW8cd; for a site that takes no more than 16 characters, Xk3mPq9vRt2bHnW8, or Xk3mPq9vRt2bHnW! if it
 # wants a symbol too.  A style never changes once it is in use: every password made with it would change.
@@ -87,6 +89,11 @@ def list_key(branches) -> bytes:
     """What the list of sites is sealed with."""
     path = [i | K.HARDENED for i in K.name_words(LIST_TAG, '')]
     return _combine([_below(b, path) for b in branches])
+
+
+def key_id(branches) -> str:
+    """A mark of an everyday key, for the list to name it by."""
+    return hashlib.sha256(list_key(branches)).hexdigest()[:2 * ID]
 
 
 def write(key: bytes, style: str = LONG) -> str:

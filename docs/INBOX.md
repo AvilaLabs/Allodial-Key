@@ -46,6 +46,11 @@ your laptop can see that GitHub sent something, but they can't read it.
 We could have tried to recognize messages that look like password resets and hold only those. That
 would be a guess though, and someone could write a message that fools it.
 
+If you don't want a held message, you can have it erased without reading it. That takes the device
+as well, because otherwise somebody at your laptop could make a warning disappear. Nobody can bring
+it back afterwards. Held mail gets half of the inbox's room at most, so strangers can't fill the
+other half with it.
+
 It's the server that makes the mail wait. The mail is encrypted to the everyday key like the rest,
 so someone who has both that key and the server's disk can read it. The device has to show the
 sender's domain, so the domain stays readable on the server's disk until you release the message.
@@ -108,9 +113,10 @@ offer. There are records that forbid that (MTA-STS, DANE), and they aren't set u
 and their provider have a copy in any case.
 
 **Your laptop.** Someone who sits down at it while it's unlocked can read open mail and delete it.
-You can bring back a deleted message for seven days, so they can't hide a password reset from you
-that way. The folder on the disk also shows the domain, and when each message came and how big it
-was. The text is encrypted.
+You can bring back a deleted message for seven days, and the inbox shows you the ones that were
+deleted from somewhere else, so they can't hide a password reset from you that way. The folder on
+the disk also shows the domain, and when each message came and how big it was. The text is
+encrypted.
 
 **Lost mail.** A held message is only on the server until you release it, so if the server is lost,
 the message is too. Copying it to the computer would defeat the purpose. A server can also withhold
@@ -124,8 +130,9 @@ section 8.
 
 **The sites.** If a site also takes a phone number, the account is only as safe as the phone number.
 
-There's no spam filter. One network can leave up to 250 MB or 2,000 messages a day. `postmaster` and
-`abuse` together can take 5 MB unless you've set them up yourself.
+There's no spam filter. One network can leave up to 250 MB or 2,000 messages a day, and what we
+refuse for being too big counts too. `postmaster` and `abuse` together can take 5 MB unless you've
+set them up yourself.
 
 
 ### Who a message is from
@@ -146,8 +153,12 @@ can make a fake sender look proven. A real message that somebody forwards to you
 It's strict about what counts. A signature that leaves out the sender or the subject, covers only
 part of the text, or has expired doesn't, and neither does a message with two senders in it. Some
 senders don't sign the headers that say how the text is laid out, and whoever passes such a message
-on could change those and make it show different words. So the headers only count if the text itself
-agrees with them. If it doesn't, the message is `Not proven` and it tells you that's why.
+on could change those and make it show different words. So the headers only count if they're
+ordinary ones and the text itself agrees with them. If it doesn't, the message is `Not proven` and
+it tells you that's why. One thing is left that this can't catch. A message can say the same thing
+twice, as text and as a page, and then you only see one of them. If somebody else's page was sent
+along inside a message, it can be passed on so that its layout shows only that page. The text still
+shows what the sender wrote, so go by the text.
 
 These signatures use RSA, and nothing else here does. We only check them, and none of our own keys
 depend on RSA.
@@ -180,22 +191,27 @@ Under `/inbox/v0/`, all POST with a JSON body:
 | `copy` | `session`; the reply has the addresses and the owner's last approval of each | everyday key |
 | `address` | `account`, `name`, `policy`, `sequence`, `sigs` | owner |
 | `release` | `account`, `ids` (up to 4), `sigs` | owner |
+| `discard` | `account`, `ids` (up to 4) or `last`, `sigs` | owner |
 
 The owner signs text, and the device shows it as it is:
 
 ```
 inbox address NAME open|held|off sequence N
 inbox release ID from DOMAIN, ID from DOMAIN (not proven)
+inbox discard ID from DOMAIN
+inbox discard all N held up to ID
 ```
 
 The server writes the same text from its own records and checks both owner signatures on it. The
-sequence can only go up, so an old approval can't be used again. A release doesn't need one, because
-an id is never used twice.
+sequence can only go up, so an old approval can't be used again. A release or a discard doesn't need
+one, because an id is never used twice. Ids go up with time, so with the last of them the server can
+erase everything that was held when you were asked, and nothing that came since.
 
 Deleted messages have some space of their own, and they only count toward the size of the inbox
-beyond that. Mail for an address that isn't set up is refused. `name+anything` goes to `name`. A
-mail domain has to have `postmaster`, so that address is open unless you change it, and so is
-`abuse`.
+beyond that. Mail for an address that isn't set up is refused. If you haven't set up any yet, as on
+a server that takes the place of a lost one, the sender is told to try again later. `name+anything`
+goes to `name`. A mail domain has to have `postmaster`, so that address is open unless you change
+it, and so is `abuse`.
 
 
 ## 6. Trying it on one machine
@@ -242,8 +258,10 @@ compare them. If they differ, believe the device.
 Messages are shown as text. You can also look at a message in its own layout, in a frame that can't
 run scripts or fetch anything, so the sender doesn't find out that you opened it. We made a test
 message with 17 ways of calling home and none of them got through in Chromium. Tags that can make a
-browser look up or connect to a name ahead of time are disabled too. Links work in the text. They
-don't work in the layout, because there a link can say one thing and go somewhere else.
+browser look up or connect to a name ahead of time, or that hold another page, are disabled too. If
+you reach the inbox through Tor we don't offer the layout at all, because it's shown in your
+ordinary browser and one mistake there would tell the sender where you are. Links work in the text.
+They don't work in the layout, because there a link can say one thing and go somewhere else.
 
 The program prints a link with a key in it and doesn't answer anyone who doesn't have the key. The
 key comes after the `#`, because a browser doesn't send that part to anyone. A cookie would have
@@ -283,7 +301,8 @@ The DNS needs an `A` record for the mail host, and an `MX` record for the domain
 outgoing mail. `--cert` lets senders encrypt mail on the way in.
 
 Your side of it (`--http`) stays on 127.0.0.1, behind a TLS front or a Tor onion service. An onion
-service doesn't need a certificate, and nobody can take its name away.
+service doesn't need a certificate, and nobody can take its name away. The inbox doesn't write down
+who connects, but most TLS fronts do unless you turn that off.
 
 `host/inbox/inbox.service` runs it under systemd as its own user, which can only write to its
 folder. The certificate is handed over at the start, so you have to restart it when the certificate
@@ -308,9 +327,10 @@ need a browser to sign in, it fetches at irregular times so that there's no patt
 and the server keeps no log of who connects.
 
 Some others still learn a little. The server's resolver finds out which domains signed the mail you
-get, and the registry gets one question a day. Your computer asks Cloudflare and Google about the
-domain's records every few hours, through the proxy if there is one. The requests don't say what
-program they're from.
+get, and the registry gets one question a day, or one every six hours while it doesn't answer. The
+server asks `data.iana.org` which registry that is. Those requests call themselves `inbox`. Your
+computer asks Cloudflare and Google about the domain's records every few hours, through the proxy if
+there is one. Its requests don't say what program they're from.
 
 We tested it over the real Tor network with the server behind an onion service. Claiming took 6
 seconds, fetching 6, releasing 9, and a message of 8.6 MB took 74. Every connection went to Tor and

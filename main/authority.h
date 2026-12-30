@@ -12,6 +12,8 @@
 //   m/P'/w'/3'/s0'/s1'/s2'/s3'/n' password n for site s, never given to a computer but one at a time
 //   m/P'/w'/1'/g'/s0'/../s3'/n'   the same from the everyday branch, made by the computer (docs/PASSWORDS.md)
 //   m/P'/w'/4'/s0'/s1'/s2'/s3'    what the passkeys of site s are made from, never given away (authority_passkey.h)
+//   m/P'/w'/5'/d0'/d1'/d2'/d3'    this device's key for the public account d, a DID (docs/PUBLIC.md)
+//   m/P'/w'/6'/h0'/h1'/h2'/h3'    what the key of one locked file is made from, given one at a time (docs/LOCKS.md)
 //
 //   ci = be32(h[4i..4i+3]) & 0x7fffffff, h = tagged_hash("authority/v0/context", context)
 //
@@ -20,6 +22,7 @@
 
 #include "authority_hashsig.h"
 #include "authority_message.h"
+#include "authority_plc.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -31,6 +34,8 @@
 #define AUTH_BRANCH_HASH 2u // owner hash keys: m/P'/w'/2'/c0'/c1'/c2'/c3'
 #define AUTH_BRANCH_PASSWORD 3u
 #define AUTH_BRANCH_PASSKEY 4u
+#define AUTH_BRANCH_PLC 5u
+#define AUTH_BRANCH_LOCK 6u
 
 // Domain-separation strings.  Changing any of these changes every key and
 // signature: they carry a version so a later format can live beside this one.
@@ -45,6 +50,11 @@
 #define AUTH_TAG_PASSWORD_MULTI "authority/v0/password/multi"
 #define AUTH_TAG_PASSKEY_SITE "authority/v0/passkey/site"
 #define AUTH_TAG_PASSKEY_MULTI "authority/v0/passkey/multi"
+#define AUTH_TAG_PLC_DID "authority/v0/plc/did"
+#define AUTH_TAG_PLC_MULTI "authority/v0/plc/multi"
+#define AUTH_TAG_LOCK_FILE "authority/v0/lock/file"
+#define AUTH_TAG_LOCK_MULTI "authority/v0/lock/multi"
+#define AUTH_TAG_LOCK_KEY "authority/v0/lock/key"
 #define AUTH_TAG_PASSKEY_ID "authority/v0/passkey/id"
 #define AUTH_TAG_PASSKEY_KEY "authority/v0/passkey/key"
 // Anti-exfil tags: BIP340 part of the Avila Labs anti-exfil standard (0.21.0)
@@ -57,6 +67,9 @@
 #define AUTH_HASH_PATH_LEN 7
 #define AUTH_PASSWORD_PATH_LEN 8
 #define AUTH_PASSKEY_PATH_LEN 7
+#define AUTH_PLC_PATH_LEN 7
+#define AUTH_LOCK_PATH_LEN 7
+#define AUTH_LOCK_ID_LEN 16
 #define AUTH_PASSWORD_NUMBER_MAX 1023u
 #define AUTH_PUBKEY_LEN 32
 #define AUTH_SIG_LEN 64
@@ -79,9 +92,9 @@ void authority_message_hash(
 void authority_replace_hash(const char* context, size_t context_len, uint32_t generation,
     const uint8_t everyday_pubkey[AUTH_PUBKEY_LEN], uint8_t hash[AUTH_HASH_LEN]);
 
-// The anchor of a sign-in chain (docs/PROTOCOL.md, section 6), from the
-// everyday key for (wallet, generation, context), which stays on the device:
-//   x_0 = TH("authority/v0/chain/seed", k || be32(series))
+// The anchor of a sign-in chain (docs/PROTOCOL.md, section 6), from the BIP32 chain codes c_i that come with each
+// seed's everyday key for (wallet, generation, context):
+//   x_0 = TH("authority/v0/chain/seed", c_1 || ... || c_n || be32(series))
 //   x_i = TH("authority/v0/chain", be32(i) || x_(i-1)),  anchor = x_length
 // length is 1 to AUTH_CHAIN_LENGTH_MAX.
 bool authority_chain_anchor(uint32_t wallet, uint32_t generation, const char* context, size_t context_len,
@@ -120,8 +133,38 @@ bool authority_sign(uint8_t slot, bool old, uint32_t wallet, const char* context
 bool authority_password_key(uint8_t seeds, bool old, uint32_t wallet, const char* site, size_t site_len, uint32_t number,
     uint8_t key[AUTH_PRIVKEY_LEN]);
 
+// The key of one file that a program has locked (docs/LOCKS.md), named by the program, the file's id and the label that
+// the person sees.  It is TH("authority/v0/lock/key", k) with k the key at the path above, or with more than one seed
+// TH("authority/v0/lock/multi", k_1 || ... || k_n).  'seeds' and 'old' as for a password.
+// Caller must SENSITIVE_PUSH the key.
+bool authority_lock_key(uint8_t seeds, bool old, uint32_t wallet, const char* name, size_t name_len,
+    const uint8_t id[AUTH_LOCK_ID_LEN], const char* label, size_t label_len, uint8_t key[AUTH_PRIVKEY_LEN]);
+
 // One seed's part of what a site's passkeys are made from (authority_passkey.h).  Caller must SENSITIVE_PUSH the key.
 bool authority_passkey_slot_key(uint8_t slot, bool old, uint32_t wallet, const char* site, size_t site_len, uint8_t key[AUTH_PRIVKEY_LEN]);
+
+// This device's key for a public account (docs/PUBLIC.md), named by its DID: with one seed the key at the path above,
+// with more TH("authority/v0/plc/multi", k_1 || ... || k_n).  'seeds' as for a password, and 'old' has a bit for each
+// slot whose replaced seed takes the place of the one it has now, the lowest for slot 1.  The directory takes ECDSA signatures only.  The public key is written as it is in the record, "did:key:z..."
+typedef struct {
+    uint8_t seeds;
+    uint16_t old;
+} auth_plc_origin_t;
+bool authority_plc_pubkey(const auth_plc_origin_t* origin, uint32_t wallet, const char* did, size_t did_len,
+    uint8_t pubkey[AUTH_EC_PUBKEY_LEN], char text[AUTH_PLC_KEY_MAX + 1]);
+// Which of this device's keys are in the record: how many, where each one is there, the newest first, and what that one is
+// from.  It looks for those from before all the seeds were replaced that have been, before each one was, between two that
+// were replaced one after the other, and from before seeds were added.  0 if none is
+uint8_t authority_plc_find(const auth_plc_op_t* op, uint32_t wallet, const char* did, size_t did_len,
+    auth_plc_origin_t* origin, uint8_t at[AUTH_PLC_KEYS_MAX]);
+// Anti-exfil as above, by the ECDSA part of the same standard: first the commitment to the nonce, then the
+// signature, r || s with the low s
+bool authority_plc_commit(const auth_plc_origin_t* origin, uint32_t wallet, const char* did, size_t did_len,
+    const uint8_t hash[AUTH_HASH_LEN], const uint8_t host_commitment[AUTH_COMMITMENT_LEN],
+    uint8_t signer_commitment[AUTH_SIGNER_COMMITMENT_LEN]);
+bool authority_plc_sign(const auth_plc_origin_t* origin, uint32_t wallet, const char* did, size_t did_len,
+    const uint8_t hash[AUTH_HASH_LEN], const uint8_t host_commitment[AUTH_COMMITMENT_LEN],
+    const uint8_t host_entropy[AUTH_ENTROPY_LEN], uint8_t sig[AUTH_SIG_LEN]);
 
 // The owner's hash-based key for (wallet, context): the quantum path.
 // Caller must SENSITIVE_PUSH the key.

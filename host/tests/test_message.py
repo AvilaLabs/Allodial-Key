@@ -424,6 +424,8 @@ class KeySetScreens(unittest.TestCase):
                             (screen.PASSWORD, w, 0, c, None, 0, 0, n, m, n, ()),
                             (screen.PASSWORD, w, 0, c, None, 1023, 0, n, m, 1, (), (1,)),
                             (screen.PASSWORD, w, 0, c, None, 3, 0, n, m, (n + 1) // 2, ()),
+                            (screen.LOCK, w, 0, c, 'Taxes 2026.pdf', 0, 0, n, m, n, ()),
+                            (screen.LOCK, w, 0, c, 'W' * 60, 0, 0, n, m, 1, (), (1,)),
                             (screen.PASSKEY_NEW, w, 0, c, None, 0, 0, n, m, 1, ()),
                             (screen.PASSKEY_USE, w, 0, c, None, 0, 0, n, m, 1, ()),
                             (screen.PASSKEY_USE, w, 0, c, None, 0, 0, n, m, 1, (), (1, n))]
@@ -432,11 +434,11 @@ class KeySetScreens(unittest.TestCase):
     @staticmethod
     def py(req):
         k, w, g, c, m, n1, n2, n, t, sl, sg, *o = req
-        return screen.pages(k, wallet=w, generation=g, context=c, message=m if k == screen.SIGN else None,
+        return screen.pages(k, wallet=w, generation=g, context=c, message=m if k in (screen.SIGN, screen.LOCK) else None,
                             hash32=bytes.fromhex('deadbeef'), challenge=m if k == screen.SIGNUP else None,
                             series=n1, length=n2, sequence=n1, address=m if k == screen.CONTACT else None,
                             slots=n, threshold=t, slot=sl, signers=sg, old=o[0] if o else (),
-                            seeds=sl if k == screen.PASSWORD else None)
+                            seeds=sl if k in (screen.PASSWORD, screen.LOCK) else None)
 
     def test_pages_agree_and_fit(self):
         reqs = self.reqs()
@@ -473,6 +475,30 @@ class KeySetScreens(unittest.TestCase):
         self.assertEqual(bodies(0, 0, ()), ['Password for:\nbank.example', end])
         self.assertEqual(bodies(2, 7, (1,)), ['Password for:\nbank.example', 'In identity:\n#2', 'Password number:\n#7',
                                              'The one from before\na seed was\nreplaced', end])
+
+    def test_a_locked_file_shows_its_label(self):
+        def req(label, w=0, n=1, seeds=1, old=()):
+            return screen.LOCK, w, 0, 'program:allodial-suite', label, 0, 0, n, 1, seeds, (), old
+        for args, more in ((('Taxes 2026.pdf',), []), (('Taxes 2026.pdf', 2, 3, 1, (1,)), None)):
+            r = req(*args)
+            got = run_req_set([r])[0]['pages']
+            self.assertEqual(got, [list(p) for p in self.py(r)])
+            self.assertEqual({t for t, _ in got[:-1]}, {'Locked File'})
+            bodies = [b for _, b in got]
+            self.assertIn('File:\nTaxes 2026.pdf', bodies)
+            self.assertEqual(bodies[-1], 'This computer can\nthen open the file.\nGive the key?')
+            self.assertEqual(''.join(bodies[0].split('\n')[1:]), 'program:allodial-suite')
+            if more is None:
+                self.assertEqual(bodies[1], 'In identity:\n#2')
+                self.assertEqual(bodies[-3:-1], ['The one made with\nthe first seed\nonly', 'The one from before\na seed was\nreplaced'])
+        for label in ('W' * 60, 'i' * 60, 'a ' * 29 + 'b'):         # whole, on as many pages as it takes, or not at all
+            r = req(label)
+            got = run_req_set([r])[0]['pages']
+            self.assertEqual(got, None if self.py(r) is None else [list(p) for p in self.py(r)])
+            if got:
+                self.assertEqual(''.join(''.join(b.split('\n')[1:]) for _, b in got if b.startswith('File')), label)
+        for label in ('x' * 61, ' x', 'a  b', 'caf\u00e9'.encode()):
+            self.assertIsNone(run_req_set([req(label)])[0]['pages'], label)
 
     def test_a_passkey_names_its_site(self):
         def bodies(kind, w=0, old=()):

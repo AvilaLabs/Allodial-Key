@@ -15,10 +15,12 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler
 
 from . import protocol as P
+from . import transport
 from .browser import Server
 from .recognizer import Recognizer
 
 BODY_MAX = 1 << 20
+ANSWER_MAX = 1 << 18
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -48,11 +50,7 @@ class _Handler(BaseHTTPRequestHandler):
             n = -1
         if not 0 <= n <= BODY_MAX:
             return self._reply(400, {'ok': False, 'error': 'bad length'})
-        try:
-            body = json.loads(self.rfile.read(n))
-        except ValueError:
-            body = None
-        r = self.recognizer.handle(name, body)
+        r = self.recognizer.handle(name, P.read_body(self.rfile.read(n)))
         self._reply(200 if r.get('ok') else 400, r)
 
     def log_message(self, *a):
@@ -68,20 +66,25 @@ class Client:
     def __init__(self, url: str, opener=None):
         """`opener` is a urllib OpenerDirector to reach the site with, through a proxy say."""
         self.url = url.rstrip('/') + P.PATH
-        if not opener:
-            opener = urllib.request.build_opener()
-            opener.addheaders = []          # which would say what program asks
-        self.open = opener.open
+        self.open = (opener or transport.opener()).open
 
     def _call(self, req: urllib.request.Request) -> dict:
         try:
-            with self.open(req, timeout=30) as r:
-                return json.load(r)
+            with transport.whole(), self.open(req, timeout=30) as r:
+                return self._read(r)
         except urllib.error.HTTPError as e:
             try:
-                return json.load(e)
+                return self._read(e)
             except ValueError:
                 return {'ok': False, 'error': f'http {e.code}'}
+
+    @staticmethod
+    def _read(r):
+        raw = transport.body(r, ANSWER_MAX)
+        try:
+            return json.loads(raw)      # cut off if it is too long, and then not JSON
+        except RecursionError:
+            raise ValueError('not an answer') from None
 
     def info(self) -> dict:
         return self._call(urllib.request.Request(self.url + 'info'))

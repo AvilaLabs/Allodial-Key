@@ -2,6 +2,7 @@
 #include "../authority.h"
 #include "../authority_pages.h"
 #include "../authority_passkey.h"
+#include "../authority_plc.h"
 #include "../jade_assert.h"
 #include "../jade_wally_verify.h"
 #include "../keychain.h"
@@ -31,9 +32,16 @@ bool show_authority_request_activity(const auth_request_t* req);
 //   authority_get_password   {wallet?, site, number, old?, seeds?} -> {key}: what the password is written from
 //                                                             (seeds: the first ones only, before others were added)
 //                                                             (docs/PASSWORDS.md; old: as before a seed was replaced)
+//   authority_get_lock       {wallet?, name, id, label, old?, seeds?} -> {key}: the key of one locked file (docs/LOCKS.md)
 //   authority_new_passkey    {wallet?, site, exclude?: [ids]} -> {id, pubkey}, or {id} if one of those was made here
 //   authority_use_passkey    {wallet?, site, client_hash, ids} -> {id, data, signature}, by the first that was made here
 //                                                             (docs/PASSKEYS.md)
+//   authority_get_plc_key    {wallet?, did, from?}         -> {pubkey, earlier?}: this device's key for a public account,
+//                            and which others in the record 'from' are its own, from seeds it had before
+//                                                             (docs/PUBLIC.md)
+//   authority_sign_plc       {wallet?, did, from, to, ae_host_commitment} -> {signer_commitment, pubkey, id}, then
+//   authority_signature      {ae_host_entropy}             -> {signature}: r || s of ECDSA over id, the SHA-256 of 'to'.
+//                                                             'from' is the operation before it, with its signature
 //   authority_sign           {wallet?, context, message, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id}
 //   authority_replace        {wallet?, context, generation, signers?, ae_host_commitment}
@@ -49,7 +57,10 @@ bool show_authority_request_activity(const auth_request_t* req);
 //   authority_move           {wallet?, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}
 //                                                          -> {signing, keys, threshold, key_set, id, everyday_pubkey}
 //   then, after any of the last seven:
-//   authority_signature      {ae_host_entropy}             -> 64-byte BIP340 signature over id
+//   authority_signature      {ae_host_entropy}             -> {signature, hash_signature_parts}: the 64-byte BIP340
+//                                                             signature over id, and in how many parts the other one comes
+//                                                             (over QR also {hash_signature}, the whole of it)
+//   authority_hash_signature {part}                        -> the bytes of that part, asked for in order from 0
 //
 // A key set of n seeds with threshold m (keychain.h): 'signers' lists exactly m distinct slots (1 to n), the
 // first m if left out, and each signs the same id, both halves.  'old' (every signing request but the sign-up)
@@ -621,6 +632,30 @@ void authority_password_reply(const void* ctx, CborEncoder* container)
     JADE_ASSERT(cberr == CborNoError);
 }
 
+// What a password or the key of a file is made of: all the seeds, or for one from before some were added the first ones, and
+// for one from before a seed was replaced the old ones.  'olds' has a bit for each of those
+static bool get_origin(jade_process_t* process, const CborValue* params, uint8_t* seeds, uint16_t* olds)
+{
+    uint32_t n = keychain_slot_count();
+    if (rpc_has_field_data("seeds", params)
+        && (!rpc_get_uint32("seeds", params, &n) || n < 1 || n > keychain_slot_count())) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid seeds");
+        return false;
+    }
+    *seeds = (uint8_t)n;
+    *olds = 0;
+    for (uint8_t slot = 1; slot <= n; ++slot) {
+        *olds |= keychain_slot_has_old(slot) ? (uint16_t)(1u << (slot - 1)) : 0;
+    }
+    bool old = false;
+    if (rpc_has_field_data("old", params) && (!rpc_get_bool("old", params, &old) || (old && !*olds))) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid old");
+        return false;
+    }
+    *olds = old ? *olds : 0;
+    return true;
+}
+
 void authority_get_password_process(void* process_ptr)
 {
     JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
@@ -633,7 +668,6 @@ void authority_get_password_process(void* process_ptr)
     uint32_t wallet, number;
     char site[AUTH_CONTEXT_MAX_LEN + 1];
     size_t site_len;
-    bool old = false;
     if (!get_indexes(process, &params, &wallet, NULL)) {
         goto cleanup;
     }
@@ -645,19 +679,9 @@ void authority_get_password_process(void* process_ptr)
         jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid number");
         goto cleanup;
     }
-    // It is made of all the seeds, and one from before some were added of the first ones
-    uint32_t seeds = keychain_slot_count();
-    if (rpc_has_field_data("seeds", &params)
-        && (!rpc_get_uint32("seeds", &params, &seeds) || seeds < 1 || seeds > keychain_slot_count())) {
-        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid seeds");
-        goto cleanup;
-    }
-    uint16_t olds = 0;
-    for (uint8_t slot = 1; slot <= seeds; ++slot) {
-        olds |= keychain_slot_has_old(slot) ? (uint16_t)(1u << (slot - 1)) : 0;
-    }
-    if (rpc_has_field_data("old", &params) && (!rpc_get_bool("old", &params, &old) || (old && !olds))) {
-        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid old");
+    uint8_t seeds;
+    uint16_t olds;
+    if (!get_origin(process, &params, &seeds, &olds)) {
         goto cleanup;
     }
     const auth_request_t req = { .kind = AUTH_REQ_PASSWORD,
@@ -666,8 +690,8 @@ void authority_get_password_process(void* process_ptr)
         .context_len = site_len,
         .sequence = number,
         .slots = keychain_slot_count(),
-        .old = old ? olds : 0,
-        .seeds = (uint8_t)seeds };
+        .old = olds,
+        .seeds = seeds };
     if (!approve(process, &req)) {
         goto cleanup;
     }
@@ -677,7 +701,72 @@ void authority_get_password_process(void* process_ptr)
     uint8_t buf[128];
     SENSITIVE_PUSH(key, sizeof(key));
     SENSITIVE_PUSH(buf, sizeof(buf));
-    if (authority_password_key((uint8_t)seeds, old, wallet, site, site_len, number, key)) {
+    if (authority_password_key(seeds, olds != 0, wallet, site, site_len, number, key)) {
+        jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), key, authority_password_reply);
+        JADE_LOGI("Success");
+    } else {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
+    }
+    SENSITIVE_POP(buf);
+    SENSITIVE_POP(key);
+
+cleanup:
+    return;
+}
+
+void authority_get_lock_process(void* process_ptr)
+{
+    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
+    jade_process_t* process = process_ptr;
+
+    ASSERT_CURRENT_MESSAGE(process, "authority_get_lock");
+    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    GET_MSG_PARAMS(process);
+
+    uint32_t wallet;
+    char name[AUTH_CONTEXT_MAX_LEN + 1], label[AUTH_LABEL_MAX_LEN + 1];
+    uint8_t id[AUTH_LOCK_ID_LEN];
+    size_t name_len, label_len, id_len = 0;
+    if (!get_indexes(process, &params, &wallet, NULL)) {
+        goto cleanup;
+    }
+    if (!get_text(&params, "name", name, AUTH_CONTEXT_MAX_LEN, &name_len) || !auth_context_valid(name, name_len)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid name");
+        goto cleanup;
+    }
+    rpc_get_bytes("id", sizeof(id), &params, id, &id_len);
+    if (id_len != sizeof(id)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid id");
+        goto cleanup;
+    }
+    if (!get_text(&params, "label", label, AUTH_LABEL_MAX_LEN, &label_len) || !auth_label_valid(label, label_len)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid label");
+        goto cleanup;
+    }
+    uint8_t seeds;
+    uint16_t olds;
+    if (!get_origin(process, &params, &seeds, &olds)) {
+        goto cleanup;
+    }
+    const auth_request_t req = { .kind = AUTH_REQ_LOCK,
+        .wallet = wallet,
+        .context = name,
+        .context_len = name_len,
+        .message = label,
+        .message_len = label_len,
+        .slots = keychain_slot_count(),
+        .old = olds,
+        .seeds = seeds };
+    if (!approve(process, &req)) {
+        goto cleanup;
+    }
+
+    // On a hardened path of its own, which the label is part of: it opens no other file, and none with another label
+    uint8_t key[AUTH_PRIVKEY_LEN];
+    uint8_t buf[128];
+    SENSITIVE_PUSH(key, sizeof(key));
+    SENSITIVE_PUSH(buf, sizeof(buf));
+    if (authority_lock_key(seeds, olds != 0, wallet, name, name_len, id, label, label_len, key)) {
         jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), key, authority_password_reply);
         JADE_LOGI("Success");
     } else {
@@ -860,6 +949,259 @@ void authority_use_passkey_process(void* process_ptr)
 
 cleanup:
     free(ids);
+}
+
+typedef struct {
+    uint8_t pubkey[AUTH_EC_PUBKEY_LEN];
+    uint8_t signer_commitment[AUTH_SIGNER_COMMITMENT_LEN];
+    uint8_t id[AUTH_HASH_LEN];
+    uint8_t sig[AUTH_SIG_LEN];
+    enum { PLC_KEY, PLC_COMMIT, PLC_SIGNATURE } what;
+    bool asked; // whether others of its keys are in a record, and which
+    uint8_t n_earlier;
+    auth_text_t earlier[AUTH_PLC_KEYS_MAX];
+} plc_reply_t;
+
+void authority_plc_reply(const void* ctx, CborEncoder* container)
+{
+    JADE_ASSERT(ctx);
+    const plc_reply_t* const r = ctx;
+    CborEncoder map;
+    CborError cberr = cbor_encoder_create_map(container, &map, r->what == PLC_COMMIT ? 3 : r->asked ? 2 : 1);
+    JADE_ASSERT(cberr == CborNoError);
+    if (r->what == PLC_SIGNATURE) {
+        add_bytes_to_map(&map, "signature", r->sig, sizeof(r->sig));
+    } else {
+        add_bytes_to_map(&map, "pubkey", r->pubkey, sizeof(r->pubkey));
+    }
+    if (r->what == PLC_COMMIT) {
+        add_bytes_to_map(&map, "signer_commitment", r->signer_commitment, sizeof(r->signer_commitment));
+        add_bytes_to_map(&map, "id", r->id, sizeof(r->id));
+    }
+    if (r->asked) {
+        cberr = cbor_encode_text_stringz(&map, "earlier");
+        JADE_ASSERT(cberr == CborNoError);
+        CborEncoder keys;
+        cberr = cbor_encoder_create_array(&map, &keys, r->n_earlier);
+        JADE_ASSERT(cberr == CborNoError);
+        for (uint8_t i = 0; i < r->n_earlier; ++i) {
+            cberr = cbor_encode_text_string(&keys, r->earlier[i].s, r->earlier[i].len);
+            JADE_ASSERT(cberr == CborNoError);
+        }
+        cberr = cbor_encoder_close_container(&map, &keys);
+        JADE_ASSERT(cberr == CborNoError);
+    }
+    cberr = cbor_encoder_close_container(container, &map);
+    JADE_ASSERT(cberr == CborNoError);
+}
+
+static bool get_did(jade_process_t* process, const CborValue* params, char did[AUTH_PLC_DID_LEN + 1])
+{
+    size_t len = 0;
+    if (!get_text(params, "did", did, AUTH_PLC_DID_LEN, &len) || !auth_plc_did_valid(did, len)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid did");
+        return false;
+    }
+    return true;
+}
+
+// An operation of the parameters: a copy, as the message buffer is reused, and what it says, which points into it
+typedef struct {
+    uint8_t* data;
+    size_t len;
+    auth_plc_op_t op;
+} plc_given_t;
+
+static bool get_plc_op(const CborValue* params, const char* field, plc_given_t* out)
+{
+    const uint8_t* data = NULL;
+    size_t len = 0;
+    rpc_get_bytes_ptr(field, params, &data, &len);
+    if (!data || !len || len > AUTH_PLC_OP_MAX) {
+        return false;
+    }
+    out->data = JADE_MALLOC(len);
+    memcpy(out->data, data, len);
+    out->len = len;
+    return auth_plc_parse(out->data, len, &out->op);
+}
+
+void authority_get_plc_key_process(void* process_ptr)
+{
+    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
+    jade_process_t* process = process_ptr;
+
+    ASSERT_CURRENT_MESSAGE(process, "authority_get_plc_key");
+    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    // before anything that goes to the end, which frees it
+    plc_given_t* const from = JADE_CALLOC(1, sizeof(plc_given_t));
+    GET_MSG_PARAMS(process);
+
+    uint32_t wallet;
+    char did[AUTH_PLC_DID_LEN + 1];
+    if (!get_indexes(process, &params, &wallet, NULL) || !get_did(process, &params, did)) {
+        goto cleanup;
+    }
+    const bool asked = rpc_has_field_data("from", &params);
+    if (asked && !get_plc_op(&params, "from", from)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid operation");
+        goto cleanup;
+    }
+    const auth_request_t req = { .kind = AUTH_REQ_PLC_KEY,
+        .wallet = wallet,
+        .context = did,
+        .context_len = AUTH_PLC_DID_LEN,
+        .slots = keychain_slot_count() };
+    if (!approve(process, &req)) {
+        goto cleanup;
+    }
+    const auth_plc_origin_t origin = { .seeds = keychain_slot_count(), .old = 0 };
+    plc_reply_t reply = { .what = PLC_KEY };
+    char text[AUTH_PLC_KEY_MAX + 1];
+    uint8_t buf[128 + AUTH_PLC_KEYS_MAX * (AUTH_PLC_KEY_MAX + 2)];
+    if (authority_plc_pubkey(&origin, wallet, did, AUTH_PLC_DID_LEN, reply.pubkey, text)) {
+        if (asked) {
+            const auth_text_t mine = { .s = text, .len = strlen(text) };
+            auth_plc_origin_t newest;
+            uint8_t at[AUTH_PLC_KEYS_MAX];
+            const uint8_t n = authority_plc_find(&from->op, wallet, did, AUTH_PLC_DID_LEN, &newest, at);
+            reply.asked = true;
+            for (uint8_t i = 0; i < n; ++i) {
+                if (!auth_text_same(&from->op.keys[at[i]], &mine)) {
+                    reply.earlier[reply.n_earlier++] = from->op.keys[at[i]];
+                }
+            }
+        }
+        jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), &reply, authority_plc_reply);
+        JADE_LOGI("Success");
+    } else {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
+    }
+
+cleanup:
+    free(from->data);
+    free(from);
+}
+
+// One answer for all, or a program could find out with nobody looking whether a public account is this device's
+static const char PLC_REFUSED[] = "This device has no key there, or its key does not come first, or an old one of its would stay";
+
+void authority_sign_plc_process(void* process_ptr)
+{
+    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
+    jade_process_t* process = process_ptr;
+
+    ASSERT_CURRENT_MESSAGE(process, "authority_sign_plc");
+    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    const jade_msg_source_t source = process->ctx.source;
+    // before anything that goes to the end, which frees them
+    plc_given_t* const given = JADE_CALLOC(2, sizeof(plc_given_t));
+    plc_given_t* const from = given;
+    plc_given_t* const to = given + 1;
+    GET_MSG_PARAMS(process);
+
+    uint32_t wallet;
+    char did[AUTH_PLC_DID_LEN + 1];
+    uint8_t host_commitment[AUTH_COMMITMENT_LEN];
+    plc_reply_t reply = { .what = PLC_COMMIT };
+    uint8_t buf[256];
+    if (!get_indexes(process, &params, &wallet, NULL) || !get_did(process, &params, did)) {
+        goto cleanup;
+    }
+    if (!rpc_get_n_bytes("ae_host_commitment", &params, sizeof(host_commitment), host_commitment)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid ae_host_commitment");
+        goto cleanup;
+    }
+    if (!get_plc_op(&params, "from", from) || !from->op.sig.len || !get_plc_op(&params, "to", to) || to->op.sig.len) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid operation");
+        goto cleanup;
+    }
+    // The new one names the old one, so it is good for a record that has just that before it, and the differences
+    // that are shown are all there are
+    char cid[AUTH_PLC_CID_LEN + 1];
+    uint8_t hash[SHA256_LEN];
+    JADE_WALLY_VERIFY(wally_sha256(from->data, from->len, hash, sizeof(hash)));
+    auth_plc_cid(hash, cid);
+    const auth_text_t prev = { .s = cid, .len = AUTH_PLC_CID_LEN };
+    if (!auth_text_same(&prev, &to->op.prev)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Not the next operation");
+        goto cleanup;
+    }
+    // This device's key: in the old one, or its signature is worth nothing, and before all others in the new one
+    display_processing_message_activity(); // with many seeds the search takes long
+    const auth_plc_origin_t now = { .seeds = keychain_slot_count(), .old = 0 };
+    auth_plc_origin_t origin = now;
+    uint8_t at[AUTH_PLC_KEYS_MAX];
+    const uint8_t n_own = authority_plc_find(&from->op, wallet, did, AUTH_PLC_DID_LEN, &origin, at);
+    uint8_t pubkey_now[AUTH_EC_PUBKEY_LEN];
+    char key_from[AUTH_PLC_KEY_MAX + 1], key_to[AUTH_PLC_KEY_MAX + 1];
+    if (!authority_plc_pubkey(&origin, wallet, did, AUTH_PLC_DID_LEN, reply.pubkey, key_from)
+        || !authority_plc_pubkey(&now, wallet, did, AUTH_PLC_DID_LEN, pubkey_now, key_to)) {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
+        goto cleanup;
+    }
+    JADE_WALLY_VERIFY(wally_sha256(to->data, to->len, reply.id, sizeof(reply.id)));
+    const auth_request_t req = { .kind = AUTH_REQ_PLC,
+        .wallet = wallet,
+        .context = did,
+        .context_len = AUTH_PLC_DID_LEN,
+        .hash = reply.id,
+        .slots = keychain_slot_count(),
+        .plc_from = &from->op,
+        .plc_to = &to->op,
+        .plc_key_from = { .s = key_from, .len = strlen(key_from) },
+        .plc_key_to = { .s = key_to, .len = strlen(key_to) } };
+    if (!n_own || !auth_text_same(&to->op.keys[0], &req.plc_key_to)) {      // only now, as the time it takes tells too
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, PLC_REFUSED);
+        goto cleanup;
+    }
+    // The screen says that it takes the place of the old one, whose seed somebody may have
+    for (uint8_t i = 0; i < n_own; ++i) {
+        const auth_text_t* const own = &from->op.keys[at[i]];
+        if (!auth_text_same(own, &req.plc_key_to) && auth_plc_key_index(&to->op, own) < to->op.n_keys) {
+            jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, PLC_REFUSED);
+            goto cleanup;
+        }
+    }
+    if (!approve(process, &req)) {
+        goto cleanup;
+    }
+
+    if (!authority_plc_commit(
+            &origin, wallet, did, AUTH_PLC_DID_LEN, reply.id, host_commitment, reply.signer_commitment)) {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to commit");
+        goto cleanup;
+    }
+    jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), &reply, authority_plc_reply);
+
+    // Second message: the host reveals its entropy
+    jade_process_load_in_message_from(process, source);
+    if (!IS_CURRENT_MESSAGE(process, "authority_signature")) {
+        jade_process_reject_message(process, CBOR_RPC_PROTOCOL_ERROR, "Expecting 'authority_signature'");
+        goto cleanup;
+    }
+    uint8_t host_entropy[AUTH_ENTROPY_LEN];
+    {
+        GET_MSG_PARAMS(process);
+        if (!rpc_get_n_bytes("ae_host_entropy", &params, sizeof(host_entropy), host_entropy)) {
+            jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid ae_host_entropy");
+            goto cleanup;
+        }
+    }
+    if (!authority_plc_sign(
+            &origin, wallet, did, AUTH_PLC_DID_LEN, reply.id, host_commitment, host_entropy, reply.sig)) {
+        jade_process_reject_message(
+            process, CBOR_RPC_BAD_PARAMETERS, "Entropy does not match commitment, or signature check failed");
+        goto cleanup;
+    }
+    reply.what = PLC_SIGNATURE;
+    jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), &reply, authority_plc_reply);
+    JADE_LOGI("Success");
+
+cleanup:
+    free(from->data);
+    free(to->data);
+    free(given);
 }
 
 // What the device says before the signatures: id, its commitments and keys, and what the request adds

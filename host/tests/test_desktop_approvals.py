@@ -7,10 +7,15 @@ PICTURES=dir saves the pages."""
 import http.client
 import os
 import re
+import socket
+import subprocess
+import sys
 import threading
+import time
 import unittest
 import urllib.parse
 
+from authority import encryption as N
 from authority import keys as K
 from authority import protocol as P
 from authority import web
@@ -20,11 +25,15 @@ from authority.holder import SoftwareHolder
 from authority.secret_store import FileStore, StoreHolder, everyday_record, put_everyday
 from tests import test_desktop_key as D
 from tests import test_desktop_window as V
+from tests import test_encryption as E
 from tests import test_web as T
 from tests.test_device import MNEMONIC, connect
 
 try:
     from desktop import approvals as A
+    from desktop import replace, setup
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
 except ImportError:
     A = None
 SEED = K.bip39_seed(MNEMONIC)
@@ -129,6 +138,33 @@ class Page(D.Page):
         self.approvals.deny(self.approvals.question)
         self.until(lambda: outs[1])
 
+    def test_a_key_held_down_answers_nothing(self):
+        """Some systems send a release and a press for each repeat."""
+        def key(kind, again):
+            V.window.QGuiApplication.sendEvent(self.win, QKeyEvent(kind, Qt.Key_Space, Qt.NoModifier, ' ', again))
+        self.begin()
+        self.registered()
+        outs = [self.waits(self.ask()[1]) for _ in range(2)]
+        self.until(lambda: self.approvals.asking)
+        first = self.approvals.question
+        V.wait(800)
+        (button,) = [b for b in self.shown('text', 'Approve') if b.property('plain') is not None]
+        button.forceActiveFocus()
+        key(QEvent.KeyPress, False)
+        for _ in range(20):
+            key(QEvent.KeyRelease, True), key(QEvent.KeyPress, True)
+            V.wait(20)
+        self.assertEqual(self.approvals.question, first)
+        key(QEvent.KeyRelease, False)
+        self.until(lambda: self.approvals.question not in ('', first))
+        V.wait(800)
+        self.assertFalse(button.hasActiveFocus())
+        V.QTest.keyClick(self.win, Qt.Key_Space)
+        V.wait(200)
+        self.assertEqual(outs[1], [])
+        self.approvals.deny(self.approvals.question)
+        self.until(lambda: outs[1])
+
     def test_a_closed_tab_takes_its_question_along(self):
         self.begin()
         _, wait = self.ask()
@@ -165,6 +201,63 @@ class Page(D.Page):
         self.assertFalse(second.listening)
         second.close()
 
+    def test_no_test_uses_the_real_port(self):
+        self.begin()
+        for port in (47110, 47111, 47112):
+            for how in ('bind', 'connect', 'connect_ex'):
+                with socket.socket() as s, self.assertRaises(AssertionError):
+                    getattr(s, how)(('127.0.0.1', port))
+        with self.assertRaises(AssertionError):
+            A.Approvals(self.home, 'files', self.key)
+
+    def test_the_program_with_another_port(self):
+        """The whole program, with a home of its own and nothing of the person's.  It looks for no board, whatever is plugged in."""
+        begin = ('from desktop import setup\ndef ports(): raise SystemExit("it looked for a board")\nsetup.ports = ports\n'
+                 'from desktop.__main__ import main\nmain()')
+        env = {k: v for k, v in os.environ.items() if not k.startswith('XDG_')} | {'HOME': self.home, 'QT_QPA_PLATFORM': 'offscreen'}
+
+        own = '--home', os.path.join(self.home, 'second'), '--store', 'files'
+
+        def start(*more, own=own):
+            p = subprocess.Popen([sys.executable, '-c', begin, '--no-device', *own, *more],
+                                 cwd=os.path.dirname(os.path.dirname(os.path.abspath(A.__file__))), env=env, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.addCleanup(p.communicate)
+            self.addCleanup(p.kill)
+            return p
+        first = start('--port', '0')
+        address = first.stdout.readline().strip()
+        self.assertRegex(address, r'\Ahttp://127\.0\.0\.1:[0-9]+/\Z')
+        port = address.rstrip('/').rpartition(':')[2]
+        self.assertNotIn(int(port), (0, 47110))
+        self.assertEqual(T.Browser().get(address + 'authorize?x').status, 400)     # it answers, and refuses that
+        for wrong, why in ((port, 'taken'), ('-1', 'from 0 to 65535'), ('70000', 'from 0 to 65535')):
+            p = start('--port', wrong)
+            self.assertIn(why, p.communicate(timeout=120)[1])
+            self.assertNotEqual(p.returncode, 0)
+        time.sleep(2)           # it would have looked by now, more than once
+        self.assertIsNone(first.poll())
+        usual = subprocess.run([sys.executable, '-c', 'from authority.system import data_folder; print(data_folder())'], env=env, text=True,
+                               cwd=os.path.dirname(os.path.dirname(os.path.abspath(A.__file__))), capture_output=True).stdout.strip()
+        self.assertTrue(usual.startswith(self.home))
+        for few in ((), own[:2], own[2:], ('--home', usual, *own[2:]), (*own[:2], '--store', 'keyring')):
+            p = start('--port', '0', own=few)
+            self.assertIn('a --home of its own', ' '.join(p.communicate(timeout=120)[1].split()))
+            self.assertNotEqual(p.returncode, 0)
+            self.assertFalse(os.path.exists(usual))
+
+    def test_started_without_devices(self):
+        self.found = ['/dev/ttyACM0']
+        self.open()
+        for thing in (self.key, self.model):
+            thing._find = setup.no_ports
+        self.key.show()
+        V.wait(900)
+        self.assertEqual((self.key.state, self.key.title), ('none', 'Started without devices'))
+        self.picture('device-off')
+        self.key.ask('site', lambda dev: self.fail('asked'), [])        # as for something that a site wants signed
+        self.assertIn('started without devices', self.key.error)
+
     def test_questions(self):
         """Every question has its words, pictures of the longest."""
         self.begin()
@@ -179,6 +272,46 @@ class Page(D.Page):
             self.assertNotIn('{', self.approvals.title)
             self.picture('approve-' + action + more[-1:])
             self.approvals.deny(self.approvals.question)
+
+    def key_link(self, name, back, **more) -> str:
+        return f'{self.app_url}/authorize?' + urllib.parse.urlencode({'action': 'key', 'context': name, 'to': E.TO, 'return': back, **more})
+
+    def key_from(self, out, name) -> list:
+        self.until(lambda: out or self.approvals.error or self.key.error, 30)
+        self.assertEqual((self.approvals.error, self.key.error), ('', ''))
+        back, answer = re.search(r'content="0;url=([^"]+)"', out[0].body)[1].split('#allodial-key=')
+        return back, N.open_answer(E.SECRET, name, bytes.fromhex(answer))
+
+    def test_a_key_for_a_program_and_for_a_site(self):
+        self.begin()
+        store = FileStore(self.home)
+        put_everyday(store, 0, everyday_record(0, 5, [K.everyday_branch(SEED, 0, 5)]))
+        replace.keep(store, 2, [K.everyday_branch(SEED, 0, 2)])
+        for name, back, title in ((E.PROGRAM, E.HERE, 'Give the program allodial-suite its encryption key?'),
+                                  ('shop.example', E.site('shop.example'), 'Give shop.example its encryption key?')):
+            out = self.waits(self.ask(self.key_link(name, back, earlier='2'))[1])
+            self.until(lambda: self.approvals.asking)
+            self.assertEqual(self.approvals.title, title)
+            V.wait(900)
+            self.picture('approve-key-' + name[:4])
+            calls = len(self.dev.calls)
+            self.click('Approve')
+            self.assertEqual(self.key_from(out, name), (back, [(5, E.own_key(name, 5)), (2, E.own_key(name, 2))]))
+            self.assertEqual(len(self.dev.calls), calls)        # both are on this computer
+            self.until(lambda: not self.approvals.asking)
+        out = self.waits(self.ask(self.key_link(E.PROGRAM, E.HERE))[1])
+        self.until(lambda: self.approvals.asking)
+        self.approvals.deny(self.approvals.question)
+        self.until(lambda: out)
+        self.assertIn(f'content="0;url={E.HERE}#allodial-key=denied"', out[0].body)
+        # one that is not here comes from the device
+        out = self.waits(self.ask(self.key_link(E.PROGRAM, E.HERE, earlier='3'))[1])
+        self.until(lambda: self.approvals.asking)
+        self.approvals.approve(self.approvals.question)
+        given = self.key_from(out, E.PROGRAM)[1]
+        self.assertEqual([g for g, _ in given], [5, 3, 2])      # and what it had before
+        self.assertEqual(given[1][1], N.key_for([(b'c' * 32, b'k' * 32)], E.PROGRAM))
+        self.assertIn(('everyday', 3), self.dev.calls)
 
     @unittest.skipUnless(os.environ.get('DEVICE'), 'DEVICE is not set')
     def test_with_a_device(self):

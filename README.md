@@ -72,6 +72,7 @@ device make new words, and the app moves your accounts over to them.
 | Signing in with a key | The [protocol](docs/PROTOCOL.md) and a website to test it with |
 | [Passwords](docs/PASSWORDS.md) for the sites you use now | Calculated from your key and filled in by a browser extension or the [Android app](docs/PHONE.md). Not tested on real sites |
 | [Passkeys](docs/PASSKEYS.md) | Made on the device, for Chrome and Brave. Not tested on real sites |
+| [Bluesky](docs/PUBLIC.md) | Your key stands above the server's, so you can take the account back. Tested with made-up accounts |
 | [Inbox](docs/INBOX.md) that only your key opens | Experimental, on your own server |
 | Computers | Used on Linux. On macOS and Windows only the automatic tests have run |
 | Phones | Android, mostly tested on an emulator. There's no iPhone app |

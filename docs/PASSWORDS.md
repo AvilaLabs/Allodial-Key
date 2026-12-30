@@ -8,8 +8,9 @@ same ones can be made again whenever you need them, so they don't have to be sto
 A password still isn't as good as signing in with a key ([PROTOCOL.md](PROTOCOL.md)), because the
 site sees it every time you use it.
 
-The code is in `host/authority/passwords.py`, `host/authority/sites.py` and `main/authority.c`
-(`authority_password_key`). You use it from the app's Passwords page, or with `authority.cli
+The code is in `host/authority/passwords.py`, `host/authority/sites.py` and, on the device,
+`main/authority.c`. The computer asks the device with `authority_get_password`
+([DESIGN.md](DESIGN.md) section 7). You use it from the app's Passwords page, or with `authority.cli
 password SITE`.
 
 
@@ -85,16 +86,40 @@ There are no passwords in the list, but it shows where you have accounts, so the
 The key for that comes from the everyday branch at `m/P'/w'/1'/g'/l0'/l1'/l2'/l3'`, with the words
 of `TH("authority/v0/password/list", "")`, and the cipher is ChaCha20-Poly1305. The generation is
 written outside in the clear, because the app has to know which everyday key opens the file. The
-size is rounded up so that it doesn't say much. For a backup, you copy the file. Another computer
-can open it once it has the everyday key, and if the file was made with an earlier key, the app asks
-the device for that one.
+size is rounded up so that it doesn't say much. Another computer can open
+the file once it has the everyday key, and if it was made with an earlier key, the app asks the
+device for that one.
 
 **The device carries it.** You'll want the same list on all your computers and your phone. There's
 no server to sync it, so the device takes it from one to the next. It keeps one encrypted copy
 (`main/list_store.c`), without opening it. When you unlock the device at a computer with the app
-open, or at a phone, the two lists are merged and both keep the result. If a site was changed on
-both sides, the later change is the one that's kept. You don't have to approve anything, and the app
-tells you when the device is missing something.
+open, or at a phone, the two lists are merged and both keep the result. You don't have to approve
+anything, and the app tells you when the device is missing something.
+
+**When a site was changed on both sides,** the later change is kept, but later doesn't always mean
+right. Say you change a password on your laptop, and before the two have synced you give the same
+site another name on your desktop. The desktop's version is the later one, and it still has the old
+password. The numbers show that something is missing here, since the laptop's password has a higher
+number than the one the desktop knew. So the merged entry keeps both passwords and looks like one
+you're in the middle of changing, with the new one and the one before. You try them at the site and
+say which one it has. If there are more than two, the others go beside it with "(2)" behind the
+name, as described below.
+
+Once you've said which one is right, the list also remembers that the other one isn't, as a removed
+entry with the date of the version you answered for. An old copy with that version can then be merged
+as often as you like without the question coming back. If another computer set that same password
+itself, its version has another date and you're asked again.
+
+An app from before this was added can read these lists and shows such an entry as one that's being
+changed. It still merges by date alone, so it can lose a password until you update it.
+
+The device has room for 28,608 bytes, which is somewhere between 700 and 1,000 sites. When the list
+gets longer than that, the device keeps the older one it has. The Passwords page says so and tells
+you about how many sites fit. The app keeps the whole list on your computer, but only there, so keep a
+copy of it (under Backup). Each computer goes on with a list of its own then.
+
+Allodial Suite can show the list too, and keep a sealed copy of up to 44,000 bytes
+([PROTOCOL.md](PROTOCOL.md) section 13). It gets no passwords.
 
 Writing to flash memory wears it out, so the device takes 20 changes right away and then one every
 ten minutes. A change that has to wait goes over the next time.
@@ -102,25 +127,63 @@ ten minutes. A change that has to wait goes over the next time.
 If you replaced the everyday key on another computer, the device's copy is encrypted with the newer
 key, and the app offers to get that key first. Anyone the device was ever unlocked for could have
 put that copy there. So the app only takes the new key if it really opens the copy, and never one
-more than 16 numbers ahead. Two computers must not give the same number to different everyday keys,
-so a new key also goes past the number on the list the device is carrying.
+more than 64 numbers ahead.
+
+If the device's key doesn't open the copy, the app leaves it there and tells you. The likely reason
+is that you mistyped your passphrase, which gives you a different key and different passwords with
+no other warning. The copy is only written over if you say so.
+
+Two computers must not give the same number to different everyday keys. So a new key goes past the
+number on the list the device is carrying, and the app puts the list back on the device with the new
+number right after. If you pull the cable in between, the app tells you to sync again before you
+replace the key anywhere else. If it happens anyway, no password is lost, because the list doesn't
+go by the number alone. Before a new key counts, the app first takes over everything the list on the
+device has, so a computer that switches off in the middle has it too.
 
 You may have replaced the everyday key because somebody stole it, and they could use the old one to
-make up a list. So a copy made with an earlier key can add sites, but it can't remove one, give it a
-weaker password, or say that a seed was replaced. A change dated after the year 2100 counts as the
-oldest one, because otherwise a made-up date could win forever.
+make up a list. So a copy made with an earlier key can add sites, but it can't change anything about
+one you have already. If such a copy says that a site got another password, the app can't know
+if that was you on another computer, so it shows both. The one from the copy has "(2)" behind the
+name. The same happens if you gave a site a new password on a computer that didn't have the new key
+yet. These two are never put into one entry, or a thief's password could end up as the new one of a
+site you use. When your computers have synced, the "(2)" goes away if the entry itself has that password. If
+it stays, one of the two is what the site has, and you can remove the other. A site you removed in
+the meantime can come back this way. A copy from an earlier key also can't fill up your list,
+because once the device's copy is half full the app adds nothing more from one.
+
+To know which of two changes came later, each one is dated in `changed`. The date starts with the
+number of the everyday key you had when you made the change, and the time on the clock comes after
+that. So whatever you do with a new key counts as later than anything done with an old one. Somebody
+who stole the old key can write any time they like, and it still comes before. A computer's clock can
+be wrong too, so a change is always dated later than the version it replaces, whatever the clock
+says.
+
+If the list on your computer is damaged, the app doesn't write over it. It takes the list from the
+device, or from a copy you open, and puts the damaged file aside as `sites.damaged`. It tells you
+so, because whatever you changed after that list was made is missing. If you replace your everyday
+key while the list is damaged, the app does the same. You may be replacing it because somebody has
+it, and that can't wait for a file.
+
+Somebody who has the everyday key you use now can change the whole list, and what they did to it
+stays when you replace the key. They could remove your sites, or write in so many removed ones that
+the device has no room for the rest. A copy you made before has your sites, and since they are only
+names, you can also add them again.
 
 If you add the same site separately on two computers, the two entries become one when the lists
 meet. After that, a copy from before can bring the site back once you've removed it. We haven't
-fixed that.
+fixed that. If you add two different accounts at one site that way, both start with number 0 and so
+they get the same password. The list shows both, and changing one of them fixes it.
 
 **Seeds that were added or replaced.** Your passwords don't change by themselves when you add a seed
 or replace one. For each password, the list says how many seeds it was made from, counting from the
-first, as `seeds`. It also says which seeds were replaced and what the first everyday key after that
-was, as `"replaced": [[slot, generation], ...]`. From that the app can work out which device-only
-passwords came from a replaced seed, and it corrects a list that hasn't heard about it. The device
-always gives an everyday key with one part for each seed it has, and the app uses as many of the
-first parts as it needs.
+first, as `seeds`. It also has a mark of the key that made it, as `of`. For an everyday password
+that is the first 6 bytes of `SHA256(k)`, where `k` is the key this list would be encrypted with
+under that everyday key. For a device-only one it's the first 6 bytes of the SHA256 of the marks the
+device gives for those seeds, one after the other. The app compares the mark with what you have now.
+That's how it knows which passwords came from a replaced key or seed, and if the right one is gone
+it tells you so, where it would otherwise give you a wrong password. The device always gives an
+everyday key with one part for each seed it has, and the app uses as many of the first parts as it
+needs.
 
 **The copy on the device.** The connection is slow and the device doesn't have much room, so its
 copy is packed:
@@ -133,19 +196,61 @@ about 2 KB and there's room for 28 KB. The device writes a new copy next to the 
 over once it has all of it, so nothing is lost if you pull the cable halfway. Three wrong PINs or a
 factory reset erase it along with everything else.
 
-**If you lose the list,** add the same sites again. The first password for each comes back right
-away. If you had changed one, change it again as many times and you'll get back to it.
+**Copies.** Your words bring back every key, but not this list, so you should have a copy of it
+somewhere. The Passwords page has two ways to make one, under Backup, and it says how many sites
+aren't in any copy yet. Your words open all of them, so it doesn't matter much who finds one.
+
+You can pick a folder, for example on a USB stick or one that syncs to a server. The app then saves
+a new copy there after every change, also when the browser extension adds a site. If the folder
+isn't there because you've unplugged the stick, it tries again the next time you open the page.
+Whoever runs the folder sees that the file belongs to Allodial Key, how large it is, when it changes
+and the number of your everyday key. So they learn about when you sign up for things and how often
+you replaced that key, but not where you have accounts. If you start over with an empty list, the copy of the old one
+stays and the new list gets a file of its own. The same goes if the file in the folder isn't the one
+the app wrote there last.
+
+You can also print it. The app makes a PDF with the packed form from below in QR codes, and a page
+has room for about a hundred sites. To get the list back, take a photo of each page and open the
+photos in the app, or open the PDF itself if you still have it. A photo that's blurred or taken from
+far away won't work, and the app tells you how many codes it's missing. We've tested this with
+computed photos, tilted, dim and noisy, and not with a real printer and camera yet. The paper only
+has what was in the list on that day.
+
+A copy opens with the words you had when it was made. If you've replaced a seed since, the new words
+don't open it, so the app stops counting it and you should make another.
+
+**If you lose the list** and have no copy, add the same sites again. The first password for each comes back right
+away. If you had changed one since, choose It doesn't work at that site. The app then shows the ones with
+later numbers too (section 4).
 
 
 ## 4. Changing one
 
 When you change a password, the app makes the one for the next number and keeps the old one handy
 until you've put the new one in at the site. It never uses a number twice for a site, even if you
-remove the site from the list and add it again.
+go back to the old password, or remove the site from the list and add it again. When two lists are
+merged, the highest number that either of them ever used counts. Numbers go up to 1023. You won't get
+there, but somebody with your everyday key could write that number into the list, and then the app
+picks any that is free.
+
+**When a password doesn't work,** the list and the site don't agree. Perhaps you changed it on a
+computer that never synced, or you said a change was done and the site hadn't taken it. Choose It
+doesn't work, and the app shows the other passwords this site could have. Every one of them can be
+made again, because nothing goes into them but your keys, the name of the site, the kind, the style
+and the number. First come the ones the list still knows of for that site, then every number up to
+the highest one used there, with each key and in each style, and after those the numbers that
+come next. You see five at a time and can ask for more. A device-only one is made when you ask for
+it, and you approve it on the device each time.
+
+The app doesn't try any of them for you. It can't talk to the site, and a site may lock you out after
+too many wrong passwords, so try them one at a time. When one works, say so, and the list keeps it.
+If none does, have the site reset your password and choose Change password.
 
 Some changes to your keys mean that you have to change passwords too. If you replace the everyday
 key because it was stolen, whoever has it can still make all the old everyday passwords. The list
-shows which sites still have one. Device-only passwords aren't affected.
+shows which sites still have one. If you lost the computer and the device together, a new computer
+can't know how many everyday keys there had been. It then skips to #16 when you replace the
+key, so that it doesn't hand out one the thief already has. Device-only passwords aren't affected.
 
 If you add seeds, the everyday key is replaced as part of that, so the everyday passwords should be
 changed. The device-only ones keep working and you can change them whenever you like. The new ones
@@ -153,8 +258,8 @@ need every seed.
 
 If you replace a seed, both kinds change. As long as the device has the old seed, it can still make
 the earlier device-only ones for you (`old` in the request, and the screen says so). It uses all the
-old seeds it has, so if you've replaced several, the app first checks that they're the right ones
-and tells you if they aren't.
+old seeds it has, so if you've replaced several, or the same one twice, the app first checks that
+they're the right ones and tells you if they aren't.
 
 
 ## 5. The clipboard
@@ -230,3 +335,26 @@ into an open password manager.
 
 If you have several seeds and lose one, you lose the passwords of both kinds, unless the seed is
 still on the device. Change them or save them before you let it go.
+
+
+## 8. Coming from another password manager
+
+Your old passwords can't be brought over, because ours are made from the seed. You have to change
+the password at each site once, and the app keeps track of that for you.
+
+Export your passwords from the old app or browser as a CSV file and choose Move from another app on
+the Passwords page. The app takes the address of each site and the name you sign in with, and
+ignores the rest of the file. It reads what Chrome, Firefox, Safari, Bitwarden, 1Password, LastPass,
+KeePassXC and Proton Pass write. We wrote the tests from how those files are described, and haven't
+tried an export from each of them. The export has all your old passwords in plain text, so the app
+offers to delete it for you.
+
+Then you go through the sites. For each one the app makes the new password and opens the page where
+you change it. Many sites have that at a fixed address, `/.well-known/change-password`, and the app
+opens it in your browser without asking the site anything itself. You sign in with the old password
+from your old app and put in the new one. When you say that the site has it, it's a site like all
+the others. You can stop at any time and go on another day, but keep the old app until you're
+through.
+
+The sites that are still waiting are kept in `moving.sealed`, encrypted like the list. That file
+stays on this computer. The device doesn't carry it and it isn't in the copies.

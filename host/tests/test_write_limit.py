@@ -14,6 +14,7 @@ from authority import sites as S
 from authority.device import LIST_PART, TOO_OFTEN, DeviceError
 from authority.secret_store import FileStore, StoreHolder, everyday_record, put_everyday
 from desktop import carry
+from tests.listed import now
 from tests.test_device import MNEMONIC, connect
 
 CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'build', 'write_limit_cli')
@@ -76,7 +77,7 @@ class OnTheDevice(unittest.TestCase):
         def edit(site):
             raw = S.read(home)
             sites = S.Sites.open(raw, branches, 0, 0) if raw else S.Sites()
-            sites.add(site, 0)
+            sites.add(site, now())
             S.write(os.path.join(home, S.NAME), sites.seal(branches, 0, 0))
         edit('a.example')
         self.assertEqual(carry.sync(dev, home, store), 0)

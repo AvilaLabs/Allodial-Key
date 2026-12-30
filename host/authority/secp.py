@@ -278,6 +278,48 @@ def ae_host_verify(msg: bytes, pubkey: bytes, sig: bytes, rho: bytes, signer_com
     return schnorr_verify(msg, pubkey, sig)
 
 
+# ECDSA, which nothing here signs with: only the device does, for places that take nothing else (plc.py).  Its anti-exfil is
+# the ECDSA part of the same standard, which is libsecp256k1's: the steps are those above.
+
+ECDSA_DATA_TAG = 's2c/ecdsa/data'
+ECDSA_POINT_TAG = 's2c/ecdsa/point'
+
+
+def ecdsa_verify(msg: bytes, pubkey: bytes, sig: bytes) -> bool:
+    """r || s over a 32-byte hash, with the low s only."""
+    if len(msg) != 32 or len(sig) != 64:
+        return False
+    try:
+        pt = parse_compressed(pubkey)
+    except ValueError:
+        return False
+    r, s = int_from(sig[:32]), int_from(sig[32:])
+    if not (1 <= r < N and 1 <= s <= N // 2):
+        return False
+    w = pow(s, -1, N)
+    R = point_add(point_mul(G, int_from(msg) * w), point_mul(pt, r * w))
+    return R is not None and R[0] % N == r
+
+
+def ecdsa_host_commit(rho: bytes) -> bytes:
+    if len(rho) != 32:
+        raise ValueError('entropy must be 32 bytes')
+    return tagged_hash(ECDSA_DATA_TAG, rho)
+
+
+def ecdsa_host_verify(msg: bytes, pubkey: bytes, sig: bytes, rho: bytes, signer_commitment: bytes) -> bool:
+    """The signature is valid, and its nonce is the one committed to with our entropy added."""
+    if len(sig) != 64 or len(rho) != 32:
+        return False
+    try:
+        r0 = parse_compressed(signer_commitment)
+        t = int_from(tagged_hash(ECDSA_POINT_TAG, ser_compressed(r0) + rho))
+        w = point_add(r0, point_mul(G, t)) if t < N else None
+    except ValueError:
+        return False
+    return w is not None and w[0] % N == int_from(sig[:32]) and ecdsa_verify(msg, pubkey, sig)
+
+
 class _Curve:
     """libsecp256k1, as far as it is used here."""
     HASH = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_ubyte), ctypes.POINTER(ctypes.c_ubyte),

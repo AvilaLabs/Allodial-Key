@@ -133,7 +133,7 @@ class Inbox(Recognizer):
     def request(self, name: str, body):
         """The reply as a dict, or a sealed message as bytes."""
         fn = {'list': self._list, 'get': self._get, 'delete': self._delete, 'restore': self._restore,
-              'address': self._address, 'release': self._release, 'copy': self._copy}.get(name)
+              'address': self._address, 'release': self._release, 'discard': self._discard, 'copy': self._copy}.get(name)
         return self._run(name, fn, body) if fn else {'ok': False, 'error': 'unknown request'}
 
     def _mail(self, body, *states) -> str:
@@ -203,6 +203,25 @@ class Inbox(Recognizer):
             self.store.move(m, 'open')
         return {'ok': True}
 
+    def _discard(self, body):
+        """Erase held messages, for good: these, or every one up to one of them.  Signed by the owner."""
+        _, acct = self._account(body)
+        last = body.get('last')
+        if last is None:
+            ids = body.get('ids')
+            if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                raise Refuse('no messages named')
+            mids = [self._mail({'id': i}, 'held') for i in ids]
+            statement = rules.discard_statement([(m, self.store.sender(m)) for m in mids])
+        else:
+            self._mail({'id': last}, 'held')
+            mids = [m['id'] for m in self.store.list() if m['state'] == 'held' and m['id'] <= last]
+            statement = rules.discard_all_statement(len(mids), last)
+        self._owner_message(acct, body, statement)
+        for m in mids:
+            self.store.erase(m)
+        return {'ok': True}
+
     # -- mail arriving -------------------------------------------------------------------
 
     def _policy(self, local: str) -> str:
@@ -219,11 +238,15 @@ class Inbox(Recognizer):
         with self.lock:
             if self.holder is None:
                 raise TryLater('no holder yet')         # nobody to seal it to
-            return self._policy(local) != rules.OFF
+            if self._policy(local) != rules.OFF:
+                return True
+            if not self.config['sequence']:
+                raise TryLater('no address yet')        # a new server in an old one's place, say: nothing is turned away
+            return False
 
-    def _keys(self, message: bytes) -> dict:
+    def keys(self, message: bytes) -> dict:
         """The DNS records with the keys that could prove who sent it (dkim.py), looked up now because senders
-        replace them.  It ends in time and never fails: mail matters more than its signature."""
+        replace them.  The first part of the message is enough.  It ends in time and never fails: mail matters more than its signature."""
         until, out = time.monotonic() + KEYS_WAIT, {}
         try:
             for name in dkim.lookups(message):
@@ -235,10 +258,10 @@ class Inbox(Recognizer):
             pass
         return out
 
-    def deliver(self, sender: str, recipients, message: bytes):
+    def deliver(self, sender: str, recipients, message: bytes, keys: dict = None):
         """Seal a message and keep it.  Sent to several addresses, it is held if any of them is, or was when the
         sender was let in and has been closed since."""
-        message = dkim.stamp(self.now(), self._keys(message)) + message
+        message = dkim.stamp(self.now(), self.keys(message) if keys is None else keys) + message
         if all(self._stray(r) for r in recipients) and not self.strays.take('', len(message)):
             raise Full('enough for today')
         with self.lock:                 # after the wait above, so that a key replaced meanwhile gets nothing
@@ -444,7 +467,7 @@ def main(argv=None):
             raise ValueError('--cert and --cert-key go together')
         inbox = Inbox(a.dir, a.quota_mb << 20)
         tls = Certificate(a.cert, a.cert_key) if a.cert else None
-        smtp = SmtpServer(inbox.context, inbox.accepts, inbox.deliver, a.smtp, tls)
+        smtp = SmtpServer(inbox.context, inbox.accepts, inbox.deliver, a.smtp, tls, prepare=inbox.keys)
         http = http_server(inbox, a.http)
     except (ValueError, OSError, KeyError) as e:
         raise SystemExit(f'refused: {e}')

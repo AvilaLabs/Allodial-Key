@@ -9,11 +9,13 @@ ApplicationWindow {
     required property var passwords
     required property var approvals
     required property var inbox
+    required property var accounts
     required property var hot
     required property var browsers
     property string tab: 'device'
     readonly property bool setup: !key.shown
     property int point: 0       // which of the step's points the drawing shows
+    readonly property bool covered: win.approvals.asking     // nothing below the question takes a key press either
     visible: true
     width: 920; height: 620
     minimumWidth: 860; minimumHeight: 560
@@ -41,13 +43,14 @@ ApplicationWindow {
     // -- the top line
     RowLayout {
         id: top
+        enabled: !win.covered
         anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: 32; rightMargin: 24; topMargin: 20 }
         spacing: 10
         Image { source: 'logo.svg'; sourceSize: Qt.size(22, 22); Accessible.ignored: true }
         Text { textFormat: Text.PlainText; text: 'Allodial Key'; color: Theme.ink; font.pixelSize: 14; font.weight: 500 }
         Item { implicitWidth: 14 }
         Repeater {
-            model: win.setup || win.hot.step !== '' ? [] : [['device', 'Device'], ['passwords', 'Passwords'], ...(win.inbox.added || win.tab === 'inbox' ? [['inbox', 'Inbox']] : [])]
+            model: win.setup || win.hot.step !== '' ? [] : [['device', 'Device'], ['passwords', 'Passwords'], ...(win.accounts.some || win.tab === 'accounts' ? [['accounts', 'Accounts']] : []), ...(win.inbox.added || win.inbox.damaged || win.tab === 'inbox' ? [['inbox', 'Inbox']] : [])]
             AbstractButton {
                 id: tabButton
                 required property var modelData
@@ -107,7 +110,7 @@ ApplicationWindow {
                         width: parent.width
                         spacing: 4
                         Repeater {
-                            model: win.hot.step !== '' ? win.hot.help : win.setup ? win.model.help : win.tab === 'passwords' ? win.passwords.help : win.tab === 'inbox' ? win.inbox.help : win.hot.here ? win.hot.help : win.key.help
+                            model: win.hot.step !== '' ? win.hot.help : win.setup ? win.model.help : win.tab === 'passwords' ? win.passwords.help : win.tab === 'inbox' ? win.inbox.help : win.tab === 'accounts' ? win.accounts.help : win.hot.here ? win.hot.help : win.key.help
                             ColumnLayout {
                                 required property var modelData
                                 required property int index
@@ -125,6 +128,7 @@ ApplicationWindow {
     }
 
     DevicePage {
+        enabled: !win.covered
         key: win.key
         hot: win.hot
         browsers: win.browsers
@@ -135,9 +139,12 @@ ApplicationWindow {
         onPasswords: win.tab = 'passwords'
         inbox: win.inbox
         onAddInbox: win.tab = 'inbox'
+        accounts: win.accounts
+        onAddAccount: { win.tab = 'accounts'; win.accounts.begin() }
     }
 
     HotPage {
+        enabled: !win.covered
         key: win.key
         hot: win.hot
         browsers: win.browsers
@@ -150,6 +157,7 @@ ApplicationWindow {
     }
 
     InboxPage {
+        enabled: !win.covered
         key: win.key
         inbox: win.inbox
         visible: !win.setup && win.tab === 'inbox'
@@ -157,17 +165,34 @@ ApplicationWindow {
         onLeave: win.tab = 'device'
     }
 
+    AccountsPage {
+        enabled: !win.covered
+        key: win.key
+        accounts: win.accounts
+        visible: !win.setup && win.tab === 'accounts'
+        anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
+        onLeave: win.tab = 'device'
+    }
+
     PasswordsPage {
+        enabled: !win.covered
         key: win.key
         here: win.hot.here
         list: win.passwords
+        asked: win.approvals
         visible: !win.setup && win.tab === 'passwords'
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
     }
 
     Connections {
         target: win.approvals
+        property string errand: ''
         function onArrived() { help.close(); win.alert(0); win.raise(); win.requestActivate() }
+        function onChanged() { if (win.approvals.errand !== errand) { errand = win.approvals.errand; if (errand && !win.setup) win.tab = 'passwords' } }
+    }
+    Connections {
+        target: win.accounts
+        function onAlarm() { win.alert(0); if (!win.setup && win.hot.step === '') win.tab = 'accounts' }
     }
     Connections {
         target: win.hot
@@ -180,12 +205,13 @@ ApplicationWindow {
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom }
         z: 3        // also over what a site asks for: the password may have been forgotten there
     }
-    Approve { asked: win.approvals; key: win.key; here: win.hot.here; anchors.fill: parent; z: 2 }
+    Approve { asked: win.approvals; key: win.key; here: win.hot.here; enabled: win.hot.step === ''; anchors.fill: parent; z: 2 }
     HotAsk { hot: win.hot; anchors.fill: parent; z: 4 }
 
     // -- the step
     RowLayout {
         visible: win.setup
+        enabled: !win.covered
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: foot.top; leftMargin: 64; rightMargin: 64 }
         spacing: 56
         Flickable {
@@ -272,7 +298,8 @@ ApplicationWindow {
                     Text {
                         textFormat: Text.PlainText
                         Layout.topMargin: 14
-                        text: win.model.ports.length === 0 ? 'Waiting for it to be plugged in'
+                        text: !win.model.looks ? 'This app was started without devices, so it does not look for one.'
+                            : win.model.ports.length === 0 ? 'Waiting for it to be plugged in'
                             : win.model.ports.length === 1 ? 'Found, at ' + win.model.port : 'More than one is plugged in. Which one?'
                         color: win.model.ports.length === 1 ? Theme.ink : Theme.dim
                         font.pixelSize: 15
@@ -360,6 +387,7 @@ ApplicationWindow {
     RowLayout {
         id: foot
         visible: win.setup
+        enabled: !win.covered
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
         spacing: 8
         Text { textFormat: Text.PlainText; text: 'Step ' + win.model.number + ' of ' + win.model.count; color: Theme.dim; font.pixelSize: 14 }

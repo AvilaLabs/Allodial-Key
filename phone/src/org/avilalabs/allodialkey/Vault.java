@@ -31,6 +31,7 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.spec.GCMParameterSpec;
 
+import org.avilalabs.allodialkey.core.Asked;
 import org.avilalabs.allodialkey.core.Bytes;
 import org.avilalabs.allodialkey.core.Keep;
 import org.avilalabs.allodialkey.core.Trouble;
@@ -87,6 +88,9 @@ final class Vault {
 
     private static File file(Context c, String name) { return new File(c.getNoBackupFilesDir(), name); }
 
+    /** What Messages had signed.  It outlasts the lock, and there is nothing in it to seal. */
+    static Asked asked(Context c) throws Trouble { return new Asked(file(c, "asked")); }
+
     static boolean exists(Context c) { return file(c, "secrets").exists(); }
 
     static boolean hasScreenLock(Context c) { return c.getSystemService(KeyguardManager.class).isDeviceSecure(); }
@@ -112,7 +116,8 @@ final class Vault {
             g.updateAAD(AAD);
             plain = g.doFinal(raw, 12, raw.length - 12);
             Keep k = Keep.read(plain);
-            if (file(c, "list").exists()) k.load(list(c, k));
+            byte[] list = list(c, k);
+            if (list != null) k.load(list);
             if (file(c, "synced").exists()) k.synced(Files.readAllBytes(file(c, "synced").toPath()));
             keep = k;
         } catch (UserNotAuthenticatedException e) {
@@ -126,13 +131,16 @@ final class Vault {
         }
     }
 
-    /** The list; or, if the app was stopped between its two files, the one that was about to take its place. */
+    /** The list; or, if the app was stopped between its two files, the one that was about to take its place.  Null if
+     * there is none. */
     private static byte[] list(Context c, Keep k) throws IOException {
-        byte[] now = Files.readAllBytes(file(c, "list").toPath());
+        File f = file(c, "list");
+        byte[] now = f.exists() ? Files.readAllBytes(f.toPath()) : null;
         File due = file(c, "list.due");
-        if (due.exists() && !k.opens(now)) {
+        if (due.exists()) {
             byte[] later = Files.readAllBytes(due.toPath());
-            if (k.opens(later)) return later;
+            // the older one may still open too, and lacks which seeds were replaced
+            if (k.opens(later) && (now == null || !k.opens(now) || k.isOfNow(later) && !k.isOfNow(now))) return later;
         }
         return now;
     }
@@ -185,8 +193,21 @@ final class Vault {
         }
     }
 
-    /** Keep a change to the list. */
+    /** Keep a change to the list.  If that fails there was none: what is shown is what is kept. */
     static void saveList(Context c) throws Trouble {
+        try {
+            saveSyncedList(c);
+        } catch (Trouble t) {
+            try {
+                if (t.what == What.NOT_KEPT) keep.goBack(list(c, keep));
+            } catch (IOException x) {       // nor can it be read now
+            }
+            throw t;
+        }
+    }
+
+    /** Keep the list as a sync left it.  If that fails it stays as it is, and can be tried again. */
+    static void saveSyncedList(Context c) throws Trouble {
         try {
             write(file(c, "list"), keep.sealedList());
         } catch (IOException e) {
@@ -216,7 +237,7 @@ final class Vault {
             throw new Trouble(What.INSIDE, e.toString());
         }
         for (String name : Arrays.asList("secrets", "secrets.next", "list", "list.next", "list.due", "list.due.next",
-            "synced", "synced.next")) file(c, name).delete();
+            "synced", "synced.next", "asked")) file(c, name).delete();
         seen(c).edit().clear().apply();
         lock();
     }

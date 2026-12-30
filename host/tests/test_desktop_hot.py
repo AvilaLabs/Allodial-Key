@@ -6,6 +6,7 @@ PICTURES=dir saves the pages."""
 
 import base64
 import contextlib
+import hashlib
 import json
 import os
 import tempfile
@@ -14,7 +15,7 @@ import types
 import unittest
 from unittest import mock
 
-from authority import cli
+from authority import aead, cli
 from authority import keys as K
 from authority import passwords as W
 from authority import protocol as P
@@ -25,7 +26,7 @@ from authority.holder import SoftwareHolder
 from authority.secret_store import FileStore, StoreHolder, get_everyday
 from authority.server import Client
 from browser import vault
-from desktop import computers, hot, replace, setup, signing, telling
+from desktop import computers, hot, phone, qr, replace, setup, signing, telling
 from tests import test_desktop_approvals as A
 from tests import test_desktop_inbox as N
 from tests import test_desktop_key as D
@@ -312,7 +313,7 @@ class Life(unittest.TestCase, T.Sites):
         self.seed = hot.keep(self.home, self.store, OLD, PASSWORD)
         self.seed.approved = []
         replace.move(self.seed, self.home, self.store)
-        self.accounts(self.home, self.store, self.seed, *names)
+        self.sign_ups(self.home, self.store, self.seed, *names)
         self.dev = Target()
 
     def state(self):
@@ -334,8 +335,7 @@ class Life(unittest.TestCase, T.Sites):
         return [K.owner_pubkey(s, 0, name).hex() for s in seeds]
 
     def list(self) -> S.Sites:
-        now = get_everyday(self.store, 0)['generation']
-        return S.Sites.open(S.read(self.home), replace.earlier(self.store, now), 0, now)
+        return replace.open_list(self.store, S.read(self.home))
 
     def test_without_a_device(self):
         self.assertTrue(all(self.signs_in(n) for n in NAMES))
@@ -349,13 +349,13 @@ class Life(unittest.TestCase, T.Sites):
         self.assertEqual(self.owner('a.example'), self.keys('a.example', [self.seed.seed]))
 
     def test_everything_moves(self):
-        sites = S.Sites()
-        e = sites.add('shop.example', 0)['id']
-        S.write(os.path.join(self.home, S.NAME), sites.seal(replace.earlier(self.store, 0), 0, 0))
+        sites, now = S.Sites(), replace.current(self.home, self.store)
+        e = sites.add('shop.example', now)['id']
+        S.write(os.path.join(self.home, S.NAME), sites.seal(now.branches, 0, 0))
         replace.leave_computer(self.dev, self.home, self.store)
         self.assertEqual((self.state(), hot.left(self.home), hot.may_erase(self.home, self.store)), (hot.LEAVING, (list(NAMES), []), False))
         self.assertTrue(all(self.signs_in(n) for n in NAMES))       # with the key each place has
-        self.assertEqual((replace.unfinished(self.home, self.store), self.list().replaced), (1, {1: 1}))
+        self.assertEqual(replace.unfinished(self.home, self.store), 1)
         self.assertIn(e, self.list().entries)
         self.came.clear()
         self.tell('a.example')
@@ -552,10 +552,15 @@ class Life(unittest.TestCase, T.Sites):
         self.tell()
         path = os.path.join(self.home, hot.MOVING)
         good = open(path).read()
-        for bad in ('', '[]', '{}', 'null', '{"places": 3, "behind": []}', '{"places": {}}'):
+        for bad in ('', '[]', '{}', 'null', '{"places": 3, "behind": []}', '{"places": [], "behind": []}', '{"places": {}}', '{"places": {}, "behind": [[]]}'):
             with open(path, 'w') as f:
                 f.write(bad)
             self.assertFalse(hot.may_erase(self.home, self.store), bad)
+            for context in 'a.example', 'b.example', 'c.example':       # none counts as moved, and there is a way on
+                self.assertIn(context, hot.left(self.home)[0], bad)
+                hot.leave_behind(self.home, context)
+            self.assertEqual(hot.left(self.home), ([], ['a.example', 'b.example', 'c.example']), bad)
+            self.assertTrue(hot.may_erase(self.home, self.store), bad)
         os.unlink(path)
         self.assertFalse(hot.may_erase(self.home, self.store))
         with open(path, 'w') as f:
@@ -608,9 +613,9 @@ class Life(unittest.TestCase, T.Sites):
             while True:
                 at += 1
                 self.begin(NAMES[:2])
-                sites = S.Sites()
-                e = sites.add('shop.example', 0)
-                S.write(os.path.join(self.home, S.NAME), sites.seal(replace.earlier(self.store, 0), 0, 0))
+                sites, now = S.Sites(), replace.current(self.home, self.store)
+                e = sites.add('shop.example', now)
+                S.write(os.path.join(self.home, S.NAME), sites.seal(now.branches, 0, 0))
                 with self.stops(at, after) as count:
                     self.go_on()
                 with self.subTest(at=at, after=after):
@@ -622,8 +627,8 @@ class Life(unittest.TestCase, T.Sites):
                     for n in NAMES[:2]:
                         self.assertEqual(self.owner(n), self.keys(n))
                         self.assertTrue(self.signs_in(n))
-                    now = self.list().entries[e['id']]['now']       # the password can still be made, and is due
-                    self.assertTrue(replace.earlier(self.store, now['generation']))
+                    how = self.list().entries[e['id']]['now']       # the password can still be made, and is due
+                    self.assertEqual(replace.key_of(self.store, how), now.branches)
                     self.assertEqual(replace.unfinished(self.home, self.store), 1)
                 if len(count) < at:
                     break
@@ -636,7 +641,7 @@ class Life(unittest.TestCase, T.Sites):
         self.addCleanup(tmp.cleanup)
         home, store, dev = tmp.name, FileStore(tmp.name), Target()
         replace.move(dev, home, store)
-        self.accounts(home, store, dev, *NAMES)
+        self.sign_ups(home, store, dev, *NAMES)
         self.dev, dev.seeds, dev.m = dev, NEW[:3], 2
         book = computers.Book(home)
         self.assertEqual(replace.compare(book, *dev.seed_marks()), replace.GROWN)
@@ -728,7 +733,7 @@ class WithAnInbox(N.Program):
 class Page(A.Page):
     locals().update({k: None for k in dir(A.Page) if k.startswith('test_')})
     NAMES = NAMES
-    accounts, heard, signs_in, generation = T.Sites.accounts, T.Sites.heard, T.Sites.signs_in, T.Sites.generation
+    sign_ups, heard, signs_in, generation = T.Sites.sign_ups, T.Sites.heard, T.Sites.signs_in, T.Sites.generation
 
     def start(self):
         self.device, self.store = Target(), FileStore(self.home)
@@ -739,7 +744,7 @@ class Page(A.Page):
         seed = hot.keep(self.home, FileStore(self.home), OLD, PASSWORD)
         seed.approved = []
         replace.move(seed, self.home, FileStore(self.home))
-        self.accounts(self.home, FileStore(self.home), seed, *names)
+        self.sign_ups(self.home, FileStore(self.home), seed, *names)
         self.start()
         self.key.show()
         self.settle('here')
@@ -979,6 +984,73 @@ class Page(A.Page):
             self.settle()
         self.assertEqual(done, [])
 
+    def test_a_phone(self):
+        self.begin_hot()
+        store = FileStore(self.home)
+        now, sites = replace.current(self.home, store), S.Sites()
+        sites.add('shop.example', now, 'me@mail.example')
+        S.write(os.path.join(self.home, S.NAME), sites.seal(now.branches, 0, now.generation))
+        shown = []
+        real = qr.pictures
+        with mock.patch.object(qr, 'pictures', lambda text: shown.append(text) or real(text)):
+            self.click('Connect a phone')
+            self.until(lambda: self.hot.asking)
+            self.assertIn('Give a phone\nthe everyday key', self.says())
+            self.click('Cancel')                    # nothing comes without the password
+            self.settle()
+            self.assertEqual((shown, self.hot.codes, self.hot.characters), ([], [], ''))
+            self.click('Connect a phone')
+            self.password()
+            self.until(lambda: self.hot.codes)
+            self.assertEqual(self.hot.characters, '')       # not while the code can be seen
+            kept = self.hot._code['characters']
+            self.nowhere_in_the_window(kept, kept.replace(' ', ''))
+            self.picture('hot-phone-code')
+            self.click('The phone has read it')
+        self.assertEqual(self.hot.codes, [])
+        self.assertEqual(self.hot.characters, kept)
+        self.assertRegex(kept, '^([A-HJ-NP-Z2-9]{4} ){2}[A-HJ-NP-Z2-9]{4}$')
+        self.assertIn(kept, self.says())
+        self.picture('hot-phone-characters')
+        (text,) = shown
+        self.assertNotIn(kept.replace(' ', ''), text)
+        d = json.loads(text)
+        key = hashlib.pbkdf2_hmac('sha512', kept.replace(' ', '').encode(), bytes.fromhex(d['salt']), d['rounds'], 32)
+        carried = base64.b64decode(d['list'])
+        head = '|'.join([d['kind'], d['salt'], str(d['rounds']), d['nonce'], hashlib.sha256(carried).hexdigest()]).encode()
+        inside = json.loads(aead.decrypt(key, bytes.fromhex(d['nonce']), head, base64.b64decode(d['sealed'])))
+        self.assertEqual(inside, {'keys': [[now.generation, [[c.hex(), k.hex()] for c, k in now.branches]]], 'seeds': now.marks})
+        self.assertEqual(S.Sites.carried(carried, now.branches).inside(), sites.inside())
+        self.click('Make a new key')        # somebody may have seen both
+        self.assertEqual(self.hot.characters, '')
+        self.shown('text', 'Make a new one')
+        self.picture('hot-phone-new-key')
+        self.click('Cancel')
+        self.click('Connect a phone')       # another code, other characters, and nobody waits for the first
+        self.password()
+        self.until(lambda: self.hot.codes)
+        self.hot._code_ends.setInterval(1)
+        self.hot._code_ends.start()
+        self.until(lambda: not self.hot.codes)
+        self.assertNotIn(self.hot.characters, ('', kept))
+        self.click('Done')
+        self.assertEqual((self.hot.characters, self.hot._code), ('', {}))
+
+    def test_a_long_list_for_a_phone(self):
+        self.begin_hot()
+        store = FileStore(self.home)
+        now, sites = replace.current(self.home, store), S.Sites()
+        for i in range(1500):
+            sites.add(f'{hashlib.sha256(bytes([i % 256, i >> 8])).hexdigest()[:30]}.example', now, f'{i}@mail.example')
+        S.write(os.path.join(self.home, S.NAME), sites.seal(now.branches, 0, now.generation))
+        text, fits = phone.code(self.home, store, phone.characters())
+        self.assertEqual((fits, json.loads(text)['list']), (False, ''))
+        self.hot._on_coded(json.dumps({'codes': [], 'characters': 'ABCD EFGH 2345', 'fits': fits}))
+        V.wait(80)
+        self.assertIn('too long for the code', self.says())
+        self.picture('hot-phone-long')
+        self.hot.closeCharacters()
+
     def test_passwords_without_a_device(self):
         self.begin_hot()
         self.win.setProperty('tab', 'passwords')
@@ -1067,6 +1139,8 @@ class Page(A.Page):
         self.assertEqual((self.hot.erasable, list(self.hot.left)), (False, ['c.example']))
         self.picture('hot-one-left')
         self.click('Leave it behind')
+        self.click('Its account may be lost. Leave it?')
+        V.wait(700)      # not with a double click
         self.assertEqual(list(self.hot.left), ['c.example'])
         self.click('Its account may be lost. Leave it?')
         self.until(lambda: self.hot.erasable)
@@ -1074,8 +1148,10 @@ class Page(A.Page):
         self.assertIn('Left behind: c.example', self.says())
         self.picture('hot-erase')
         self.click('Erase the old seed')
+        V.wait(100)
+        self.click('Erase it for good')
+        V.wait(700)
         self.assertIsNotNone(self.store.get('seed', '0'))
-        V.wait(600)      # not with a double click
         self.click('Erase it for good')
         self.settle()
         self.assertEqual((self.hot.error, self.store.get('seed', '0'), self.hot.moving), ('', None, False))
@@ -1103,7 +1179,7 @@ class Page(A.Page):
     def test_more_seeds_on_the_device(self):
         store, self.device = FileStore(self.home), Target()
         replace.move(self.device, self.home, store)
-        self.accounts(self.home, store, self.device, *NAMES)
+        self.sign_ups(self.home, store, self.device, *NAMES)
         dev = self.device
         self.start()
         self.device, dev.seeds, dev.m = dev, NEW[:3], 2
@@ -1155,7 +1231,7 @@ class WithADevice(unittest.TestCase, T.Sites):
         seed = hot.keep(self.home, self.store, OLD, PASSWORD)
         seed.approved = []
         replace.move(seed, self.home, self.store)
-        self.accounts(self.home, self.store, seed, *NAMES)
+        self.sign_ups(self.home, self.store, seed, *NAMES)
         self.set_up(E.ZOO)
         with connect() as dev:
             with self.assertRaises(setup.SetupError):

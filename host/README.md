@@ -93,6 +93,7 @@ supports the LilyGO T-Display.
 pip install PySide6-Essentials
 python3 -m desktop.bundle ../build tdisplay fw.zip     # a firmware build as one file
 python3 -m desktop --firmware fw.zip
+python3 -m desktop --home DIR --store files --port 0 --no-device  # a second one, to try things, that leaves yours alone
 ```
 
 [BUILDING.md](../docs/BUILDING.md) says how to make a package that can be installed.
@@ -113,8 +114,14 @@ Updates don't touch the device's storage and are only accepted from a signed lis
 for one when you tell it to, and never installs an older version.
 
 The Passwords page makes a password when you ask for it and keeps the encrypted list of sites
-([PASSWORDS.md](../docs/PASSWORDS.md)). The Inbox page is only there if you've added an inbox
+([PASSWORDS.md](../docs/PASSWORDS.md)). It also saves copies of the list and takes the names of your
+sites from another password manager. Reading a photo of a printed copy needs `qr/build.sh` to have
+been run. The Inbox page is only there if you've added an inbox
 ([INBOX.md](../docs/INBOX.md)).
+
+The Accounts page puts a key of the device at the top of a Bluesky account. While the app is open it
+looks at the public record every six hours and tells you if anything has changed
+([PUBLIC.md](../docs/PUBLIC.md)).
 
 The app looks at the device when you move a cable, when you come back to its window and after each
 thing you do. It doesn't check on a timer, because the device counts any message as use, and then it
@@ -175,8 +182,8 @@ python3 -m authority.cli --device qr unlock    # and every other command
 
 A page opens in your browser. It shows the request to the device's camera and reads the answer with
 your webcam. You need to have "Air gap (QR)" open on the device, and you press its top left button
-each time the page tells you to. An owner signature is 73 codes or more, so it takes most of a
-minute.
+each time the page tells you to. The device shows an owner signature as about a hundred codes, over
+and over, and the computer needs at least 73 of them, so it takes most of a minute.
 
 
 ## Tests
@@ -203,7 +210,10 @@ DEVICE=ble:AA:BB:CC:DD:EE:FF/public python3 -m unittest tests.test_device
 | `test_device`, `test_device_*`, `test_holder` | the device: approvals, the proof before the PIN, unlocking, storage, sets of seeds, damaged and hostile messages |
 | `test_write_limit` | how often the list may be rewritten. Restart a board before this one, and before `test_device_list` and `test_device_hostile` |
 | `test_qr_airgap`, `test_webcam` | the QR codes, on an emulator built with `--camera` |
+| `test_encryption`, `test_listing`, `test_locks` | what a site or Allodial Suite may ask for, the encryption key, the list of sites and the key of one file |
 | `test_passwords`, `test_browser`, `test_browser_real` | passwords, passkeys, the list of sites, both extensions |
+| `test_desktop_backup` | copies of the list in a folder and on paper, and coming from another password manager |
+| `test_plc`, `test_device_plc`, `test_desktop_public` | Bluesky accounts, with made-up ones |
 | `test_inbox`, `test_inbox_*` | the inbox |
 | `test_desktop`, `test_desktop_*` | the app and its window |
 

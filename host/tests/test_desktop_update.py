@@ -6,14 +6,16 @@ import json
 import os
 import struct
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 from authority import hashsig
 from authority import keys as K
 from authority.holder import SoftwareHolder
 from authority.message import message_hash
 from authority.secp import schnorr_sign
-from desktop import flash, release, setup
+from desktop import flash, release, setup, telling
 from desktop.bundle import Bundle
 from tests import test_desktop as T
 from tests import test_desktop_key as D
@@ -94,6 +96,15 @@ class NotAnswering(unittest.TestCase):
         self.assertEqual(run(chip, erase_key=True)['JADE_STATE'], 'UNINIT')
         self.assertEqual(run(chip)['JADE_STATE'], 'UNINIT')         # nothing in its storage any more
         self.assertEqual(run(T.Chip())['JADE_STATE'], 'UNINIT')     # another maker's software
+        for there, asks in ((table((1, 2, *KEEP), (1, 4, 0x50000, 0x1000)), True),      # another version, or Jade's own
+                            (table((1, 2, *KEEP), (0, 0x10, 0x10000, 0x20000)), False)):
+            chip = T.Chip()
+            chip.flash[0x9000:0x9000 + 3072] = there
+            if asks:
+                with self.assertRaisesRegex(setup.HasKey, 'may hold a key'):
+                    run(chip)
+            else:
+                run(chip)
 
 
 class Release(unittest.TestCase):
@@ -135,6 +146,22 @@ class Release(unittest.TestCase):
         bundle().write(os.path.join(self.dir, 'tdisplay.zip'))      # another file under the same name
         with self.assertRaisesRegex(release.ReleaseError, 'not the one'):
             release.download(f, os.path.join(self.dir, 'got'), self.fetch)
+
+    def test_through_tor_or_not_at_all(self):
+        with mock.patch.object(release.transport, 'opener', side_effect=OSError) as opener, \
+                mock.patch.object(release.transport, 'running_tor', return_value=None) as running:
+            with self.assertRaisesRegex(release.ReleaseError, 'could not be reached'):
+                release.get(self.dir, release.NAME, 1000)
+            self.assertEqual(opener.call_args.args, (None,))
+            telling.set_tor(self.dir, True)
+            opener.reset_mock()
+            with self.assertRaisesRegex(release.ReleaseError, 'Tor'):
+                release.get(self.dir, release.NAME, 1000)
+            opener.assert_not_called()
+            running.return_value = ('127.0.0.1', 9050)
+            with self.assertRaisesRegex(release.ReleaseError, 'could not be reached'):
+                release.get(self.dir, release.NAME, 1000)
+            self.assertEqual(opener.call_args.args, (('127.0.0.1', 9050),))
 
     def test_false_ones(self):
         d = sign(release.make(self.dir))
@@ -179,12 +206,15 @@ class Page(D.Page):
     locals().update({k: None for k in dir(D.Page) if k.startswith('test_')})
 
     def begin(self, file=None, **kw):
-        self.kept = []
+        self.kept, self.go_on = [], threading.Event()
+        self.go_on.set()
 
         def put(port, b, say, erase_key=False, keep=False):
             for phase, share in (('connect', 0), ('write', 0.4), ('write', 1), ('check', 1), ('start', 1)):
                 say(phase, share)
                 V.time.sleep(0.1)
+                if phase == 'write':
+                    self.go_on.wait(60)
             if self.install_error:
                 raise self.install_error
             self.kept.append((b.version, keep))
@@ -211,11 +241,13 @@ class Page(D.Page):
         flick.setProperty('contentY', flick.property('contentHeight') - flick.height())
         V.wait(100)
         self.picture('key-newer')
+        self.go_on.clear()          # until the window was told to close, however slow the computer is
         self.click('Install it')
         self.until(lambda: self.key.phase == 'write')
         self.assertTrue(self.key.updating)
         self.picture('key-updating')
         self.assertFalse(self.win.close())
+        self.go_on.set()
         self.settle('locked')
         self.assertEqual((self.kept, self.key.error, self.key.newVersion), ([('1.3.0', True)], '', ''))
         self.assertIn('1.3.0 now', self.key.note)

@@ -1,6 +1,5 @@
 package org.avilalabs.allodialkey;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
 import android.security.keystore.UserNotAuthenticatedException;
@@ -20,7 +19,7 @@ import org.avilalabs.allodialkey.core.Sites;
 import org.avilalabs.allodialkey.core.Trouble;
 
 /** What to fill into a page or an app: asked over it, after the person unlocked this one. */
-public final class FillActivity extends Activity {
+public final class FillActivity extends Front {
     private static Address addresses;
     private AutofillId login, password;
     private String app, host;       // app: null for a browser.  host: null for an app without a page
@@ -104,7 +103,7 @@ public final class FillActivity extends Activity {
             page(Look.column(this), getText(R.string.fill_cannot));
             say(getText(R.string.fill_not_set_up), R.color.mid);
             inApp(24);
-        } else if (app != null && host == null && Apps.opensLinks(this, app)) {
+        } else if (app != null && Apps.opensLinks(this, app)) {
             page(Look.column(this), getText(R.string.fill_cannot));
             say(getText(R.string.fill_browser), R.color.mid);
             inApp(24);
@@ -119,6 +118,10 @@ public final class FillActivity extends Activity {
 
     private void unlock() {
         if (asking || !seen) return;
+        if (!Vault.hasScreenLock(this)) {
+            trouble(new Trouble(Trouble.What.KEY_LOST));
+            return;
+        }
         asking = true;
         Unlock.ask(this, R.string.unlock_open, () -> {
             asking = false;
@@ -229,13 +232,19 @@ public final class FillActivity extends Activity {
     }
 
     private void picked(String site) {
+        if (Vault.keep == null) {       // locked while the phone asked who it is
+            finish();
+            return;
+        }
         Vault.keep.apps().put(app, site);
         try {
             Vault.save(this);
             offer();
         } catch (UserNotAuthenticatedException e) {
+            Vault.keep.apps().remove(app);      // until they are back
             Unlock.ask(this, R.string.unlock_keep, () -> picked(site), this::finish);
         } catch (Trouble t) {
+            Vault.keep.apps().remove(app);
             trouble(t);
         }
     }
@@ -245,9 +254,14 @@ public final class FillActivity extends Activity {
             RemoteViews row = new RemoteViews(getPackageName(), R.layout.fill);
             Dataset.Builder d = new Dataset.Builder(row).setValue(password,
                 AutofillValue.forText(Vault.keep.password(e, before)));
-            if (login != null && !e.login.isEmpty()) d.setValue(login, AutofillValue.forText(e.login));
+            String name = e.signsIn(Vault.keep.sites().shown());
+            if (login != null && !name.isEmpty()) d.setValue(login, AutofillValue.forText(name));
             setResult(RESULT_OK, new Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, d.build()));
             finish();
+        } catch (Trouble.NeedsKey k) {      // the app itself can ask the device for it
+            page(Look.column(this), getText(R.string.fill_cannot));
+            say(getText(R.string.fill_needs_key), R.color.mid);
+            inApp(24);
         } catch (Trouble t) {
             trouble(t);
         }

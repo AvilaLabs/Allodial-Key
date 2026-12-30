@@ -5,12 +5,14 @@
 #include "keychain.h"
 #include "sensitive.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <wally_bip32.h>
 #include <wally_core.h>
 #include <wally_crypto.h>
 
 #include <secp256k1.h>
+#include <secp256k1_ecdsa_s2c.h>
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_schnorrsig.h>
 
@@ -37,18 +39,23 @@ static void reduce_mod_n(uint8_t x[32])
     memset(diff, 0, sizeof(diff));
 }
 
-static void name_words(const char* tag, const char* context, const size_t context_len, uint32_t words[4])
+static void hash_words(const char* tag, const uint8_t* data, const size_t len, uint32_t words[4])
 {
-    JADE_ASSERT(auth_context_valid(context, context_len));
     JADE_ASSERT(words);
 
     uint8_t h[SHA256_LEN];
-    JADE_WALLY_VERIFY(wally_bip340_tagged_hash((const unsigned char*)context, context_len, tag, h, sizeof(h)));
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash(data, len, tag, h, sizeof(h)));
     for (size_t i = 0; i < 4; ++i) {
         const uint32_t v = ((uint32_t)h[4 * i] << 24) | ((uint32_t)h[4 * i + 1] << 16) | ((uint32_t)h[4 * i + 2] << 8)
             | (uint32_t)h[4 * i + 3];
         words[i] = v & AUTH_INDEX_MAX;
     }
+}
+
+static void name_words(const char* tag, const char* context, const size_t context_len, uint32_t words[4])
+{
+    JADE_ASSERT(auth_context_valid(context, context_len)); // a DID is one too
+    hash_words(tag, (const uint8_t*)context, context_len, words);
 }
 
 void authority_context_words(const char* context, const size_t context_len, uint32_t words[4])
@@ -253,20 +260,34 @@ bool authority_chain_anchor(const uint32_t wallet, const uint32_t generation, co
     if (generation > AUTH_GENERATION_MAX || series > AUTH_SEQUENCE_MAX || length == 0 || length > AUTH_CHAIN_LENGTH_MAX) {
         return false;
     }
-    // k || be32(series), then the chain proper: the tag hash is computed once, as a tagged hash is
-    // SHA256(SHA256(tag) || SHA256(tag) || data) and the chain is long
-    uint8_t seed_in[AUTH_PRIVKEY_LEN + 4];
+    // From the chain codes, not the private keys: who can break the curve gets an everyday private key from the
+    // public one, and the chain is there for that day
+    const uint8_t n = keychain_slot_count();
+    uint32_t path[AUTH_EVERYDAY_PATH_LEN];
+    everyday_path(wallet, generation, context, context_len, path);
+    struct ext_key derived;
+    SENSITIVE_PUSH(&derived, sizeof(derived));
+    uint8_t seed_in[KEYCHAIN_SLOTS_MAX * sizeof(derived.chain_code) + 4];
     SENSITIVE_PUSH(seed_in, sizeof(seed_in));
     uint8_t x[AUTH_HASH_LEN];
     SENSITIVE_PUSH(x, sizeof(x));
-    bool ok = everyday_seckey(wallet, generation, context, context_len, seed_in);
-    if (ok) {
-        seed_in[AUTH_PRIVKEY_LEN] = (uint8_t)(series >> 24);
-        seed_in[AUTH_PRIVKEY_LEN + 1] = (uint8_t)(series >> 16);
-        seed_in[AUTH_PRIVKEY_LEN + 2] = (uint8_t)(series >> 8);
-        seed_in[AUTH_PRIVKEY_LEN + 3] = (uint8_t)series;
-        ok = wally_bip340_tagged_hash(seed_in, sizeof(seed_in), AUTH_TAG_CHAIN_SEED, x, sizeof(x)) == WALLY_OK;
+    bool ok = true;
+    size_t len = 0;
+    for (uint8_t slot = 1; ok && slot <= n; ++slot) {
+        ok = derive_from_master(slot, false, path, AUTH_EVERYDAY_PATH_LEN, &derived);
+        if (ok) {
+            memcpy(seed_in + len, derived.chain_code, sizeof(derived.chain_code));
+            len += sizeof(derived.chain_code);
+        }
     }
+    if (ok) {
+        seed_in[len++] = (uint8_t)(series >> 24);
+        seed_in[len++] = (uint8_t)(series >> 16);
+        seed_in[len++] = (uint8_t)(series >> 8);
+        seed_in[len++] = (uint8_t)series;
+        ok = wally_bip340_tagged_hash(seed_in, len, AUTH_TAG_CHAIN_SEED, x, sizeof(x)) == WALLY_OK;
+    }
+    // The tag hash is computed once, as a tagged hash is SHA256(SHA256(tag) || SHA256(tag) || data) and the chain is long
     if (ok) {
         uint8_t tag_hash[SHA256_LEN];
         uint8_t buf[2 * SHA256_LEN + 4 + AUTH_HASH_LEN];
@@ -288,6 +309,36 @@ bool authority_chain_anchor(const uint32_t wallet, const uint32_t generation, co
     }
     SENSITIVE_POP(x);
     SENSITIVE_POP(seed_in);
+    SENSITIVE_POP(&derived);
+    return ok;
+}
+
+// One key from the first 'seeds' seeds: with one its key at the path, with more the tagged hash of all of them.
+// 'old': each slot that has an old seed uses that one.  Caller has pushed 'key'.
+static bool key_of_seeds(const uint8_t seeds, const bool old, const uint32_t* path, const size_t path_len, const char* multi_tag,
+    uint8_t key[AUTH_PRIVKEY_LEN])
+{
+    JADE_ASSERT(seeds >= 1 && seeds <= keychain_slot_count());
+    JADE_ASSERT(key);
+    struct ext_key derived;
+    SENSITIVE_PUSH(&derived, sizeof(derived));
+    uint8_t keys[KEYCHAIN_SLOTS_MAX * AUTH_PRIVKEY_LEN];
+    SENSITIVE_PUSH(keys, sizeof(keys));
+    bool ok = true;
+    for (uint8_t slot = 1; ok && slot <= seeds; ++slot) {
+        ok = derive_from_master(slot, old && keychain_slot_has_old(slot), path, path_len, &derived);
+        if (ok) {
+            memcpy(keys + (size_t)(slot - 1) * AUTH_PRIVKEY_LEN, derived.priv_key + 1, AUTH_PRIVKEY_LEN);
+        }
+    }
+    if (ok && seeds == 1) {
+        memcpy(key, keys, AUTH_PRIVKEY_LEN);
+    } else if (ok) {
+        ok = wally_bip340_tagged_hash(keys, (size_t)seeds * AUTH_PRIVKEY_LEN, multi_tag, key, AUTH_PRIVKEY_LEN)
+            == WALLY_OK;
+    }
+    SENSITIVE_POP(keys);
+    SENSITIVE_POP(&derived);
     return ok;
 }
 
@@ -308,25 +359,39 @@ bool authority_password_key(const uint8_t seeds, const bool old, const uint32_t 
         path[i] |= BIP32_INITIAL_HARDENED_CHILD;
     }
 
-    struct ext_key derived;
-    SENSITIVE_PUSH(&derived, sizeof(derived));
-    uint8_t keys[KEYCHAIN_SLOTS_MAX * AUTH_PRIVKEY_LEN];
-    SENSITIVE_PUSH(keys, sizeof(keys));
-    bool ok = true;
-    for (uint8_t slot = 1; ok && slot <= seeds; ++slot) {
-        ok = derive_from_master(slot, old && keychain_slot_has_old(slot), path, AUTH_PASSWORD_PATH_LEN, &derived);
-        if (ok) {
-            memcpy(keys + (size_t)(slot - 1) * AUTH_PRIVKEY_LEN, derived.priv_key + 1, AUTH_PRIVKEY_LEN);
-        }
+    return key_of_seeds(seeds, old, path, AUTH_PASSWORD_PATH_LEN, AUTH_TAG_PASSWORD_MULTI, key);
+}
+
+bool authority_lock_key(const uint8_t seeds, const bool old, const uint32_t wallet, const char* name, const size_t name_len,
+    const uint8_t id[AUTH_LOCK_ID_LEN], const char* label, const size_t label_len, uint8_t key[AUTH_PRIVKEY_LEN])
+{
+    JADE_ASSERT(wallet <= AUTH_INDEX_MAX);
+    JADE_ASSERT(auth_context_valid(name, name_len));
+    JADE_ASSERT(id);
+    JADE_ASSERT(auth_label_valid(label, label_len));
+    uint8_t buf[1 + AUTH_CONTEXT_MAX_LEN + AUTH_LOCK_ID_LEN + 1 + AUTH_LABEL_MAX_LEN];
+    size_t n = 0;
+    buf[n++] = (uint8_t)name_len;
+    memcpy(buf + n, name, name_len);
+    n += name_len;
+    memcpy(buf + n, id, AUTH_LOCK_ID_LEN);
+    n += AUTH_LOCK_ID_LEN;
+    buf[n++] = (uint8_t)label_len;
+    memcpy(buf + n, label, label_len);
+    n += label_len;
+    uint32_t path[AUTH_LOCK_PATH_LEN];
+    path[0] = AUTH_PURPOSE;
+    path[1] = wallet;
+    path[2] = AUTH_BRANCH_LOCK;
+    hash_words(AUTH_TAG_LOCK_FILE, buf, n, path + 3);
+    for (size_t i = 0; i < AUTH_LOCK_PATH_LEN; ++i) {
+        path[i] |= BIP32_INITIAL_HARDENED_CHILD;
     }
-    if (ok && seeds == 1) {
-        memcpy(key, keys, AUTH_PRIVKEY_LEN);
-    } else if (ok) {
-        ok = wally_bip340_tagged_hash(keys, (size_t)seeds * AUTH_PRIVKEY_LEN, AUTH_TAG_PASSWORD_MULTI, key, AUTH_PRIVKEY_LEN)
-            == WALLY_OK;
-    }
-    SENSITIVE_POP(keys);
-    SENSITIVE_POP(&derived);
+    uint8_t k[AUTH_PRIVKEY_LEN];
+    SENSITIVE_PUSH(k, sizeof(k));
+    const bool ok = key_of_seeds(seeds, old, path, AUTH_LOCK_PATH_LEN, AUTH_TAG_LOCK_MULTI, k)
+        && wally_bip340_tagged_hash(k, sizeof(k), AUTH_TAG_LOCK_KEY, key, AUTH_PRIVKEY_LEN) == WALLY_OK;
+    SENSITIVE_POP(k);
     return ok;
 }
 
@@ -541,6 +606,200 @@ bool authority_sign(const uint8_t slot, const bool old, const uint32_t wallet, c
 
     SENSITIVE_POP(&kp);
     SENSITIVE_POP(k);
+    return ok;
+}
+
+static bool plc_seckey(const auth_plc_origin_t* origin, const uint32_t wallet, const char* did, const size_t did_len,
+    uint8_t key[AUTH_PRIVKEY_LEN])
+{
+    JADE_ASSERT(origin && origin->seeds >= 1 && origin->seeds <= keychain_slot_count());
+    JADE_ASSERT(wallet <= AUTH_INDEX_MAX);
+    JADE_ASSERT(auth_plc_did_valid(did, did_len));
+    uint32_t path[AUTH_PLC_PATH_LEN];
+    path[0] = AUTH_PURPOSE;
+    path[1] = wallet;
+    path[2] = AUTH_BRANCH_PLC;
+    name_words(AUTH_TAG_PLC_DID, did, did_len, path + 3);
+    for (size_t i = 0; i < AUTH_PLC_PATH_LEN; ++i) {
+        path[i] |= BIP32_INITIAL_HARDENED_CHILD;
+    }
+    struct ext_key derived;
+    SENSITIVE_PUSH(&derived, sizeof(derived));
+    uint8_t keys[KEYCHAIN_SLOTS_MAX * AUTH_PRIVKEY_LEN];
+    SENSITIVE_PUSH(keys, sizeof(keys));
+    bool ok = true;
+    for (uint8_t slot = 1; ok && slot <= origin->seeds; ++slot) {
+        ok = derive_from_master(slot, origin->old >> (slot - 1) & 1, path, AUTH_PLC_PATH_LEN, &derived);
+        if (ok) {
+            memcpy(keys + (size_t)(slot - 1) * AUTH_PRIVKEY_LEN, derived.priv_key + 1, AUTH_PRIVKEY_LEN);
+        }
+    }
+    if (ok && origin->seeds == 1) {
+        memcpy(key, keys, AUTH_PRIVKEY_LEN);
+    } else if (ok) {
+        ok = wally_bip340_tagged_hash(
+                 keys, (size_t)origin->seeds * AUTH_PRIVKEY_LEN, AUTH_TAG_PLC_MULTI, key, AUTH_PRIVKEY_LEN)
+            == WALLY_OK;
+    }
+    ok = ok && secp256k1_ec_seckey_verify(wally_get_secp_context(), key);
+    SENSITIVE_POP(keys);
+    SENSITIVE_POP(&derived);
+    return ok;
+}
+
+bool authority_plc_pubkey(const auth_plc_origin_t* origin, const uint32_t wallet, const char* did, const size_t did_len,
+    uint8_t pubkey[AUTH_EC_PUBKEY_LEN], char text[AUTH_PLC_KEY_MAX + 1])
+{
+    JADE_ASSERT(pubkey);
+    JADE_ASSERT(text);
+    const secp256k1_context* const ctx = wally_get_secp_context();
+    uint8_t key[AUTH_PRIVKEY_LEN];
+    SENSITIVE_PUSH(key, sizeof(key));
+    secp256k1_pubkey point;
+    size_t len = AUTH_EC_PUBKEY_LEN;
+    bool ok = plc_seckey(origin, wallet, did, did_len, key) && secp256k1_ec_pubkey_create(ctx, &point, key)
+        && secp256k1_ec_pubkey_serialize(ctx, pubkey, &len, &point, SECP256K1_EC_COMPRESSED)
+        && len == AUTH_EC_PUBKEY_LEN;
+    SENSITIVE_POP(key);
+    if (ok) {
+        uint8_t coded[2 + AUTH_EC_PUBKEY_LEN] = { 0xe7, 0x01 }; // a compressed secp256k1 key
+        memcpy(coded + 2, pubkey, AUTH_EC_PUBKEY_LEN);
+        char* base58 = NULL;
+        ok = wally_base58_from_bytes(coded, sizeof(coded), 0, &base58) == WALLY_OK;
+        if (ok) {
+            const int ret = snprintf(text, AUTH_PLC_KEY_MAX + 1, "did:key:z%s", base58);
+            ok = ret > 0 && ret <= AUTH_PLC_KEY_MAX;
+            JADE_WALLY_VERIFY(wally_free_string(base58));
+        }
+    }
+    return ok;
+}
+
+// The keys this device may have had, the newest first.  A set may have grown between two replacements, so each way of
+// having replaced its seeds is tried with fewer of them too.  Where there are more ways than this, the unlikely ones are left out
+#define PLC_ORIGINS_MAX 64
+
+typedef struct {
+    auth_plc_origin_t all[PLC_ORIGINS_MAX];
+    uint8_t n;
+} plc_origins_t;
+
+static void plc_add_origin(plc_origins_t* origins, const uint8_t seeds, const uint16_t old)
+{
+    const auth_plc_origin_t o = { .seeds = seeds, .old = old & ((1 << seeds) - 1) };
+    for (uint8_t i = 0; i < origins->n; ++i) {
+        if (origins->all[i].seeds == o.seeds && origins->all[i].old == o.old) {
+            return;
+        }
+    }
+    if (origins->n < PLC_ORIGINS_MAX) {
+        origins->all[origins->n++] = o;
+    }
+}
+
+static void plc_origins(plc_origins_t* origins)
+{
+    const uint8_t n = keychain_slot_count();
+    uint16_t olds = 0;
+    for (uint8_t slot = 1; slot <= n; ++slot) {
+        olds |= keychain_slot_has_old(slot) ? 1 << (slot - 1) : 0;
+    }
+    origins->n = 0;
+    for (uint8_t seeds = n; seeds >= 1; --seeds) {
+        plc_add_origin(origins, seeds, 0);
+    }
+    for (uint8_t seeds = n; seeds >= 1; --seeds) {
+        plc_add_origin(origins, seeds, olds);
+    }
+    for (uint8_t seeds = n; seeds >= 1; --seeds) {
+        for (uint8_t slot = 1; slot <= seeds; ++slot) {
+            const uint16_t one = 1 << (slot - 1);
+            if (olds & one) {
+                plc_add_origin(origins, seeds, one);
+                plc_add_origin(origins, seeds, olds & ~one);
+            }
+        }
+    }
+}
+
+uint8_t authority_plc_find(const auth_plc_op_t* op, const uint32_t wallet, const char* did, const size_t did_len,
+    auth_plc_origin_t* origin, uint8_t at[AUTH_PLC_KEYS_MAX])
+{
+    JADE_ASSERT(op);
+    JADE_ASSERT(op->n_keys <= AUTH_PLC_KEYS_MAX);
+    JADE_ASSERT(origin);
+    JADE_ASSERT(at);
+    plc_origins_t origins;
+    plc_origins(&origins);
+    uint8_t found = 0;
+    for (uint8_t i = 0; i < origins.n && found < op->n_keys; ++i) {
+        uint8_t pubkey[AUTH_EC_PUBKEY_LEN];
+        char text[AUTH_PLC_KEY_MAX + 1];
+        if (!authority_plc_pubkey(&origins.all[i], wallet, did, did_len, pubkey, text)) {
+            continue;
+        }
+        const auth_text_t key = { .s = text, .len = strlen(text) };
+        const uint8_t index = auth_plc_key_index(op, &key);
+        // The same key may come twice: a replacement that was interrupted leaves the current seed in the old one's place
+        if (index < op->n_keys && !memchr(at, index, found)) {
+            if (!found) {
+                *origin = origins.all[i];
+            }
+            at[found++] = index;
+        }
+    }
+    return found;
+}
+
+bool authority_plc_commit(const auth_plc_origin_t* origin, const uint32_t wallet, const char* did, const size_t did_len,
+    const uint8_t hash[AUTH_HASH_LEN], const uint8_t host_commitment[AUTH_COMMITMENT_LEN],
+    uint8_t signer_commitment[AUTH_SIGNER_COMMITMENT_LEN])
+{
+    JADE_ASSERT(hash);
+    JADE_ASSERT(host_commitment);
+    JADE_ASSERT(signer_commitment);
+    const secp256k1_context* const ctx = wally_get_secp_context();
+    uint8_t key[AUTH_PRIVKEY_LEN];
+    SENSITIVE_PUSH(key, sizeof(key));
+    secp256k1_ecdsa_s2c_opening opening;
+    const bool ok = plc_seckey(origin, wallet, did, did_len, key)
+        && secp256k1_ecdsa_anti_exfil_signer_commit(ctx, &opening, hash, key, host_commitment)
+        && secp256k1_ecdsa_s2c_opening_serialize(ctx, signer_commitment, &opening);
+    SENSITIVE_POP(key);
+    return ok;
+}
+
+bool authority_plc_sign(const auth_plc_origin_t* origin, const uint32_t wallet, const char* did, const size_t did_len,
+    const uint8_t hash[AUTH_HASH_LEN], const uint8_t host_commitment[AUTH_COMMITMENT_LEN],
+    const uint8_t host_entropy[AUTH_ENTROPY_LEN], uint8_t sig[AUTH_SIG_LEN])
+{
+    JADE_ASSERT(hash);
+    JADE_ASSERT(host_commitment);
+    JADE_ASSERT(host_entropy);
+    JADE_ASSERT(sig);
+    const secp256k1_context* const ctx = wally_get_secp_context();
+
+    // The entropy must open the commitment the host made before it saw ours
+    uint8_t check[AUTH_COMMITMENT_LEN];
+    if (!secp256k1_ecdsa_anti_exfil_host_commit(ctx, check, host_entropy)
+        || memcmp(check, host_commitment, sizeof(check))) {
+        return false;
+    }
+    uint8_t key[AUTH_PRIVKEY_LEN];
+    SENSITIVE_PUSH(key, sizeof(key));
+    secp256k1_ecdsa_signature made;
+    secp256k1_ecdsa_s2c_opening opening;
+    secp256k1_pubkey point;
+    // And the host's own checks before anything goes out: a signature with an error in it can give away the key
+    const bool ok = plc_seckey(origin, wallet, did, did_len, key)
+        && secp256k1_ecdsa_anti_exfil_signer_commit(ctx, &opening, hash, key, host_commitment)
+        && secp256k1_anti_exfil_sign(ctx, &made, hash, key, host_entropy) && secp256k1_ec_pubkey_create(ctx, &point, key)
+        && secp256k1_anti_exfil_host_verify(ctx, &made, hash, &point, host_entropy, &opening)
+        && secp256k1_ecdsa_signature_serialize_compact(ctx, sig, &made);
+    SENSITIVE_POP(key);
+    if (!ok) {
+        memset(sig, 0, AUTH_SIG_LEN);
+    }
     return ok;
 }
 

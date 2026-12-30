@@ -1,23 +1,28 @@
 """The Python half of the tests: `make DIR` writes what the phone's code has to read, `check DIR` reads what it wrote, and
 `computer DIR PORT SEEDS` and later `again DIR PORT SEEDS` are a computer beside the software device at that port."""
 
+import hashlib
 import json
 import os
 import random
+import re
+import shutil
 import struct
 import sys
+import tempfile
 import unittest.mock
 import urllib.parse
+from itertools import islice
 
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'host')
 sys.path.insert(0, HOST)
 
-from authority import app as APP, cbor, device, keys as K, passwords as W, protocol as P, sites as S     # noqa: E402
+from authority import aead, app as APP, asking, cbor, device, encryption, keys as K, secp, passwords as W, protocol as P, sites as S     # noqa: E402
 from authority.holder import SoftwareHolder     # noqa: E402
 from authority.recognizer import Recognizer     # noqa: E402
 from browser import address     # noqa: E402
-from authority.secret_store import FileStore, StoreHolder     # noqa: E402
-from desktop import carry, computers, qr, replace      # noqa: E402
+from authority.secret_store import FileStore, StoreHolder, everyday_record, put_everyday     # noqa: E402
+from desktop import carry, computers, hot, phone, qr, replace      # noqa: E402
 
 WORDS = ['abandon ' * 11 + 'about', 'legal winner thank year wave sausage worth useful legal winner thank yellow',
          'zoo ' * 11 + 'wrong']
@@ -36,22 +41,26 @@ def branches(generation, seeds):
     return [K.everyday_branch(s, 0, generation) for s in seeds]
 
 
+def now(generation: int, seeds: int) -> S.Now:
+    return S.Now(generation, branches(generation, SEEDS[:seeds]), [hot.mark_of(s) for s in SEEDS[:seeds]])
+
+
 def pack(bs) -> str:
     return ' '.join(c.hex() + k.hex() for c, k in bs)
 
 
 def a_list(rng, n: int, clock=1_800_000_000) -> S.Sites:
-    s = S.Sites(replaced={1: 1, 3: 2})
+    s = S.Sites()
     S.time.time = lambda: clock
     for i in range(n):
-        s.add(f's{i % 7}.example', i % 3, f'{rng.choice(LOGINS)} {i}', rng.choice([S.EVERYDAY, S.DEVICE]), rng.choice(list(W.STYLES)), rng.choice([1, 1, 3, 15]))
+        s.add(f's{i % 7}.example', now(i % 3, rng.choice([1, 1, 3])), f'{rng.choice(LOGINS)} {i}', rng.choice([S.EVERYDAY, S.DEVICE]), rng.choice(list(W.STYLES)))
     for e in s.shown()[::3]:
-        s.change(e['id'], 2, seeds=3)
+        s.change(e['id'], now(2, 3))
     s.remove(s.shown()[0]['id'])
     for i in range(n // 4):
         s.add_passkey(rng.randbytes(32), f's{i % 7}.example', rng.randbytes(rng.choice([0, 1, 16, 64])),
-                      f'{rng.choice(LOGINS)} {i}', i % 3, rng.choice([1, 3, 15])) if i % 4 else \
-            s.add_passkey(rng.randbytes(32), 'long.example', rng.randbytes(64), '', 0, 1)
+                      f'{rng.choice(LOGINS)} {i}', now(i % 3, rng.choice([1, 3]))) if i % 4 else \
+            s.add_passkey(rng.randbytes(32), 'long.example', rng.randbytes(64), '', now(0, 1))
     s.remove_passkey(s.shown_passkeys()[1]['id'])
     return s
 
@@ -65,6 +74,38 @@ def gray(rows, scale: int = 4) -> bytes:
             at = ((y + 4) * scale + k) * size * scale
             out[at:at + size * scale] = line
     return struct.pack('>I', size * scale) + bytes(out)
+
+
+def alone(d: str, write):
+    """What a phone without a device gets"""
+    rng = random.Random(4)
+    lines = []      # seeds as somebody types them, and what a device or a computer would give for each
+    for n in (12, 15, 18, 21, 24):
+        for _ in range(6):
+            words = K._entropy_to_words(rng.randbytes(n * 4 // 3))
+            seed = K.bip39_seed(' '.join(words))
+            g = rng.choice([0, 1, 16, 1023])
+            lines.append('|'.join([' '.join(words), str(g), pack([K.everyday_branch(seed, 0, g)]), hot.mark_of(seed)]))
+    write('words.txt', '\n'.join(lines))
+
+    words, home = K._entropy_to_words(rng.randbytes(32)), tempfile.mkdtemp(dir=d)       # a computer that keeps the seed itself
+    seed, store = K.bip39_seed(' '.join(words)), FileStore(home)
+    old, key = [K.everyday_branch(seed, 0, 1)], [K.everyday_branch(seed, 0, 2)]
+    put_everyday(store, '0', everyday_record(0, 2, key))
+    replace.keep(store, 1, old)
+    book = computers.Book(home)
+    book.generation, book.seeds = 2, [hot.mark_of(seed)]
+    book.save()
+    s, now = S.Sites(), S.Now(2, key, book.seeds)
+    s.add('old.example', S.Now(1, old, book.seeds), 'me')
+    s.add('shop.example', now, 'me@mail.example')
+    S.write(os.path.join(home, S.NAME), s.seal(key, 0, 2))
+    text, fits = phone.code(home, store, 'ABCD EFGH 2345')
+    write('brought.json', text)
+    write('brought.txt', '\n'.join([str(fits), ' '.join(words), pack(old), pack(key),
+                                    W.write(W.everyday_key(old, 'old.example', 0)), W.write(W.everyday_key(key, 'shop.example', 0))]))
+    shutil.rmtree(home)
+
 
 
 def make(d: str):
@@ -123,6 +164,8 @@ def make(d: str):
         lines.append(f'allodialkey://authorize?{a}|{what}')
     write('links.txt', '\n'.join(lines))
 
+    alone(d, write)
+    write('marks.txt', '\n'.join(hot.mark_of(s) for s in SEEDS))
     for n in (1, 3):
         s = a_list(rng, 60)
         write(f'list{n}.sealed', s.seal(branches(2, SEEDS[:n]), 0, 2))
@@ -136,19 +179,19 @@ def make(d: str):
     # one list, then changed apart in two places
     one = a_list(rng, 20)
     write('merge0.sealed', one.seal(branches(2, SEEDS[:1]), 0, 2))
-    two = S.Sites(list(one.entries.values()), one.replaced, list(one.passkeys.values()))
+    two = S.Sites(one.entries.values(), one.passkeys.values())
     S.time.time = lambda: 1_800_000_100
     ids = [e['id'] for e in one.shown() if not e['before']]
-    two.change(ids[0], 2)
+    two.change(ids[0], now(2, 1))
     two.remove(ids[1])
-    two.add('new.example', 2)
+    two.add('new.example', now(2, 1))
     two.remove_passkey(two.shown_passkeys()[0]['id'])
-    two.add_passkey(rng.randbytes(32), 'new.example', b'me', 'me', 2, 1)
+    two.add_passkey(rng.randbytes(32), 'new.example', b'me', 'me', now(2, 1))
     write('merge1.sealed', two.seal(branches(2, SEEDS[:1]), 0, 2))
     S.time.time = lambda: 1_800_000_050
-    one.change(ids[0], 2, style=W.SYMBOL)
+    one.change(ids[0], now(2, 1), style=W.SYMBOL)
     one.rename(ids[2], 'other')
-    one.add('new.example', 2)
+    one.add('new.example', now(2, 1))
     write('merge2.sealed', one.seal(branches(2, SEEDS[:1]), 0, 2))
     n = one.merge(two)
     write('merged.json', f'{n}\n' + json.dumps([e for e in sorted(one.entries.values(), key=lambda e: e['id'])], separators=(',', ':')))
@@ -158,36 +201,35 @@ def make(d: str):
         ids = iter(rng.sample(range(10 ** 15, 10 ** 16), 80))
 
         def some(old):
-            out = S.Sites(list(old.entries.values()), old.replaced, list(old.passkeys.values()))
-            for _ in range(rng.randrange(3)):
-                out.seed_replaced(rng.randrange(1, 3), rng.sample(range(1, 4), rng.randrange(1, 3)))
+            out = S.Sites(old.entries.values(), old.passkeys.values())
             for _ in range(12):
                 S.time.time = lambda: 1_800_000_000 + rng.randrange(40)
                 have = [e['id'] for e in out.shown()]
-                what, one = rng.randrange(6 if have else 1), rng.choice(have) if have else ''
+                what, one = rng.randrange(8 if have else 1), rng.choice(have) if have else ''
                 try:
                     if what < 2:
-                        e = out.add(f'm{rng.randrange(6)}.example', 1, kind=rng.choice([S.EVERYDAY, S.DEVICE]), seeds=rng.choice([1, 3]))
+                        e = out.add(f'm{rng.randrange(6)}.example', now(1, rng.choice([1, 3])), kind=rng.choice([S.EVERYDAY, S.DEVICE]))
                         del out.entries[e['id']]
                         e = dict(e, id=str(next(ids)))
                         out.entries[e['id']] = e
                     else:
-                        [None, None, lambda: out.change(one, rng.randrange(3), seeds=rng.choice([1, 3])), lambda: out.undo(one), lambda: out.done(one),
-                         lambda: out.remove(one)][what]()
+                        [None, None, lambda: out.change(one, now(rng.randrange(3), rng.choice([1, 3]))), lambda: out.undo(one), lambda: out.done(one),
+                         lambda: out.remove(one), lambda: out.rename(one, rng.choice(['', 'x', 'y'])),
+                         lambda: out.settle(one, rng.choice(list(islice(out.could_be(one, now(1, 1)), 9))))][what]()
                 except S.SitesError:
                     pass
             for _ in range(rng.randrange(6)):
                 S.time.time = lambda: 1_800_000_000 + rng.randrange(3)
                 key, have = rng.choice(pool), out.shown_passkeys()
                 if rng.randrange(3) or not have:
-                    out.add_passkey(key, f'm{rng.randrange(3)}.example', rng.choice([b'a', b'b']), rng.choice(LOGINS), rng.randrange(3), 1)
+                    out.add_passkey(key, f'm{rng.randrange(3)}.example', rng.choice([b'a', b'b']), rng.choice(LOGINS), now(rng.randrange(3), 1))
                 else:
                     out.remove_passkey(rng.choice(have)['id'])
             return out
         pool = [rng.randbytes(32) for _ in range(5)]
         base = some(S.Sites())
         left, right = some(base), some(base)
-        for one, when in ((left, 1 << 53), (right, S.CHANGED_MAX), (right, S.CHANGED_MAX + 1)):     # and times that cannot be
+        for one, when in ((left, 2 << S.CLOCK | S.ENDLESS), (right, 1_800_000_100), (right, 1 << S.CLOCK | S.ENDLESS)):     # and the last times there are
             if one.entries and i % 3 == 0:
                 e = rng.choice(list(one.entries.values()))
                 one.entries[e['id']] = dict(e, changed=when)
@@ -197,10 +239,20 @@ def make(d: str):
             write(f'apart{i}{name}.carried', raw)
             both.append(S.Sites.carried(raw, bs))
         left, right = both
-        again = S.Sites(list(left.entries.values()), left.replaced, list(left.passkeys.values()))
+        again = S.Sites(left.entries.values(), left.passkeys.values())
         n, m = left.merge(right), again.merge(right, earlier=True)
         write(f'apart{i}.json', '\n'.join([str(n), json.dumps(left.inside(), separators=(',', ':')),
                                            str(m), json.dumps(again.inside(), separators=(',', ':'))]))
+        # what each password could be, and the list once one of them is said to be right
+        lines = [hot.mark_of(SEEDS[0])]
+        for e in left.shown():
+            could = list(islice(left.could_be(e['id'], now(2, 1)), 60))
+            told = S.Sites(left.entries.values(), left.passkeys.values(), left.generation)
+            told.settle(e['id'], could[len(could) // 3])
+            inside = json.dumps(told.inside(), separators=(',', ':'))
+            lines += [e['id'], json.dumps(could, separators=(',', ':')),
+                      re.sub(f'("id":"{e["id"]}".*?"changed":)[0-9]+', r'\g<1>0', inside)]       # by the clock
+        write(f'could{i}.json', '\n'.join(lines))
 
     # whatever the wire carries
     lines = []
@@ -285,6 +337,26 @@ def check(d: str):
             body['challenge'] = 'cd' * 16
             with unittest.mock.patch.object(rec, '_consume', lambda b: bytes.fromhex(b['challenge'])):
                 assert rec.signin(body) == {'ok': False, 'error': 'bad signature'}
+    with open(os.path.join(d, 'errand.txt')) as f:      # what Allodial Drive gets, opened as it would
+        for line in f.read().split('\n'):
+            n, asked, answer = line.split('|')
+            n, asked, raw = int(n), [int(g) for g in asked.split(',') if g], bytes.fromhex(answer)
+            secret = 5
+            to, theirs, name = secp.ser_compressed(secp.point_mul(secp.G, secret)), raw[1:34], 'program:allodial-suite'
+            shared = hashlib.sha256(secp.ser_compressed(secp.point_mul(secp.parse_compressed(theirs), secret))).digest()
+            seal = secp.tagged_hash('authority/v0/key-answer-1', shared + to + theirs + name.encode())
+            plain = aead.decrypt(seal, bytes(12), b'', raw[34:])
+            assert raw[0] == 1 and plain[0] == n and plain[1:1 + 9 * n].hex() == ''.join(hot.mark_of(s) + '00' for s in SEEDS[:n])
+            pairs = plain[1 + 9 * n:]
+            got = [(int.from_bytes(pairs[i:i + 4], 'big'), pairs[i + 4:i + 36]) for i in range(0, len(pairs), 36)]
+            want = [k for g in (2, *sorted(asked, reverse=True)) for k in encryption.keys_for(name, [(g, branches(g, SEEDS[:n]))])]
+            assert got[0] == want[0] and sorted(got) == sorted(want), (n, asked)
+            assert [g for g, _ in got] == sorted((g for g, _ in got), reverse=True)
+    with open(os.path.join(d, 'lock.txt')) as f:
+        for line in f.read().split('\n'):
+            n, raw = line.split('|')
+            raw = bytes.fromhex(raw)
+            assert raw[0] == 1 and asking.open_file_key(bytes(31) + b'\5', bytes(range(16)), 'Taxes 2026.pdf', raw[1:]) == (int(n), b'\xcd' * 32)
     print('python reads what the phone wrote')
 
 
@@ -309,8 +381,8 @@ def computer(d: str, port: str, seeds: str):
         s = S.Sites()
         for site, login, kind in (('shop.example', 'me@mail.example', S.EVERYDAY), ('bank.example', '', S.DEVICE),
                                   ('forum.example', 'somebody', S.EVERYDAY), ('mail.example', 'me', S.EVERYDAY)):
-            s.add(site, 1, login, kind, seeds=n)
-        s.change(next(e['id'] for e in s.shown() if e['site'] == 'forum.example'), 1, seeds=n)
+            s.add(site, now(1, n), login, kind)
+        s.change(next(e['id'] for e in s.shown() if e['site'] == 'forum.example'), now(1, n))
         S.write(os.path.join(home, S.NAME), s.seal(branches(1, SEEDS[:n]), 0, 1))
         assert carry.sync(dev, home, store) == 0 and carry.state(home) == (carry.SAME, 0)
         dev.call('logout')
@@ -334,8 +406,8 @@ def again(d: str, port: str, seeds: str):
     with device.Device.tcp('127.0.0.1', int(port)) as dev:
         assert dev.auth_user(holder=StoreHolder(store))
         ours = mine()       # changed here too meanwhile
-        ours.add('computer.example', 1, seeds=n)
-        ours.add('both.example', 1, seeds=n)
+        ours.add('computer.example', now(1, n))
+        ours.add('both.example', now(1, n))
         S.write(os.path.join(home, S.NAME), ours.seal(branches(1, SEEDS[:n]), 0, 1))
         assert carry.sync(dev, home, store) == 3      # one added, one changed, one removed on the phones
         ours = mine()
@@ -350,5 +422,31 @@ def again(d: str, port: str, seeds: str):
         json.dump(S.Sites.open(S.read(home), branches(2, SEEDS[:n]), 0, 2).inside(), f, separators=(',', ':'))
 
 
+def signed(d: str, seeds: str):
+    """What Messages does with the answers of the device: OnDevice.java had it sign."""
+    n, chat = int(seeds), 67726584
+    with open(os.path.join(d, 'signed.txt')) as f:
+        lines = [[bytes.fromhex(x) for x in line.split()] for line in f]
+    assert len(lines) == (3 if n == 1 else 9)
+    for request, raw in lines:
+        q = cbor.decode(request)
+        p = q['params']
+        assert raw[:2] == bytes([1, n]) and raw[2:2 + 9 * n].hex() == ''.join(hot.mark_of(s) + '00' for s in SEEDS[:n])
+        answer = cbor.decode(raw[2 + 9 * n:])
+        if q['method'] == 'authority_get_watchonly':
+            assert (answer['chain_code'], answer['pubkey']) == K.watchonly_key(SEEDS[p['slot'] - 1], chat)
+            continue
+        assert set(answer) == ({'signatures'} if q['method'] == 'authority_sign' else {'signatures', 'everyday_pubkey'})
+        if q['method'] == 'authority_sign':
+            h = device.message_hash(p['context'], p['message'])
+        else:
+            assert answer['everyday_pubkey'] == K.everyday_pubkey_from_seeds(SEEDS[:n], chat, p['generation'], p['context'])
+            h = K.replace_hash(p['context'], p['generation'], answer['everyday_pubkey'])
+        assert len(p['signers']) == len(answer['signatures'])
+        for slot, rho, (key, commitment, sig) in zip(p['signers'], p['entropies'], answer['signatures']):
+            assert key == K.owner_pubkey(SEEDS[slot - 1], chat, p['context']) and secp.ae_host_verify(h, key, sig, rho, commitment)
+    print('python checks what the device signed for the phone')
+
+
 if __name__ == '__main__':
-    {'make': make, 'check': check, 'computer': computer, 'again': again}[sys.argv[1]](*sys.argv[2:])
+    {'make': make, 'check': check, 'computer': computer, 'again': again, 'signed': signed}[sys.argv[1]](*sys.argv[2:])

@@ -43,6 +43,11 @@ bool auth_message_valid(const char* message, const size_t len)
     return true;
 }
 
+bool auth_label_valid(const char* label, const size_t len)
+{
+    return len <= AUTH_LABEL_MAX_LEN && auth_message_valid(label, len);
+}
+
 bool auth_message_is_statement(const char* message, const size_t len)
 {
     static const char* const firsts[] = { "sign up", "sign in", "contact", "chain", "swap", "move" };

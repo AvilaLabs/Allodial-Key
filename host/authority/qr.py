@@ -43,6 +43,7 @@ def _load():
         lib.qrh_icon_size.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
         lib.qrh_icon_pixels.argtypes = [ctypes.c_int, ctypes.c_char_p]
         lib.qrh_decode.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t]
+        lib.qrh_decode_all.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t]
         lib.qrh_ur_new.restype = ctypes.c_void_p
         lib.qrh_ur_free.argtypes = [ctypes.c_void_p]
         lib.qrh_ur_receive.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
@@ -116,6 +117,14 @@ def decode_gray(gray: bytes, width: int, height: int):
     out = ctypes.create_string_buffer(2048)
     n = lib.qrh_decode(gray, width, height, out, len(out))
     return out.raw[:n].decode('latin-1') if n >= 0 else None
+
+
+def decode_all_gray(gray: bytes, width: int, height: int) -> list:
+    """The texts of all the QR codes that can be read in an 8-bit grayscale image, of at most 1280 by 1280."""
+    lib = _load()
+    out = ctypes.create_string_buffer(1 << 16)
+    n = lib.qrh_decode_all(gray, width, height, out, len(out))
+    return [t.decode('latin-1') for t in out.raw[:max(n, 0)].split(b'\0') if t]
 
 
 def display_gray(rgb565: bytes, width: int = DISPLAY_WIDTH, height: int = DISPLAY_HEIGHT, x0: int = QR_AREA_X,

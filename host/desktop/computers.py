@@ -1,8 +1,8 @@
 """The computers that can unlock a device: their names, and the file that connects another one.
 
 The device knows each computer only by a random id.  The names, the generation of the everyday key to ask for, and a
-mark of each seed to notice a replaced one by, are kept in computers.json: nothing in it is secret.  A second computer cannot be connected over the cable, because moving
-the cable locks the device.  So the first one writes that computer's own unlock secret to a file to carry over, and
+mark of each seed to notice a replaced one by, are kept in computers.json: nothing in it is secret.  A second computer
+cannot be connected over the cable, because moving the cable locks the device.  So the first one writes that computer's own unlock secret to a file to carry over, and
 the second erases the file once it has the secret."""
 
 import json
@@ -20,6 +20,7 @@ KIND = 'allodial-key pairing 1'
 NAME = 'computers.json'
 FIRST = 'The computer that added this one'
 SIZE_MAX = 10_000
+NAMES_MAX = 100
 
 
 def clean_name(name: str) -> str:
@@ -30,12 +31,16 @@ def clean_name(name: str) -> str:
     return name
 
 
+def _is_name(k, v) -> bool:
+    try:
+        return bool(re.fullmatch('[0-9a-f]{32}', k)) and isinstance(v, str) and clean_name(v) == v
+    except SetupError:
+        return False
+
+
 def _names(d) -> dict:
-    if not isinstance(d, dict) or len(d) > 100:
+    if not isinstance(d, dict) or len(d) > NAMES_MAX or not all(_is_name(k, v) for k, v in d.items()):
         raise ValueError('names')
-    for k, v in d.items():
-        if not re.fullmatch('[0-9a-f]{32}', k) or not isinstance(v, str) or clean_name(v) != v:
-            raise ValueError('names')
     return d
 
 
@@ -52,22 +57,34 @@ def _seeds(d) -> list:
 
 
 class Book:
-    """computers.json.  A damaged one is as good as none: it holds only names."""
+    """computers.json.  A damaged one is as good as none: it holds names, and what replace.heal() knows from elsewhere.
+    `generation`: of the everyday key here, or of the first one to ask for.  `heard`: one that another computer told of."""
 
     def __init__(self, home: str):
         self.path = os.path.join(home, NAME)
-        self.names, self.generation, self.seeds = {}, 0, []
+        self.names, self.generation, self.heard, self.seeds = {}, 0, 0, []
+        self.unsure = False     # the first everyday key here was taken with nothing that tells how far the others had got
         try:
             with open(self.path) as f:
                 d = json.load(f)
-            self.names, self.generation = _names(d['names']), _generation(d['generation'])
+            self.names = dict([(k, v) for k, v in d['names'].items() if _is_name(k, v)][:NAMES_MAX])
+            self.generation, self.heard = _generation(d['generation']), _generation(d.get('heard', 0))
             self.seeds = _seeds(d.get('seeds', []))
-        except (OSError, ValueError, KeyError, TypeError, SetupError):
+            self.unsure = d.get('unsure') is True
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             pass
+
+    @property
+    def known(self) -> int:
+        """The highest number that this computer has heard of"""
+        return max(self.generation, self.heard)
 
     def save(self):
         os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
-        write(self.path, json.dumps({'names': self.names, 'generation': self.generation, 'seeds': self.seeds}, indent=1).encode())
+        names = dict(list(self.names.items())[-NAMES_MAX:])
+        write(self.path, json.dumps({'names': names, 'generation': self.generation, 'seeds': self.seeds,
+                                     **({'heard': self.heard} if self.heard > self.generation else {}),
+                                     **({'unsure': True} if self.unsure else {})}, indent=1).encode())
 
 
 class PairingFile:
@@ -127,7 +144,7 @@ def _told(dev, store, book: Book) -> dict:
 def add_phone(dev, name: str, store, book: Book) -> str:
     """Connect a phone: approved on the device, with the PIN.  Returns what to show it."""
     name = clean_name(name)
-    code = PairingCode(_told(dev, store, book), book.generation)
+    code = PairingCode({}, book.known)       # who else has one is nothing for a code on a screen
     book.names[dev.add_holder(code).hex()] = name
     book.save()
     return code.shown
@@ -138,7 +155,7 @@ def add(dev, path: str, name: str, store, book: Book) -> str:
     name = clean_name(name)
     if os.path.lexists(path):
         raise SetupError('There is a file with that name already. Choose another name.')
-    file = PairingFile(path, _told(dev, store, book), book.generation)
+    file = PairingFile(path, _told(dev, store, book), book.known)
     try:
         new = dev.add_holder(file).hex()
     except BaseException:
@@ -183,8 +200,8 @@ def accept(path: str, store, book: Book, dev) -> bool:
     if holder.get(holder_id) != secret:
         raise SetupError('The secret could not be kept on this computer. The file is unchanged.')
     book.names = {**names, **book.names}
-    if generation <= book.generation + P.REPLACE_STEP:      # one far ahead would use up all the numbers there are
-        book.generation = max(book.generation, generation)
+    if generation <= book.known + P.REPLACE_STEP:      # one far ahead would use up all the numbers there are
+        book.heard = max(book.heard, generation)
     book.save()
     try:
         erase(path)

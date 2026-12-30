@@ -8,25 +8,12 @@ set -euo pipefail
 KIND="${1:-release}"
 [ "$KIND" = release ] || [ "$KIND" = debug ] || { echo "build.sh [debug]"; exit 1; }
 OUT="$HERE/build/$KIND"
-VERSION=0.1.0 NUMBER=1
 rm -rf "$OUT"
-mkdir -p "$OUT"/{gen,classes,dex,apk/lib}
+mkdir -p "$OUT"/{dex,apk/lib}
 cd "$OUT"
 
-# the resources, and R.java
-cp "$HERE/AndroidManifest.xml" manifest.xml
-more=()
-if [ $KIND = debug ]; then
-    sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    &|' manifest.xml
-    more=(--debug-mode)
-fi
-"$TOOLS/aapt2" compile --dir "$HERE/res" -o res.zip
-"$TOOLS/aapt2" link -o base.apk -I "$PLATFORM" --manifest manifest.xml --java gen -A "$HERE/assets" "${more[@]}" \
-    --min-sdk-version 30 --target-sdk-version 36 --version-code $NUMBER --version-name $VERSION res.zip
-
-# the code
-javac --release 17 -Xlint:all,-serial,-options,-deprecation -XDsuppressNotes -Werror -cp "$PLATFORM" -d classes \
-    $(find gen "$HERE/src" "$HERE/$KIND" -name '*.java')
+# the resources, R.java and the code
+classes $KIND
 [ $KIND = debug ] && mode=--debug || mode=--release
 "$TOOLS/d8" $mode --min-api 30 --lib "$PLATFORM" --output dex $(find classes -name '*.class')
 python3 "$HERE/tests/api_levels.py" "$TOOLS/dexdump" "${PLATFORM%/*}/data/api-versions.xml" dex/classes.dex 30

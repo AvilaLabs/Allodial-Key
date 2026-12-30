@@ -26,7 +26,7 @@ from authority.protocol import signin_statement
 from authority.secp import schnorr_verify
 from authority.secret_store import FileStore, StoreHolder, everyday_record, get_everyday, put_everyday
 from desktop import computers, hot, replace, signing
-from tests import p256
+from tests import listed, p256
 from tests import test_examples as E
 from tests.test_device import connect
 
@@ -79,15 +79,15 @@ def shown(sites: S.Sites, branches, seeds) -> dict:
 
 
 def a_list(seeds) -> S.Sites:
-    sites = S.Sites()
+    sites, now = S.Sites(), listed.now(0, *seeds)
     for n, site in enumerate(SITES):
         for kind in (S.EVERYDAY, S.DEVICE):
-            sites.add(site, 0, 'me@mail.example' if kind == S.DEVICE else '', kind, (W.LONG, W.PLAIN, W.SYMBOL)[n % 3])
-    sites.change(next(e['id'] for e in sites.shown() if e['now']['kind'] == S.EVERYDAY), 0)
+            sites.add(site, now, 'me@mail.example' if kind == S.DEVICE else '', kind, (W.LONG, W.PLAIN, W.SYMBOL)[n % 3])
+    sites.change(next(e['id'] for e in sites.shown() if e['now']['kind'] == S.EVERYDAY), now)
     sites.remove(sites.shown()[-1]['id'])
     for site in SITES[:2]:
         passkey_id = PK.id_of(PK.secret(seeds, 0, site), hashlib.sha256(site.encode()).digest()[:16])
-        sites.add_passkey(passkey_id, site, b'\1' * 16, 'me', 0, 1)
+        sites.add_passkey(passkey_id, site, b'\1' * 16, 'me', now)
     return sites
 
 
@@ -121,7 +121,7 @@ class Kept(unittest.TestCase):
         home = os.path.join(tmp, 'computer')
         store = FileStore(home)
         record = get_everyday(store, 0)
-        branches = replace.earlier(store, record['generation'])
+        branches = replace.keys(store, record['generation'])[0]
         self.assertEqual(branches, [K.everyday_branch(K.bip39_seed(WORDS[0]), 0, record['generation'])])
         holder = StoreHolder(store)
         self.assertEqual({i.hex(): holder.get(i).hex() for i in holder.ids()}, expect['holders'])

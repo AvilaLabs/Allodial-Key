@@ -147,6 +147,12 @@ def show(pages):
     print('Step through every page, then accept (or press X to refuse)...')
 
 
+class FileDamaged(ValueError):
+    def __init__(self, path: str):
+        super().__init__(f'The file {path} is damaged or cannot be read. If you have a backup of its folder, put the file back from '
+                         'there.')
+
+
 class Home:
     def __init__(self, path: str):
         self.path = path
@@ -173,11 +179,17 @@ class Home:
             raise SystemExit(f'no {name} in {self.path}: fetch it from the device first')
 
     def load_optional(self, name: str) -> dict:
+        """{} if there is none, and FileDamaged if it cannot be made out."""
         try:
             with open(self._file(name)) as f:
-                return json.load(f)
+                d = json.load(f)
         except FileNotFoundError:
             return {}
+        except (OSError, ValueError, RecursionError):
+            d = None
+        if not isinstance(d, dict):
+            raise FileDamaged(self._file(name))
+        return d
 
     def watchonly(self, wallet: int):
         d = self.load(f'watchonly-{wallet}.json')
@@ -279,9 +291,9 @@ def grow_all(a, holder, save) -> int:
     return 1 if left else 0
 
 
-def find_account(holder, client, info, context: str, account: str = None) -> dict:
-    """Ask a recognizer which accounts hold this holder's keys (`find`), with each current key and then, if that
-    finds nothing, each old key; then keep the one account that is this holder's (Holder.adopt)."""
+def find_account(holder, client, info, context: str, account: str = None, ask=None) -> dict:
+    """Ask a recognizer which accounts hold this holder's keys (`find`), with each current key and each old key; then
+    keep the one account that is this holder's (Holder.adopt)."""
     found = {}
     for old in (False, True):
         for key in holder.find_keys(context, old):
@@ -290,10 +302,8 @@ def find_account(holder, client, info, context: str, account: str = None) -> dic
                 raise HolderError(f'the recognizer refused: {reply.get("error")}')
             for c in reply['accounts']:
                 if isinstance(c, dict):
-                    found.setdefault(c.get('account'), c)
-        if found:
-            break
-    return holder.adopt(info, context, list(found.values()), account)
+                    found.setdefault(c.get('account'), c)       # (all of them: a stranger's may have a current key)
+    return holder.adopt(info, context, list(found.values()), account, ask)
 
 
 def print_swap_summary(holder, slot: int, lacking: dict):
@@ -385,7 +395,8 @@ def open_holder(a, home: Home, store):
                 home.save(name, out)
                 out['kept_generations'] = sorted(others)
             if holder.generation != stored[0]:
-                put_everyday(store(), w, secret_everyday_record(w, holder.generation, holder.kept[holder.generation]))
+                put_everyday(store(), w, dict(secret_everyday_record(w, holder.generation, holder.kept[holder.generation]),
+                                              **getattr(a, 'beside_key', {})))
                 stored[0] = holder.generation
             for g in unused:
                 store().delete('everyday', f'{w}-{g}')
@@ -463,13 +474,30 @@ def run_protocol(a, home: Home, store) -> int:
             return 0
         info = client.info()
         if a.cmd == 'find':
-            rec = find_account(holder, client, info, a.context, a.account)
+            rec = find_account(holder, client, info, a.context, a.account, lambda g: print(
+                f'An account there has your owner keys. To see whether its everyday key is yours too, this computer needs '
+                f'everyday key generation {g}. Your device asks you to give it.'))
+            if not holder.sure:
+                print('Its everyday key is not from your seeds, so somebody else may have it. It is replaced now, before anything '
+                      'else is done with the account.')
+                body = holder.replace(info, a.context, max(rec['generation'] + 1, holder.generation))
+                reply = client.post('replace', body)
+                print(f'{a.context} replace {json.dumps(reply)}')
+                if not reply.get('ok'):
+                    print('The account was not taken.')
+                    return 1
             rec['url'] = a.url
             save()
             print(f'found account {rec["account"]}: {len(rec["keys"])} seeds, {rec["threshold"]} needed, '
                   f'generation {rec["generation"]}, swap sequence {rec["swap_sequence"]}')
-            print(f'If it refuses to sign you in, its everyday key is an older one: replace {a.context} '
-                  f'{rec["generation"] + 1}')
+            if holder.left_out:
+                print(f'{holder.left_out} more there had a key of yours, but could not be shown to be yours. Anyone can make '
+                      'such an account, because your public keys are no secret.')
+            if holder.sure:
+                print(f'If it refuses to sign you in, its everyday key is an older one: replace {a.context} '
+                      f'{rec["generation"] + 1}')
+            else:
+                print('Set the contact address there again too. If somebody else had the account, it can still be theirs.')
             return 0
         if a.cmd == 'signup':
             req, body = 'signup', holder.signup(info, a.context)
@@ -483,6 +511,7 @@ def run_protocol(a, home: Home, store) -> int:
             req, body = 'chain', holder.register_chain(info, a.context, a.series, a.length)
         else:
             req, body = 'signin-chain', holder.signin_chain(info, a.context)
+            save()      # before it is sent: no value may ever be sent twice
         reply = client.post(req, body)
         print(json.dumps(reply))
         if not reply.get('ok'):

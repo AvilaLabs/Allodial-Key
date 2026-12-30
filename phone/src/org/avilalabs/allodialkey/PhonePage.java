@@ -22,10 +22,17 @@ final class PhonePage extends Tab {
     @Override void draw() {
         title(on.getText(R.string.this_phone));
         drawNote();
-        heading(R.string.sync, 22);
-        small(R.string.sync_text);
-        soft(flow(12), R.string.sync, () -> Cable.sync(on));
-        small(synced(), R.color.dim, 10);
+        boolean device = Vault.keep.hasDevice();
+        if (device) {
+            heading(R.string.sync, 22);
+            small(R.string.sync_text);
+            soft(flow(12), R.string.sync, () -> Cable.sync(on));
+            small(synced(), R.color.dim, 10);
+        } else {
+            heading(R.string.no_device, 22);
+            small(R.string.no_device_text);
+            soft(flow(12), R.string.new_code, () -> on.go(new Without.FromComputer(on)));
+        }
 
         section(R.string.filling);
         int state = Filling.state(on);
@@ -47,7 +54,7 @@ final class PhonePage extends Tab {
 
         section(R.string.connection);
         Look.Flow both = flow(12);
-        soft(both, R.string.connect_again, () -> on.go(new Pages.Again(on)));
+        soft(both, device ? R.string.connect_again : R.string.connect_device, () -> on.go(new Pages.Again(on)));
         soft(both, R.string.forget, () -> on.go(new Pages.Forget(on)));
     }
 

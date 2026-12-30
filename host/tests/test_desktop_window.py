@@ -58,7 +58,7 @@ class Window(unittest.TestCase):
         Bundle('tdisplay', 'esp32', '1.2.3', False, 1 << 20, [(0x1000, b'x')]).write(self.fw)
         self.found, self.installs, self.install_error, self.opened = [], [], None, []
 
-    def open(self, **kw):
+    def open(self, way=None, **kw):
         self.model = window.Setup(self.fw, self.home, 'files', ports=lambda: list(self.found), install=self.install,
                                   **kw)
         self.key = window.Key(self.home, 'files', ports=lambda: list(self.found), **kw)
@@ -67,7 +67,9 @@ class Window(unittest.TestCase):
         self.addCleanup(self.approvals.close)
         self.inbox = window.Inbox(self.home, 'files', self.key, browser=lambda *a: self.opened.append(a))
         self.addCleanup(self.inbox.close)
-        self.engine = window.open_window(self.model, self.key, self.passwords, self.approvals, self.inbox)
+        self.accounts = window.Accounts(self.home, 'files', self.key, way)
+        self.addCleanup(self.accounts.close)
+        self.engine = window.open_window(self.model, self.key, self.passwords, self.approvals, self.inbox, self.accounts)
         self.win = self.engine.rootObjects()[0]
         self.addCleanup(self.close)
 
@@ -95,9 +97,17 @@ class Window(unittest.TestCase):
 
     def click(self, text):
         (button,) = [b for b in self.shown('text', text) if b.property('plain') is not None]
-        self.assertTrue(button.isEnabled(), text)
+        if not button.isEnabled():      # some take no click for a moment, which is longer on a slow computer
+            self.until(button.isEnabled)
         self.bring(button)
         QTest.mouseClick(self.win, Qt.LeftButton, Qt.NoModifier, self.middle(button))
+
+    def twice(self, first, then):
+        """A button that asks once more.  The second half of a double click is no answer."""
+        self.click(first)
+        self.click(then)
+        wait(700)
+        self.click(then)
 
     def bring(self, item):
         """Scroll to it, as a person would: how much fits depends on the letters this system has."""

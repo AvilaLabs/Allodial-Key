@@ -101,6 +101,7 @@ Item {
                 onClicked: page.replacing = true
             }
             ColumnLayout {
+                id: renew
                 visible: page.replacing
                 Layout.fillWidth: true
                 Layout.topMargin: 12
@@ -119,7 +120,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.topMargin: 12
                 spacing: 12
-                Said { text: page.key.due === 1 ? 'One password is still to be changed.' : page.key.due + ' passwords are still to be changed.'; color: Theme.copper }
+                Said { text: page.key.due === 1 ? 'One password or passkey is still to be changed.' : page.key.due + ' passwords and passkeys are still to be changed.'; color: Theme.copper }
                 Pill { soft: true; text: 'See which'; enabled: !page.working; onClicked: page.passwords() }
             }
 
@@ -133,11 +134,21 @@ Item {
 
             Line {}
             Head { text: 'Phones and other computers' }
-            Said { text: 'To use the key on more than one, and for passwords that only a device can make, move to a device.'; color: Theme.mid; Layout.topMargin: 6 }
+            Words { words: page.hot.phoneText; Layout.fillWidth: true; Layout.topMargin: 6 }
+            Pill {
+                visible: page.key.everyday && !page.hot.damaged
+                enabled: !page.working
+                soft: true
+                text: 'Connect a phone'
+                Layout.topMargin: 12
+                onClicked: page.hot.addPhone()
+            }
+            Said { text: 'To use the key on another computer, and for passwords that only a device can make, move to a device.'; color: Theme.mid; Layout.topMargin: 12 }
 
-            Line { visible: !page.inbox.added }
+            Line { visible: offer.visible }
             ColumnLayout {
-                visible: !page.inbox.added
+                id: offer
+                visible: !page.inbox.added && !page.inbox.damaged
                 Layout.fillWidth: true
                 spacing: 0
                 Head { text: 'Email inbox' }
@@ -146,5 +157,36 @@ Item {
             }
             Item { implicitHeight: 12 }
         }
+    }
+
+    Codes {
+        anchors.fill: parent
+        codes: page.hot.codes
+        title: 'Connect the phone'
+        text: page.hot.phoneNext
+        done: 'The phone has read it'
+        onClosed: page.hot.closeCodes()
+    }
+    Rectangle {
+        anchors.fill: parent
+        visible: page.hot.characters !== ''
+        color: Theme.main
+        MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
+        ColumnLayout {
+            anchors.centerIn: parent
+            width: Math.min(460, parent.width - 128)
+            spacing: 0
+            Text { textFormat: Text.PlainText; text: 'Now these characters'; color: Theme.ink; font.pixelSize: 28; font.letterSpacing: -0.5; Layout.fillWidth: true; Accessible.role: Accessible.Heading }
+            Words { words: page.hot.phoneLast; Layout.fillWidth: true; Layout.topMargin: 10 }
+            Text { textFormat: Text.PlainText; text: page.hot.characters; color: Theme.ink; font.pixelSize: 34; font.letterSpacing: 2; Layout.topMargin: 22 }
+            Said { text: 'If you think that somebody saw both the code and these characters, make a new everyday key.'; color: Theme.mid; Layout.topMargin: 22 }
+            RowLayout {
+                Layout.topMargin: 14
+                spacing: 8
+                Pill { text: 'Done'; onClicked: page.hot.closeCharacters() }
+                Pill { plain: true; text: 'Make a new key'; onClicked: { page.hot.closeCharacters(); page.replacing = true; again.start() } }
+            }
+        }
+        Timer { id: again; interval: 40; onTriggered: scroll.contentY = Math.max(0, Math.min(renew.mapToItem(scroll.contentItem, 0, 0).y - 12, scroll.contentHeight - scroll.height)) }
     }
 }

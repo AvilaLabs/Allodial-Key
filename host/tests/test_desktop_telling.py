@@ -24,6 +24,7 @@ from tests import test_desktop_inbox as N
 from tests import test_desktop_key as D
 from tests import test_desktop_replace as R
 from tests import test_desktop_window as V
+from desktop import words as telling_words
 from tests.test_inbox import REAL_LOOKUP, Socks
 
 DAY = 86400
@@ -40,7 +41,7 @@ class Device(N.SoftDevice):
 class Sites:
     """Some places with an account each, and what reached them: [(place, request)]"""
 
-    def accounts(self, home, store, dev, *names):
+    def sign_ups(self, home, store, dev, *names):
         self.home, self.store, self.dev, self.sites, self.came, self.deaf = home, store, dev, {}, [], set()
         for name in names:
             rec = Recognizer(name)
@@ -88,7 +89,7 @@ class Telling(unittest.TestCase, Sites):
         self.addCleanup(tmp.cleanup)
         store, dev = FileStore(tmp.name), Device([D.A])
         replace.move(dev, tmp.name, store)
-        self.accounts(tmp.name, store, dev, *self.NAMES)
+        self.sign_ups(tmp.name, store, dev, *self.NAMES)
         replace.move(dev, tmp.name, store)
 
     def sign(self, *names):
@@ -105,7 +106,7 @@ class Telling(unittest.TestCase, Sites):
         self.assertTrue(self.signs_in('a.example'))         # with the key the place still has
         self.assertFalse(any(done for _, _, done in replace.told(self.home)))
         for g in (0, 1):
-            for c, k in replace.earlier(self.store, g):
+            for c, k in replace.keys(self.store, g)[0]:
                 self.assertNotIn(k.hex(), self.file())
                 self.assertNotIn(c.hex(), self.file())
         self.assertEqual(os.stat(os.path.join(self.home, telling.NAME)).st_mode & 0o077 if os.name == 'posix' else 0, 0)
@@ -183,6 +184,39 @@ class Telling(unittest.TestCase, Sites):
         self.sign('a.example')
         telling.send(self.home, self.store, 'a.example')
         self.assertEqual(self.generation('a.example'), 2)
+
+    def as_before(self, context):
+        """What an earlier version of the app left in the file: signed, without the proof by the new everyday key."""
+        d = telling.load(self.home)
+        for name, body in d['waiting'][context]['steps']:
+            self.assertEqual(body.pop('everyday_sig', None) is None, name == 'swap')
+        telling._save(self.home, d)
+
+    def test_signed_by_an_earlier_version(self):
+        """The computer adds what is missing itself, as it has the key: nobody has to approve it again."""
+        self.sign('a.example')
+        self.dev.another_seed()
+        replace.move(self.dev, self.home, self.store)
+        self.sign('b.example')
+        self.assertEqual(telling.waiting(self.home), {'b.example': ''})
+        self.as_before('b.example')
+        asked = len(self.dev.calls)
+        telling.send(self.home, self.store, 'b.example')
+        self.assertEqual((len(self.dev.calls), telling.waiting(self.home)), (asked, {}))
+        self.assertEqual(self.came, [('b.example', 'swap'), ('b.example', 'replace')])
+        self.assertTrue(self.signs_in('b.example'))
+
+    def test_signed_by_an_earlier_version_and_the_key_is_gone(self):
+        self.sign('a.example')
+        self.as_before('a.example')
+        with mock.patch.object(replace, 'keys', lambda *a: []), self.assertRaises(setup.SetupError) as e:
+            telling.send(self.home, self.store, 'a.example')
+        self.assertIn('earlier version of this app', str(e.exception))
+        self.assertEqual((self.came, telling.waiting(self.home)), ([], {'a.example': telling.UNPROVED}))
+        self.assertFalse(telling.due(self.home, 1e12))
+        self.sign('a.example')                              # and once the device has signed again, it goes
+        telling.send(self.home, self.store, 'a.example')
+        self.assertEqual(self.generation('a.example'), 1)
 
     def test_a_damaged_file(self):
         for text in ('', '[]', '{"waiting": 3}', '{"waiting": {"a": {}}}', '{"next": "x"}', '{"gap": null}'):
@@ -352,7 +386,7 @@ class Page(R.Page, Sites):
         super().setUp()
         self.device = Device([D.A])
         self.start(self.device)
-        self.accounts(self.home, self.store, self.device, *self.NAMES)
+        self.sign_ups(self.home, self.store, self.device, *self.NAMES)
         self.click('Device')
         self.key.replaceEveryday()
         self.settle('unlocked')
@@ -409,6 +443,13 @@ class Page(R.Page, Sites):
         self.bring(box)
         V.QTest.mouseClick(self.win, V.Qt.LeftButton, V.Qt.NoModifier, self.middle(box))
         self.assertTrue(self.key.throughTor and telling.load(self.home)['tor'])
+        telling.set_tor(self.home, False)       # in another window
+        self.key.tellAll(False)
+        self.assertEqual((self.key.throughTor, self.key.error, self.key.working), (False, telling_words.TELL_OTHER_WAY, False))
+        telling.set_tor(self.home, True)
+        self.key.look()
+        self.settle()
+        self.assertTrue(self.key.throughTor)
         with mock.patch.object(transport, 'TOR_PORTS', (9,)):
             self.key.tellAll(False)
             self.settle()

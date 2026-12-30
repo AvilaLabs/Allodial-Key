@@ -20,6 +20,10 @@ TERMS = {
     'passkey': 'A key for one site, which the site asks for in place of a password. The device makes it and signs with it.',
     'everyday key': 'A key this computer keeps for ordinary sign-ins, so the device can stay in a drawer. It can be '
                     'replaced at any time with the device.',
+    'public record': 'A public list that says which server an account is at and which keys control it. Every change to it is '
+                     'signed, and stays visible to everyone.',
+    'server': 'The computer that has the account and its posts, such as one of Bluesky\'s. It holds keys to the account too, so '
+              'that it can work for you from day to day.',
     'keyring': "The computer's own locked store for passwords. It opens when you log in.",
     'pairing file': 'A small file with the unlock secret made for the other computer. It works once, and is erased when '
                     'the other computer opens it.',
@@ -78,8 +82,10 @@ HELP = {
         ('Where are the passwords kept?', 'Nowhere. Each one is worked out anew from the everyday key and the name of the '
                                           'site, so there is no vault to steal or to lose.'),
         ('What if the list is lost?', 'Add the same sites again and the same passwords come back. One that was changed '
-                                      'since comes back by choosing Change password until it fits. A saved copy '
-                                      'avoids that.'),
+                                      'since is under It doesn\'t work, at the site\'s entry. A copy avoids '
+                                      'that. Backup, at the bottom of the page, makes one.'),
+        ('How do I come from another password manager?', 'Choose Move from another app at the bottom of the page. It takes the names of '
+                                                        'the sites from the old one, and you change them one by one.'),
         ('How does the list get to my phone or another computer?', 'The device carries it. Whenever it is unlocked here, the two '
                                                                    'lists become the same. Then plug it in there.'),
         ('What if this computer is stolen?', 'Whoever gets past its login can make every password here but the device-only '
@@ -87,7 +93,9 @@ HELP = {
         ('Can a false site get a password?', 'Yes, if it is pasted there, and then only the password of the site it was '
                                              'copied for. The browser extension fills in at the right address only. '
                                              'The Device page has it, under In the browser.'),
-        ('A site refuses the password', 'Some allow no dashes, or no more than 16 characters. Choose The site refuses it, '
+        ('A password does not work', 'Perhaps it was changed on another computer, or a change was never finished. Choose '
+                                     'It doesn\'t work, and the app shows the others that the site could have.'),
+        ('A site refuses a new password', 'Some allow no dashes, or no more than 16 characters. Choose The site won\'t accept it, '
                                         'and then a kind that it takes.'),
         ('Two accounts at one site', 'Add the site twice, with a different name to sign in with. Each gets its own '
                                      'password.'),
@@ -106,12 +114,25 @@ HELP = {
                                                 'a program that has taken over this computer.'),
         ('Can I send mail?', 'Not yet. This is for receiving, such as the messages sites send at sign-up.'),
     ],
+    'accounts': [
+        ('What does this protect from?', 'From losing the account. If its server shuts you out, is broken into or closes, the '
+                                         'device can still say where the account is and which keys control it.'),
+        ('What does it not do?', 'It does not stop the server from posting as you, and it does not save the posts. It also does not '
+                                 'sign you in. Bluesky goes on with the password it has.'),
+        ('How long do I have?', 'A change the server makes can be undone for 72 hours. This app looks every few hours while it is '
+                                'open, so open it now and then.'),
+        ('Why does it need my password?', 'Only once. The server has to sign the first change, and it asks for the password and '
+                                          'for a code that it sends by email. Neither is kept.'),
+        ('Who can see it?', 'The record is public. Anyone can see that the account has another key in control, but not that it is '
+                            'yours, or what else that device has keys for.'),
+        ('Moving to another server', 'The device can sign that. This app cannot carry the posts over yet.'),
+    ],
     'welcome': [
         ('What is this for?', 'Signing in and proving who you are, without a password and without a company in '
                               'between. The inbox uses it now, and websites can add it.'),
         ('Is it a Bitcoin wallet?', 'No. It works like one, and holds an identity instead of coins. Use separate seed '
                                     'words for the two.'),
-        ('What does it cost?', 'The board, from about 8 dollars. The software is free, and there is no account.'),
+        ('What does it cost?', 'Only the board. The software is free, and there is no account.'),
     ],
     'board': [
         ('My board is not listed', 'It cannot be set up from here yet. The list of boards the software was written '
@@ -168,6 +189,7 @@ STEPS = {
 
 DEVICE = {      # the device's page, by what it finds
     'none': ('Plug in the device', 'Connect the Allodial Key to this computer with its USB cable.'),
+    'off': ('Started without devices', 'This copy of the app was started with --no-device, so it does not look for one, whatever is plugged in.'),
     'choose': ('Which device?', 'More than one is plugged in.'),
     'looking': ('Looking at the device', ''),
     'updating': ('Installing the new version', 'The key and the settings stay on the device.'),
@@ -177,6 +199,7 @@ DEVICE = {      # the device's page, by what it finds
                'again.'),
     'silent': ('The device does not answer', 'It may not have the software on it yet, or it may need to be unplugged '
                                              'and plugged in again.'),
+    'stuck': ('The device could not be looked at', ''),        # why is said below, and it may be something on this computer
     'blank': ('This device has no key yet', 'Set it up to make a [[seed]], or to restore one from its '
                                             '[[seed words]].'),
     'strange': ('This computer does not know the device',
@@ -196,6 +219,16 @@ PASSWORDS = {   # the passwords page, by its state
     'earlier': ('Passwords', 'This list was [[sealed]] with an earlier [[everyday key]]. The device can give it again.'),
     'damaged': ('Passwords', 'The list on this computer cannot be opened.'),
 }
+LIST_ASIDE = ('The list on this computer could not be read, so the app went on without it. What the device or a copy had is here again. '
+              'What you changed after that is missing. The old file is still in the app\'s folder, as sites.damaged.')
+BACKUP = 'Your [[seed]] words bring back every key, but not this list. Keep a copy of it. It is encrypted and your words open it, so it can lie anywhere.'
+BACKUP_FOLDER = 'Pick a folder, such as one on a USB stick or one that syncs. The app saves a new copy there after every change. Whoever runs that folder sees that it is from this app, its size, when it changes and how often you replaced your [[everyday key]], but no site.'
+BACKUP_PAPER = 'Print it and keep it with your words. It has the list as it is today, so print it again after a while.'
+MOVE = ('Export your passwords from the old app or browser as a CSV file and pick that file here. Only the names of the sites and what you '
+        'sign in with are taken. Then change the password at one site after the other, and keep the old app until you are through.')
+TO_MOVE = 'It still has its old password, which is in your old app.'
+MOVING = ('Sign in with the old password, change it there to this one, and then say so here. If the change page does not open, look for '
+          'it in the settings of your account.')
 ADDED = 'For a new account, sign up with this password. If the account is there already, change its password at the site to this one.'
 PASSKEY = 'A [[passkey]]. The site keeps no secret of it, and the device signs in there. Removing it here does not remove it at the site.'
 PASSKEY_OLD = 'It was made from a seed that has been replaced. Make a new [[passkey]] at the site, and take this one away there.'
@@ -217,40 +250,114 @@ INBOX = {       # the inbox's page, by its state
     'running': ('{domain}', 'It opens in the browser, and fetches new mail for as long as this app is open.'),
     'stopped': ('{domain}', 'It is not running.'),
 }
+ACCOUNTS_OFFER = ('A Bluesky account belongs to its [[server]] as much as to you. With a key of this device in its [[public record]], '
+                  'you can take it back from there.')
+ACCOUNTS = {    # the page for public accounts: with nothing going on, and by the step of protecting one
+    '': 'The device has a key to each of these that ranks above the [[server|server]]\'s. You only need it if something goes wrong.',
+    'name': 'Its name at Bluesky, or at another service that works with it.',
+    'key': 'The device makes a key for {name} alone. Approve it there.',
+    'password': 'Now the [[server]] has to put that key in the [[public record]], and asks for the account\'s main password. It goes to '
+                '{server} and is not kept here.',
+    'step': 'This account has a second step. {server} has sent a code for it by email.',
+    'code': '{server} has sent a code by email. With it the device\'s key goes in the [[public record]], above all others.',
+}
+CHANGES = {     # what is not as its owner left it
+    'server': 'It is at another server now, {server}.', 'service': 'A service besides the server was added, changed or taken away.',
+    'name': 'Its name is {name} now.', 'names': 'Another name was added or taken away.',
+    'posts': 'Its posts are signed with another key now.', 'methods': 'A key for something other than posts was added, changed or taken away.',
+    'keys': 'Other keys control it now.', 'closed': 'It was closed.', 'opened': 'It was closed, and is open again.',
+    'written': 'Its record was written again with nothing changed.',
+}
+CAN_UNDO = 'If that was not you, the device can undo it until {until}.'
+CAN_UNDO_PART = ('If that was not you, part of it is too old to undo. Until {until} the device can go back to how the record was on '
+                 '{then}, at {there}.')
+CANNOT_UNDO = 'That was on {when}. If it was not you, it is too late to undo it with this device.'
+BLIND = ('There is something in this version that the device cannot read, and the device can do nothing more for this account while '
+         'it is there.')
+BLIND_NOW = 'So undo it, also if you made the change yourself, and make it again without that.'
+FINAL = 'A key that was above the device\'s can still take this back until {final}. After that the device is safely first.'
+ACCOUNTS_BEFORE = ('This device had a key in the record before, and somebody took it out. Go on only if {server} is the server you '
+                   'want the account to be at.')
+STANDS = {
+    'below': 'Another key ranks above the device\'s, so whoever has that one can undo what you do.',
+    'out': 'The device\'s key is not in the record any more, and this no longer protects the account.',
+    'other': 'The device\'s key there was replaced, with its own signature. If you did that with another computer, check it here with '
+             'the device. If not, somebody has your seed.',
+    'older': 'The directory shows an older record than it did before. It may have a fault, or somebody may be hiding a change.',
+    'closed': 'It was closed.',
+}
 DEVICE_ONLY = 'Make it [[device only]], for a bank and the like'
-CHANGE = 'Set the new password at the site, where it may ask for the old one too. Then come back and say it is done.'
+CHANGE = ('Set the new password at the site, where it may ask for the old one too. Then come back and say it is done. If you changed it '
+          'on another computer already, just say which one the site has.')
+TRIES = ('These are the other passwords this site could have, the likeliest first. Try them one at a time, as a site may lock you out after '
+         'too many wrong ones. The app tries nothing by itself. If none of them works, have the site reset your password and choose '
+         'Change password here.')
 EVERYDAY = 'The [[everyday key]] lets this computer sign in without the device, and makes most passwords.'
 DEVICE_TOO = 'The device has to approve it too.'
 PASSWORD_TOO = 'It also takes the password of the seed on this computer.'
 APPROVE = {     # what a site asks for: the question, and what it means
     'signin': ('Sign in to {site}?', 'This takes the [[everyday key]] on this computer, and not the device.'),
+    'key': ('Give {site} its encryption key?', 'With it the site can open and change everything it encrypts for you, now and later. If you replace the '
+            '[[everyday key]], that protects only what it encrypts with the new one. It cannot sign in anywhere with it. Say yes only if you chose this there just now.'),
+    'program': ('Give the program {program} its encryption key?', 'With it the program can open and change everything it encrypts for you, now '
+                'and later. If you replace the [[everyday key]], that protects only what it encrypts with the new one. It cannot sign in anywhere with it. Any program on this computer can call itself '
+                '{program}, so say yes only if you started it just now.'),
+    'lock': ('Give Allodial Suite the key of the file \u201c{label}\u201d?', 'With it this computer can open the file. A key that was given out once '
+             'cannot be taken back. If somebody else may have it, unlock the file there and lock it again. ' + DEVICE_TOO),
+    'list': ('Show the program allodial-suite your list of sites?', 'It gets the name of each site, the name you sign in with, when its password '
+             'was last changed and whether it is a passkey, and it keeps a sealed copy that only this app can open. It gets no password and '
+             'cannot make one. After this it can ask again without a question, until you take that back on the Passwords page or replace the '
+             '[[everyday key]]. A program that got the encryption key of allodial-suite before can ask for the list too.'),
     'signup': ('Register at {site}?', 'It gets a key made for this site alone, so two sites cannot tell that they know the '
                                       'same person. ' + DEVICE_TOO),
     'contact': ('Give {site} the address {address}?', 'It can then write to that address. ' + DEVICE_TOO),
     'forget': ('Take back the address from {site}?', 'It then has none to write to. ' + DEVICE_TOO),
 }
+UNPROVED = ('This did not come from a program that may ask for it, or it was used before or took too long. Start it again in that program. If '
+            'this comes up each time, have the program ask for its encryption key again.')
+ERRAND = {      # what the program that shows the list sent somebody here for
+    'get': 'You came from allodial-suite for this password. Show it or copy it.',
+    'add': 'You came from allodial-suite to add a site.',
+    'change': 'You came from allodial-suite to change this password. Choose Change password.',
+    'other': 'You came from allodial-suite because this password does not work. Choose It doesn\'t work.',
+    'rename': 'You came from allodial-suite to change the name you sign in with here. Choose Change the name.',
+    'remove': 'You came from allodial-suite to take this out of the list. Choose Remove.',
+}
+SHOWS = 'The program allodial-suite may see this list, without the passwords.'
+GIVEN = ('A program that encrypts with a key from here goes on with the old one until you give it the new one. Do that soon after.')
+GIVEN_HERE = (' Programs that encrypt with a key from here go on with the old one until you give them the new one. Do that soon, and before you '
+              'give this computer away, because the device can no longer make the old ones.')
 REPLACE = ('This is for when a computer that had the [[everyday key]] was lost or broken into. The device makes a new one '
            'for this computer. Each place that takes the key is then told, and the passwords made with the old one are '
-           'marked for changing.')
+           'marked for changing. ' + GIVEN)
+REPLACE_FAR = (' This app never learned the number of the key on the computer you had before. So the new one skips to number 17, which is '
+               'past any that one is likely to have had.')
 HOT_REPLACE = ('This is for when somebody may have the [[everyday key]] and not the [[seed]]. If this computer was broken into, the '
                'seed may be gone too: move to a device then, without delay. Each place that takes the key is told of the '
-               'new one, and the passwords made with the old one are marked for changing.')
+               'new one, and the passwords made with the old one are marked for changing. ' + GIVEN)
 TELL_TOR = 'Go through [[Tor]]'
+TELL_OTHER_WAY = 'Whether to go through Tor was changed in another window. Nothing was sent. Look at it, then try again.'
 SPREAD = ('If somebody may have the old key, give them all the new one now. Otherwise spread it. Places told on the same '
           'evening could work out that one person has an account at each. The device signs for all of them at once either '
           'way, and each place takes the old key until it is told.')
 SEED_REPLACED = ('A [[seed]] was replaced on the device. This computer still uses a key made from the old one. Continue here for a '
                  'new [[everyday key]], and for the list of what else has to change. The old seed stays on the device '
-                 'until that is done.')
+                 'until that is done. If you locked files in Allodial Suite, unlock them there and lock them again before it goes.' + GIVEN_HERE)
 OTHER_SEED = ('This device has another [[seed]] than the one this computer knew. If a word or the [[passphrase]] was entered '
               'wrongly, set the device up again with the right ones. If the seed is new on purpose, continue here, and '
-              'the passwords made with the old one are marked for changing.')
+              'the passwords made with the old one are marked for changing.' + GIVEN_HERE)
 SEEDS_ADDED = ('[[Seeds|seed]] were added on the device. Continue here for a new [[everyday key]] from all of them. Then each place is '
-               'told to take the new seeds too, and until it is, the first ones alone still act for the account there.')
+               'told to take the new seeds too, and until it is, the first ones alone still act for the account there. ' + GIVEN)
 HOT_WARNING = ('The keys are on this computer. Whoever breaks into it can take every account for good, and nobody can give '
                'them back. A device is strongly recommended.')
 HOT_EVERYDAY = 'The [[everyday key]] lets this computer sign in without the password of the seed, and makes the passwords.'
 HOT_NEEDS = 'This needs a device.'
+HOT_PHONE = ('A phone can sign you in and make your passwords. It gets the [[everyday key]] from this computer, and the seed stays here. It '
+             'cannot make an account, replace a key or make a password that only a device can make.')
+HOT_PHONE_NEXT = ('Make sure that nobody else can see this screen. On the phone, open the Allodial Key app, choose I have no device and '
+                  'then My computer has the key, and hold it to this code. The code goes away after two minutes.')
+HOT_PHONE_LAST = ('Type these characters on the phone. They open the code it has just read, and nothing else.')
+HOT_PHONE_LONG = (' The list of sites is too long for the code. Save a copy of it on the Passwords page and open that on the phone.')
 HOT_WAITS = 'This has to wait for the move to the device. Finish it on the Device page, or choose Not now there.'
 HOT_MOVE = ('Every account goes over to the keys of this device. Its [[seed]] has to be new and made on the device, because the '
             'words from before have been on a computer. This computer gets a new [[everyday key]] first, and then each place '
@@ -260,13 +367,14 @@ HOT_TWIN = ('This device has the same [[seed]] as this computer, where it may ha
 HOT_MOVING = ('Some accounts still answer to the [[seed]] on this computer. Move them soon: a thief who copied that seed earlier '
               'can move them first, and nobody can undo that.')
 HOT_ERASE = ('Every place listed here has moved or was left behind. An account that is not in the list, such as one made before the '
-             'words were entered here, still needs the old [[seed]]. After erasing it, only the words on paper bring it back.')
+             'words were entered here, still needs the old [[seed]]. So does a file that you locked in Allodial Suite before, until you unlock it there and lock it again. '
+             'After erasing the seed, only the words on paper bring it back.')
 HOT = {         # starting without a device: the title, the text and the points of each step
     'warn': ('Start without a device',
              'The [[seed]] is then made and kept on this computer. It costs nothing, and can move to a device later.',
              ['Whoever breaks into this computer can take every account for good',
               'Nobody can give an account back, or stop the thief',
-              'A device from about 8 dollars keeps the seed where no program can reach it. It is strongly recommended']),
+              'A device keeps the seed where no program can reach it. It is strongly recommended']),
     'words': ('Write these words down', 'On paper, in this order. Whoever has them owns every account, and without them a broken '
                                         'computer loses all of it. Do not photograph or save them.', []),
     'confirm': ('Check the paper', 'Enter these words from it.', []),
@@ -280,7 +388,7 @@ ADD = ('Connect another computer',
        'The device asks for the PIN, then this computer writes a [[pairing file]]. Take it to the other computer, open '
        'this app there with the device plugged in, and choose Open pairing file.')
 PHONE = ('The device asks for the PIN, then a code appears here for the phone to read. The code holds the phone\'s own '
-         '[[unlock secret]], which opens nothing without the device and its PIN.')
+         '[[unlock secret]], so do not let anybody take a picture of it. Without the device it opens nothing.')
 PHONE_NEXT = ('On the phone, open the Allodial Key app, choose Connect there and hold it to this code. The phone\'s own camera '
               'app cannot use it. Then plug the device into the phone, which gets the [[everyday key]] and the list of sites from it. '
               'If the device stays dark, turn its plug over.')
@@ -291,11 +399,28 @@ CARRIED = {     # the list here and the one the device carries
     'software': 'The device\'s software is too old to carry the list.',
     'newer': 'The list on the device needs everyday key number {}.',
     'earlier': 'The list on the device needs an earlier everyday key.',
-    'app': 'The list on the device is from a newer version of this app.',
-    'long': 'The list is too long for the device to carry.',
+    'app': 'The list on the device is from a newer version of this app. Update this one, and replace that list only if that does not help.',
+    'long': 'The list no longer fits on the device, which has room for about {} of these sites. The device keeps an older list. The whole one is '
+            'only on this computer, so keep a copy of it, under Backup.',
     'later': 'The device takes no more changes for now. Sync again in ten minutes.',
+    'closed': 'The device has a list that does not open here.',
 }
+CLOSED_LIST = ('The device has a list of sites that does not open with its key. The list may be from other seed words, or a word or a passphrase '
+               'was entered wrongly on the device this time. Nothing was changed.')
+CLOSED_FIRST = ('If you use a passphrase, enter it again on the device before you go on. With a wrong one the app makes other passwords than before.')
+NOT_ITS_SEED = ('This device has another seed than this computer knows. If you use a passphrase, it may have been entered wrongly. The '
+                'Device page in the app says more. Nothing was made.')
+CONTINUE_FIRST = 'The seeds on the device have changed since this computer last used it. Continue on the Device page in the app first.'
 SYNC_LATER = 'The device takes no more changes to its list for now. Nothing is lost. Sync again in ten minutes.'
+KEY_GONE = ('That password was made from a seed that has since been replaced, with a key that neither this computer nor the device '
+            'has. Use the site\'s own way to reset it.')
+LOCK_SEEDS = ('This file was locked with seeds that are not here, or no longer here together. If one was replaced, the device needs to still have the '
+              'old one.')
+LOCK_SOFTWARE = 'The software on this device is from before files could be locked. Update it on the Device page.'
+SEEDS_GONE = ('This password was made from seeds that the device does not have, or no longer has together. If you use a passphrase, it '
+              'may have been entered wrongly. Otherwise use the site\'s own way to reset the password.')
+NOT_CARRIED = ('This computer has its new key, but the device could not take the list with that number on it. Sync before you '
+               'replace the key on another computer, or both could get the same number.')
 
 MARK = re.compile(r'\[\[([^\]|]+)(?:\|([^\]]+))?\]\]')
 

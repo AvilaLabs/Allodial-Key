@@ -17,7 +17,7 @@ import time
 import unittest
 from unittest import mock
 
-from authority import qr, webcam
+from authority import cbor, qr, webcam
 from authority.device import Device, DeviceError
 from authority.message import verify_owner_message
 from tests.test_device import MNEMONIC
@@ -151,6 +151,36 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.t.read(0), b'')
         self.show(b'the right answer')
         self.assertEqual(self.t.read(0), b'the right answer')
+
+    def test_a_stray_code_takes_nothing_off_the_page(self):
+        """The answer to an earlier program's request, one with a type too long to be read, and one of a set that is never ended"""
+        def message(rid, n):
+            return cbor.encode({'id': rid, 'result': 'x' * n})
+        self.t.write(cbor.encode({'id': '7', 'method': 'm'}))
+        self.show(message('6', 900))
+        self.assertEqual((self.b.state()['phase'], self.b.state()['press'], len(self.b.frames()) > 0), ('ask', True, True))
+        for stray in ([qr.encode_text('ur:' + 'a' * 70 + '/taaolyaxaxax')], qr.encode(b'x' * 900, ur_type='bytes'), qr.encode(message('5', 2000))[:1]):
+            for f in stray:
+                self.b.look(qr.camera_image(f))
+            self.assertIn(self.b.state()['phase'], ('ask', 'read'))
+        for _ in range(2):
+            self.show(message('7', 900))
+        self.assertEqual((self.t.read(0), self.t.read(0)), (message('7', 900), b''))
+
+    def test_an_answer_that_stops_half_way(self):
+        """Its button was pressed too early, or it was an earlier one"""
+        self.t.write(b'a short request')
+        frames = qr.encode(os.urandom(900))
+        self.b.look(qr.camera_image(frames[0]))
+        self.assertEqual((self.b.state()['phase'], self.b.frames()), ('read', []))
+        self.page.exchange.part_at -= webcam.PAUSE
+        self.assertEqual((self.b.state()['phase'], len(self.b.frames()) > 0), ('ask', True))
+        for f in frames[1:]:
+            self.b.look(qr.camera_image(f))
+        self.assertEqual(len(self.t.read(0)), 900)
+
+    def test_no_two_programs_begin_with_the_same_number(self):
+        self.assertEqual(len({Device(None).next_id for _ in range(20)}), 20)
 
     def test_nothing_is_looked_at_when_nothing_is_asked(self):
         self.assertEqual(self.show(b'nobody asked this')['phase'], 'idle')

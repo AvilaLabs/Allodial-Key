@@ -88,6 +88,13 @@
     }
     return out.length ? out : [el('p', { className: 'none', textContent: words ? 'Nothing matches' : trash ? 'Nothing deleted' : 'No mail yet' })];
   };
+  // deleted on the server and not here: perhaps by somebody who did not want it seen
+  const gone = () => (!state.gone.length ? [] : [el('p', { textContent: 'These were deleted from another program or computer, and this one doesn’t have them.' }),
+    ...state.gone.map((m) => {
+      const again = el('button', { className: 'main', textContent: 'Bring back' });
+      again.onclick = async () => { if (await run('restore', { id: m.id }, again)) draw(true); };
+      return el('div', { className: 'held' }, el('div', {}, `${day(m.when)}, ${m.when.slice(11)}`, el('small', { textContent: size(m.size) })), again);
+    })]);
   const back = (to = '#/') => el('a', { className: 'plain back', href: to, textContent: 'Back' });
   const page = (title, ...rest) => el('div', { className: 'page' }, back(), el('h1', { textContent: title }), ...rest);
 
@@ -103,7 +110,11 @@
       n ? el('p', { textContent: 'Where a message comes from is only a claim, unless it is proven.' }) : null,
       n ? el('div', { className: 'waiting' }, ...state.held.map((m) => el('div', { className: 'held' },
         el('div', {}, m.from, el('small', { textContent: `${day(m.when)}, ${m.when.slice(11)}` })),
-        el('button', { className: 'main', textContent: 'Release', onclick: () => asOwner('release', { ids: [m.id] }) })))) : null, ...due());
+        el('button', { className: 'main', textContent: 'Release', onclick: () => asOwner('release', { ids: [m.id] }) }))),
+        el('button', { className: 'plain', textContent: n > 1 ? `Delete all ${n} unread` : 'Delete it unread', onclick: () => asOwner('discard',
+          { last: state.held.map((m) => m.id).sort().pop() }) })) : null,
+      state.gone.length ? el('p', {}, el('a', { href: '#/deleted', textContent: `${state.gone.length} deleted from another program or computer` })) : null,
+      ...due());
   };
 
   // -- one message -----------------------------------------------------------------------
@@ -218,7 +229,7 @@
       let view;
       try {
         view = reading ? await message(at.slice(3)) : at === '/addresses' ? addresses() : at === '/domain' ? domain()
-          : at === '/deleted' ? page('Deleted', el('p', { textContent: 'Deleted mail stays for seven days.' }), ...mails(true, at)) : home();
+          : at === '/deleted' ? page('Deleted', el('p', { textContent: 'Deleted mail stays for seven days.' }), ...gone(), ...mails(true, at)) : home();
       } catch (e) {
         view = page('Not here', el('p', { textContent: e.message }));
       }

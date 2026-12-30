@@ -7,7 +7,9 @@
 
 #include <esp_system.h>
 #include <nvs_flash.h>
+#include <sodium/utils.h>
 #include <string.h>
+#include <wally_core.h>
 #include <wally_crypto.h>
 
 #ifdef CONFIG_NVS_ENCRYPTION
@@ -152,7 +154,7 @@ static const char* const nvs_namespaces[] = { DEFAULT_NAMESPACE };
         nvs_close(h);                                                                                                  \
     } while (false)
 
-static bool store_blob(const char* ns, const char* name, const uint8_t* data, const size_t len)
+static bool write_blob(const char* ns, const char* name, const uint8_t* data, const size_t len)
 {
     JADE_ASSERT(ns);
     JADE_ASSERT(name);
@@ -180,6 +182,20 @@ static bool read_blob(const char* ns, const char* name, uint8_t* data, const siz
     STORAGE_GET_BLOB(handle, name, data, len, written);
     STORAGE_CLOSE(handle);
     return true;
+}
+
+// A write can be reported as failed and be done nevertheless (ESP_ERR_NVS_REMOVE_FAILED), so what is there decides
+static bool store_blob(const char* ns, const char* name, const uint8_t* data, const size_t len)
+{
+    if (write_blob(ns, name, data, len)) {
+        return true;
+    }
+    uint8_t* const now = JADE_MALLOC(len);
+    size_t written = 0;
+    const bool same = read_blob(ns, name, now, len, &written) && written == len && !sodium_memcmp(now, data, len);
+    JADE_WALLY_VERIFY(wally_bzero(now, len));
+    free(now);
+    return same;
 }
 
 static bool read_blob_fixed(const char* ns, const char* name, uint8_t* data, const size_t len)

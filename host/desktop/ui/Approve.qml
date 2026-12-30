@@ -11,6 +11,9 @@ Rectangle {
     property string ready: ''       // the question that has been in view long enough to be read
     readonly property bool working: asked.busy || key.working
     visible: asked.asking
+    onVisibleChanged: if (visible && enabled) forceActiveFocus()
+    onEnabledChanged: if (visible && enabled) begin()       // something else was in front of it
+    function begin() { ready = ''; pause.restart(); forceActiveFocus() }
     color: Theme.main
 
     Timer { id: pause; interval: 700; onTriggered: page.ready = page.asked.question }
@@ -21,38 +24,57 @@ Rectangle {
             if (page.asked.question === last) return
             last = page.asked.question
             page.ready = ''
-            if (last) pause.restart()
+            if (last && page.enabled) page.begin()
         }
     }
     MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
 
+    Flickable {         // whatever a site asks for, all of it can be read, and the buttons stay in view
+        id: question
+        width: Math.min(460, parent.width - 128)
+        height: Math.min(contentHeight, parent.height - buttons.height - 48)
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Math.max(16, (parent.height - height - buttons.height) / 2)
+        contentWidth: width
+        contentHeight: lines.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar { policy: question.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+        ColumnLayout {
+            id: lines
+            width: question.width - (question.interactive ? 16 : 0)
+            spacing: 0
+            Image { source: 'logo.svg'; sourceSize: Qt.size(34, 34); Accessible.ignored: true; Layout.bottomMargin: 22 }
+            Text {
+                text: page.asked.title
+                textFormat: Text.PlainText
+                color: Theme.ink; font.pixelSize: 28; font.letterSpacing: -0.5
+                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                Layout.fillWidth: true
+                Accessible.role: Accessible.Heading
+            }
+            Words { words: page.asked.text; Layout.fillWidth: true; Layout.topMargin: 10 }
+            Text {
+                textFormat: Text.PlainText
+                visible: text !== ''
+                text: page.asked.error || page.key.error
+                color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
+                Layout.fillWidth: true; Layout.topMargin: 14
+                Accessible.role: Accessible.AlertMessage
+            }
+        }
+    }
     ColumnLayout {
-        anchors.centerIn: parent
+        id: buttons
+        anchors { top: question.bottom; horizontalCenter: parent.horizontalCenter }
         width: Math.min(460, parent.width - 128)
         spacing: 0
-        Image { source: 'logo.svg'; sourceSize: Qt.size(34, 34); Accessible.ignored: true; Layout.bottomMargin: 22 }
-        Text {
-            text: page.asked.title
-            textFormat: Text.PlainText
-            color: Theme.ink; font.pixelSize: 28; font.letterSpacing: -0.5
-            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-            Layout.fillWidth: true
-            Accessible.role: Accessible.Heading
-        }
-        Words { words: page.asked.text; Layout.fillWidth: true; Layout.topMargin: 10 }
         Text {
             textFormat: Text.PlainText
             text: 'The page in the browser shows ' + page.asked.code + '. If it does not, choose Deny.'
             color: Theme.ink; font.pixelSize: 15; wrapMode: Text.Wrap
             Layout.fillWidth: true; Layout.topMargin: 18
-        }
-        Text {
-            textFormat: Text.PlainText
-            visible: text !== ''
-            text: page.asked.error || page.key.error
-            color: Theme.red; font.pixelSize: 14; lineHeight: 1.35; wrapMode: Text.Wrap
-            Layout.fillWidth: true; Layout.topMargin: 14
-            Accessible.role: Accessible.AlertMessage
         }
         RowLayout {
             Layout.topMargin: 26

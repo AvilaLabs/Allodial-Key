@@ -13,7 +13,7 @@ import sys
 import threading
 
 from authority import cli
-from authority.holder import HolderError
+from authority.holder import HolderError, NotSure
 from authority.message import context_valid
 from authority.secret_store import get_everyday
 
@@ -32,7 +32,10 @@ ENVIRONMENT = ('PATH', 'LANG', 'LC_ALL', 'LC_TIME', 'TZ', 'SYSTEMROOT', 'TEMP', 
 
 def settings(home: str) -> dict:
     """{'domain', 'url', 'proxy'} of the inbox in the app, or {}."""
-    return cli.Home(home).load_optional(SETTINGS)
+    d = cli.Home(home).load_optional(SETTINGS)
+    if d and not (all(isinstance(d.get(k), str) for k in ('domain', 'url')) and d.get('proxy') in (None, 'tor')):
+        raise cli.FileDamaged(os.path.join(home, SETTINGS))
+    return d
 
 
 def wanted(domain: str, url: str, tor: bool) -> dict:
@@ -120,7 +123,7 @@ class Program:
         record = holder.known[self.domain]
         keys = {}
         for g in {record['generation'], *earlier}:
-            branches = replace.earlier(store, g) or holder.kept.get(g)
+            branches = next(iter(replace.keys(store, g)), None) or holder.kept.get(g)
             if not branches:
                 raise SetupError(f'The inbox still has everyday key number {g + 1}, which this computer does not have.')
             holder.kept[g] = branches
@@ -150,6 +153,13 @@ def known(home: str, domain: str) -> bool:
     return any(c == domain for c, _, _ in replace.told(home))
 
 
+def _taken(program, name: str, body: dict) -> dict:
+    reply = program.post(name, body)
+    if not reply.get('ok'):
+        raise SetupError(f'{program.domain} refused: {reply.get("error", "no reason given")}.')
+    return body
+
+
 def take(dev, home: str, store, program: Program, code: str):
     """Become the holder of a new inbox with its claim code, or without one find the account at an inbox that is this
     person's already."""
@@ -163,7 +173,16 @@ def take(dev, home: str, store, program: Program, code: str):
                 if not reply.get('ok'):
                     raise SetupError(f'{domain} refused: {reply.get("error", "no reason given")}.')
             else:
-                record = cli.find_account(holder, program, info, domain)
+                try:
+                    record = cli.find_account(holder, program, info, domain)
+                except NotSure as e:        # an inbox has one account, which its code was needed for, so no stranger's
+                    if len(e.whole) != 1:
+                        raise
+                    record = cli.find_account(holder, program, info, domain, e.whole[0])
+                    if record['generation'] >= holder.generation:
+                        raise SetupError('The inbox has an everyday key that your device does not make, from before a seed was replaced '
+                                         'maybe. Replace the everyday key on the Device page, and then look for the inbox again.')
+                    replace.applied(holder, domain, 'replace', _taken(program, 'replace', holder.replace(info, domain, holder.generation)))
                 if record['generation'] not in holder.kept and record['generation'] <= holder.generation:
                     holder.kept[record['generation']] = dev.get_everyday_branches(record['generation'], IDENTITY)
         except HolderError as e:

@@ -5,6 +5,7 @@ once that has returned.  It never sends or relays anything, offers no login, and
 connected: the address a message came from goes into the message's own trace line, which is sealed with it.
 """
 
+import collections
 import hashlib
 import ipaddress
 import os
@@ -23,6 +24,7 @@ QUIET = 5                       # after so long with nothing to show for it a co
 BIG = 256 << 10                 # messages above this are finished one at a time: it takes several times their size
 DAY = 86400
 STEP = 16 << 10
+HEAD_MAX = 256 << 10           # what `prepare` gets to see
 SESSION_MAX = 1800
 ERRORS_MAX = 20
 _PATH = re.compile(r'<(?:@[^:>]*:)?([^<>\s]*)>((?:\s+\S+)*)\s*')
@@ -37,30 +39,37 @@ class _Close(Exception):
 
 
 class Budget:
-    """Memory shared by the messages being received."""
+    """Memory shared by the messages being received.  One network gets half of it at most."""
 
     def __init__(self, total: int):
-        self.left, self.lock = total, threading.Lock()
+        self.left, self.share, self.used, self.lock = total, total // 2, {}, threading.Lock()
 
-    def take(self, n: int) -> bool:
+    def full(self, who: str, n: int) -> bool:
+        return self.used.get(who, 0) + n > self.share
+
+    def take(self, who: str, n: int) -> bool:
         with self.lock:
-            if n > self.left:
+            if n > self.left or self.full(who, n):
                 return False
             self.left -= n
+            self.used[who] = self.used.get(who, 0) + n
             return True
 
-    def give(self, n: int):
+    def give(self, who: str, n: int):
         with self.lock:
             self.left += n
+            self.used[who] = self.used.get(who, 0) - n
+            if self.used[who] <= 0:
+                del self.used[who]
 
 
-def network(peer: str) -> str:
-    """Whose connections are counted together: one IPv4 address, or the /64 that one IPv6 customer gets."""
+def network(peer: str, bits: int = 64) -> str:
+    """Whose connections are counted together: one IPv4 address, or the /64 that one IPv6 customer gets.  Some get a /48."""
     try:
         ip = ipaddress.ip_address(peer.partition('%')[0])
     except ValueError:
         return peer
-    return peer if ip.version == 4 else str(ipaddress.IPv6Address(int(ip) >> 64 << 64))
+    return peer if ip.version == 4 else str(ipaddress.IPv6Address(int(ip) >> 128 - bits << 128 - bits))
 
 
 class Allowance:
@@ -71,16 +80,32 @@ class Allowance:
         self.size, self.count, self.now = size, count, now
         self.key, self.lock, self.day, self.used = os.urandom(16), threading.Lock(), None, {}
 
-    def take(self, peer: str, n: int) -> bool:
+    def _who(self, peer: str) -> bytes:
+        """Holds the lock."""
+        if self.day != self.now() // DAY:
+            self.day, self.used = self.now() // DAY, {}
         try:
             ip = ipaddress.ip_address(peer)
             net = ip.packed[:3 if ip.version == 4 else 6]
         except ValueError:
             net = peer.encode()
-        who = hashlib.blake2b(net, key=self.key, digest_size=16).digest()
+        return hashlib.blake2b(net, key=self.key, digest_size=16).digest()
+
+    def spent(self, peer: str) -> bool:
         with self.lock:
-            if self.day != self.now() // DAY:
-                self.day, self.used = self.now() // DAY, {}
+            size, count = self.used.get(self._who(peer), (0, 0))
+            return size >= self.size or count >= self.count
+
+    def waste(self, peer: str, n: int):
+        """What was sent here and is not kept counts as well."""
+        with self.lock:
+            who = self._who(peer)
+            size, count = self.used.get(who, (0, 0))
+            self.used[who] = size + n, count + 1
+
+    def take(self, peer: str, n: int) -> bool:
+        with self.lock:
+            who = self._who(peer)
             size, count = self.used.get(who, (0, 0))
             if size + n > self.size or count >= self.count:
                 return False
@@ -93,12 +118,16 @@ class Session:
         self.server, self.sock, self.peer = server, sock, peer
         self.buf = b''
         self.tls = False
+        self.network = network(peer)
         self.taken = 0          # of the server's memory
+        self.began = self.came = self.pace = 0      # the message now coming: since when, how much, and how fast
         self.helo = None
         self.errors = 0
         self.end = time.monotonic() + SESSION_MAX
         self.useful, self.named = time.monotonic(), False       # when it last got somewhere; it has named somebody here
-        self.finishing = False
+        self.brought = False    # part of a message, now or before
+        self.whole = self.ended = False         # its message is all here, and only has to be kept; it was given up
+        self.big = False        # it is the one that may finish a big message now
         self.reset()
 
     def reset(self):
@@ -108,7 +137,7 @@ class Session:
 
     def _more(self):
         left = self.end - time.monotonic()
-        if left <= 0:
+        if left <= 0 or self.ended:
             raise _Close
         self.sock.settimeout(min(IDLE if self.named else IDLE_FIRST, left))
         data = self.sock.recv(65536)
@@ -175,7 +204,11 @@ class Session:
         context = self.server.tls()
         self.reply(220, 'go ahead')
         self.sock.settimeout(30)
-        self.sock = context.wrap_socket(self.sock, server_side=True)
+        # taken over first, so that it can be ended from outside while the other side takes its time
+        self.sock = context.wrap_socket(self.sock, server_side=True, do_handshake_on_connect=False)
+        if self.ended:
+            raise _Close
+        self.sock.do_handshake()
         self.tls, self.helo = True, None
         self.reset()
 
@@ -217,7 +250,7 @@ class Session:
                 return self.refuse(550, 'no such address')
         except TryLater:
             return self.reply(450, 'not ready, try later')
-        if not self.recipients:
+        if not self.named:              # naming somebody again and again is no progress
             self.useful, self.named = time.monotonic(), True
         self.recipients.append(local)
         self.reply(250, 'ok')
@@ -225,34 +258,52 @@ class Session:
     def do_data(self, arg):
         if not self.recipients:
             return self.refuse(503, 'RCPT first')
+        if self.server.allowance.spent(self.peer):
+            self.reset()
+            return self.reply(452, 'enough for today')
         self.reply(354, 'end with a line holding one dot')
+        self.began, self.came, self.pace, wasted = time.monotonic(), 0, 0, True
         try:
-            body = self._read_message()
+            body, prepared = self._read_message()
             if body is None:
+                wasted = prepared
                 return
+            wasted = False
             sender, recipients = self.sender, self.recipients
             self.reset()
             if not self.server.allowance.take(self.peer, len(body)):
                 return self.reply(452, 'enough for today')
             try:
-                self.server.deliver(sender, recipients, self._trace(sender, recipients) + body)
+                self.server.deliver(sender, recipients, self._trace(sender, recipients) + body, prepared)
             except Exception:       # whatever went wrong, the message is not safely kept: ask for it again
                 return self.reply(451, 'not kept, try again')
-            self.useful = time.monotonic()
+            self.useful, self.brought = time.monotonic(), True
             self.reply(250, 'kept')
         finally:
-            if self.finishing:
-                self.finishing = False
+            self.whole = False
+            if self.big:
+                self.big = False
                 self.server.big.release()
-            self.server.budget.give(self.taken)       # also when the sender hangs up half way
-            self.taken = 0
+            self._give()        # also when the sender hangs up half way
+            if wasted:
+                self.server.allowance.waste(self.peer, self.came)
+
+    def _give(self):
+        self.server.budget.give(self.network, self.taken)
+        self.taken = 0
+
+    def speed(self) -> float:
+        """Bytes a second of the message now coming, as of late: having been fast once keeps no memory"""
+        now = time.monotonic()
+        return 0 if now - self.useful > QUIET else self.pace or self.came / max(now - self.began, 0.1)
 
     def _read_message(self):
-        """The message with dots unstuffed, or None if it was refused and answered.  It ends at CR LF . CR LF
-        and at nothing else, so a sender's odd line ends cannot pass a second message off as real."""
+        """(the message with dots unstuffed, what `prepare` made of its head), or if it was refused and answered (None,
+        whether that was the sender's fault).  It ends at CR LF . CR LF and at nothing else, so a sender's odd line ends
+        cannot pass a second message off as real."""
         data, self.buf = bytearray(b'\r\n' + self.buf), b''
         over, why = False, None
-        look = came = 0
+        look = step = 0
         while True:
             end = data.find(b'\r\n.\r\n', look)
             if end >= 0:
@@ -262,31 +313,42 @@ class Session:
             if not over:
                 if len(data) > self.server.size_max + 2:
                     over, why = True, (552, 'message too big')
-                elif len(data) > self.taken:
-                    if self.server.budget.take(1 << 20):
+                elif len(data) - 2 > self.taken:
+                    if self.server.memory(self, 1 << 20):
                         self.taken += 1 << 20
                     else:
                         over, why = True, (452, 'busy, try later')
             if over:                    # read to the end without keeping it
                 del data[:look]
                 look = 0
+                self._give()
+                if self.came > 2 * self.server.size_max:
+                    raise _Close
             more = self._more()
             data += more
-            came += len(more)
-            if came >= STEP:            # a byte now and then does not keep its place
-                came, self.useful = 0, time.monotonic()
+            self.came += len(more)
+            step += len(more)
+            if step >= STEP and not over:       # a byte now and then does not keep its place
+                now = time.monotonic()
+                self.brought = True
+                self.pace = step / max(now - max(self.useful, self.began), 0.1)
+                step, self.useful = 0, now
         if not over and end > self.server.size_max:
             over, why = True, (552, 'message too big')
         if over:
             self.reset()
             self.reply(*why)
-            return None
+            return None, why[0] == 552
+        with self.server.lock:      # from here on nobody ends it: the sender would hear nothing, and send it again
+            if self.ended:
+                raise _Close
+            self.whole = True
+        prepared = self.server.prepare(bytes(data[2:HEAD_MAX]))      # may wait for others, so before its turn
         if end > BIG:
-            self.useful = float('inf')
             self.server.big.acquire()
-            self.finishing = True
+            self.big = True
         del data[end + 2:]
-        return bytes(data).replace(b'\r\n.', b'\r\n')[2:]
+        return bytes(data).replace(b'\r\n.', b'\r\n')[2:], prepared
 
     def _trace(self, sender: str, recipients) -> bytes:
         """What a mail server must add (RFC 5321 section 4.4).  It is sealed with the message."""
@@ -315,13 +377,14 @@ class Session:
 
 
 class SmtpServer:
-    """accepts(local part) -> bool, or raises TryLater; deliver(sender, [local parts], message bytes) keeps the
-    message or raises; tls() gives an ssl.SSLContext, or tls is None for a server without a certificate."""
+    """accepts(local part) -> bool, or raises TryLater; prepare(the message's first bytes) -> whatever deliver should
+    get; deliver(sender, [local parts], message bytes, that) keeps the message or raises; tls() gives an ssl.SSLContext, or tls is None for a server without a certificate."""
 
     def __init__(self, domain: str, accepts, deliver, address=('127.0.0.1', 0), tls=None,
                  size_max: int = 25 << 20, memory: int = 100 << 20, connections: int = 50, per_peer: int = 10,
-                 daily: Allowance = None):
+                 daily: Allowance = None, prepare=lambda head: None):
         self.domain, self.accepts, self.deliver, self.tls = domain.lower(), accepts, deliver, tls
+        self.prepare = prepare
         self.size_max, self.budget = size_max, Budget(memory)
         self.connections, self.per_peer = connections, per_peer
         self.allowance = daily or Allowance(250 << 20, 2000)
@@ -363,17 +426,44 @@ class SmtpServer:
                 conn.close()
                 self._gone(peer)
 
-    def _make_room(self) -> bool:
-        """End the connection that has gone longest without getting anywhere.  Holds the lock."""
-        idle = [s for s in self.sessions if not s.finishing and time.monotonic() - s.useful > QUIET]
-        if not idle or len(self.sessions) > self.connections + 20:      # those that were ended are not all gone yet
-            return False
-        s = min(idle, key=lambda s: s.useful)
-        s.useful = float('inf')
+    def memory(self, session, n: int) -> bool:
+        """More memory for its message.  If there is none left, the message that comes the slowest is given up for it."""
+        until = time.monotonic() + 2
+        while not self.budget.take(session.network, n):
+            if self.budget.full(session.network, n) or time.monotonic() > until:
+                return False
+            with self.lock:
+                slow = [s for s in self.sessions if s is not session and s.taken and not s.whole and not s.ended
+                        and time.monotonic() - s.began > QUIET and s.speed() < session.speed()]
+                if slow:
+                    self._end(min(slow, key=lambda s: s.speed()))
+                elif not any(s.ended and s.taken for s in self.sessions):
+                    return False
+            time.sleep(0.05)
+        return True
+
+    @staticmethod
+    def _end(session):
+        session.ended = True
         try:
-            s.sock.shutdown(socket.SHUT_RDWR)
+            session.sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
+
+    def _make_room(self) -> bool:
+        """End the connection that has gone longest without getting anywhere.  If all of them just did, one that brought
+        nothing yet, of the network that has the most of those.  Holds the lock."""
+        if len(self.sessions) > self.connections + 20:      # those that were ended are not all gone yet
+            return False
+        found = [s for s in self.sessions if not s.whole and not s.ended]
+        idle = [s for s in found if time.monotonic() - s.useful > QUIET]
+        if not idle:
+            found = [(network(s.peer, 48), s) for s in found if not s.brought]
+            lines = collections.Counter(n for n, _ in found)
+            idle = [s for n, s in found if lines[n] == max(lines.values()) > 1]
+        if not idle:
+            return False
+        self._end(min(idle, key=lambda s: s.useful))
         return True
 
     def _gone(self, peer: str):

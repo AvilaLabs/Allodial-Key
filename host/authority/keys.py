@@ -31,6 +31,7 @@ HARDENED = 0x80000000
 INDEX_MAX = HARDENED - 1  # wallets and generations: 0 .. 2^31 - 1
 CONTEXT_TAG = 'authority/v0/context'
 REPLACE_TAG = 'authority/v0/replace'
+PROOF_TAG = 'authority/v0/everyday-proof'
 KEYSET_TAG = 'authority/v0/keyset'
 EVERYDAY_MULTI_TAG = 'authority/v0/everyday-multi'
 SLOTS_MAX = 15            # an account holds 1 to 15 key pairs, one per seed, of which any m sign
@@ -137,7 +138,10 @@ def _index(v: int, what: str) -> int:
 
 
 def name_words(tag: str, name: str) -> list:
-    h = tagged_hash(tag, name.encode('ascii'))
+    return words_of(tagged_hash(tag, name.encode('ascii')))
+
+
+def words_of(h: bytes) -> list:
     return [int.from_bytes(h[4 * i:4 * i + 4], 'big') & INDEX_MAX for i in range(4)]
 
 
@@ -218,13 +222,18 @@ def owner_pubkey_from_watchonly(chain_code: bytes, pubkey33: bytes, context: str
 
 # -- what an everyday holder can do --------------------------------------------
 
-def everyday_seckey_from_branch(chain_code: bytes, privkey: bytes, context: str) -> bytes:
+def everyday_leaf(chain_code: bytes, privkey: bytes, context: str):
+    """(private key, chain code) for one context."""
     k, c = int.from_bytes(privkey, 'big'), chain_code
     if not 0 < k < N or len(c) != 32 or len(privkey) != 32:
         raise ValueError('bad everyday branch')
     for i in everyday_subpath(context):
         k, c = ckd_priv(k, c, i)
-    return k.to_bytes(32, 'big')
+    return k.to_bytes(32, 'big'), c
+
+
+def everyday_seckey_from_branch(chain_code: bytes, privkey: bytes, context: str) -> bytes:
+    return everyday_leaf(chain_code, privkey, context)[0]
 
 
 def everyday_pubkey(seed: bytes, wallet: int, generation: int, context: str) -> bytes:
@@ -274,12 +283,26 @@ def everyday_seckey_from_branches(branches, context: str) -> bytes:
     return everyday_combine([everyday_seckey_from_branch(c, k, context) for c, k in branches])
 
 
+def everyday_codes(branches, context: str) -> list:
+    """The chain codes beside those keys, which a hash chain starts from.  No public key tells anything about them."""
+    return [everyday_leaf(c, k, context)[1] for c, k in branches]
+
+
 def everyday_pubkey_from_seeds(seeds, wallet: int, generation: int, context: str) -> bytes:
     return xonly_pubkey(everyday_seckey_from_branches([everyday_branch(s, wallet, generation) for s in seeds],
                                                       context))
 
 
 # -- replacing an everyday key ---------------------------------------------------
+
+def proof_hash(account: bytes, h: bytes) -> bytes:
+    """What a new everyday key signs, beside the owner keys, to say that somebody has it: else anybody could register one
+    that they only saw.  `h` is the hash the owner keys sign in the same request.  That of a replacement names no
+    account, and would fit a stranger's, so the account is in here too."""
+    if len(account) != 32 or len(h) != 32:
+        raise ValueError('bad proof')
+    return tagged_hash(PROOF_TAG, account + h)
+
 
 def replace_hash(context: str, generation: int, everyday_pk: bytes) -> bytes:
     """What the owner key signs to say: from now on, the everyday key for

@@ -148,7 +148,7 @@ function choose(at, account) {
       : `${account.site} is in the list. Open its sign-in page, then try again.`)
   }
   if (at.kind === 'name') {
-    return account.login ? fill(at, account, {})
+    return account.signs_in ? fill(at, account, {})
       : show('Type the name first', `This page asks for a name, and the list has none for ${account.site}. Try again ` +
           'when it asks for the password.')
   }
@@ -164,7 +164,7 @@ function choose(at, account) {
 }
 
 async function fill(at, account, wanted) {
-  const values = { login: account.login }
+  const values = { login: account.signs_in }
   for (const [field, which] of Object.entries(wanted)) {
     const out = await ask({ ask: 'password', address: at.address, id: account.id, which }, account.site)
     values[field] = out.password

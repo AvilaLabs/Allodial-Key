@@ -20,6 +20,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 
@@ -27,7 +28,9 @@ import java.nio.charset.StandardCharsets;
  *   --es url https://shop.example [--es frame https://other.example]    a page, with the password in a frame
  *   --es web https://shop.example [--es frame https://other.example]    the same in Android's own WebView
  *   nothing                                                             two fields of an app
- * What is filled in is shown. */
+ *   --es ask key [--eia earlier 0,1]                                    what Allodial Drive asks for
+ *   --es ask device --es request HEX                                    and Messages
+ * What is filled in, or comes back, is shown. */
 public final class Page extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -38,6 +41,10 @@ public final class Page extends Activity {
         super.onNewIntent(i);
         getSystemService(AutofillManager.class).cancel();
         String url = i.getStringExtra("url"), frame = i.getStringExtra("frame");
+        if (i.hasExtra("ask")) {
+            ask(i);
+            return;
+        }
         if (i.hasExtra("web")) {
             setContentView(webView(i.getStringExtra("web"), frame));
             return;
@@ -56,6 +63,39 @@ public final class Page extends Activity {
         l.addView(name);
         l.addView(word);
         setContentView(l);
+    }
+
+    private void ask(Intent i) {
+        Intent ask = new Intent("org.avilalabs.allodialkey.ASK").setPackage("org.avilalabs.allodialkey");
+        ask.putExtra("version", 1).putExtra("action", i.getStringExtra("ask"));
+        if (i.hasExtra("earlier")) ask.putExtra("earlier", i.getIntArrayExtra("earlier"));
+        if (i.hasExtra("id")) ask.putExtra("id", bytes(i.getStringExtra("id"))).putExtra("label", i.getStringExtra("label"));
+        // the public key of the secret 5, which everybody knows
+        if (i.hasExtra("request")) ask.putExtra("request", bytes(i.getStringExtra("request")));
+        else ask.putExtra("to", bytes("022f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4"));
+        tell("waiting");
+        if (i.hasExtra("unnamed")) startActivity(ask);      // Android then does not say who calls
+        else startActivityForResult(ask, 1);
+    }
+
+    private static byte[] bytes(String hex) {
+        byte[] b = new byte[hex.length() / 2];
+        for (int k = 0; k < b.length; k++) b[k] = (byte) Integer.parseInt(hex.substring(2 * k, 2 * k + 2), 16);
+        return b;
+    }
+
+    private void tell(String text) {
+        TextView t = new TextView(this);
+        t.setPadding(40, 300, 40, 0);
+        t.setText(text);
+        setContentView(t);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        byte[] answer = data == null ? null : data.getByteArrayExtra("answer");
+        StringBuilder s = new StringBuilder(result == RESULT_OK ? "yes" : "no");
+        if (answer != null) for (byte b : answer) s.append(String.format(s.length() < 4 ? " %02x" : "%02x", b));
+        tell(s.toString());
     }
 
     /** Each address is answered here, so nothing goes out. */

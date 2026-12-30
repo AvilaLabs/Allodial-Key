@@ -99,6 +99,11 @@ passes both to a helper on your computer. The helper checks that the site belong
 by the same rules as for passwords ([PASSWORDS.md](PASSWORDS.md) section 6), and asks the device. A
 small window tells you which site it is and what to do. If you close the window, the site gets a no.
 
+Some page in another tab may be asking at the same moment, and it may ask all day. So the window
+names every site that waits, and you choose the one you mean. A site that got a no has to wait
+before its next window opens, two seconds the first time and longer each time after. The name of
+the account in the window was written by the page, and the window says so.
+
 Sometimes you'll want to use a passkey from your phone or a USB key. **Use something else** gets the
 extension out of the way for two minutes, and clicking its button turns it off until you click
 again.
@@ -115,6 +120,9 @@ While the extension is on, you won't see passkeys suggested in the sign-in field
 button for it. Some sites use one passkey under several of their own names, with the standard's list
 of related origins. Ours only works at the name it was made for and names below it. Some companies
 and governments only accept certified keys, and they'll refuse this one.
+
+A site can probably tell that you have an extension like this. It answers in the browser's own words
+and never at once unless you did something, but its window opens at other moments than the browser's own.
 
 Malware on your computer can ask the device to sign in at any site. You'd see the site on the
 screen, and if you approve it the malware has that session.

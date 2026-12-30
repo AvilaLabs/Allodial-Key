@@ -6,9 +6,13 @@
 // No device dependencies: built and checked on the host too.
 
 #include "authority_message.h"
+#include "authority_plc.h"
 
 #define AUTH_PAGE_TITLE_MAX 20
 #define AUTH_PAGE_BODY_MAX 100
+// More are refused.  Every page of a request stays in memory until it is answered, and on a T-Display with 66 kB free
+// that is enough for about 45.  A person would not read so many with care either
+#define AUTH_PAGES_MAX 30
 
 // Text area every page must fit, in pixels and lines of the default font
 // (DejaVuSans18, 18 px).  Smallest supported screen: 240x135, the message
@@ -34,15 +38,18 @@ typedef enum {
     AUTH_REQ_MOVE, // owner signatures moving the account at context to the keys of this device's seeds
     AUTH_REQ_PASSKEY_NEW, // a new passkey for a site
     AUTH_REQ_PASSKEY_USE, // signing in at a site with a passkey
+    AUTH_REQ_PLC_KEY, // this device's key for a public account
+    AUTH_REQ_PLC, // changing the record of a public account
+    AUTH_REQ_LOCK, // the key of one locked file
 } auth_req_kind_t;
 
 typedef struct {
     auth_req_kind_t kind;
     uint32_t wallet;
     uint32_t generation; // REPLACE, EVERYDAY, SIGNUP, CHAIN, MOVE
-    const char* context; // SHARE_KEY, SIGN, REPLACE, SIGNUP, CHAIN, CONTACT, SWAP, MOVE; PASSWORD, PASSKEY_*: the site
+    const char* context; // SHARE_KEY, SIGN, REPLACE, SIGNUP, CHAIN, CONTACT, SWAP, MOVE; PASSWORD, PASSKEY_*: the site; PLC_*: the DID; LOCK: the program
     size_t context_len;
-    const char* message; // SIGN
+    const char* message; // SIGN; LOCK: the label of the file
     size_t message_len;
     const uint8_t* hash; // SIGN, REPLACE, SIGNUP, CHAIN, CONTACT, SWAP, MOVE: the signed hash; its first 8 hex digits are shown (NULL: zeros)
     const uint8_t* challenge; // SIGNUP: AUTH_CHALLENGE_LEN bytes, shown in full
@@ -61,14 +68,19 @@ typedef struct {
     uint8_t signer_count;
     // The old seeds (docs/DESIGN.md): bit slot - 1 is set for each signer whose old seed signs, and for SHARE_KEY
     // the slot's key is the old seed's.  A request with none reads as it always has; with one, a page says so
-    // (also for a single seed).  Always a subset of the signers, and none for a sign-up.  For PASSWORD and
+    // (also for a single seed).  Always a subset of the signers, and none for a sign-up.  For PASSWORD, LOCK and
     // PASSKEY_USE: not zero if the old seeds are used.
     uint16_t old;
     // MOVE: bit slot - 1 is set for each seed that signs for the keys the account has now, on top of the signers,
     // who sign for the keys it gets.  None when those keys are not on this device.
     uint16_t old_keys;
-    // PASSWORD: how many of the seeds, from the first, it is made of.  Shown if that is not all of them.
+    // PASSWORD, LOCK: how many of the seeds, from the first, it is made of.  Shown if that is not all of them.
     uint8_t seeds;
+    // PLC: the record as it is and as it would be, and this device's key in each.  Every difference is shown.
+    const auth_plc_op_t* plc_from;
+    const auth_plc_op_t* plc_to;
+    auth_text_t plc_key_from;
+    auth_text_t plc_key_to;
 } auth_request_t;
 
 // Number of pages, 0 if any page cannot be shown in full (the device then refuses)

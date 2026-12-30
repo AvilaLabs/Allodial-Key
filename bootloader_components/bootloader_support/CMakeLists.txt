@@ -143,6 +143,10 @@ idf_component_register(SRCS "${srcs}"
                     REQUIRES "${requires}"
                     PRIV_REQUIRES "${priv_requires}")
 
+# IDF shortens the paths of its own components and of the project's, but not of those in this folder.  Without this the
+# assertions put the home folder of whoever builds it into the bootloader
+target_compile_options(${COMPONENT_LIB} PRIVATE "-fmacro-prefix-map=${COMPONENT_DIR}=/COMPONENT_BOOTLOADER_SUPPORT_DIR")
+
 if(NOT BOOTLOADER_BUILD)
     if(CONFIG_SECURE_SIGNED_ON_UPDATE)
         if(CONFIG_SECURE_SIGNED_APPS_ECDSA_SCHEME OR CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME OR

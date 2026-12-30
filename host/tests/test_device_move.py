@@ -19,7 +19,7 @@ from authority import cli
 from authority import keys as K
 from authority import protocol as P
 from authority import passwords as W
-from authority import screen
+from authority import locks, screen
 from authority.device import DeviceError, KeyMismatch
 from authority.holder import DeviceHolder, HolderError, SoftwareHolder
 from authority.message import MessageError, verify_owner_message
@@ -404,6 +404,7 @@ class Accounts(MoveBase):
         body = {'account': h._account_id(OTHER), 'keys': [{'curve': a.hex(), 'hash': b.hex()} for a, b in r.keys],
                 'threshold': 2, 'everyday': r.everyday.hex(), 'generation': 1, 'sequence': 1,
                 'sigs': h._sigs(h._each((1,), r.signatures[:1])), 'new_sigs': h._sigs(h._each((1, 2), r.signatures))}
+        body = h.prove(OTHER, self.dev.get_everyday_branches(1), body, was)
         self.assertEqual(recs[OTHER].move(body), {'ok': True})
 
 
@@ -448,6 +449,23 @@ class MadeOfAllSeeds(MoveBase):
         with self.assertRaises(DeviceError) as cm:
             self.dev.get_password_key(CTX, old=True, seeds=2)
         self.assertEqual(cm.exception.message, 'Invalid old')
+
+    def test_the_key_of_a_locked_file(self):
+        file = 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf'
+        self.load(3, 2)
+        for n in (1, 2, 3):
+            self.assertEqual(self.dev.get_lock_key(*file, seeds=n), locks.file_key(SEEDS[:n], 0, *file))
+        self.assertEqual(self.dev.get_lock_key(*file), locks.file_key(SEEDS[:3], 0, *file))
+        for bad in (0, 4, 257, 2**32 + 1, '1', True):
+            with self.subTest(bad=bad), self.assertRaises(DeviceError) as cm:
+                self.dev.call('authority_get_lock', dict(zip(('name', 'id', 'label'), file), seeds=bad))
+            self.assertEqual((cm.exception.code, cm.exception.message), (BAD_PARAMETERS, 'Invalid seeds'))
+        spare = fixed_words(20)
+        self.dev.debug_set_mnemonic(spare, mnemonics=WORDS[1:3], threshold=2, old=[(1, WORDS[0])])
+        now = [K.bip39_seed(spare), *SEEDS[1:3]]
+        for n in (1, 3):
+            self.assertEqual(self.dev.get_lock_key(*file, old=True, seeds=n), locks.file_key(SEEDS[:n], 0, *file))
+            self.assertEqual(self.dev.get_lock_key(*file, seeds=n), locks.file_key(now[:n], 0, *file))
 
     def test_the_rest_goes_seed_by_seed(self):
         """Everyday branches, marks and watch-only keys of the seeds there were come first and are the same"""

@@ -14,13 +14,16 @@ import time
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 
 from authority import app as A
+from authority import asking, encryption
 from authority.holder import DeviceUnavailable
-from authority.protocol import NO_CONTACT
-from authority.secret_store import make_store
+from authority.protocol import NO_CONTACT, ProtocolError
+from authority.secret_store import SecretStoreError, make_store
+from authority.sites import SitesError
 
-from . import hot, signing, words
+from . import hot, listing, signing, words
 from .computers import Book
 from .page import Worker, shown
+from .setup import SetupError
 
 QUESTIONS_MAX = 20
 GONE = 4.0              # seconds after which a page that no longer waits is taken for closed
@@ -33,13 +36,15 @@ class Question:
         self.id, self.request, self.code = os.urandom(32).hex(), request, f'{secrets.randbelow(100):02d}'
         self.state, self.body = WAITING, None
         self.asked, self.seen, self.watched = now, now, 0
+        self.errand = request.get('errand', False)      # something to do on the passwords page, which is no question
 
 
 class Desk:
     """The questions, between the browser's requests and the window.  `changed` is called when there is something new."""
 
-    def __init__(self, changed, clock=time.monotonic):
+    def __init__(self, changed, clock=time.monotonic, listed=None):
         self.questions, self._changed, self._clock = {}, changed, clock
+        self.listed = listed        # what a request for the list of sites comes to, see Approvals._listed
         self._news = threading.Condition()
 
     def ask(self, request: dict):
@@ -59,10 +64,10 @@ class Desk:
             del self.questions[q.id]
 
     def first(self):
-        """The question to show: the oldest one whose page still waits."""
+        """The question to show: the oldest one whose page still waits.  An errand can take a while, so it holds up no question."""
         with self._news:
             self._sweep()
-            return next((q for q in self.questions.values() if q.state == WAITING), None)
+            return min((q for q in self.questions.values() if q.state == WAITING), key=lambda q: q.errand, default=None)
 
     def answer(self, question_id: str, state: str, body: dict = None) -> bool:
         with self._news:
@@ -100,6 +105,8 @@ class Handler(A._Handler):
             # an image or a frame in somebody's page asks nothing: only a page of its own does
             if self.headers.get('Sec-Fetch-Dest', 'document') != 'document' and path == '/authorize':
                 return self._error(403, 'only a link asks for this')
+            if path == '/authorize' and asking.is_one(question):
+                return self._refused() or self._list(question)
             return super().do_GET()
         if self._refused():
             return None
@@ -109,7 +116,7 @@ class Handler(A._Handler):
         if q.state == SIGNED:
             return self._answer(q.request, q.body)
         if q.state == DENIED:
-            return self._send(200, A.page('Denied', '<h1>Denied</h1><p>Nothing was signed. This tab can be closed.</p>'))
+            return self._denied(q.request)
         return self._waiting(q)
 
     def do_POST(self):
@@ -120,6 +127,16 @@ class Handler(A._Handler):
             super()._send(*a)
         except ConnectionError:     # the page was closed meanwhile
             self.close_connection = True
+
+    def _list(self, query: str):
+        """The program that shows the list of sites asks for it.  Whoever is not that program is always told the same."""
+        try:
+            request, body = (None, None) if self.headers.get('Sec-Fetch-Site') == 'cross-site' else self.app.listed(query)
+        except (ProtocolError, SetupError, SitesError, SecretStoreError, OSError) as e:
+            return self._error(400, str(e))
+        if request is None:
+            return self._error(403, words.UNPROVED)
+        return self._answer(request, body) if body else self._ask(request)
 
     def _ask(self, request: dict):
         q = self.app.ask(request)
@@ -156,7 +173,8 @@ class Approvals(QObject, Worker):
         super().__init__()
         self._start()
         self._home, self._store_kind, self._key, self._q = home, store, key, None
-        self._desk = Desk(self.news.emit)
+        self._shows = listing.remembered(home)
+        self._desk = Desk(self.news.emit, listed=self._listed)
         self.news.connect(self._on_news, Qt.QueuedConnection)
         self.device.connect(self._on_device, Qt.QueuedConnection)
         self._timer = QTimer(self, interval=1500, timeout=self._on_news)       # for a page that is no longer there
@@ -174,8 +192,16 @@ class Approvals(QObject, Worker):
             self._server.server_close()
             self._server = None
 
+    @property
+    def port(self) -> int:
+        return self._server.server_address[1]
+
     listening = Property(bool, lambda self: self._server is not None, constant=True)
-    asking = Property(bool, lambda self: self._q is not None, notify=changed)
+    asking = Property(bool, lambda self: self._q is not None and not self._q.errand, notify=changed)
+    errand = Property(str, lambda self: self._q.id if self._q and self._q.errand else '', notify=changed)
+    errandText = Property(str, lambda self: words.ERRAND[self._q.request['do']] if self._q and self._q.errand else '', notify=changed)
+    todo = Property('QVariantMap', lambda self: {k: self._q.request[k] or '' for k in ('do', 'entry', 'site', 'login')}
+                    if self._q and self._q.errand else {}, notify=changed)
     question = Property(str, lambda self: self._q.id if self._q else '', notify=changed)
     code = Property(str, lambda self: self._q.code if self._q else '', notify=changed)
     title = Property(str, lambda self: self._words(0), notify=changed)
@@ -185,11 +211,24 @@ class Approvals(QObject, Worker):
         if not self._q:
             return ''
         r = self._q.request
+        site = r['context']
+        if r['action'] == asking.ACTION:
+            return words.APPROVE['list'][i]
+        if r['action'] == asking.LOCK:
+            return words.APPROVE['lock'][i].replace(words.DEVICE_TOO, words.PASSWORD_TOO if self._seed_here(r) else words.DEVICE_TOO) \
+                .replace('{label}', r['label'])
+        if encryption.is_program(site):
+            return words.APPROVE['program'][i].replace('{program}', site.partition(':')[2])
         action = 'forget' if r['action'] == 'contact' and r['address'] == NO_CONTACT else r['action']
         text = words.APPROVE[action][i]
         if self._key.hot.owner:
             text = text.replace(words.DEVICE_TOO, words.PASSWORD_TOO)
-        return text.replace('{site}', r['context']).replace('{address}', r.get('address') or '')
+        return text.replace('{site}', site).replace('{address}', r.get('address') or '')
+
+    def _seed_here(self, request: dict) -> bool:
+        """Whether the seed on this computer gives the key of a file: also once accounts have begun to move from it to a device,
+        for a file that was locked before."""
+        return self._key.hot.owner or bool(request.get('old')) and self._key.hot.moving
 
     @Slot(str)
     def deny(self, question_id: str):
@@ -205,12 +244,62 @@ class Approvals(QObject, Worker):
             self._key.clearError()
             self._work(lambda: self._sign(q, None), 'sign')
 
+    @Slot(str)
+    def goBack(self, question_id: str):
+        """What was to be done on the passwords page is done, or not: the program gets the list as it is now."""
+        q = self._q
+        if q and q.id == question_id and q.errand and not self._busy:
+            self._work(lambda: self._desk.answer(q.id, SIGNED, listing.answer(self._home, self._store(), q.request)), 'sign')
+
+    @Property(bool, notify=changed)
+    def shows(self) -> bool:
+        """Whether the program may have the list without a question"""
+        return self._shows
+
+    showsText = Property(str, lambda self: words.SHOWS, constant=True)
+
+    @Slot()
+    def showNoMore(self):
+        listing.allow(self._home, self._store(), False)
+        self._shows = False
+        self.changed.emit()
+
     # -- underneath
+
+    def _store(self):
+        return make_store(self._store_kind, self._home)
+
+    def _listed(self, query: str) -> tuple:
+        """From the thread that serves the browser: (the request, None if it is none; the answer, None if a person comes first)."""
+        store = self._store()
+        request = listing.asked(self._home, store, query)
+        if request is None:
+            return None, None
+        if request['action'] == asking.LOCK or not listing.allowed(self._home, store):       # for a file a person comes first each time
+            return request, None
+        return request, self._begun(store, request)
+
+    def _begun(self, store, request: dict):
+        """The answer, or None if there is something to do on the passwords page first."""
+        body = listing.answer(self._home, store, request)       # with it, what the program had comes into the list here
+        request['errand'] = request['do'] == 'add' or request['do'] is not None and listing.has(self._home, store, request['entry'])
+        if request['errand']:
+            return None
+        return body if request['do'] is None else listing.answer(self._home, store, request, gone=True)
 
     def _sign(self, q: Question, dev):
         """An everyday sign-in needs only this computer.  The rest is signed on the device: `dev`, once it is there."""
+        if q.request['action'] == asking.ACTION:
+            listing.allow(self._home, self._store(), True)
+            self._shows = True
+            body = self._begun(self._store(), q.request)
+            if body:
+                self._desk.answer(q.id, SIGNED, body)
+            else:
+                q.errand = True
+            return
         try:
-            body = signing.sign(self._home, make_store(self._store_kind, self._home), q.request, dev)
+            body = signing.sign(self._home, self._store(), q.request, dev)
         except DeviceUnavailable:
             if dev is not None:
                 raise
@@ -222,7 +311,8 @@ class Approvals(QObject, Worker):
     def _on_device(self, question_id: str):
         if self._q and self._q.id == question_id:
             q = self._q
-            self._key.ask('site', lambda dev: self._sign(q, dev), hot.shows_request(q.request, Book(self._home).generation))
+            self._key.ask('site', lambda dev: self._sign(q, dev), hot.shows_request(q.request, Book(self._home).generation),
+                          seed_here=q.request['action'] == asking.LOCK and self._seed_here(q.request))
             self.changed.emit()
 
     @Slot()

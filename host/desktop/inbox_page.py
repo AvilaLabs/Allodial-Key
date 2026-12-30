@@ -7,7 +7,7 @@ import threading
 from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
 
 from authority.browser import open_browser
-from authority.cli import Home
+from authority.cli import FileDamaged, Home
 from authority.secret_store import make_store
 
 from . import hot, inbox, replace, words
@@ -28,7 +28,12 @@ class Inbox(QObject, Worker):
         super().__init__()
         self._start()
         self._home, self._store_kind, self._key, self._browser = home, store, key, browser
-        self._where = inbox.settings(home)
+        self._spoiled = False
+        try:
+            self._where = inbox.settings(home)
+        except FileDamaged as e:
+            self._spoiled = True
+            self._where, self._error = {}, f'{e} Or add the inbox again.'
         self._program, self._link, self._news, self._missing = None, '', {}, None
         self._asked = None          # (number, statement) that waits for the device
         self._opening = False
@@ -40,6 +45,7 @@ class Inbox(QObject, Worker):
         key.inbox = self
 
     added = Property(bool, lambda self: bool(self._where), notify=changed)
+    damaged = Property(bool, lambda self: not self._where and self._spoiled, notify=changed)      # there was one
     running = Property(bool, lambda self: self._link != '', notify=changed)
     domain = Property(str, lambda self: self._where.get('domain', ''), notify=changed)
     title = Property(str, lambda self: self._words(0), notify=changed)
@@ -111,7 +117,7 @@ class Inbox(QObject, Worker):
         if not self._busy:
             self.close()
             os.unlink(os.path.join(self._home, inbox.SETTINGS))
-            self._where = {}
+            self._where, self._spoiled = {}, False
             self.changed.emit()
 
     @Slot()

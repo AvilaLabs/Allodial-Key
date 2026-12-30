@@ -14,6 +14,7 @@ What is kept in --home stays sealed: a message is opened only to be shown.
   show ID                                     read a message (the start of the id is enough)
   save ID DIR                                 write the message and its attachments to DIR, unsealed
   release ID ...                              let this computer read held messages (device), and fetch them
+  discard ID ... | all                        erase held messages on the server without reading them (device)
   delete ID / restore ID                      on the server; a deleted message can be restored for 7 days
   domain [--accept]                           check where the domain points against what was kept; --accept keeps
                                               what it says now
@@ -29,8 +30,11 @@ With --proxy tor (or socks5://HOST:PORT) everything goes through it, from then o
 """
 
 import argparse
+import contextlib
+import http.client
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -51,6 +55,8 @@ from . import mail, rules, seal, upkeep, watch
 from .store import ID_RE
 
 COPIES_KEPT = 10
+ANSWER_MAX, ANSWER_TIME = 64 << 20, 1800      # a server that never ends its answer does not fill the memory here
+NAME_MAX = 200                  # bytes; most disks take 255
 COPY_RE = re.compile(r'server-([0-9]{7})-([0-9a-f]{12})\.sealed')      # its sequence, when it was made
 
 
@@ -100,12 +106,12 @@ class Connection:
                                      {'Content-Type': 'application/json'})
         try:
             with transport.whole(), self.opener.open(req, timeout=120) as r:
-                raw = r.read()
+                raw = transport.body(r, ANSWER_MAX, ANSWER_TIME)
                 return raw if r.headers.get_content_type() == 'application/octet-stream' else json.loads(raw)
         except urllib.error.HTTPError as e:
             try:
-                why = json.load(e).get('error')
-            except (ValueError, AttributeError):
+                why = json.loads(transport.body(e, 1 << 16, ANSWER_TIME)).get('error')
+            except (OSError, http.client.HTTPException, ValueError, AttributeError):
                 why = f'http {e.code}'
             raise InboxError(refusal(why))
 
@@ -146,6 +152,21 @@ class Connection:
         s = rules.release_statement([(i, held[i]) for i in ids])
         self.call('release', signed_in=False, ids=list(ids), **self._approve(s))
 
+    def discard(self, ids=None, last: str = None):
+        """Erase these held messages, or all that are there now, or all up to `last`: what came after that nobody has seen."""
+        held = {m['id']: m['from'] for m in self.look()['messages'] if m['state'] == 'held'}
+        if ids is None:
+            held = {i: who for i, who in held.items() if last is None or i <= last}
+            if not held:
+                raise InboxError('nothing is held')
+            what = {'last': max(held)}
+            s = rules.discard_all_statement(len(held), max(held))
+        else:
+            if not set(ids) <= set(held):
+                raise InboxError('not held: ' + ', '.join(i for i in ids if i not in held))
+            what, s = {'ids': list(ids)}, rules.discard_statement([(i, held[i]) for i in ids])
+        self.call('discard', signed_in=False, **what, **self._approve(s))
+
     def restore(self, copy: dict):
         """Give a new server the addresses of a copy.  The owner's old signatures on them are used where they still
         hold, which the server checks like any others; the device is asked for the rest.  The server's
@@ -167,13 +188,22 @@ class Connection:
         self.session = None
 
 
+def _unread(why: str) -> dict:
+    return {'from': '(damaged)', 'to': '', 'subject': '', 'date': '', 'proven': '', 'why': why}
+
+
+def _closed(why: str) -> dict:
+    """The same of a file that does not open.  It is tried again each time."""
+    return dict(_unread(why), closed=True)
+
+
 class LocalMail:
     """The messages on this computer, sealed as they came; an index of who wrote what and copies of the server's
     settings, sealed too."""
 
     def __init__(self, path: str, holder, domain: str):
         self.path, self.holder, self.domain = path, holder, domain
-        self._keys = {}
+        self._keys, self.closed = {}, set()     # `closed`: messages whose files were found not to open
         os.makedirs(path, mode=0o700, exist_ok=True)
 
     def _key(self, generation: int):
@@ -221,6 +251,7 @@ class LocalMail:
         older one.  Returns it opened."""
         raw = self.open(sealed)
         self._write(self._file(mid), sealed if seal.generation_of(sealed) == self._generation() else self._seal(raw))
+        self.closed.discard(mid)
         return raw
 
     def forget(self, mid: str):
@@ -232,8 +263,11 @@ class LocalMail:
         for mid in self.ids():
             with open(self._file(mid), 'rb') as f:
                 sealed = f.read()
-            if seal.generation_of(sealed) != self._generation():
-                self._write(self._file(mid), self._seal(self.open(sealed)))
+            try:
+                if seal.generation_of(sealed) != self._generation():
+                    self._write(self._file(mid), self._seal(self.open(sealed)))
+            except seal.SealError:      # no reason to leave the others to the old key.  The server may have it still
+                self.closed.add(mid)
         for name, copy in self.copies():
             self._write(os.path.join(self.path, name), self._seal(json.dumps(copy).encode()))
         self.index()
@@ -262,8 +296,11 @@ class LocalMail:
     def _summary(self, mid: str) -> dict:
         try:
             return mail.summary(self.read(mid))
-        except ValueError as e:         # this file is damaged, and no reason to lose the others
-            return {'from': '(damaged)', 'to': '', 'subject': '', 'date': '', 'proven': '', 'why': mail.line(e)}
+        except seal.SealError as e:     # this file is damaged, and no reason to lose the others
+            self.closed.add(mid)
+            return _closed(mail.line(e))
+        except ValueError as e:
+            return _unread(mail.line(e))
 
     def index(self) -> dict:
         """id -> summary for every message here"""
@@ -275,10 +312,26 @@ class LocalMail:
             fresh = seal.generation_of(sealed) == self._generation()
         except (FileNotFoundError, ValueError):     # missing or damaged: made again from the messages
             fresh = False
-        # an index from before senders were checked is made again too
-        now = {mid: had[mid] if 'proven' in had.get(mid, ()) else self._summary(mid) for mid in self.ids()}
+        now, reading = {}, os.path.join(self.path, 'reading')
+        try:        # one that keeps ending the program, or never ends, is left alone the third time
+            with open(reading, 'r') as f:
+                tried = {mid: int(n) for mid, n in (line.split() for line in f)}
+        except (OSError, ValueError):
+            tried = {}
+        for mid in self.ids():
+            if 'proven' in had.get(mid, ()) and 'closed' not in had[mid]:       # an index from before senders were checked is made again too
+                now[mid] = had[mid]
+                continue
+            if tried.get(mid, 0) >= 2:
+                now[mid] = _unread('reading it did not end well')
+                continue
+            with open(reading, 'w') as f:
+                f.writelines(f'{m} {n}\n' for m, n in {**tried, mid: tried.get(mid, 0) + 1}.items())
+            now[mid] = self._summary(mid)
         if now != had or not fresh:
             self._write(path, self._seal(json.dumps(now).encode()))
+        with contextlib.suppress(OSError):
+            os.unlink(reading)
         return now
 
 
@@ -324,14 +377,14 @@ def secrets(a):
 
 def fetch(conn: Connection, local: LocalMail, remove: bool = False) -> tuple:
     """(ids that are new here, held messages on the server)"""
-    messages, new, have, closed = conn.look()['messages'], [], set(local.ids()), None
+    messages, new, have, closed = conn.look()['messages'], [], set(local.ids()) - local.closed, None
     for m in messages:
         if m['state'] != 'open':
             continue
         if m['id'] not in have:
             try:
                 local.keep(m['id'], conn.call('get', id=m['id']))
-            except HolderError as e:        # its key is not here: the others first
+            except (HolderError, seal.SealError) as e:      # its key is not here, or it is damaged: the others first
                 closed = e
                 continue
             new.append(m['id'])
@@ -389,7 +442,8 @@ def save_files(raw: bytes, mid: str, folder: str) -> list:
     os.makedirs(folder, mode=0o700, exist_ok=True)
     out = []
     for name, data in [(f'{mid}.eml', raw)] + [(n, d) for n, _, d in mail.attachments(raw)]:
-        name = os.path.basename(name.replace('\\', '/')).lstrip('.')[-100:] or 'attachment'
+        name = os.path.basename(name.replace('\\', '/')).lstrip('.')
+        name = name.encode('utf-8', 'ignore')[-NAME_MAX:].decode('utf-8', 'ignore') or 'attachment'
         if sys.platform == 'win32':     # what no file there may be called, and what is the name of a device
             name = re.sub(r'[\x00-\x1f<>:"|?*]|[. ]$', '_', name)
             name = re.sub(r'(?i)^(con|prn|aux|nul|com.|lpt.)(?=\.|$)', r'\1_', name)
@@ -480,7 +534,7 @@ def restore_server(account, a):
 
 
 def run(a, home) -> int:
-    if not a.software_seed and a.cmd in ('claim', 'address', 'release', 'replace', 'restore-server'):
+    if not a.software_seed and a.cmd in ('claim', 'address', 'release', 'discard', 'replace', 'restore-server'):
         print('Approve on the device each page it shows.')
     if a.cmd == 'claim':
         claim(a, home)
@@ -521,7 +575,12 @@ def run(a, home) -> int:
             show_warnings(conn)
         elif a.cmd == 'list':
             show_list()
-            show_held([m for m in conn.look()['messages'] if m['state'] == 'held'])
+            there = conn.look()['messages']
+            show_held([m for m in there if m['state'] == 'held'])
+            here = set(local.ids())
+            for m in there:
+                if m['state'] == 'deleted' and m['id'] not in here:
+                    print(f'{m["id"]}  {when(m["id"])}  deleted, {m["size"]} bytes: restore {m["id"]}')
             show_warnings(conn)
         elif a.cmd == 'show':
             print(mail.text(local.read(pick(a.id, local.ids()))))
@@ -536,6 +595,13 @@ def run(a, home) -> int:
                 if mid not in local.ids():      # never over one that is here
                     local.keep(mid, conn.call('get', id=mid))
             show_list(set(ids))
+        elif a.cmd == 'discard':
+            if a.ids == ['all']:
+                conn.discard()
+            else:
+                held = [m['id'] for m in conn.call('list')['messages'] if m['state'] == 'held']
+                conn.discard([pick(i, held) for i in a.ids])
+            print('discarded')
         elif a.cmd in ('delete', 'restore'):
             state = 'open' if a.cmd == 'delete' else 'deleted'
             mid = pick(a.id, [m['id'] for m in conn.call('list')['messages'] if m['state'] == state])
@@ -562,7 +628,7 @@ def run(a, home) -> int:
                     conn.session = None         # it may have run out
                     print(f'not reached: {mail.line(e)}')
                 sys.stdout.flush()
-                time.sleep(max(60, a.every))
+                time.sleep(max(60, a.every * random.uniform(0.5, 1.5)))     # no beat that tells this program from others
         elif a.cmd == 'replace':
             before = holder.known[domain]['generation']
             holder.everyday_seckey(domain, before)      # in hand, to open what is here under the old key
@@ -607,6 +673,7 @@ def main(argv=None):
     s.add_argument('id')
     s.add_argument('dir')
     sub.add_parser('release').add_argument('ids', nargs='+', metavar='ID')
+    sub.add_parser('discard').add_argument('ids', nargs='+', metavar='ID')
     sub.add_parser('delete').add_argument('id')
     sub.add_parser('restore').add_argument('id')
     sub.add_parser('domain').add_argument('--accept', action='store_true')

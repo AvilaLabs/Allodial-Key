@@ -490,12 +490,8 @@ class SetupUi(unittest.TestCase):
 
     # -- adding seeds ----------------------------------------------------------------------------------------
 
-    def test_a_passphrase_for_one_unlock(self):
-        """The next unlock gives other keys, so nothing that lasts is made with these: no seeds are added beside them, and no
-        account is moved to them."""
-        move = {'context': CTX, 'old_key_set': bytes(32), 'generation': 1, 'sequence': 1, 'slots': [1, 2], 'old_slots': [],
-                'ae_host_commitments': [bytes(32)] * 2}
-        self.set_up_two_of_two()
+    def once(self, turns=1):
+        """Unlock with a passphrase that is asked for this once, or with 2 turns always from now on."""
         self.ui.call('logout')
         self.step('right', 2, name='once-locked-options')
         self.step(name='once-menu')
@@ -503,13 +499,21 @@ class SetupUi(unittest.TestCase):
         self.step(name='once-frequency')
         self.step('right', name='once-frequency-item')
         self.step(name='once-choose')
-        self.step('right', name='once-chosen')
+        self.step('right', turns, name='once-chosen')
         self.step(name='once-done')
         self.step('left', name='once-back')
         self.step(name='once-left')
         self.step('left', name='once-back-2')
         self.step(name='once-left-2')
         self.unlock()
+
+    def test_a_passphrase_for_one_unlock(self):
+        """The next unlock gives other keys, so nothing that lasts is made with these: no seeds are added beside them, and no
+        account is moved to them."""
+        move = {'context': CTX, 'old_key_set': bytes(32), 'generation': 1, 'sequence': 1, 'slots': [1, 2], 'old_slots': [],
+                'ae_host_commitments': [bytes(32)] * 2}
+        self.set_up_two_of_two()
+        self.once()
         self.assertEqual(self.slot_key(1), owner_key(0, 'pass1'))
         with self.assertRaisesRegex(RuntimeError, 'passphrase for one unlock'):
             self.ui.call('authority_move', move)
@@ -887,23 +891,107 @@ class SetupUi(unittest.TestCase):
 
     def test_cut_while_replacing_a_seed(self):
         self.set_up_two_of_three()
-        both = ((3, 2, [], [1]), [owner_key(i) for i in range(3)], [owner_key(0)])      # the old one twice, which works
-        for slot, allowed in ((2, []), (1, [both])):
+        for slot in 2, 1:
             start = self.ui.libjade('get_nvs')
-
-            def act():
-                self.replace(slot)
-                self.finish_replace()
-                self.leave_options(after_action=True)
-            self.everywhere(act, allowed)
+            self.everywhere(self.replacing(slot))
             self.from_storage(start)
+
+    def replacing(self, slot, **how):
+        def act():
+            self.replace(slot, **how)
+            self.finish_replace()
+            self.leave_options(after_action=True)
+        return act
+
+    def test_cut_while_replacing_seed_1_with_a_passphrase(self):
+        """Whether to ask for one is stored apart from the seed, and a seed without its passphrase is another seed."""
+        self.one_seed_wallet()
+        self.everywhere(self.replacing(None, passphrase='ask'))
+
+    def test_a_passphrase_setting_chosen_after_a_cut(self):
+        """The new seed's own setting may still have to be stored.  What its owner chose at the locked screen since then counts."""
+        self.one_seed_wallet()
+        start = self.ui.libjade('get_nvs')
+        self.ui.libjade('watch_nvs')
+        self.replacing(None)()
+        images = []
+        while True:
+            try:
+                images.append(self.ui.libjade('get_watched_nvs', step=len(images)))
+            except RuntimeError:
+                break
+        seen = 0
+        for turns in 1, 2:
+            for i, image in enumerate(images[-4:]):
+                if self.from_storage(image)[1] != [owner_key(15)]:
+                    continue
+                with self.subTest(turns=turns, cut=i - 4):
+                    seen += 1
+                    self.ui.call('logout')
+                    self.ui.libjade('set_nvs', bytes=image)
+                    self.once(turns)
+                    self.assertEqual(self.slot_key(1), owner_key(15, 'pass1'))
+                    self.logout_and_unlock()
+                    self.assertEqual(self.slot_key(1), owner_key(15, 'pass1' if turns == 2 else ''))
+        self.assertGreater(seen, 4)
+        # and a replacement after that has its own again, in each case
+        self.from_storage(start)
+        self.ui.call('logout')
+        self.once(2)
+        self.everywhere(self.replacing(None))
+        self.logout_and_unlock()
+        self.assertEqual(self.slot_key(1), owner_key(15))
+
+    def test_written_and_said_to_have_failed(self):
+        self.one_seed_wallet()
+        start = self.ui.libjade('get_nvs')
+        self.replacing(None)()
+        after = self.view()
+        for i in range(1, 9):
+            with self.subTest(write=i):
+                self.from_storage(start)
+                self.ui.libjade('watch_nvs', fail=256 + i)
+                self.replacing(None)()
+                self.ui.libjade('watch_nvs')
+                self.assertEqual(self.view(), after)
+                self.assertEqual(self.from_storage(self.ui.libjade('get_nvs')), after)
+
+    def test_cut_while_replacing_seed_1_that_had_a_passphrase(self):
+        self.set_up_two_of_three(('ask', 'none', 'none'))
+        self.everywhere(self.replacing(1))
+
+    def test_cut_while_replacing_a_seed_that_is_on_the_device_only(self):
+        """Until the new one is there it does not count as written down."""
+        self.begin()
+        self.choose_two_of_three()
+        self.step('right')
+        for _ in range(9):
+            self.step()
+        self.set_pin()
+        self.assertEqual(self.keyset(), (3, 2, [1], []))
+        self.everywhere(self.replacing(1))
+
+    def test_a_passphrase_for_one_unlock_after_a_failed_replacement(self):
+        self.set_up_two_of_two()
+        self.once()
+        for fail in 0, 1:
+            with self.assertRaisesRegex(RuntimeError, 'passphrase for one unlock'):
+                self.ui.call('authority_move', {'context': CTX, 'old_key_set': bytes(32), 'generation': 1, 'sequence': 1, 'slots': [1, 2],
+                                                'old_slots': [], 'ae_host_commitments': []})
+            if not fail:
+                self.ui.libjade('watch_nvs', fail=1)
+                self.replacing(1)()
+                self.ui.libjade('watch_nvs')
 
     def test_cut_while_removing_the_old_seed(self):
         self.one_seed_wallet()
-        self.replace(None)
-        self.finish_replace()
-        self.leave_options(after_action=True)
+        for _ in range(2):      # the second time the stored keys have the other side (MAIN_SIDE)
+            self.replacing(None)()
+            self.everywhere(self.removing())
+            if self.keyset()[3]:
+                self.removing()()
 
+    def removing(self):
         def act():
             self.to_options()
             self.step('right')
@@ -913,7 +1001,7 @@ class SetupUi(unittest.TestCase):
             self.step()
             self.step()
             self.leave_options(after_action=True)
-        self.everywhere(act)
+        return act
 
 
 if __name__ == '__main__':

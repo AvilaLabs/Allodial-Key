@@ -36,7 +36,7 @@ from tests import test_desktop_window as W
 assert '/.local/lib/allodial-key/' in desktop.__file__ and '/lib/PySide6/' in PySide6.__file__
 assert W.window, 'the tests of the window would be skipped'
 t = unittest.defaultTestLoader.loadTestsFromNames(
-    'tests.' + n for n in ('test_desktop_window', 'test_desktop_passwords', 'test_desktop_key', 'test_desktop_hot'))
+    'tests.' + n for n in ('test_desktop_window', 'test_desktop_passwords', 'test_desktop_key', 'test_desktop_hot', 'test_desktop_backup'))
 sys.exit(not unittest.TextTestRunner().run(t).wasSuccessful())
 P
 

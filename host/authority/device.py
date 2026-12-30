@@ -20,8 +20,8 @@ import time
 from typing import NamedTuple
 
 from . import cbor
-from .secp import ae_host_commit, ae_host_verify, is_xonly_pubkey, parse_compressed
-from . import hashsig, passkeys, passwords, screen
+from .secp import ae_host_commit, ae_host_verify, ecdsa_host_commit, ecdsa_host_verify, is_xonly_pubkey, parse_compressed
+from . import hashsig, locks, passkeys, passwords, plc, screen
 from . import protocol as P
 from .holder_store import HolderFileError, NotOurDevice, masked, proof
 from .keys import INDEX_MAX, key_set, replace_hash
@@ -236,7 +236,8 @@ class Device:
     def __init__(self, transport, on_log=None, on_noise=None):
         self.t = transport
         self.buf = b''
-        self.next_id = 0
+        # Not from 1: over QR the device goes on showing its last answer, and the next program must not take it for its own
+        self.next_id = int.from_bytes(os.urandom(6), 'big')
         self.hurt = False       # something arrived that was no message
         self.heard = 0.0        # when anything last arrived
         self.waiting = None     # the id of the request whose reply is due, and its length
@@ -306,7 +307,9 @@ class Device:
             raw, self.buf = self.buf[:used], self.buf[used:]
             if not isinstance(msg, dict):
                 continue
-            if 'id' in msg and sum_ok(raw):
+            # Behind something damaged only a checksum tells a message from a piece of one: the bytes of the damaged
+            # one's own checksum can look like the head of a shorter message that has none.
+            if 'id' in msg and sum_ok(raw) and ('sum' in msg or not self.hurt):
                 msg.pop('sum', None)
                 return msg
             if 'log' in msg and self.on_log:
@@ -324,7 +327,8 @@ class Device:
             return
         self.repeats += 1
         if self.repeats > REPEATS_MAX:
-            raise DeviceError(-32600, 'the answer was damaged on its way from the device: try again')
+            raise DeviceError(-32600, 'the answer was damaged on its way from the device. If you approved something there, it may have been done: '
+                              'look before you do it again')
         # never as long as the request, so that a rejection says which of the two it is about
         rid = REPEAT_ID + str(self.repeats)
         data = framed({'id': rid, 'method': 'repeat', 'params': {'id': self.waiting}})
@@ -338,11 +342,11 @@ class Device:
         while True:
             msg = self._take()
             if msg is not None:
-                rejected = msg['error'].get('data') if msg['id'] == UNREAD_ID and isinstance(msg.get('error'), dict) \
-                    else None
-                if self.repeat_sent and rejected == str(self.repeat_sent).encode():
+                e = msg['error'] if isinstance(msg.get('error'), dict) else {}
+                rejected = e.get('data') if msg['id'] == UNREAD_ID or e.get('code') == DAMAGED else None
+                if self.repeat_sent and isinstance(rejected, bytes) and rejected != str(self.sent).encode():
                     self.repeat_sent = 0
-                    self._ask_again()  # that request was damaged itself
+                    self._ask_again()  # that request was damaged itself, and this may be about a piece of it
                     continue
                 if str(msg['id']).startswith(REPEAT_ID):
                     self.repeats = self.repeat_sent = 0  # there was no reply yet: the noise was something else
@@ -389,7 +393,7 @@ class Device:
                         raise DeviceError(-32600, 'the request was damaged on its way to the device: try again') \
                             from None
                     raise
-                if reply.get('id') == UNREAD_ID and 'error' in reply:
+                if reply.get('id') == UNREAD_ID and isinstance(reply.get('error'), dict):
                     # Bytes the device could not read as a request: the serial line has no checksum, and has been seen
                     # to change one.  If they are exactly ours then nothing was done with them, and they can be sent
                     # again.
@@ -404,8 +408,10 @@ class Device:
                 if reply.get('id') != rid:
                     continue  # stale reply to an earlier, abandoned request
                 if 'error' in reply:
-                    e = reply['error']
-                    raise DeviceError(e.get('code'), e.get('message'), e.get('data'))
+                    e = reply['error'] if isinstance(reply['error'], dict) else {}
+                    # nobody reads the words of one that has yet to prove that it is ours: they may be a look-alike's
+                    known = self.holder is None or self.proved or self.by_hand
+                    raise DeviceError(e.get('code'), e.get('message') if known else 'no reason given', e.get('data'))
                 return reply.get('result')
         finally:
             self.waiting = None
@@ -440,15 +446,18 @@ class Device:
         if not ids:
             raise HolderFileError('this computer has no unlock secret for the device: do not enter a PIN on it')
         for hid in ids:
-            secret, nonce = holder.get(hid), os.urandom(32)
+            secret = holder.get(hid)
             if secret is None:
                 continue
-            try:
-                r = self.call('authority_prove', {'id': hid, 'nonce': nonce}, timeout)
-            except DeviceError as e:
-                if e.code == DAMAGED:
-                    raise
-                continue        # it does not know this one, or it says so
+            for _ in range(3):
+                nonce = os.urandom(32)
+                try:
+                    r = self.call('authority_prove', {'id': hid, 'nonce': nonce}, timeout)
+                    break
+                except DeviceError as e:
+                    r = None    # it does not know this one, or it says so
+                    if e.code != DAMAGED:       # on the way there, which happens
+                        break
             theirs, shown = (r.get('nonce'), r.get('proof')) if isinstance(r, dict) else (None, None)
             if isinstance(theirs, bytes) and len(theirs) == 32 and isinstance(shown, bytes) \
                     and hmac.compare_digest(shown, proof(secret, hid, nonce, theirs)):
@@ -692,6 +701,19 @@ class Device:
             raise DeviceError(0, 'bad password reply')
         return key
 
+    def get_lock_key(self, name: str, file: bytes, label: str, wallet: int = 0, old: bool = False, seeds: int = None) -> bytes:
+        """The key of one file that a program has locked (docs/LOCKS.md).  `old` and `seeds` as for a password."""
+        locks.file_hash(name, file, label)
+        if seeds is not None and not (isinstance(seeds, int) and 1 <= seeds <= P.SLOTS_MAX):
+            raise MessageError('invalid number of seeds')
+        r = self.call('authority_get_lock', dict(self._base(wallet), name=name, id=file, label=label,
+                                                 **({'old': True} if old else {}),
+                                                 **({'seeds': seeds} if seeds is not None else {})))
+        key = r.get('key') if isinstance(r, dict) else None
+        if not isinstance(key, bytes) or len(key) != 32:
+            raise DeviceError(0, 'bad reply for a file')
+        return key
+
     def new_passkey(self, site: str, exclude=(), wallet: int = 0):
         """(id, public key) of a new passkey for a site (docs/PASSKEYS.md).  The public key is None if one of the ids in
         `exclude` is this device's: the account has one, and no other was made."""
@@ -717,6 +739,61 @@ class Device:
         if not isinstance(r, dict) or not isinstance(r.get('id'), bytes) or len(r['id']) != passkeys.ID:
             raise DeviceError(0, 'bad passkey reply')
         return r
+
+    def get_plc_key(self, did: str, wallet: int = 0) -> str:
+        """This device's key for a public account (docs/PUBLIC.md), as the account's record writes it."""
+        if not plc.did_valid(did):
+            raise MessageError('invalid account number')
+        r = self.call('authority_get_plc_key', dict(self._base(wallet), did=did))
+        try:
+            return plc.did_key(r['pubkey'])
+        except (TypeError, KeyError, ValueError):
+            raise DeviceError(0, 'bad key reply') from None
+
+    def get_plc_keys(self, did: str, now: dict, wallet: int = 0) -> tuple:
+        """The same, and those keys in the record `now` that are this device's too, from seeds that were replaced since or from
+        before some were added: (key, [earlier ones])."""
+        if not plc.did_valid(did):
+            raise MessageError('invalid account number')
+        plc.check(now)
+        r = self.call('authority_get_plc_key', dict(self._base(wallet), did=did, **{'from': plc.encode(now)}))
+        try:
+            key, earlier = plc.did_key(r['pubkey']), r['earlier']
+            if not isinstance(earlier, list) or not all(isinstance(k, str) and k != key and k in plc.keys_of(now) for k in earlier):
+                raise ValueError('earlier')
+            return key, earlier
+        except (TypeError, KeyError, ValueError):
+            raise DeviceError(0, 'bad key reply') from None
+
+    def sign_plc(self, did: str, now: dict, new: dict, wallet: int = 0) -> dict:
+        """The operation `new`, signed by this device's key in `now`, which is the one before it.  The signature is checked
+        in the same way as an owner's: over this operation, by a key of `now`, and with our entropy in its nonce."""
+        if not plc.did_valid(did):
+            raise MessageError('invalid account number')
+        plc.check(now), plc.check(new)
+        raw, rho = plc.encode(new), os.urandom(32)
+        ident = hashlib.sha256(raw).digest()
+        r = self.call('authority_sign_plc', {**self._base(wallet), 'did': did, 'from': plc.encode(now), 'to': raw,
+                                             'ae_host_commitment': ecdsa_host_commit(rho)})
+        try:
+            if not isinstance(r, dict) or r.get('id') != ident:
+                raise DeviceError(0, 'device is signing something else')
+            pubkey, commitment = r.get('pubkey'), r.get('signer_commitment')
+            try:
+                known = plc.did_key(pubkey) in now['rotationKeys']
+                parse_compressed(commitment)
+            except (TypeError, ValueError):
+                raise DeviceError(0, 'bad commitment reply') from None
+            if not known:
+                raise DeviceError(0, 'device is signing with another key')
+            out = self.call('authority_signature', {'ae_host_entropy': rho})
+            sig = out.get('signature') if isinstance(out, dict) else None
+            if not isinstance(sig, bytes) or not ecdsa_host_verify(ident, pubkey, sig, rho, commitment):
+                raise DeviceError(0, 'device returned a bad signature')
+        except BaseException:
+            self._abort_exchange()
+            raise
+        return plc.signed(new, sig)
 
     def get_list(self, unless: bytes = None):
         """The sealed list of sites the device carries, and its hash: (hash, bytes), without the bytes if the hash is

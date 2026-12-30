@@ -1,9 +1,9 @@
-"""Minimal CBOR (RFC 8949) for the device RPC and for statements.
+"""Minimal CBOR (RFC 8949) for the messages to the device and its replies.
 
 encode() always writes the shortest form and definite lengths, and sorts
-map keys by their encoded bytes, so it produces the deterministic encoding
-statements require.  decode() is a general reader for RPC replies;
-statements are read by the strict reader in statement.py instead.
+map keys by their encoded bytes, so the same message always has the same
+bytes.  decode() is a general reader for the replies.  Statements are not
+CBOR but text (protocol.py).
 """
 
 
