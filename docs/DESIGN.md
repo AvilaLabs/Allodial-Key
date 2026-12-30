@@ -571,6 +571,7 @@ needs a signature in one piece. It's kept in 14 pieces of at most 1,248 bytes. T
 memory for all of them after you've approved and before it sends anything, and for its answers as
 well. If it can't get it, it says so and signs nothing. Only a device with a camera ever puts the
 whole signature together, when it answers by QR code, and that's part of what it takes first.
+The one-time secrets that signing leaves behind in memory are wiped before the signature is handed on.
 
 **Made twice.** Memory can flip a bit, and someone who has the device can make it do that, by
 lowering its voltage for a moment for example. That's dangerous while a signature of this kind is

@@ -148,6 +148,21 @@ static void hs_wipe(void* p, size_t len)
     }
 }
 
+// Whatever takes a secret calls this last.  What it called has left one-time secrets and parts of the key on the stack below, and
+// they'd stay there until something else happens to write over them.  What it called must not be inlined, since this can't reach
+// the frame of the one who calls it.  Signing goes about 3,700 bytes deep on an ESP32, by the compiler's own figures.
+#define HS_NOINLINE __attribute__((noinline))
+#ifdef ESP_PLATFORM
+#define HS_STACK 3840
+#else
+#define HS_STACK 8192
+#endif
+static HS_NOINLINE void hs_wipe_stack(void)
+{
+    uint8_t below[HS_STACK];
+    hs_wipe(below, sizeof(below));
+}
+
 static void hs_tagged_init(hs_sha_t* c, const char* tag)
 {
     uint8_t t[32];
@@ -288,7 +303,7 @@ static void hs_fault(uint8_t nodes[][N], const uint32_t leaf)
 #endif
 
 // A layer's tree: its root, and the authentication path for one leaf
-static void hs_layer_tree(const auth_hs_key_t* k, const hs_ctx_t* x, uint8_t layer, uint64_t tree, uint32_t leaf,
+static HS_NOINLINE void hs_layer_tree(const auth_hs_key_t* k, const hs_ctx_t* x, uint8_t layer, uint64_t tree, uint32_t leaf,
     uint8_t* auth, uint8_t root[N])
 {
     uint8_t nodes[LEAVES][N];
@@ -440,7 +455,7 @@ static void hs_fors_pk_from_sig(
 
 // -- keys and messages -------------------------------------------------------------
 
-static void hs_tagged16(const char* tag, const uint8_t* a, size_t al, const uint8_t* b, size_t bl, const uint8_t* c,
+static HS_NOINLINE void hs_tagged16(const char* tag, const uint8_t* a, size_t al, const uint8_t* b, size_t bl, const uint8_t* c,
     size_t cl, uint8_t* out, size_t outlen)
 {
     hs_sha_t s;
@@ -467,6 +482,7 @@ void auth_hs_key_from_seeds(
     hs_ctx_t x;
     memcpy(x.mid, key->mid, sizeof(x.mid));
     hs_layer_tree(key, &x, D - 1, 0, 0, NULL, key->root);
+    hs_wipe_stack();
 }
 
 void auth_hs_key(const uint8_t secret[32], auth_hs_key_t* key)
@@ -477,6 +493,7 @@ void auth_hs_key(const uint8_t secret[32], auth_hs_key_t* key)
     hs_tagged16("authority/v0/slh-dsa/pk-seed", secret, 32, NULL, 0, NULL, 0, seeds[2], N);
     auth_hs_key_from_seeds(seeds[0], seeds[1], seeds[2], key);
     hs_wipe(seeds, sizeof(seeds));
+    hs_wipe_stack();
 }
 
 void auth_hs_public(const auth_hs_key_t* key, uint8_t pk[AUTH_HS_PK_LEN])
@@ -490,6 +507,7 @@ void auth_hs_device_part(const auth_hs_key_t* key, const uint8_t* msg, size_t ms
 {
     hs_tagged16("authority/v0/slh-dsa/device-part", key->sk_prf, N, host_commitment, AUTH_HS_COMMITMENT_LEN, msg, msg_len,
         rdev, N);
+    hs_wipe_stack();
 }
 
 void auth_hs_randomizer(
@@ -525,6 +543,9 @@ void auth_hs_random(const auth_hs_key_t* key, const uint8_t random[N], const uin
     hs_sha_final(&s, full);
     memcpy(r, full, N);
     hs_wipe(pad, sizeof(pad));
+    hs_wipe(&s, sizeof(s));
+    hs_wipe(full, sizeof(full));
+    hs_wipe_stack();
 }
 
 // H_msg: the digest for the few-time layer, and the tree and the leaf at the bottom that sign it
@@ -704,7 +725,7 @@ static void hs_run(hs_job_t* j)
 }
 #endif
 
-static void hs_sign(const auth_hs_key_t* key, const bool pure, const uint8_t* msg, const size_t len, const uint8_t r[N],
+static HS_NOINLINE void hs_sign(const auth_hs_key_t* key, const bool pure, const uint8_t* msg, const size_t len, const uint8_t r[N],
     const auth_hs_sig_t* sig, const auth_hs_progress_t* progress)
 {
     hs_job_t j = { .key = key, .sig = sig, .progress = progress };
@@ -720,12 +741,14 @@ static void hs_sign(const auth_hs_key_t* key, const bool pure, const uint8_t* ms
 void auth_hs_sign(const auth_hs_key_t* key, const uint8_t* msg, const size_t len, const uint8_t r[N], const auth_hs_sig_t* sig)
 {
     hs_sign(key, true, msg, len, r, sig, NULL);
+    hs_wipe_stack();
 }
 
 void auth_hs_sign_internal(
     const auth_hs_key_t* key, const uint8_t* m, const size_t len, const uint8_t r[N], const auth_hs_sig_t* sig)
 {
     hs_sign(key, false, m, len, r, sig, NULL);
+    hs_wipe_stack();
 }
 
 static bool hs_verify(
@@ -777,6 +800,7 @@ bool auth_hs_sign_first(const auth_hs_key_t* key, const uint8_t pk[AUTH_HS_PK_LE
     const uint8_t r[N], const auth_hs_sig_t* sig, uint8_t digest[32], const auth_hs_progress_t* progress)
 {
     hs_sign(key, true, msg, len, r, sig, progress);
+    hs_wipe_stack();
     hs_digest(sig, digest);
     if (hs_verify(pk, true, msg, len, sig)) {
         return true;
@@ -791,6 +815,7 @@ bool auth_hs_sign_again(const auth_hs_key_t* key, const uint8_t* msg, const size
     uint8_t now[32];
     auth_hs_wipe(sig); // so that what was there can't pass for the second one
     hs_sign(key, true, msg, len, r, sig, progress);
+    hs_wipe_stack();
     hs_digest(sig, now);
     if (memcmp(now, digest, sizeof(now)) == 0) {
         return true;
@@ -842,4 +867,6 @@ bool auth_hs_verify_internal(
 #undef LEAVES
 #undef SPLIT
 #undef HS_HELPER_STACK
+#undef HS_STACK
+#undef HS_NOINLINE
 #undef hs_ROR

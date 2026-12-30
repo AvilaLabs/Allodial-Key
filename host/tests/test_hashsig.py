@@ -17,6 +17,7 @@ from tests.vectors import slh_dsa_from_nist as nist
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLI = os.path.join(HERE, '..', 'build', 'hashsig_cli')
+STACK = os.path.join(HERE, '..', 'build', 'stack_cli')
 
 KEY0 = bytes(range(32))
 RUN = 33 + 22           # the trees that are computed for one signature: 33 few-time ones, then one a layer
@@ -91,6 +92,14 @@ class Nist(unittest.TestCase):
 
     def verify(self, pk, m, sig):
         return hs.verify_internal(pk, m, sig)
+
+
+@unittest.skipUnless(os.path.exists(STACK), 'run tests/c/build.sh first')
+class Stack(unittest.TestCase):
+    def test_nothing_secret_stays_on_the_stack(self):
+        """After a key was made, a signature, and either part of its randomizer"""
+        r = subprocess.run([STACK], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.count(': no key, ')), (0, 4), r.stdout)
 
 
 @unittest.skipUnless(os.path.exists(CLI), 'run tests/c/build.sh first')
