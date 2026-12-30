@@ -382,6 +382,13 @@ class _Server(Server):
         with self.lock:
             self.waiting.pop(sock, None)
 
+    def linger(self, request):
+        """Only while it can still be ended for another one."""
+        with self.lock:
+            if request not in self.waiting:
+                return
+        super().linger(request)
+
     def process_request(self, request, address):
         with self.lock:
             if self.count >= HTTP_THREADS and self.waiting:

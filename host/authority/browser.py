@@ -6,10 +6,12 @@ import pathlib
 import socket
 import struct
 import sys
+import time
 import webbrowser
 from http.server import ThreadingHTTPServer
 from socketserver import TCPServer
 
+REST_MAX, REST_TIME = 1 << 21, 2       # bytes and seconds: of a request that was answered before all of it was read
 MOVE_ON = b'<!doctype html><title>Opening</title><meta http-equiv="refresh" content="0;url=%s">'
 
 
@@ -23,6 +25,25 @@ class Server(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+    def finish_request(self, request, client_address):
+        handler = self.RequestHandlerClass(request, client_address, self)
+        head = getattr(handler, 'headers', None)
+        if head is None or head.get('Content-Length', '0') != '0' or 'Transfer-Encoding' in head:
+            self.linger(request)
+
+    def linger(self, request):
+        """To close while something is still coming in resets the connection.  Whoever is sending then sees that fail, and may
+        never see the answer that says why it was refused.  So what is left is thrown away first, up to a limit."""
+        left, end = REST_MAX, time.monotonic() + REST_TIME
+        with contextlib.suppress(OSError):      # too slow, or gone
+            request.shutdown(socket.SHUT_WR)
+            while left > 0 and (wait := end - time.monotonic()) > 0:
+                request.settimeout(wait)
+                got = len(request.recv(min(left, 1 << 16)))
+                if not got:
+                    return
+                left -= got
 
 
 def another_user(client, port: int) -> bool:
