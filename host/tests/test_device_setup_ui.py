@@ -466,8 +466,7 @@ class SetupUi(unittest.TestCase):
 
     def test_replacing_the_first_seed_interrupted_between_its_two_writes(self):
         """Replacing seed 1 writes the seeds blob (which now holds the old seed 1) and then the main blob.  Power
-        lost between them leaves the old seed 1 as both the current and the old seed: it loads, it works, and the
-        old seed can be removed."""
+        lost between them leaves the key set as it was, with no old seed, and seed 1 can be replaced again."""
         self.set_up_two_of_three()
         before = nvs_parse(self.ui.libjade('get_nvs'))
         self.replace(1)
@@ -480,25 +479,16 @@ class SetupUi(unittest.TestCase):
         self.ui.call('logout')
         self.ui.libjade('set_nvs', bytes=torn)
         self.unlock()
-        self.assertEqual(self.keyset(), (3, 2, [], [1]))
-        self.assertEqual(self.slot_key(1), owner_key(0))
-        self.assertEqual(self.slot_key(1, old=True), owner_key(0))
-        self.assertEqual(self.slot_key(2), owner_key(1))
-        self.assertEqual(self.slot_key(3), owner_key(2))
-        # removable
-        self.to_options()
-        self.step('right')
-        self.step()
-        self.step()
-        self.step('right')
-        self.step()
-        self.step()
+        for _ in range(2):
+            self.assertEqual(self.keyset(), (3, 2, [], []))
+            self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], [owner_key(i) for i in (0, 1, 2)])
+            self.logout_and_unlock()
+        self.replace(1)
+        self.finish_replace()
         self.leave_options(after_action=True)
-        self.assertEqual(self.keyset(), (3, 2, [], []))
-        self.assertEqual(self.slot_key(1), owner_key(0))
-        self.logout_and_unlock()
-        self.assertEqual(self.keyset(), (3, 2, [], []))
-        self.assertEqual(self.slot_key(1), owner_key(0))
+        self.assertEqual(self.keyset(), (3, 2, [], [1]))
+        self.assertEqual(self.slot_key(1, old=True), owner_key(0))
+        self.assertNotIn(self.slot_key(1), [owner_key(i) for i in (0, 1, 2)])
 
     # -- adding seeds ----------------------------------------------------------------------------------------
 
