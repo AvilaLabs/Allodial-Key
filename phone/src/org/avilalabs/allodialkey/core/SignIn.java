@@ -84,6 +84,20 @@ public final class SignIn {
         }
     }
 
+    /** What belongs to that key but not to the curve (docs/DESIGN.md section 3), so nobody has it who only broke the curve. */
+    static byte[] secret(List<Branch> branches, String context) {
+        int[] path = Branch.words(TAG + "context", context);
+        byte[][] ends = new byte[2 * branches.size()][];
+        for (int i = 0; i < branches.size(); i++) {
+            Branch end = branches.get(i).at(path);
+            ends[2 * i] = end.key;
+            ends[2 * i + 1] = end.chain;
+        }
+        byte[] out = Bytes.tagged(TAG + "everyday-hash", ends);
+        Bytes.wipe(ends);
+        return out;
+    }
+
     /** The everyday key for a site or a program, from every seed's branch. */
     static byte[] key(List<Branch> branches, String context) {
         int[] path = Branch.words(TAG + "context", context);

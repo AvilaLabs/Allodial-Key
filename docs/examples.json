@@ -311,6 +311,84 @@
    }
   }
  ],
+ "everyday_secrets": [
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "identity": 0,
+   "generation": 0,
+   "context": "shop.example",
+   "secret": "fe07e04e93fe635871335f0e85ec2a2db29521f304cc835979564dbead286324"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "identity": 0,
+   "generation": 0,
+   "context": "program:allodial-suite",
+   "secret": "018f9c2bfab8835d8e3162e91c34b0eff35b9c1bcac8628428982a7921670a63"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "identity": 0,
+   "generation": 1,
+   "context": "shop.example",
+   "secret": "82692840e8fdc9337bdb92d6f9b4e53d2798821bac042f5e72a7a6d5c0edddc8"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+   ],
+   "identity": 0,
+   "generation": 1,
+   "context": "program:allodial-suite",
+   "secret": "7b4f03465fb8b7c85e1450cca98200baa84b65b916943e91fc01e82e1222ab6d"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "legal winner thank year wave sausage worth useful legal winner thank yellow"
+   ],
+   "identity": 0,
+   "generation": 0,
+   "context": "shop.example",
+   "secret": "d003aa6ee5d9a28a2ad7db6a47ea3167317133e2a55138e078f498f18e4d8857"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "legal winner thank year wave sausage worth useful legal winner thank yellow"
+   ],
+   "identity": 0,
+   "generation": 0,
+   "context": "program:allodial-suite",
+   "secret": "1ee6d43075c7248508076ee09aeb965b5a7d3747b9a6700eedf1f1fc533b0e4b"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "legal winner thank year wave sausage worth useful legal winner thank yellow"
+   ],
+   "identity": 0,
+   "generation": 1,
+   "context": "shop.example",
+   "secret": "e540bfaf3f3541884b143b1dc66540d9538d3b7e4d9d076111320d0c6938e820"
+  },
+  {
+   "words": [
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "legal winner thank year wave sausage worth useful legal winner thank yellow"
+   ],
+   "identity": 0,
+   "generation": 1,
+   "context": "program:allodial-suite",
+   "secret": "481961993428ccd55f7f025d2a3069377357c66a911c267d715858faba790268"
+  }
+ ],
  "passwords": [
   {
    "words": [

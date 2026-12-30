@@ -63,6 +63,11 @@ m / P' / w'                                wallet w
   kn)` modulo the curve order (refused if zero). That way a thief needs all of the seeds to sign in.
   The holder's software is given every everyday branch and combines them. With one seed the everyday
   key is `k1`.
+- **The everyday secret** is for what has to hold even if the curve is broken. It's 32 bytes,
+  `TH("authority/v0/everyday-hash", k1 || c1 || ... || kn || cn)`, where `c1` to `cn` are the chain
+  codes beside `k1` to `kn`. Somebody who breaks the curve gets a private key from a public one, but
+  a chain code isn't in anything public, so they can't make this. The key for encryption comes from
+  it ([PROTOCOL.md](PROTOCOL.md) section 12).
 
 The owner branch isn't hardened below `0'`. Your computer has to be able to work out owner public
 keys from the watch-only key, and that's only possible with non-hardened steps. The catch is that

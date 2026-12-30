@@ -34,6 +34,7 @@ REPLACE_TAG = 'authority/v0/replace'
 PROOF_TAG = 'authority/v0/everyday-proof'
 KEYSET_TAG = 'authority/v0/keyset'
 EVERYDAY_MULTI_TAG = 'authority/v0/everyday-multi'
+EVERYDAY_HASH_TAG = 'authority/v0/everyday-hash'
 SLOTS_MAX = 15            # an account holds 1 to 15 key pairs, one per seed, of which any m sign
 OWNER, EVERYDAY, HASH = 0, 1, 2   # HASH: owner hash-based keys, m/P'/w'/2'/c0'/c1'/c2'/c3'
 
@@ -281,6 +282,15 @@ def everyday_combine(seckeys) -> bytes:
 def everyday_seckey_from_branches(branches, context: str) -> bytes:
     """The everyday key for a context from one to 15 everyday branches [(chain code, private key)]."""
     return everyday_combine([everyday_seckey_from_branch(c, k, context) for c, k in branches])
+
+
+def everyday_secret(branches, context: str) -> bytes:
+    """What belongs to the everyday key but not to the curve: TH("authority/v0/everyday-hash", k1 || c1 || ... || kn || cn), the
+    private key and the chain code at the end of each seed's path.  Whoever breaks the curve gets a private key from the public
+    one, but no chain code: no public key tells anything about those."""
+    if not 1 <= len(branches) <= SLOTS_MAX:
+        raise ValueError(f'1 to {SLOTS_MAX} everyday keys')
+    return tagged_hash(EVERYDAY_HASH_TAG, b''.join(k + c for k, c in (everyday_leaf(*b, context) for b in branches)))
 
 
 def everyday_codes(branches, context: str) -> list:

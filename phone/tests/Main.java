@@ -106,6 +106,14 @@ public final class Main {
                 "everyday branch");
             n++;
         }
+        for (Object o : (List<?>) all.get("everyday_secrets")) {
+            Map<?, ?> d = (Map<?, ?>) o;
+            List<Branch> everyday = new ArrayList<>();
+            for (Object words : (List<?>) d.get("words"))
+                everyday.add(step(master((String) words), P, ((Long) d.get("identity")).intValue(), 1, ((Long) d.get("generation")).intValue()));
+            same(Bytes.hex(SignIn.secret(everyday, (String) d.get("context"))), d.get("secret"), "everyday secret");
+            n++;
+        }
         for (Object o : (List<?>) all.get("passwords")) {
             Map<?, ?> d = (Map<?, ?>) o;
             List<Branch> everyday = new ArrayList<>();

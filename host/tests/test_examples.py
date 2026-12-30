@@ -134,6 +134,12 @@ def signatures() -> dict:
     }
 
 
+def everyday_secret(words: list, generation: int, context: str) -> dict:
+    branches = [K.everyday_branch(K.bip39_seed(w), 0, generation) for w in words]
+    return {'words': words, 'identity': 0, 'generation': generation, 'context': context,
+            'secret': K.everyday_secret(branches, context).hex()}
+
+
 def encryption_key(words: list, generation: int, name: str) -> dict:
     """docs/PROTOCOL.md section 12, with fixed key pairs"""
     keys = N.keys_for(name, [(generation, [K.everyday_branch(K.bip39_seed(w), 0, generation) for w in words])])
@@ -207,6 +213,8 @@ def examples() -> dict:
         'accounts': [account([ABANDON], 1), account([ABANDON, LEGAL, ZOO], 2)],
         'signatures': signatures(),
         'everyday_proofs': [everyday_proofs([ABANDON], 1), everyday_proofs([ABANDON, LEGAL, ZOO], 2)],
+        'everyday_secrets': [everyday_secret(w, g, c) for w in ([ABANDON], [ABANDON, LEGAL]) for g in (0, 1)
+                             for c in (CONTEXT, 'program:allodial-suite')],
         'passwords': [password([ABANDON], 0, 0, CONTEXT, 0), password([ABANDON], 0, 0, CONTEXT, 1),
                       password([ABANDON], 0, 1, CONTEXT, 0), password([ABANDON], 1, 0, 'mail.example', 0),
                       password([ABANDON, LEGAL, ZOO], 0, 0, CONTEXT, 0)],
@@ -231,6 +239,21 @@ class Examples(unittest.TestCase):
 
     def test_this_code_agrees(self):
         self.assertEqual(examples(), self.file)
+
+    def test_everyday_secrets(self):
+        """By the words of docs/DESIGN.md section 3, step by step"""
+        for e in self.file['everyday_secrets']:
+            tag = hashlib.sha256(b'authority/v0/context').digest()
+            h, ends = hashlib.sha256(tag + tag + e['context'].encode()).digest(), b''
+            for words in e['words']:
+                path = [75698983, e['identity'], 1, e['generation'], *(int.from_bytes(h[i:i + 4], 'big') & 0x7fffffff for i in range(0, 16, 4))]
+                k, c = K.derive(K.bip39_seed(words), [i + 2**31 for i in path])
+                ends += k.to_bytes(32, 'big') + c
+            tag = hashlib.sha256(b'authority/v0/everyday-hash').digest()
+            self.assertEqual(hashlib.sha256(tag + tag + ends).hexdigest(), e['secret'])
+        self.assertEqual(len({e['secret'] for e in self.file['everyday_secrets']}), 8)
+        with self.assertRaises(ValueError):
+            K.everyday_secret([], CONTEXT)
 
     def test_the_signatures_verify(self):
         s = {k: bytes.fromhex(v) for k, v in self.file['signatures'].items()
