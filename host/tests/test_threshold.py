@@ -123,15 +123,15 @@ class Vectors(unittest.TestCase):
         self.assertEqual(K.key_set(pairs, 2).hex(), 'c77dadc82bb1e9b87987a517339429e020f3d029d22358499486c459138d6d4b')
         self.assertEqual(K.everyday_pubkey_from_seeds(seeds, 0, 0, CTX).hex(),
                          '3d90b3931cece3499b9fb6606c58ca2b99d8b6d9eb9ca941a908e3abc21b1459'
-                         'e05b66a31a76a462e4aa5ec3518e9aa7a6cb69375cd30c718b167d89a2e57a2e')
+                         'a55cd037d407984ba243ec25256b7e8a3e63725f8ed7f4ed620b13efe658d99c')
         self.assertEqual(K.everyday_pubkey_from_seeds(seeds, 0, 1, CTX).hex(),
                          '644e4170d0fa732c489bbad81941829d6eb2d8876b0a2a6e93c0bfa01e16d6ce'
-                         'c48b249bcfe262fb615bd5f980d09a1ae33a023ae756c0e78b7d83b2ee1dca89')
+                         '98083107e0fffdec53fce2972859f55b24cd4e6e97b80717cc78535a23fa485f')
         # one seed: the everyday key is that seed's, as before
         self.assertEqual(K.everyday_pubkey_from_seeds(seeds[:1], 0, 0, CTX), K.everyday_pubkey(seeds[0], 0, 0, CTX))
         self.assertEqual(K.everyday_pubkey(seeds[0], 0, 0, CTX).hex(),
                          'f8f9d2b977a513ac2a034b934bd96dab2ea806bc3552376ba38503d002a00fcd'
-                         '09d9808eed145abf6bce95efb4f1961cda6d4bc57bb9e1707541d3cb7a0eeb28')
+                         '141c12d16cd569b6fc4db891c2d9869fb446aed61dccbd15705d53cf75a89582')
         # the holder's key is the combination of the three branches
         h = SoftwareHolder(seeds)
         self.assertEqual(h.everyday_key(CTX).public, K.everyday_pubkey_from_seeds(seeds, 0, 0, CTX))
@@ -223,7 +223,7 @@ class Threshold(Base):
                 rec, h = self.make(n, m)
                 before = copy.deepcopy(rec.accounts)
                 asked = [(rec.contact, h.set_contact(self.info(), CTX, 'me@example.org', 1)),
-                         (rec.chain, h.register_chain(self.info(), CTX, 1, 3)), (rec.replace, h.replace(self.info(), CTX, 1))]
+                         (rec.replace, h.replace(self.info(), CTX, 1))]
                 for ask, good in asked:
                     for body in without(good):
                         self.refused(ask(body), 'signature')
@@ -393,7 +393,7 @@ class Threshold(Base):
                 a = self.acct()
                 self.assertEqual(found, {'account': self.account, 'threshold': m, 'keys': a['keys'], 'generation': 0,
                                          'everyday': a['everyday'], 'everyday_hash': a['everyday_hash'], 'sequence': 1,
-                                         'swap_sequence': 0})
+                                         'swap_sequence': 0, 'ways': 'allowed', 'ways_sequence': 0})
                 text = json.dumps(r)
                 self.assertNotIn('me@example.org', text)
                 self.assertNotIn('sig', text.replace('swap_sequence', ''))

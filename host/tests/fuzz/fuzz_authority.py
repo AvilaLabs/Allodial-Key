@@ -235,7 +235,7 @@ def mutants(rng, name, body, pool, n):
             elif r < .22:
                 other = rng.choice(keys)
                 m[k] = body[other]
-            elif k == 'address':
+            elif k in ('address', 'ways'):
                 m[k] = mutate_address(rng, v)
             elif isinstance(v, list) and v and all(isinstance(e, dict) for e in v) and rng.random() < .8:
                 m[k] = mutate_entries(rng, v, pool)
@@ -261,7 +261,7 @@ class RecScenario:
         if os.path.exists(self.path):
             os.remove(self.path)
         self.clock = [1000.0]
-        self.rec = Recognizer(CTX, store_path=self.path, now=lambda: self.clock[0])
+        self.rec = Recognizer(CTX, store_path=self.path, now=lambda: self.clock[0], trial_days=30)
         self.pool = {}
         self.n_mut = self.n_accepted_valid = 0
 
@@ -341,7 +341,7 @@ class RecScenario:
                                                                      '\\"\'<>{}%']), seq)
             self.fuzz_body('contact', body)
             self.commit('contact', body)
-            body = holder.set_ways(rec.info(), exp, True, 1)
+            body = holder.set_ways(rec.info(), exp, True, seq)
             self.fuzz_body('ways', body)
             self.commit('ways', body)
         # clock: a challenge older than the ttl must be refused
