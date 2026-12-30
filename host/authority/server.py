@@ -19,7 +19,7 @@ from . import transport
 from .browser import Server
 from .recognizer import Recognizer
 
-BODY_MAX = 1 << 20
+BODY_MAX = 1200 << 10      # the hash-based signatures of up to 15 seeds, twice for a move
 ANSWER_MAX = 1 << 18
 
 

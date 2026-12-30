@@ -39,7 +39,7 @@ from .upkeep import Upkeep
 
 SESSION_TTL = 900
 SESSIONS_MAX = 100
-BODY_MAX = 1 << 20
+BODY_MAX = 1200 << 10           # a move with the hash-based signatures of 15 seeds, twice
 CHUNK = 1 << 16
 HTTP_THREADS = 32
 STRAYS = 5 << 20                # bytes a day for the addresses that nobody asked for

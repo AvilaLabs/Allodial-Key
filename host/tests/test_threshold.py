@@ -16,13 +16,14 @@ import tempfile
 import threading
 import unittest
 
-from authority import cli, hashsig
+from authority import cli, hashsig, web
 from authority import keys as K
 from authority import protocol as P
 from authority.holder import HolderError, SoftwareHolder, NotSure
 from authority.recognizer import Recognizer
 from authority.secp import N, xonly_pubkey
 from authority.server import Client, make_server
+from inbox import server as inbox_server
 
 CTX = 'shop.example'
 CASES = [(1, 1), (2, 2), (3, 2), (5, 3)]       # (n seeds, m that sign)
@@ -1236,6 +1237,27 @@ class Http(unittest.TestCase):
         h.swap_applied(CTX, swap)
         self.assertEqual(c.post('replace', h.replace(c.info(), CTX, 1)), {'ok': True})
         self.assertTrue(c.post('signin', h.signin(c.info(), CTX))['ok'])
+
+    def test_the_largest_request(self):
+        """15 seeds that are all needed move to 15 others, with a hash-based signature from each of the 30."""
+        h = SoftwareHolder([new_seed() for _ in range(15)], threshold=15)
+        new = SoftwareHolder([new_seed() for _ in range(15)], threshold=15)
+        rec = Recognizer(CTX)
+        self.assertTrue(rec.signup(h.signup(rec.info(), CTX))['ok'])
+        body = h.move(rec.info(), CTX, new)
+        size = len(json.dumps(body))
+        self.assertGreater(size, 30 * 2 * hashsig.SIG_LEN)
+        self.assertLessEqual(size + 2 * hashsig.SIG_LEN + 100, inbox_server.BODY_MAX)       # room for one by the everyday key too
+        srv, site = web.make_site_server(context=CTX)
+        site.rec.accounts.update(copy.deepcopy(rec.accounts))
+        for srv in (srv, make_server(rec, 0)):
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+            c = Client(f'http://127.0.0.1:{srv.server_address[1]}')
+            changed = dict(body, new_sigs=[*body['new_sigs'][:-1], dict(body['new_sigs'][-1], hash_sig='00' * hashsig.SIG_LEN)])
+            self.assertEqual(c.post('move', changed), {'ok': False, 'error': 'bad owner signature'})
+            self.assertEqual(c.post('move', body), {'ok': True})
 
 
 class Persistence(Base):

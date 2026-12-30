@@ -346,6 +346,9 @@ Per account:
 | chain: generation, series, current value, position | yes: used values only |
 | the sign-up statement and its signatures | yes: proves the record as it was at sign-up (section 3) |
 
+The sign-up statement's signatures take about 34 kB for each seed that signed, written as text. If
+anyone can sign up at your site, limit how many accounts can be made in a day.
+
 Someone who steals all of it still can't sign anything or log in anywhere.
 
 
@@ -378,14 +381,14 @@ heard of the change would sign in there. It also means that the same seeds make 
 at a site, not one for each threshold. Other
 carriers (the passkey standard with secp256k1, for instance) can carry the same statements later.
 
-**What a body may be.** It's one JSON value as in RFC 8259, in UTF-8, and at most 1 MiB. A recognizer
-refuses it if a field is in an object twice, also when one of them is written with escapes. Python
-and JavaScript would take the last one and other programs the first, so two of them could read the
-same request differently. It also refuses `NaN` and the like, a byte order mark, half of a surrogate
-pair, more than 16 levels, more than 1,000 values or more than 64 fields in an object. Every number
-in the protocol is a whole one from 0 up, written with digits only. So `-0`, `1.0` and `1e3` aren't
-numbers here, and a field that needs one refuses them. Fields that the protocol doesn't know are
-ignored.
+**What a body may be.** It's one JSON value as in RFC 8259, in UTF-8, and at most 1,200 KiB. That's
+room for a move with 15 seeds on both sides that all have to sign. A recognizer refuses it if a
+field is in an object twice, also when one of them is written with escapes. Python and JavaScript
+would take the last one and other programs the first, so two of them could read the same request
+differently. It also refuses `NaN` and the like, a byte order mark, half of a surrogate pair, more
+than 16 levels, more than 1,000 values or more than 64 fields in an object. Every number in the
+protocol is a whole one from 0 up, written with digits only. So `-0`, `1.0` and `1e3` aren't numbers
+here, and a field that needs one refuses them. Fields that the protocol doesn't know are ignored.
 
 **The order.** In a sign-up and a sign-in the challenge is checked before anything else, and that
 uses it up, whatever is wrong with the rest. Then come the other fields, the account and the
@@ -499,8 +502,10 @@ the one the site gave the challenge to.
 refuses the everyday signature that `signin` brings, and nothing in this section carries a value of
 a hash chain. This is open.
 
-**Large answers.** Each owner signature is about 19 kB of the body. A site has to take a form of
-512 kB for `signup` and `contact`, or people with four seeds to sign with, or more, can't use them.
+**Large answers.** Each owner signature is about 34 kB of the body. A site has to take a form of 640
+KiB for `signup` and `contact`, or people whose sets need several signatures can't use them. Anyone
+can send you one, so put a limit on how much waits for its browser in step 4, all of them together.
+The reference stops at 64 MiB and drops the largest first.
 
 **Tor Browser.** You can't reach the local port from Tor Browser, because it sends even requests for
 your own computer through Tor, where they fail. The extension does work there (we tried it with 16.0.4

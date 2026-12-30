@@ -47,7 +47,7 @@ class Closing(unittest.TestCase):
 
     def test_the_rest_may_still_come(self):
         """The answer is there after the first lines, and the sender goes on all the same, as a browser does."""
-        size = (1 << 20) + 1
+        size = server.BODY_MAX + 1      # the largest of the three
         for name, (srv, path) in servers().items():
             with self.subTest(name):
                 c, answer = self.ask(self.start(srv), path, size, 100000)
