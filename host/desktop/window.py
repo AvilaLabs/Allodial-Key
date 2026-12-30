@@ -30,6 +30,7 @@ from .browsers import Browsers
 from .bundle import Bundle, BundleError
 from .hot_page import Hot
 from .inbox_page import Inbox
+from .otherways_page import OtherWays
 from .page import Worker, local_path, of_a_file, shown
 from .public_page import Accounts
 from .sites_page import Passwords
@@ -210,6 +211,8 @@ class Key(QObject, Worker):
         self._through_tor = bool(telling.load(home)['tor'])
         self.browsers = Browsers(self, home, store)
         self.hot = Hot(self, home, store)       # a seed on this computer, in the place of a device or moving to one
+        self.ways = OtherWays(self, home)
+        self.changed.connect(self.ways.changed)
 
     shown = Property(bool, lambda self: self._shown, notify=changed)
     working = Property(bool, lambda self: self._busy and (self._phase not in QUIET or self._next is not None) or
@@ -565,6 +568,14 @@ class Key(QObject, Worker):
         if not self._other_way():
             self._work(work, 'send')
 
+    def away(self, work, phase: str):
+        """Something that needs a site and not the device."""
+        if not self._other_way():
+            self._work(work, phase)
+
+    def store(self):
+        return self._store()
+
     @Slot(bool)
     def setTor(self, on: bool):
         if not self._busy:
@@ -852,7 +863,8 @@ def make_app(argv=()):
 def open_window(model: Setup, key: Key, passwords: Passwords, approvals: Approvals, inbox: Inbox, accounts: Accounts) -> QQmlApplicationEngine:
     engine = QQmlApplicationEngine()
     engine.setInitialProperties({'model': model, 'key': key, 'passwords': passwords, 'approvals': approvals,
-                                 'inbox': inbox, 'accounts': accounts, 'hot': key.hot, 'browsers': key.browsers})
+                                 'inbox': inbox, 'accounts': accounts, 'hot': key.hot, 'browsers': key.browsers,
+                                 'ways': key.ways})
     engine.load(QUrl.fromLocalFile(os.path.join(UI, 'Main.qml')))
     if not engine.rootObjects():
         raise SystemExit('the window could not be made')

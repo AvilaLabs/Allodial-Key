@@ -7,6 +7,7 @@ Item {
     id: page
     required property var key
     required property var browsers
+    required property var ways
     required property var hot
     required property var inbox
     required property bool listening      // whether sites can reach this app
@@ -114,7 +115,7 @@ Item {
                     Pill { plain: true; text: 'Cancel'; enabled: !page.working; onClicked: page.replacing = false }
                 }
             }
-            Places { key: page.key; Layout.fillWidth: true; Layout.topMargin: 18 }
+            Places { key: page.key; hot: page.hot; ways: page.ways; Layout.fillWidth: true; Layout.topMargin: 18 }
             RowLayout {
                 visible: page.key.due > 0
                 Layout.fillWidth: true

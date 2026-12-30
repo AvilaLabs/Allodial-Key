@@ -2,7 +2,7 @@
 // (hex "-" for none); one JSON object per line out:
 //   {"ctx_ok":..,"msg_ok":..,"pages":[[title, body], ...] or null (invalid or refused)}
 // kind: 0 share key, 1 sign, 2 replace, 3 watch-only, 4 everyday, 5 sign-up, 6 contact, 7 swap, 8 password, 9 move,
-// 10 new passkey, 11 use a passkey, 14 the key of a locked file (the message is its label)
+// 10 new passkey, 11 use a passkey, 14 the key of a locked file (the message is its label), 15 other ways in (a message: none)
 // slots/threshold: the key set (n, m); slot: the seed asked for or replaced a password or a file: how many it is made of; signers: slots that sign, comma-separated
 // ("-" for none); old: the slots whose old seed signs (or, for a share-key, whose old seed's key is shared), the same way;
 // for a move the slots that sign for the old keys
@@ -65,6 +65,7 @@ int main(void)
             .sequence = (uint32_t)n1,
             .address = (kind == 6 && strcmp(f[4], "-")) ? msg : NULL,
             .address_len = kind == 6 ? ml : 0,
+            .ways_none = kind == 15 && strcmp(f[4], "-"),
             .slots = f[6] ? (uint8_t)strtoul(f[6], NULL, 10) : 1,
             .threshold = f[7] ? (uint8_t)strtoul(f[7], NULL, 10) : 1,
             .slot = f[8] ? (uint8_t)strtoul(f[8], NULL, 10) : 1,
@@ -80,7 +81,7 @@ int main(void)
                                                 && (kind != 5 || ml == AUTH_CHALLENGE_LEN)
                                                 && (kind != 6 || !r.address || auth_address_valid(msg, ml)));
         printf("{\"ctx_ok\":%s,\"msg_ok\":%s,\"pages\":", cok ? "true" : "false", mok ? "true" : "false");
-        if ((kind <= 11 || (kind == 14 && auth_label_valid(msg, ml))) && wallet <= AUTH_INDEX_MAX && generation <= AUTH_INDEX_MAX && counters_ok && (!needs_ctx || cok)
+        if ((kind <= 11 || kind == 15 || (kind == 14 && auth_label_valid(msg, ml))) && wallet <= AUTH_INDEX_MAX && generation <= AUTH_INDEX_MAX && counters_ok && (!needs_ctx || cok)
             && (!needs_msg || mok)) {
             check_pages(&r, 1);
         } else {

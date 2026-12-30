@@ -41,21 +41,23 @@ typedef enum {
     AUTH_REQ_PLC_KEY, // this device's key for a public account
     AUTH_REQ_PLC, // changing the record of a public account
     AUTH_REQ_LOCK, // the key of one locked file
+    AUTH_REQ_WAYS, // owner signature that allows no other way in at context, or allows them again
 } auth_req_kind_t;
 
 typedef struct {
     auth_req_kind_t kind;
     uint32_t wallet;
     uint32_t generation; // REPLACE, EVERYDAY, SIGNUP, MOVE
-    const char* context; // SHARE_KEY, SIGN, REPLACE, SIGNUP, CONTACT, SWAP, MOVE; PASSWORD, PASSKEY_*: the site; PLC_*: the DID; LOCK: the program
+    const char* context; // SHARE_KEY, SIGN, REPLACE, SIGNUP, CONTACT, SWAP, MOVE, WAYS; PASSWORD, PASSKEY_*: the site; PLC_*: the DID; LOCK: the program
     size_t context_len;
     const char* message; // SIGN; LOCK: the label of the file
     size_t message_len;
-    const uint8_t* hash; // SIGN, REPLACE, SIGNUP, CONTACT, SWAP, MOVE: the signed hash; its first 8 hex digits are shown (NULL: zeros)
+    const uint8_t* hash; // SIGN, REPLACE, SIGNUP, CONTACT, SWAP, MOVE, WAYS: the signed hash; its first 8 hex digits are shown (NULL: zeros)
     const uint8_t* challenge; // SIGNUP: AUTH_CHALLENGE_LEN bytes, shown in full
-    uint32_t sequence; // CONTACT, SWAP, MOVE; PASSWORD: its number
+    uint32_t sequence; // CONTACT, SWAP, MOVE, WAYS; PASSWORD: its number
     const char* address; // CONTACT: NULL removes the contact address
     size_t address_len;
+    bool ways_none; // WAYS: no other way in, or else allowed again
     // The key set (docs/DESIGN.md).  With 'slots' (n) 1 or 0 these are not shown and a request reads as it
     // always has; with more, every request that signs says "m of n" and which seeds sign, SHARE_KEY and
     // WATCHONLY say which seed, EVERYDAY says it gives one branch per seed

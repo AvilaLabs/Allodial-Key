@@ -23,7 +23,7 @@ bool show_authority_request_activity(const auth_request_t* req);
 //
 //   authority_get_keyset     {}                            -> {slots, threshold, device_only: [slots], old: [slots],
 //                                                             marks: [8 bytes per slot], old_marks: [per old slot],
-//                                                             origins: a byte per slot, old_origins: per old slot}
+//                                                             origins: a byte per slot, old_origins: per old slot, checked: [slot, ...]}
 //   authority_get_pubkey     {wallet?, context, slot?, old?} -> {pubkey, hash_pubkey} of the seed in the slot
 //                                                             (old: of the slot's old seed)
 //   authority_get_watchonly  {wallet?, slot?}              -> {chain_code, pubkey}  (owner branch xpub)
@@ -52,12 +52,14 @@ bool show_authority_request_activity(const auth_request_t* req);
 //                                                              everyday_hash, hash_pubkey, ...}
 //   authority_contact        {wallet?, context, address, sequence, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id, ...}
+//   authority_ways           {wallet?, context, none, sequence, signers?, ae_host_commitment}
+//                                                          -> {signer_commitment, pubkey, id, ...}
 //   authority_swap           {wallet?, context, slot, sequence, signers?, ae_host_commitment}
 //                                                          -> {signer_commitment, pubkey, id, slot_keys, ...}
 //   authority_move           {wallet?, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}
 //                                                          -> {signing, keys, threshold, key_set, id, everyday_pubkey,
 //                                                              everyday_hash}
-//   then, after any of the last six:
+//   then, after any of the last seven:
 //   authority_signature      {ae_host_entropy}             -> {signature, hash_signature_parts}: the 64-byte BIP340
 //                                                             signature over id, and in how many parts the other one comes
 //                                                             (over QR also {hash_signature}, the whole of it)
@@ -302,6 +304,7 @@ typedef struct {
     // and where each comes from (origins.h)
     uint8_t now_origin[KEYCHAIN_SLOTS_MAX];
     uint8_t old_origin[KEYCHAIN_SLOTS_MAX];
+    bool checked[KEYCHAIN_SLOTS_MAX];
 } seed_marks_t;
 
 static bool get_seed_marks(seed_marks_t* const marks)
@@ -319,6 +322,9 @@ static bool get_seed_marks(seed_marks_t* const marks)
         memcpy(old ? marks->old[slot - 1] : marks->now[slot - 1], key, AUTH_MARK_LEN);
     }
     keychain_get_origins(marks->now_origin, marks->old_origin);
+    for (uint8_t slot = 1; slot <= KEYCHAIN_SLOTS_MAX; ++slot) {
+        marks->checked[slot - 1] = keychain_words_checked(slot);
+    }
     return true;
 }
 
@@ -357,12 +363,12 @@ static void add_origins(CborEncoder* const map, const char* const name, const se
 }
 
 // {slots, threshold, device_only: [slot, ...], old: [slot, ...], marks: [mark, ...], old_marks: [mark, ...],
-// origins: bytes, old_origins: bytes}: what the key set is, no whole key and nothing to approve
+// origins: bytes, old_origins: bytes, checked: [slot, ...]}: what the key set is, no whole key and nothing to approve
 void authority_keyset_reply(const void* ctx, CborEncoder* container)
 {
     JADE_ASSERT(ctx);
     CborEncoder map, arr;
-    CborError cberr = cbor_encoder_create_map(container, &map, 8);
+    CborError cberr = cbor_encoder_create_map(container, &map, 9);
     JADE_ASSERT(cberr == CborNoError);
     add_uint_to_map(&map, "slots", keychain_slot_count());
     add_uint_to_map(&map, "threshold", keychain_threshold());
@@ -402,6 +408,23 @@ void authority_keyset_reply(const void* ctx, CborEncoder* container)
     add_marks(&map, "old_marks", (const seed_marks_t*)ctx, true);
     add_origins(&map, "origins", (const seed_marks_t*)ctx, false);
     add_origins(&map, "old_origins", (const seed_marks_t*)ctx, true);
+    const bool* const checked = ((const seed_marks_t*)ctx)->checked;
+    uint8_t right = 0;
+    for (uint8_t slot = 1; slot <= keychain_slot_count(); ++slot) {
+        right += checked[slot - 1] ? 1 : 0;
+    }
+    cberr = cbor_encode_text_stringz(&map, "checked");
+    JADE_ASSERT(cberr == CborNoError);
+    cberr = cbor_encoder_create_array(&map, &arr, right);
+    JADE_ASSERT(cberr == CborNoError);
+    for (uint8_t slot = 1; slot <= keychain_slot_count(); ++slot) {
+        if (checked[slot - 1]) {
+            cberr = cbor_encode_uint(&arr, slot);
+            JADE_ASSERT(cberr == CborNoError);
+        }
+    }
+    cberr = cbor_encoder_close_container(&map, &arr);
+    JADE_ASSERT(cberr == CborNoError);
     cberr = cbor_encoder_close_container(container, &map);
     JADE_ASSERT(cberr == CborNoError);
 }
@@ -1908,6 +1931,60 @@ void authority_contact_process(void* process_ptr)
         .sequence = sequence,
         .address = remove ? NULL : address,
         .address_len = remove ? 0 : address_len };
+    request_signers(&req, &sg);
+    if (!approve(process, &req)) {
+        goto cleanup;
+    }
+    owner_signature(process, wallet, context, context_len, &sg, reply);
+
+cleanup:
+    free(statement);
+    free(reply);
+    return;
+}
+
+// Whether the site may let in anybody without these keys.  Off means that nobody can give the account back, and the
+// question says so
+void authority_ways_process(void* process_ptr)
+{
+    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
+    jade_process_t* process = process_ptr;
+    char* statement = NULL;
+    commit_reply_t* reply = NULL;
+
+    ASSERT_CURRENT_MESSAGE(process, "authority_ways");
+    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    GET_MSG_PARAMS(process);
+
+    uint32_t wallet, sequence;
+    char context[AUTH_CONTEXT_MAX_LEN + 1];
+    size_t context_len;
+    if (!get_indexes(process, &params, &wallet, NULL) || !get_context(process, &params, context, &context_len)
+        || !get_counter(process, &params, "sequence", &sequence)) {
+        goto cleanup;
+    }
+    bool none = false;
+    if (!rpc_get_bool("none", &params, &none)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid none");
+        goto cleanup;
+    }
+    signing_t sg;
+    if (!get_signing(process, &params, &sg)) {
+        goto cleanup;
+    }
+
+    reply = JADE_CALLOC(1, sizeof(*reply));
+    statement = JADE_MALLOC(AUTH_MESSAGE_MAX_LEN + 1);
+    const size_t statement_len = auth_ways_statement(statement, AUTH_MESSAGE_MAX_LEN + 1, none, sequence);
+    JADE_ASSERT(statement_len);
+    authority_message_hash(context, context_len, statement, statement_len, reply->id);
+    auth_request_t req = { .kind = AUTH_REQ_WAYS,
+        .wallet = wallet,
+        .context = context,
+        .context_len = context_len,
+        .hash = reply->id,
+        .sequence = sequence,
+        .ways_none = none };
     request_signers(&req, &sg);
     if (!approve(process, &req)) {
         goto cleanup;

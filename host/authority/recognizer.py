@@ -27,6 +27,7 @@ BODY_FIELDS = {
     'signin': ('account', 'challenge', 'sig', 'hash_sig'),      # or 'everyday' in the place of 'account'
     'replace': ('account', 'generation', 'everyday', 'everyday_hash', 'sigs', 'everyday_sig', 'everyday_hash_sig'),
     'contact': ('account', 'address', 'sequence', 'sigs'),
+    'ways': ('account', 'ways', 'sequence', 'sigs'),
     'swap': ('account', 'slot', 'curve', 'hash', 'sequence', 'sigs'),
     'move': ('account', 'keys', 'threshold', 'everyday', 'everyday_hash', 'generation', 'sequence', 'sigs', 'new_sigs', 'everyday_sig',
              'everyday_hash_sig'),
@@ -43,9 +44,15 @@ def _refuse(reason: str):
 
 
 class Recognizer:
-    def __init__(self, context: str, store_path: str = None, now=time.time):
+    def __init__(self, context: str, store_path: str = None, now=time.time, trial_days: int = None, notice=None):
+        """`trial_days`: the site lets people allow no other way in (docs/PROTOCOL.md section 5), and that is how long a key is on
+        trial at an account that had another way in before.  Such a site has to keep to it wherever it lets anybody in: ask
+        only_keys.  `notice(account, ways)` is called when that setting has changed."""
         if not context_valid(context):
             raise ValueError('invalid context')
+        if trial_days is not None and not P.ways_offered({'ways': trial_days}):
+            raise ValueError(f'a key is on trial for {P.WAYS_TRIAL_MIN} days at least')
+        self.trial_days, self.notice = trial_days, notice or (lambda account, ways: None)
         self.context = context
         self.store_path = store_path
         self.now = now
@@ -242,10 +249,13 @@ class Recognizer:
 
     def info(self) -> dict:
         with self.lock:
-            return {'context': self.context, 'challenge': self._issue()}
+            offers = {'ways': self.trial_days} if self.trial_days else {}
+            return {'context': self.context, 'challenge': self._issue(), **offers}
 
-    def signup(self, body):
-        return self._run('signup', self._signup, body)
+    def signup(self, body, had_another_way: bool = False):
+        """`had_another_way`: the person has an account here already, with a password say, and has just proved it once more.  The
+        key is on trial then."""
+        return self._run('signup', lambda b: self._signup(b, had_another_way), body)
 
     def _new_keys(self, body) -> tuple:
         """The key pairs and the threshold that a sign-up or a move brings."""
@@ -262,7 +272,7 @@ class Recognizer:
         if len({c for c, _ in pairs}) != len(pairs) or len({h for _, h in pairs}) != len(pairs):
             raise Refuse('the slots must hold different keys')
 
-    def _signup(self, body):
+    def _signup(self, body, had_another_way: bool):
         challenge = self._consume(body)     # first, and used up by that: without one nobody gets any further
         pairs, threshold = self._new_keys(body)
         everyday = self._everyday(body)
@@ -280,7 +290,8 @@ class Recognizer:
             'keys': acct['keys'], 'threshold': threshold, 'swap_sequence': 0, **self._named(everyday), 'generation': generation,
             'contact': None, 'sequence': 0,
             'signup': {'statement': statement, 'everyday_sig': proof[0].hex(), 'everyday_hash_sig': proof[1].hex(),
-                       'sigs': [{'slot': n, 'sig': g.hex(), 'hash_sig': hs.hex()} for n, g, hs in sigs]}}
+                       'sigs': [{'slot': n, 'sig': g.hex(), 'hash_sig': hs.hex()} for n, g, hs in sigs]},
+            **({'added': int(self.now())} if had_another_way else {})}
         self._save()
         return {'ok': True, 'account': account.hex()}
 
@@ -340,6 +351,53 @@ class Recognizer:
         acct['sequence'] = sequence
         self._save()
         return {'ok': True}
+
+    def ways(self, body):
+        r = self._run('ways', self._ways, body)
+        if r['ok']:
+            self.notice(body['account'], body['ways'])
+        return r
+
+    def _ways(self, body):
+        account, acct = self._account(body)
+        ways = body.get('ways')
+        sequence = P.int_field(body.get('sequence'), 0, SEQUENCE_MAX, 'sequence')
+        stored = acct.get('ways_sequence', 0)
+        if sequence <= stored:
+            raise Refuse('sequence must grow')
+        if sequence > stored + P.COUNTER_STEP:
+            raise Refuse(f'sequence must grow by at most {P.COUNTER_STEP}')
+        self._owner_message(acct, body, P.ways_statement(ways, sequence))
+        if ways == 'none' and not self.trial_days:
+            raise Refuse('this site has other ways in for every account')
+        if ways == 'none' and self._trial_ends(acct):
+            raise Refuse('this key is still on trial here, because the account had another way in before')
+        acct['ways'], acct['ways_sequence'] = ways, sequence
+        self._save()
+        return {'ok': True}
+
+    def _trial_ends(self, acct) -> int:
+        """When, in seconds since 1970, if the key is on trial now."""
+        ends = acct['added'] + (self.trial_days or P.WAYS_TRIAL_MIN) * 86400 if 'added' in acct else 0
+        return ends if ends > self.now() else 0
+
+    def only_keys(self, account: str) -> bool:
+        """Nobody may get into this account without its keys: with no password, no code, and no help from the site's people."""
+        with self.lock:
+            return self.accounts.get(account, {}).get('ways') == 'none'
+
+    def take_off(self, account: str) -> dict:
+        """The key of an account that had another way in before, while it is on trial.  The site has just asked for that other
+        way once more."""
+        with self.lock:
+            acct = self.accounts.get(account)
+            if acct is None:
+                return _refuse('unknown account')
+            if not self._trial_ends(acct):
+                return _refuse('only the owner keys can change this account')
+            del self.accounts[account]
+            self._save()
+            return {'ok': True}
 
     def swap(self, body):
         return self._run('swap', self._swap, body)
@@ -407,9 +465,12 @@ class Recognizer:
         found = []
         for account, a in self.accounts.items():
             if any(k['curve'] == curve for k in a['keys']):
+                ends = self._trial_ends(a) if self.trial_days else 0
                 found.append({'account': account, 'threshold': a['threshold'], 'keys': [dict(k) for k in a['keys']],
                               'generation': a['generation'], 'everyday': a['everyday'], 'everyday_hash': a['everyday_hash'],
-                              'sequence': a['sequence'], 'swap_sequence': a['swap_sequence']})
+                              'sequence': a['sequence'], 'swap_sequence': a['swap_sequence'],
+                              'ways': a.get('ways', 'allowed'), 'ways_sequence': a.get('ways_sequence', 0),
+                              **({'ways_from': ends} if ends else {})})
         return {'ok': True, 'accounts': found}
 
     def handle(self, name: str, body):

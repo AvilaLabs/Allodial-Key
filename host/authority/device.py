@@ -655,6 +655,16 @@ class Device:
         except (TypeError, KeyError, ValueError, AttributeError):
             raise DeviceError(0, 'bad key set reply') from None
 
+    def words_checked(self) -> bool:
+        """Whether the words of every seed that has a paper were typed back on the device since it was unlocked (Options, Device,
+        Check paper).  A seed that is only on the device has none, and a key set of such seeds can't be checked."""
+        r = self.call('authority_get_keyset', timeout=10)
+        try:
+            papers = set(range(1, r['slots'] + 1)) - set(r['device_only'])
+            return bool(papers) and papers <= set(r.get('checked', ()))
+        except (TypeError, KeyError):
+            raise DeviceError(0, 'bad key set reply') from None
+
     def key_set_info(self):
         """(slots n, threshold m, [device-only slots], [slots with an old seed]): the key set the device holds.
         No key, so the device shows nothing for it."""
@@ -1161,6 +1171,22 @@ class Device:
             raise MessageError('the device cannot show this request')
         params = dict(self._base(wallet), context=context, address=address, sequence=sequence)
         return self._out(self._owner_signature('authority_contact', params, lambda r: mh, expect_pubkey,
+                                               expect_hash_pubkey, slots, old=old)[1])
+
+    def ways(self, context: str, none: bool, sequence: int, wallet: int = 0, expect_pubkey: bytes = None,
+             expect_hash_pubkey: bytes = None, slots=ONE_SEED, old=()):
+        """Allow no other way into an account than its owner keys, or allow them again: signed as
+        `other ways in none sequence <n>` or `... allowed ...`."""
+        if not context_valid(context):
+            raise MessageError('invalid context')
+        if not (isinstance(sequence, int) and 0 <= sequence <= P.DEVICE_SEQUENCE_MAX):
+            raise MessageError('invalid sequence')
+        mh = message_hash(context, P.ways_statement(P.WAYS[0] if none else P.WAYS[1], sequence))
+        if screen.pages(screen.WAYS, wallet=wallet, context=context, none=none, sequence=sequence, hash32=mh,
+                        **self._shown(slots, old)) is None:
+            raise MessageError('the device cannot show this request')
+        params = dict(self._base(wallet), context=context, none=bool(none), sequence=sequence)
+        return self._out(self._owner_signature('authority_ways', params, lambda r: mh, expect_pubkey,
                                                expect_hash_pubkey, slots, old=old)[1])
 
     def swap(self, context: str, slot: int, curve: bytes, hash_pk: bytes, sequence: int, wallet: int = 0,

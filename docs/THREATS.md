@@ -147,6 +147,12 @@ and the app only sends it to that site. Passkeys work the same way. Passwords do
 still be tricked into giving one to the wrong site. With both of them, if the site resets accounts
 by email, someone who gets into your email can get in anyway.
 
+You can tell a site to allow no way in but your keys, if it offers that
+([PROTOCOL.md](PROTOCOL.md) section 5). Then a stolen password or a taken email address is no longer
+enough. But if you lose your words, the site can't help you either, and you have only its word that it
+keeps to this. If you add your key to an account that had a password, whoever knows that password can
+take the key off again for the first 30 days. So change the password first if you aren't sure of it.
+
 There's a problem with sign-in links that we haven't solved. The link sends your browser to the app,
 at an address on your computer that's always the same. If you share the computer, somebody else's
 program could be waiting there and get the request. It can't sign it, but it can see where you're

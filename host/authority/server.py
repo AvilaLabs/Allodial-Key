@@ -99,9 +99,10 @@ def main(argv=None):
     p.add_argument('--context', required=True)
     p.add_argument('--port', type=int, default=8080)
     p.add_argument('--store')
+    p.add_argument('--trial', type=int, metavar='DAYS', help='let people allow no other way in; an added key is on trial that long (30 at least)')
     a = p.parse_args(argv)
     try:
-        rec = Recognizer(a.context, a.store)
+        rec = Recognizer(a.context, a.store, trial_days=a.trial)
     except (ValueError, OSError) as e:
         raise SystemExit(f'refused: {e}')
     srv = make_server(rec, a.port)

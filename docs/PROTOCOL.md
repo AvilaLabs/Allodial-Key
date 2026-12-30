@@ -68,8 +68,8 @@ Version 0 is for testing. It can still change, until something real depends on i
 - **Statement:** a message by the message rules (printable ASCII, 1 to 512 characters, no space at
   either end, no two together), signed as `TH("authority/v0/message", len(context) || context ||
   statement)`.
-- **Statements the protocol defines** begin with `sign up `, `sign in `, `contact `, `swap ` or
-  `move `. `chain ` is kept for the protocol too, though nothing uses it now. The device signs a
+- **Statements the protocol defines** begin with `sign up `, `sign in `, `contact `, `other ways in `,
+  `swap ` or `move `. `chain ` is kept for the protocol too, though nothing uses it now. The device signs a
   statement only through its own request for it (sections 3 and 5), and refuses any other message
   that begins with one of these (or is exactly one of these words).
 - **Proof by the everyday key:** whoever brings a new everyday key to a recognizer has to have it. In
@@ -172,6 +172,43 @@ sent to them.
 
 The device composes it from the address and the number (`authority_contact`) and shows "Set contact
 address at <context> to <address>" (or "Remove contact address") and "Sequence #n".
+
+### Allow no other way in
+
+    other ways in none sequence <n>
+    other ways in allowed sequence <n>
+
+The first tells the site that only your keys open this account from now on. The second takes that
+back. They have a counter of their own, and one is accepted only if `n` is greater than the stored
+one and at most 1024 more. An account that never had this statement allows other ways, and so does
+every new one. A replacement, a swap and a move leave the setting as it is.
+
+The device composes it (`authority_ways`). For the first one it shows "Allow no other way in at
+<context>" and "If you lose your seed words, this account is gone. The site can't give it back.", and
+for the second "Allow other ways in again at <context>". Both show "Sequence #n". The everyday key
+can't sign either of them.
+
+From the moment it accepts `none`, a site
+
+- takes no password, no code by email or phone, no passkey and no sign-in through another company
+  for this account,
+- ends every session that was begun in one of those ways,
+- resets nothing, also if somebody asks its support or shows papers,
+- still sends notices to the contact address, but never a link that lets anybody in.
+
+It sends a notice at each change of this setting, `none` as well as `allowed`.
+
+**Nobody can force a site to keep to that.** It runs its own computers and can let in whomever it
+likes. What you have is a statement you signed and the site accepted, and nothing more.
+
+A site that does this gives a number `ways` in `info`. It's how many days an added key is on trial
+(section 9), and it's at least 30. If there's no such number, or a smaller one, the app says that
+this site doesn't offer it and asks the device for nothing.
+
+Before you turn it on, the app has you show that you have your words. With a device you type them on
+it, under "Check paper", and with a seed on the computer you type them into the app. The app
+remembers that for the rest of the day, for that seed only and only in memory, so it's gone when you
+close the app.
 
 ### Swap a seed
 
@@ -359,6 +396,8 @@ Per account:
 | swap sequence | yes |
 | everyday key (both halves), generation, everyday keys before it | yes |
 | contact address, sequence | the address is the holder's choice to share |
+| other ways in: `none` or `allowed`, sequence | yes |
+| when the key was added, if the account had another way in before | yes |
 | the sign-up statement and its signatures | yes: proves the record as it was at sign-up (section 3) |
 
 The sign-up statement's signatures take about 34 kB for each seed that signed, written as text. If
@@ -373,11 +412,12 @@ Version 0 runs over HTTP with JSON bodies, hex for bytes, under `/authority/v0/`
 
 | Request | Body | Reply |
 |---|---|---|
-| `GET info` | | `{context, challenge}` |
+| `GET info` | | `{context, challenge, ways}`, `ways` only if the site offers it (section 5) |
 | `POST signup` | `{keys, threshold, everyday, everyday_hash, generation, challenge, sigs, everyday_sig, everyday_hash_sig}` | `{ok, account}` |
 | `POST signin` | `{everyday, challenge, sig, hash_sig}` or `{account, challenge, sig, hash_sig}` | `{ok, account, generation}` |
 | `POST replace` | `{account, generation, everyday, everyday_hash, sigs, everyday_sig, everyday_hash_sig}` | `{ok}` |
 | `POST contact` | `{account, address, sequence, sigs}` | `{ok}` |
+| `POST ways` | `{account, ways, sequence, sigs}` | `{ok}` |
 | `POST swap` | `{account, slot, curve, hash, sequence, sigs}` | `{ok}` |
 | `POST move` | `{account, keys, threshold, everyday, everyday_hash, generation, sequence, sigs, new_sigs, everyday_sig, everyday_hash_sig}` | `{ok}` |
 | `POST find` | `{curve}` | `{ok, accounts}` |
@@ -394,6 +434,10 @@ stole one could open an account with it, and a phone that hadn't heard of the ch
 there. It also means that the same seeds make one account at a site, not one for each threshold.
 Other carriers (the passkey standard with secp256k1, for instance) can carry the same statements
 later.
+
+`ways` in the body is the text `none` or `allowed`. `find` gives `ways` and `ways_sequence` for each
+account, and `ways_from`, the time in seconds since 1970 from which `none` is accepted, as long as
+that time hasn't come. The app shows it as a date.
 
 **What a body may be.** It's one JSON value as in RFC 8259, in UTF-8, and at most 1,200 KiB. That's
 room for a move with 15 seeds on both sides that all have to sign. A recognizer refuses it if a
@@ -484,6 +528,38 @@ the owner's signatures and needs nothing else. There is no challenge in them and
 out, so you can sign them in one go and send them later, through any network. If you send them all
 at once, sites that compare notes can link your accounts by the time and the address. If the answer
 to one is lost, `find` tells you whether the site took it.
+
+**Adding the key to an account that's there already.** You have an account with a password, say, and
+want to use your key for it.
+
+1. You're signed in and choose to add your key. The site asks for the old proof again right then,
+   the password and the second step if there is one. If it signs people in with codes by email, it
+   sends a new one. Being signed in isn't enough.
+2. It makes the challenge for a `signup`, good for five minutes, and ties it to the cookie of this
+   browser, to this account and to that proof.
+3. The app signs up as in section 3. Nothing is different for it or for the device.
+4. The site checks everything as at a sign-up. It stores the keys with the account that's there, and
+   only if that account has none yet. From then on only the owner keys change them.
+
+Somebody who took over your session but doesn't have your password can't do step 1. Somebody who has
+your password can, just as they could change the password today. So the key is on trial for 30 days.
+A site can make that longer but not shorter.
+
+- The site sends a notice at once, to the address the account had before. During the trial it goes
+  on sending notices there, also if the new key sets another contact address.
+- Whoever gives the old proof can take the key off again. The site ends the sessions that were begun
+  with it and sends a notice.
+- The site refuses `other ways in none` until the trial is over. Otherwise a thief who has your
+  password could shut you out for good within a minute.
+
+After the trial the old proof can't take the key off any more. So if a thief adds a key and nobody
+reads the notices for 30 days, they can keep the account.
+
+This also means that anyone who knows your password can take your own key off during that time. **If
+somebody may know your password, change it before you add the key.** The app says so on that page,
+and shows the date from which you can allow no other way in.
+
+An account that began with the key has no trial. It can have `none` on the first day.
 
 **With the extension.** The browser extension of [PASSWORDS.md](PASSWORDS.md) section 6 does the
 same without the local port, and without the app being open. After a click on its button it reads

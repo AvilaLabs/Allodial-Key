@@ -138,6 +138,10 @@ class Holder:
         """[(slot, sig, hash_sig)]"""
         return self._owner_sign(context, slots, P.contact_statement(address, sequence))
 
+    def _ways_signed(self, context: str, none: bool, sequence: int, slots):
+        """[(slot, sig, hash_sig)]"""
+        return self._owner_sign(context, slots, P.ways_statement(P.WAYS[0] if none else P.WAYS[1], sequence))
+
     def _text_signed(self, context: str, message: str, slots):
         """[(slot, sig, hash_sig)] over a message that is not one of the protocol's"""
         return self._owner_sign(context, slots, message)
@@ -300,6 +304,17 @@ class Holder:
             raise HolderError(f'the device signs sequences up to {P.DEVICE_SEQUENCE_MAX}')
         sigs = self._contact_signed(context, address, sequence, self._signers(context))
         return {'account': self._account_id(context), 'address': address, 'sequence': sequence,
+                'sigs': self._sigs(sigs)}
+
+    def set_ways(self, info, expect: str, none: bool, sequence: int) -> dict:
+        """Allow no other way into the account than these seeds, or allow them again (docs/PROTOCOL.md section 5)."""
+        context = self._check_context(info, expect)
+        if none and not P.ways_offered(info):
+            raise HolderError('this site does not offer that')
+        if not 0 <= sequence <= P.DEVICE_SEQUENCE_MAX:
+            raise HolderError(f'the device signs sequences up to {P.DEVICE_SEQUENCE_MAX}')
+        sigs = self._ways_signed(context, none, sequence, self._signers(context))
+        return {'account': self._account_id(context), 'ways': P.WAYS[0] if none else P.WAYS[1], 'sequence': sequence,
                 'sigs': self._sigs(sigs)}
 
     def approve(self, info, expect: str, message: str) -> dict:
@@ -923,6 +938,12 @@ class DeviceHolder(Holder):
         def call(sl, ec, eh, old):
             return self._each(sl, self.device.contact(context, address, sequence, self.wallet, expect_pubkey=ec,
                                                       expect_hash_pubkey=eh, slots=sl, old=old))
+        return self._on(context, slots, call)
+
+    def _ways_signed(self, context, none, sequence, slots):
+        def call(sl, ec, eh, old):
+            return self._each(sl, self.device.ways(context, none, sequence, self.wallet, expect_pubkey=ec,
+                                                   expect_hash_pubkey=eh, slots=sl, old=old))
         return self._on(context, slots, call)
 
     def _text_signed(self, context, message, slots):

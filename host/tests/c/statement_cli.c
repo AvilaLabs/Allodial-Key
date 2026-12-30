@@ -4,6 +4,7 @@
 //   swap <slot> <curve hex> <hash hex> <sequence>
 //   move <key set hex> <key set hex> <everyday hex> <generation> <sequence>
 //   contact <address hex or -> <sequence>          ("-": remove the contact address)
+//   ways <none|allowed> <sequence>
 //   start <message hex>
 // One JSON line out: {"text": "..."} (null if the device refuses the inputs) or {"start": true|false}.
 #include "common.h"
@@ -49,6 +50,8 @@ int main(void)
             const int remove = !strcmp(f[1], "-");
             const size_t al = remove ? 0 : unhex(f[1], strlen(f[1]), a, sizeof(a));
             n = auth_contact_statement(out, sizeof(out), remove ? NULL : a, al, (uint32_t)strtoul(f[2], NULL, 10));
+        } else if (!strcmp(f[0], "ways")) {
+            n = auth_ways_statement(out, sizeof(out), !strcmp(f[1], "none"), (uint32_t)strtoul(f[2], NULL, 10));
         } else {
             abort();
         }

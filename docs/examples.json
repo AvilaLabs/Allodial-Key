@@ -188,6 +188,10 @@
      "text": "contact me@mail.example sequence 1",
      "hash": "7764e14f9ec0b2237b40f505bbf0a7cd884a70eeef4914d94a429cb126754dd5"
     },
+    "other_ways": {
+     "text": "other ways in none sequence 1",
+     "hash": "aeb4f33e92ff7ca2b53da97a43b3b5c70c5fa3070d1ac66046d89c9c278076d3"
+    },
     "swap": {
      "text": "swap slot 1 curve 9010efa4bd4b895a833584a85f022daccf3ebb98db627ab4100aa78a5fabeff9 hash 63b9541e78083324d5a4c34ef275347ae0f322ed278dfb94b2310966309d533d sequence 1",
      "hash": "778abb23589b360be2efb6723331a936d9319c1b4328d5455adb5fb067dd3f5b"
@@ -224,6 +228,10 @@
     "contact": {
      "text": "contact me@mail.example sequence 1",
      "hash": "7764e14f9ec0b2237b40f505bbf0a7cd884a70eeef4914d94a429cb126754dd5"
+    },
+    "other_ways": {
+     "text": "other ways in none sequence 1",
+     "hash": "aeb4f33e92ff7ca2b53da97a43b3b5c70c5fa3070d1ac66046d89c9c278076d3"
     },
     "swap": {
      "text": "swap slot 1 curve b9b09f67455f2093dd9a2b0cb93283cbeac4dc9ab6a469f2a459919e782d69dc hash c98ba10b1959f582111430733d530c149328ea946cd056b98fe9f29eca007911 sequence 1",

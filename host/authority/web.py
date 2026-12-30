@@ -9,8 +9,11 @@ challenge from Recognizer.info() and a return URL on this origin; the app
 answers with a POST of the protocol body to /authority/v0/return/<action>.
 
 The holder's program also replaces keys here, with no browser: GET info, POST
-replace, POST swap and POST move of docs/PROTOCOL.md section 8, each carrying the owner's
+replace, POST swap, POST move and POST ways of docs/PROTOCOL.md section 8, each carrying the owner's
 own signatures, and POST find, which needs none.
+
+With --passwords people can have an account with a password here first and add their key to it later
+(authority/older.py).  That is for trying it and for the tests.
 
 The site's context is its host as the browser sees it, so it must be the
 host[:port] of the address people use.  The return address is the one the
@@ -234,18 +237,21 @@ class Site:
             t = self.tokens.pop(token, None)
         return t if t and t['expires'] >= self.now() else None
 
-    def authorize_url(self, action: str, pre: str, extra: dict = None) -> str:
-        """The link to the holder app for `action`, with a fresh challenge issued to the browser holding `pre`."""
+    def authorize_url(self, action: str, pre: str, extra: dict = None, issued=None) -> str:
+        """The link to the holder app for `action`, with a fresh challenge issued to the browser holding `pre`.  `issued` is
+        told which one, before anybody has it."""
         ret = self.base + RETURN_PREFIX + action
         challenge = self.rec.info()['challenge']
         self.bind(challenge, pre)
+        if issued:
+            issued(challenge)
         q = {'context': self.rec.context, 'challenge': challenge, 'action': action, 'return': ret}
         q.update(extra or {})
         return f'{self.app_url}/authorize?' + urllib.parse.urlencode(q)
 
-    def links(self, action: str, pre: str, text: str) -> str:
+    def links(self, action: str, pre: str, text: str, issued=None) -> str:
         """The link for the app on this computer, and the same one for the app on a phone"""
-        link = self.authorize_url(action, pre)
+        link = self.authorize_url(action, pre, issued=issued)
         phone = PHONE_APP + link[len(self.app_url):]
         return (f'<p><a href="{html.escape(link, quote=True)}">{text} with your key</a></p>'
                 f'<p><a href="{html.escape(phone, quote=True)}">{text} with the app on this phone</a></p>')
@@ -331,6 +337,7 @@ class _Handler(BaseHTTPRequestHandler):
                 f'<h1>Your account</h1><p>Account <code>{short(account)}</code></p>'
                 f'<p>Everyday key generation {acct["generation"]}</p>'
                 f'<p>Contact address: {e(acct["contact"] or "none")}</p>'
+                + (f'<p>Other ways in: {acct.get("ways", "allowed")}</p>' if site.rec.trial_days else '') +
                 f'<form method="post" action="/contact"><label>Contact address '
                 f'<input name="address" value="{e(acct["contact"] or "", quote=True)}"></label> '
                 f'<button>Set contact address</button></form>'
@@ -363,7 +370,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlsplit(self.path)
-        if u.path in [P.PATH + r for r in ('replace', 'swap', 'move', 'find')]:
+        if u.path in [P.PATH + r for r in ('replace', 'swap', 'move', 'ways', 'find')]:
             return self._owner(u.path[len(P.PATH):])
         form = self._form(SIGNUP_BODY_MAX if u.path in (RETURN_PREFIX + 'signup', RETURN_PREFIX + 'contact') else BODY_MAX)
         if form is None:
@@ -403,6 +410,9 @@ class _Handler(BaseHTTPRequestHandler):
             return self._message(400, 'Refused', 'no answer from your key')
         self._redirect('/complete?token=' + self.site.park(action, body, None, len(text)))
 
+    def _signed_up(self, body: dict) -> dict:
+        return self.site.rec.signup(body)
+
     def _complete(self, parked):
         site = self.site
         if parked is None:
@@ -421,7 +431,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not r['ok']:
                 return self._message(400, 'Refused', r['error'])
             return self._redirect('/account')
-        r = site.rec.signup(body) if action == 'signup' else site.rec.signin(body)
+        r = self._signed_up(body) if action == 'signup' else site.rec.signin(body)
         if not r['ok']:
             links, h = '', {}
             if r['error'] == 'unknown account' and action == 'signin':
@@ -434,12 +444,12 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def make_site_server(app_url: str = f'http://127.0.0.1:{PORT}', port: int = 0, context: str = None,
-                     store: str = None, now=time.time):
+                     store: str = None, now=time.time, trial_days: int = None, handler=_Handler):
     """(server, site).  The context defaults to 127.0.0.1:<the port bound>."""
-    handler = type('Handler', (_Handler,), {})
+    handler = type('Handler', (handler,), {})
     srv = Server(('127.0.0.1', port), handler)
     context = context or f'127.0.0.1:{srv.server_address[1]}'
-    site = Site(Recognizer(context, store, now), f'{scheme_for(context)}://{context}', app_url, now)
+    site = Site(Recognizer(context, store, now, trial_days), f'{scheme_for(context)}://{context}', app_url, now)
     handler.site = site
     return srv, site
 
@@ -451,9 +461,15 @@ def main(argv=None):
     p.add_argument('--port', type=int, default=8080)
     p.add_argument('--app-url', default=f'http://127.0.0.1:{PORT}')
     p.add_argument('--store')
+    p.add_argument('--trial', type=int, metavar='DAYS', help='let people allow no other way in; an added key is on trial that long (30 at least)')
+    p.add_argument('--passwords', action='store_true', help='also have accounts with a password, for trying how a key is added')
     a = p.parse_args(argv)
     try:
-        srv, site = make_site_server(a.app_url, a.port, a.context, a.store)
+        if a.passwords:
+            from .older import make_older_server
+            srv, site = make_older_server(a.app_url, a.port, a.context, a.trial or P.WAYS_TRIAL_MIN)
+        else:
+            srv, site = make_site_server(a.app_url, a.port, a.context, a.store, trial_days=a.trial)
     except (ValueError, OSError) as e:
         raise SystemExit(f'refused: {e}')
     print(f'{a.context} on http://127.0.0.1:{srv.server_address[1]}/', file=sys.stderr)

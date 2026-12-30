@@ -126,7 +126,7 @@ def ok_message(v):
     if not (isinstance(v, str) and 1 <= len(v) <= 512):
         return False
     return (all(0x20 <= ord(c) <= 0x7e for c in v) and v[0] != ' ' and v[-1] != ' ' and '  ' not in v
-            and not any(v == w or v.startswith(w + ' ') for w in ('sign up', 'sign in', 'contact', 'chain', 'swap', 'move')))
+            and not any(v == w or v.startswith(w + ' ') for w in ('sign up', 'sign in', 'contact', 'chain', 'swap', 'move', 'other ways in')))
 
 
 def ok_bytes(v, n):
@@ -957,10 +957,10 @@ class Fuzzer:
         """Only that the device lives and answers."""
         r = self.rng
         full = {'wallet': 0, 'context': 'a.example', 'generation': 1, 'challenge': bytes(16),
-                'address': 'me@mail.example', 'sequence': 1, 'slot': 1, 'old_key_set': bytes(32), 'signers': r.choice([[1], [1, 1], [0], [2], [1, 2], list(range(300))]),
+                'address': 'me@mail.example', 'none': r.random() < 0.5, 'sequence': 1, 'slot': 1, 'old_key_set': bytes(32), 'signers': r.choice([[1], [1, 1], [0], [2], [1, 2], list(range(300))]),
                 'slots': r.choice([[1], [1], [1, 1], [2], list(range(300))]), 'old_slots': r.choice([[], [1], [1, 1], [16], list(range(300))]),
                 'ae_host_commitment': r.choice([ae_host_commit(bytes(32)), [ae_host_commit(bytes(32))] * r.choice([1, 2, 20])]), 'part': 0}
-        method = r.choice(['authority_signup', 'authority_contact', 'authority_swap', 'authority_move', 'authority_get_keyset',
+        method = r.choice(['authority_signup', 'authority_contact', 'authority_ways', 'authority_swap', 'authority_move', 'authority_get_keyset',
                            'authority_get_watchonly', 'authority_sign', 'authority_replace', 'authority_get_list'])
         if r.random() < 0.5:
             full.pop('signers')

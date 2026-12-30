@@ -74,6 +74,7 @@ def account(words: list, threshold: int) -> dict:
         'sign_up': P.signup_statement(name, everyday, 0, CHALLENGE),
         'sign_in': P.signin_statement(CHALLENGE),
         'contact': P.contact_statement('me@mail.example', 1),
+        'other_ways': P.ways_statement('none', 1),
         'swap': P.swap_statement(1, *pairs[-1], 1),
     }
     return {

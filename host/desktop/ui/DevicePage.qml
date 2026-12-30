@@ -8,6 +8,7 @@ Item {
     id: page
     required property var key
     required property var browsers
+    required property var ways
     required property var hot           // the seed on this computer, if there is one that moves to the device
     required property bool listening      // whether sites can reach this app
     signal setUp()
@@ -366,7 +367,7 @@ Item {
                     }
 
                     // -- what a replaced key leaves to do
-                    Places { key: page.key; moving: page.hot.moving; Layout.fillWidth: true; Layout.topMargin: 18 }
+                    Places { key: page.key; hot: page.hot; ways: page.ways; moving: page.hot.moving; Layout.fillWidth: true; Layout.topMargin: 18 }
                     RowLayout {
                         visible: page.key.due > 0
                         Layout.fillWidth: true

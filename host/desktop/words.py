@@ -310,6 +310,27 @@ LOOKED = {
     'told': 'This site has your newest key now. The old one doesn\'t open anything there any more.'}
 LOOK_SHOWS = 'Look for an earlier key at'
 LOOK_NO_ANSWER = "{} didn't answer, or not in a way this app understands. So it isn't known whether it has your old key."
+WAYS = ("A site may also let you in without your key, with a password or a code by email for example. Then whoever has those gets in too. You "
+        "can have a site allow no way in but your keys. If you lose your words after that, the account is gone. The site can't give it "
+        "back, and neither can we.")
+WAYS_ADDRESS = 'The app asks the site directly and not through your browser, so the site sees the address of this computer.'
+WAYS_TOR = 'The app asks the site directly and not through your browser. It goes through Tor.'
+WAYS_STAND = {
+    'allowed': 'This site may have other ways into your account.',
+    'early': 'This account had another way in before you added your key. Until {0} the site keeps it, and whoever knows it can take your key '
+             'off again. So change a password that somebody may know. From {0} you can allow no other way in.',
+    'none': "Only your keys open this account. That's what the site has accepted. Nobody can force it to keep to that."}
+WAYS_PAPER = {
+    'device': 'First show that you have your words. On the device choose Options, Device, Check paper, and type them in there. If you '
+              'have several seeds, do that for each one that has a paper.',
+    'here': 'First show that you have your words. Type them here from your paper.'}
+WAYS_NOT_TYPED = "The words haven't been typed on the device since it was unlocked, or not those of every seed."
+WAYS_NO_ANSWER = "{} didn't answer, or not in a way this app understands. So it isn't known how this stands there."
+WAYS_NOT_THERE = "{} doesn't offer this. It can still let you in in other ways, a password or a code by email for example."
+WAYS_REFUSED = '{} has not taken this: {}. It stands there as it did before.'
+WAYS_WORDS_FIRST = 'Show first that you have your words.'
+WAYS_OTHER_WORDS = 'These are the words of another seed.'
+WAYS_SHOWS = 'Allow no other way in at', 'Allow other ways in again at'
 PASSWORD_TOO = 'It also takes the password of the seed on this computer.'
 APPROVE = {     # what a site asks for: the question, and what it means
     'signin': ('Sign in to {site}?', 'This takes the [[everyday key]] on this computer, and not the device.'),

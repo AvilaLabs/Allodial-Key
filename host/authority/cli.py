@@ -51,6 +51,9 @@ software (tests only).  The (software) generation is kept in --home.
   signin CONTEXT                        sign in with the everyday key
   replace CONTEXT GENERATION            (with --url) replace the everyday key on the server
   contact CONTEXT ADDRESS SEQUENCE      set the contact address ("none" removes it)
+  ways CONTEXT none|allowed SEQUENCE    none: from now on the site lets nobody in without your keys, so if you lose your words
+                                        the account is gone.  The words come first: type them on the device under
+                                        Options, Device, Check paper.  allowed: it may have other ways in again
   swap CONTEXT SLOT                     one seed or several: the seed now in SLOT replaces the one the server knows,
                                         signed by m slots, the other seeds if they are enough, else the replaced
                                         seed too (kept on the device; in software --old-seed SLOT=MNEMONIC); then
@@ -92,6 +95,7 @@ import urllib.parse
 
 from . import keys as K
 from . import passwords, screen, secp, sites, transport
+from . import protocol as P
 from .device import Device, DeviceError
 from .holder import AlreadySwapped, DeviceHolder, HolderError, SoftwareHolder
 from .holder_store import HolderFileError
@@ -218,7 +222,7 @@ def everyday_record(wallet: int, generation: int, cc: bytes, k: bytes) -> dict:
     return secret_everyday_record(wallet, generation, [(cc, k)])
 
 
-PROTOCOL_COMMANDS = ('signup', 'signin', 'contact', 'swap', 'swap-all', 'grow', 'grow-all', 'move', 'recognizers', 'find')
+PROTOCOL_COMMANDS = ('signup', 'signin', 'contact', 'ways', 'swap', 'swap-all', 'grow', 'grow-all', 'move', 'recognizers', 'find')
 LOCAL_COMMANDS = ('swap-all', 'grow-all', 'recognizers')      # no --url: they use the list of recognizers
 
 
@@ -503,6 +507,12 @@ def run_protocol(a, home: Home, store) -> int:
             req, body = 'signin', holder.signin(info, a.context)
         elif a.cmd == 'replace':
             req, body = 'replace', holder.replace(info, a.context, a.generation)
+        elif a.cmd == 'ways':
+            none = a.ways == 'none'
+            if none and not a.software_seed and not holder.device.words_checked():
+                raise SystemExit('Type your words on the device first, under Options, Device, Check paper. If you lose them after '
+                                 'this, the account is gone, and the site can\'t give it back.')
+            req, body = 'ways', holder.set_ways(info, a.context, none, a.sequence)
         else:
             req, body = 'contact', holder.set_contact(info, a.context, a.address, a.sequence)
         reply = client.post(req, body)
@@ -575,6 +585,10 @@ def main(argv=None):
     s = sub.add_parser('contact')
     s.add_argument('context')
     s.add_argument('address')
+    s.add_argument('sequence', type=int)
+    s = sub.add_parser('ways')
+    s.add_argument('context')
+    s.add_argument('ways', choices=P.WAYS)
     s.add_argument('sequence', type=int)
     s = sub.add_parser('swap')
     s.add_argument('context')

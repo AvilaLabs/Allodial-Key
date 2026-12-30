@@ -6,6 +6,8 @@ import QtQuick.Layouts
 ColumnLayout {
     id: places
     required property var key
+    required property var hot
+    required property var ways
     property bool moving: false         // away from the seed on this computer, which should not wait a week
     readonly property int untold: key.places.filter(p => p.due === 'here' && !p.inbox).length
     readonly property int signed: key.places.filter(p => p.due === 'waiting').length
@@ -33,6 +35,14 @@ ColumnLayout {
             }
             Item { Layout.fillWidth: true }
             Pill {
+                visible: !place.modelData.due && !place.modelData.inbox && places.ways.place !== place.modelData.name
+                enabled: !places.key.working && !places.key.seedReplaced
+                plain: true
+                text: 'Other ways in'
+                Accessible.name: 'Other ways in at ' + place.modelData.name
+                onClicked: places.ways.open(place.modelData.name)
+            }
+            Pill {
                 readonly property bool signed: place.modelData.due === 'waiting'
                 visible: signed || place.modelData.due === 'here'
                 enabled: !places.key.working && !places.key.seedReplaced
@@ -43,6 +53,7 @@ ColumnLayout {
             }
         }
     }
+    OtherWays { ways: places.ways; key: places.key; hot: places.hot; Layout.fillWidth: true; Layout.topMargin: 10; Layout.bottomMargin: 10 }
     Said {
         visible: key.places.some(p => p.fewer)
         text: 'Seeds were added, and ' + (key.places.filter(p => p.fewer).length > 1 ? 'some places know' : 'one place knows')

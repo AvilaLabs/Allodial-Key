@@ -99,14 +99,14 @@ class Inbox(Recognizer):
 
     # -- the recognizer, for one holder ----------------------------------------------
 
-    def _signup(self, body):
+    def _signup(self, body, had_another_way: bool):
         if self.accounts:
             raise Refuse('this inbox has its holder')
         code = body.get('claim')
         if not isinstance(code, str) or not hmac.compare_digest(
                 hashlib.sha256(code.encode()).hexdigest(), self.config['claim'] or ''):
             raise Refuse('wrong claim code')
-        return super()._signup(body)
+        return super()._signup(body, had_another_way)
 
     def _signin(self, body):
         return super()._signin(body) | self._session()

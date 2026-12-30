@@ -96,6 +96,8 @@ static void note_derived(const char* mnemonic, const struct ext_key* master);
 
 // Where the seeds come from that were made, typed in or checked since the keychain was last cleared
 static origins_t* noted = NULL;
+// The seeds whose words were typed back since then, under "Check paper", each in its slot's place.  In memory only
+static uint8_t checked[KEYCHAIN_SLOTS_MAX][ORIGIN_ID_LEN];
 
 void keychain_set(const keychain_t* src, const uint8_t userdata, const bool temporary)
 {
@@ -133,6 +135,7 @@ void keychain_clear(void)
     keychain_clear_wallet_key();
     free(noted);
     noted = NULL;
+    memset(checked, 0, sizeof(checked));
 }
 
 static void clear_slots(void)
@@ -1324,7 +1327,16 @@ keychain_words_t keychain_check_words(const uint8_t slot, const char* mnemonic, 
     note(want, find_origin(stored, want) | ORIGIN_TYPED_BACK);
     free(stored);
     save_origins(wallet_key, sizeof(wallet_key));
+    memcpy(checked[slot - 1], want, sizeof(want));
     return KEYCHAIN_WORDS_RIGHT;
+}
+
+bool keychain_words_checked(const uint8_t slot)
+{
+    uint8_t id[ORIGIN_ID_LEN];
+    bool of_words;
+    return !keychain_temporary && has_wallet_key && origin_id_of_slot(slot, false, id, &of_words)
+        && !memcmp(checked[slot - 1], id, sizeof(id));
 }
 
 bool keychain_passphrase_wanted(uint8_t* slot, bool* old)

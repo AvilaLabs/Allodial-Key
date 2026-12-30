@@ -16,6 +16,8 @@ PATH = '/authority/v0/'
 CHALLENGE_LEN = 16
 CHALLENGE_TTL = 300             # seconds
 NO_CONTACT = 'none'
+WAYS = 'none', 'allowed'         # whether a site may let in anybody without the owner's keys
+WAYS_TRIAL_MIN = 30             # days until an account that had another way in before may have 'none'
 DEPTH_MAX, VALUES_MAX, FIELDS_MAX = 16, 1000, 64     # of a request's JSON
 # Counters move in bounded steps, so that none can be driven to its ceiling and freeze the account
 GENERATION_MAX = 1023           # the device's own bound on any generation
@@ -23,8 +25,8 @@ SIGNUP_GENERATION_MAX = 1023    # sign-up: a generation below 1024
 REPLACE_STEP = 64               # replace: greater than the stored generation, at most this much more
 COUNTER_STEP = 1024             # contact sequence: greater than stored, at most this much more
 DEVICE_SEQUENCE_MAX = 2**20     # the most the device signs for a sequence
-STATEMENT_STARTS = ('sign up', 'sign in', 'contact', 'chain', 'swap', 'move')       # (no statement begins with 'chain' any more)
-REQUESTS = ('signup', 'signin', 'replace', 'contact', 'swap', 'move', 'find')
+STATEMENT_STARTS = ('sign up', 'sign in', 'contact', 'chain', 'swap', 'move', 'other ways in')       # (no statement begins with 'chain' any more)
+REQUESTS = ('signup', 'signin', 'replace', 'contact', 'swap', 'move', 'ways', 'find')
 SWAP_STEP = COUNTER_STEP        # swap and move: sequence greater than the stored swap sequence, at most this much more
 
 
@@ -138,7 +140,7 @@ def signin_statement(challenge: bytes) -> str:
 
 def statement_start(message: str) -> bool:
     """True if the message begins with the first words of a statement defined here
-    ('sign up', 'sign in', 'contact', 'swap', 'move'): the device signs those only through the
+    ('sign up', 'sign in', 'contact', 'swap', 'move', 'other ways in'): the device signs those only through the
     requests that build them itself (mirrors main/authority_message.c).  Nor does it sign one that begins with 'chain',
     which older sites take as a statement."""
     return isinstance(message, str) and any(
@@ -151,6 +153,20 @@ def contact_statement(address: str, sequence: int) -> str:
         raise ProtocolError('bad address')
     int_field(sequence, 0, 2**63 - 1, 'sequence')
     return _checked(f'contact {address} sequence {sequence}')
+
+
+def ways_statement(ways: str, sequence: int) -> str:
+    """'none': nobody gets into the account without the owner's keys, and no site can give it back."""
+    if ways not in WAYS:
+        raise ProtocolError('bad ways')
+    int_field(sequence, 0, 2**63 - 1, 'sequence')
+    return _checked(f'other ways in {ways} sequence {sequence}')
+
+
+def ways_offered(info: dict) -> int:
+    """The days that an added key is on trial at a site that offers `none`, or 0 if it doesn't, or offers too few."""
+    days = info.get('ways') if isinstance(info, dict) else None
+    return days if isinstance(days, int) and not isinstance(days, bool) and WAYS_TRIAL_MIN <= days <= 36500 else 0
 
 
 def swap_statement(slot: int, curve: bytes, hash_pk: bytes, sequence: int) -> str:

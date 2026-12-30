@@ -34,8 +34,8 @@ bool auth_message_valid(const char* message, size_t len);
 bool auth_label_valid(const char* label, size_t len);
 
 // True if the text begins with the first words of a statement the protocol
-// defines (docs/PROTOCOL.md): 'sign up', 'sign in', 'contact', 'swap', 'move', or once
-// defined: 'chain'.  The device signs those only through the requests that build them itself.
+// defines (docs/PROTOCOL.md): 'sign up', 'sign in', 'contact', 'swap', 'move', 'other ways in',
+// and 'chain', which none of them begins with any more.  The device signs those only through the requests that build them itself.
 bool auth_message_is_statement(const char* message, size_t len);
 
 bool auth_address_valid(const char* address, size_t len);
@@ -58,5 +58,7 @@ size_t auth_move_statement(char* out, size_t out_len, const uint8_t* old_key_set
 // 'address' NULL removes the contact ("contact none sequence n")
 size_t auth_contact_statement(
     char* out, size_t out_len, const char* address, size_t address_len, uint32_t sequence);
+// "other ways in none sequence <n>": the site lets in nobody but the owner's keys.  "... allowed ..." takes that back
+size_t auth_ways_statement(char* out, size_t out_len, bool none, uint32_t sequence);
 
 #endif /* AUTHORITY_MESSAGE_H_ */

@@ -292,7 +292,7 @@ would have to come from the device, because the hash-based key has no public der
 
 | Request | Shows | Returns |
 |---|---|---|
-| `authority_get_keyset {}` | nothing; it needs an unlocked device and gives no whole key | number of seeds, threshold, which are on the device only, which slots have an old seed, and for each seed and old seed a mark and where it comes from (section 6) |
+| `authority_get_keyset {}` | nothing; it needs an unlocked device and gives no whole key | number of seeds, threshold, which are on the device only, which slots have an old seed, for each seed and old seed a mark and where it comes from (section 6), and which seeds' words were typed back under "Check paper" since the device was unlocked |
 | `authority_prove {id, nonce}` | nothing; locked or unlocked | a nonce of its own, and the proof that it made the unlock secret with that id (below) |
 | `authority_get_watchonly {wallet, slot}` | "Share the watch-only key of identity #w?" | chain code and public key of `m/P'/w'/0'` from that seed |
 | `authority_get_everyday {wallet, generation}` | "Give this computer the everyday key...", each seed's mark and where it comes from, "It can sign as you until the key is replaced." | chain code and private key of `m/P'/w'/1'/g'`, one for each seed |
@@ -301,6 +301,7 @@ would have to come from the device, because the hash-based key has no public der
 | `authority_replace {wallet, context, generation, ae_host_commitment}` | context, generation, ID | both halves of the new everyday key, commitments, then both signatures |
 | `authority_signup {wallet, context, generation, challenge, ae_host_commitment}` | "Create an account at" the context, "Everyday key generation #g", the challenge, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
 | `authority_contact {wallet, context, address, sequence, ae_host_commitment}` | "Set contact address at" the context, the address, "Sequence #n" (or "Remove contact address"), ID | commitments, then both signatures |
+| `authority_ways {wallet, context, none, sequence, ae_host_commitment}` | "Allow no other way in at" the context and "If you lose your seed words, this account is gone. The site can't give it back.", or "Allow other ways in again at" the context, then "Sequence #n", ID | commitments, then both signatures |
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
 | `authority_move {wallet, context, old_key_set, generation, sequence, slots, old_slots, ae_host_commitments}` | "Move to this device the account at" the context, how many seeds and how many are needed if there are several, generation, sequence, which seeds sign for the new keys and which for the old, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
 | `authority_get_password {wallet, site, number, old, seeds}` | the site, the number unless it's 0, and if it's one from before a seed was replaced or others were added | the key that the password is written from ([PASSWORDS.md](PASSWORDS.md)) |
@@ -332,9 +333,10 @@ a list of one.
   and everyday key. `authority_signup`, `authority_swap` and `authority_move` derive those
   themselves (both halves of the everyday key for the generation and context, and the owner keys),
   compose the statement the recognizer expects and sign it; `authority_contact`
-  composes the contact statement from an address and a number. That way malware on the host can't
+  composes the contact statement from an address and a number, and `authority_ways` the one on other
+  ways in. That way malware on the host can't
   get a key of its own into any of them. `authority_sign` refuses any message that begins with `sign
-  up `, `sign in `, `contact `, `chain `, `swap ` or `move ` (or is one of those words), because
+  up `, `sign in `, `contact `, `other ways in `, `chain `, `swap ` or `move ` (or is one of those words), because
   otherwise it could ask for the same thing as free text. The host rebuilds each statement from what
   the device reports and checks it hashes to what was signed.
 - **Counters stay low.** The device signs no generation above 1023 (also for

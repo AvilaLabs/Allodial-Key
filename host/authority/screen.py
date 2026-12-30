@@ -75,7 +75,7 @@ def _value_pages(title: str, head: str, value: str) -> List[Tuple[str, str]]:
 
 SHARE_KEY, SIGN, REPLACE, WATCHONLY, EVERYDAY, SIGNUP, CONTACT, SWAP, PASSWORD, MOVE, PASSKEY_NEW, PASSKEY_USE = range(12)
 # 12 and 13 are the ones for a public account, in plc.py
-LOCK = 14
+LOCK, WAYS = 14, 15
 
 
 def _wallet(wallet: int, title: str):
@@ -140,17 +140,18 @@ def _seeds(slots: int, marks, origins: bytes) -> list:
 def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, message: str = None,
           hash32: bytes = None, challenge: bytes = None, sequence: int = 0,
           address: str = None, slots: int = 1, threshold: int = 1, slot: int = 1,
-          signers=(), old=(), seeds: int = None, marks=None, origins=b'') -> Optional[List[Tuple[str, str]]]:
+          signers=(), old=(), seeds: int = None, marks=None, origins=b'', none: bool = False) -> Optional[List[Tuple[str, str]]]:
     """The pages the device shows for a request, or None if it would refuse
     to show them (main/authority_pages.c, walk()).  `address` None removes the contact address.  `slots` (n),
     `threshold` (m), `slot` and `signers` are the key set: with one seed they are left out and nothing changes.
     `old` are the signers (or, for SHARE_KEY, the slot) whose old seed is used.  For PASSWORD, `context` is the
     site, `sequence` the number and `seeds` how many of them it is made of, from the first (all).  For PASSKEY_*, `context` is the site.
     For LOCK, `context` is the program, `message` the label of the file, and `seeds` is as for a password.  For MOVE, `old` are the slots that sign for the keys the account has now.
-    For EVERYDAY, `marks` (8 bytes each) and `origins` are the seeds, as the device knows them."""
+    For EVERYDAY, `marks` (8 bytes each) and `origins` are the seeds, as the device knows them.  For WAYS, `none` is whether
+    other ways in end."""
     ident = hash32[:4].hex() if hash32 else '00000000'
     old = tuple(old)
-    if kind in (SIGN, REPLACE, CONTACT, SWAP) and not _signers_ok(slots, threshold, signers, old):
+    if kind in (SIGN, REPLACE, CONTACT, WAYS, SWAP) and not _signers_ok(slots, threshold, signers, old):
         return None
     if kind == SIGNUP and (old or not _signers_ok(slots, threshold, signers)):
         return None
@@ -160,7 +161,7 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
         return None
     if kind == SHARE_KEY and old and old != (slot,):
         return None
-    if kind not in (SIGN, REPLACE, SIGNUP, CONTACT, SWAP, SHARE_KEY, PASSWORD, MOVE, PASSKEY_USE, LOCK) and old:
+    if kind not in (SIGN, REPLACE, SIGNUP, CONTACT, WAYS, SWAP, SHARE_KEY, PASSWORD, MOVE, PASSKEY_USE, LOCK) and old:
         return None
     seeds = slots if seeds is None else seeds
     if kind in (PASSWORD, LOCK) and not (1 <= seeds <= slots and set(old) <= set(range(1, seeds + 1))):
@@ -196,6 +197,12 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
                 + (_value_pages('Contact', 'Address', address) if address is not None else []) \
                 + [('Contact', f'Sequence #{sequence}'), *sg,
                    ('Confirm', f'{"Set the address" if address is not None else "Remove the address"}?\nID {ident}')]
+        elif kind == WAYS:
+            out = _value_pages('Other Ways In', 'Allow no other way in at' if none else 'Allow other ways in again at', context) \
+                + _wallet(wallet, 'Other Ways In') \
+                + ([('Other Ways In', "If you lose your\nseed words, this\naccount is gone.\nThe site can't give\nit back.")] if none else []) \
+                + [('Other Ways In', f'Sequence #{sequence}'), *sg,
+                   ('Confirm', f'{"Allow no other way" if none else "Allow other ways"}?\nID {ident}')]
         elif kind == SWAP:
             out = _value_pages('Replace Seed', f'Replace seed #{slot} at', context) + _wallet(wallet, 'Replace Seed') \
                 + [('Replace Seed', f'Sequence #{sequence}'), *sg, ('Confirm', f'Replace the seed?\nID {ident}')]

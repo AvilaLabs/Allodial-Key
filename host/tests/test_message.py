@@ -272,7 +272,7 @@ class Statements(unittest.TestCase):
         r = random.Random(11)
         reqs, want = [], []
         for _ in range(300):
-            kind = r.choice(['signup', 'contact', 'swap', 'move'])
+            kind = r.choice(['signup', 'contact', 'swap', 'move', 'ways'])
             b32 = lambda: r.choice([bytes(32), b'\xff' * 32, r.randbytes(32)])      # noqa: E731
             if kind == 'signup':
                 k, e, g, c = b32(), b32() + b32(), r.choice([0, 1, 1023, r.randrange(1024)]), r.randbytes(16)
@@ -287,6 +287,10 @@ class Statements(unittest.TestCase):
                 g, seq = r.choice([0, 1, 1023, r.randrange(1024)]), r.choice([0, 1, 2**20, r.randrange(2**20)])
                 reqs.append(f'move {o.hex()} {k.hex()} {e.hex()} {g} {seq}')
                 want.append(P.move_statement(o, k, e, g, seq))
+            elif kind == 'ways':
+                ways, seq = r.choice(P.WAYS), r.choice([0, 1, 2**20, r.randrange(2**20)])
+                reqs.append(f'ways {ways} {seq}')
+                want.append(P.ways_statement(ways, seq))
             else:
                 addr = r.choice(['none', 'me@example.org', 'x', 'q' * 256, '~!#$%^&*()'])
                 seq = r.choice([0, 1, 2**20, r.randrange(2**20)])
@@ -300,21 +304,21 @@ class Statements(unittest.TestCase):
         reqs = [f'signup {a} {e} 1024 {c}', f'signup {a} {e} 2147483647 {c}', f'signup {a} {e} 0 {"07" * 15}',
                 f'swap 0 {a} {a} 1', f'swap 16 {a} {a} 1', f'swap 1 {a} {a} 1048577',
                 f'move {a} {a} {e} 1024 1', f'move {a} {a} {e} 2147483647 1', f'move {a} {a} {e} 0 1048577',
-                'contact 6d 1048577', 'contact - 1048577', 'contact 20 1',
+                'ways none 1048577', 'contact 6d 1048577', 'contact - 1048577', 'contact 20 1',
                 f'contact {("61" * 257)} 1']
         for req, got in zip(reqs, run_statements(reqs)):
             self.assertIsNone(got['text'], req)
 
     def test_statement_starts_refused_in_free_text(self):
         msgs = ['sign up everyday', 'sign up', 'sign in challenge x', 'sign in', 'contact none sequence 1',
-                'contact', 'chain generation 0', 'chain', 'swap slot 2', 'swap', 'move keys 00', 'move', 'moved', 'swaps', 'signup', 'contacts', 'chains of thought',
+                'contact', 'chain generation 0', 'chain', 'swap slot 2', 'swap', 'move keys 00', 'move', 'other ways in none', 'other ways in', 'other ways', 'other ways into', 'moved', 'swaps', 'signup', 'contacts', 'chains of thought',
                 'Sign up', ' sign up', 'x sign up', 'sign upon', 'sign inside', 'hello', 'a']
         got = run_statements([f'start {m.encode().hex() if m.strip() == m else "20" + m.strip().encode().hex()}'
                               for m in msgs])
         for m, g in zip(msgs, got):
             self.assertEqual(g['start'], P.statement_start(m), m)
-        self.assertTrue(all(g['start'] for g in got[:12]))
-        self.assertFalse(any(g['start'] for g in got[12:]))
+        self.assertTrue(all(g['start'] for g in got[:14]))
+        self.assertFalse(any(g['start'] for g in got[14:]))
 
 
 class StatementScreens(unittest.TestCase):
@@ -349,6 +353,20 @@ class StatementScreens(unittest.TestCase):
             self.assertTrue(any(b.startswith('Challenge:') for b in bodies))
             self.assertEqual(''.join(b.split('\n', 1)[1].replace('\n', '') for b in bodies
                                      if b.startswith('Challenge')), req[4].hex())
+
+    def test_other_ways(self):
+        reqs = [(screen.WAYS, w, 0, c, 'none' if none else None, n)
+                for c in GOOD_CONTEXTS for w in (0, 9) for none in (True, False) for n in (0, 1, 1048576)]
+        for req, cv in zip(reqs, run_req_ext(reqs)):
+            kind, w, g, c, none, n = req
+            py = screen.pages(kind, wallet=w, context=c, hash32=bytes.fromhex('deadbeef'), sequence=n, none=bool(none))
+            self.assertIsNotNone(py, req)
+            self.assertEqual(cv['pages'], [list(p) for p in py])
+            bodies = [b for _, b in py]
+            self.assertTrue(all(screen_lines(b) <= TEXT_LINES for b in bodies))
+            self.assertIn(f'Sequence #{n}', bodies)
+            self.assertEqual(any(b.startswith('If you lose your\nseed words') for b in bodies), bool(none))
+            self.assertEqual(py[-1], ('Confirm', ('Allow no other way?' if none else 'Allow other ways?') + '\nID deadbeef'))
 
     def test_contact(self):
         addrs = [None, 'a@b', 'me@example.org', 'x' * 256, 'W' * 256, '~!#$%^&*()' * 25, 'none-of-your-business']

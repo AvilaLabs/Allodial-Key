@@ -166,6 +166,8 @@ void keychain_get_origins(uint8_t now[KEYCHAIN_SLOTS_MAX], uint8_t old[KEYCHAIN_
 // the words alone do not tell: then it is to be asked for, and given here.  If they are, that is noted and stored.
 typedef enum { KEYCHAIN_WORDS_RIGHT, KEYCHAIN_WORDS_WRONG, KEYCHAIN_WORDS_PASSPHRASE } keychain_words_t;
 keychain_words_t keychain_check_words(uint8_t slot, const char* mnemonic, const char* passphrase);
+// Whether that came out right for the seed that is in the slot now, since the device was unlocked
+bool keychain_words_checked(uint8_t slot);
 
 // The wallet key K: a random 32-byte key the keychain is stored under (see holder.c).
 // Each holder keeps K wrapped (AES and hmac, as the keychain blob) under its own key.

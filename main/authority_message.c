@@ -50,7 +50,7 @@ bool auth_label_valid(const char* label, const size_t len)
 
 bool auth_message_is_statement(const char* message, const size_t len)
 {
-    static const char* const firsts[] = { "sign up", "sign in", "contact", "chain", "swap", "move" };
+    static const char* const firsts[] = { "sign up", "sign in", "contact", "chain", "swap", "move", "other ways in" };
     if (!message) {
         return false;
     }
@@ -142,6 +142,15 @@ size_t auth_contact_statement(
     const int n = address ? snprintf(out, out_len, "contact %.*s sequence %u", (int)address_len, address,
                                 (unsigned)sequence)
                           : snprintf(out, out_len, "contact none sequence %u", (unsigned)sequence);
+    return (n > 0 && (size_t)n < out_len && auth_message_valid(out, (size_t)n)) ? (size_t)n : 0;
+}
+
+size_t auth_ways_statement(char* out, const size_t out_len, const bool none, const uint32_t sequence)
+{
+    if (!out || sequence > AUTH_SEQUENCE_MAX) {
+        return 0;
+    }
+    const int n = snprintf(out, out_len, "other ways in %s sequence %u", none ? "none" : "allowed", (unsigned)sequence);
     return (n > 0 && (size_t)n < out_len && auth_message_valid(out, (size_t)n)) ? (size_t)n : 0;
 }
 #endif // AMALGAMATED_BUILD

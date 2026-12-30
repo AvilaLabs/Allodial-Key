@@ -485,6 +485,17 @@ static void walk(walk_t* w, const auth_request_t* r)
         emit_signers(w, "Signing", r);
         emit(w, "Confirm", "%s?\nID %s", r->address ? "Set the address" : "Remove the address", id);
         return;
+    case AUTH_REQ_WAYS:
+        emit_value(w, "Other Ways In", r->ways_none ? "Allow no other way in at" : "Allow other ways in again at", r->context,
+            r->context_len);
+        emit_wallet(w, "Other Ways In", r->wallet);
+        if (r->ways_none) {
+            emit(w, "Other Ways In", "If you lose your\nseed words, this\naccount is gone.\nThe site can't give\nit back.");
+        }
+        emit(w, "Other Ways In", "Sequence #%u", (unsigned)r->sequence);
+        emit_signers(w, "Signing", r);
+        emit(w, "Confirm", "%s?\nID %s", r->ways_none ? "Allow no other way" : "Allow other ways", id);
+        return;
     case AUTH_REQ_SWAP:
         {
             char head[32];
@@ -605,6 +616,7 @@ static bool request_ok(const auth_request_t* r)
     case AUTH_REQ_SIGN:
     case AUTH_REQ_REPLACE:
     case AUTH_REQ_CONTACT:
+    case AUTH_REQ_WAYS:
     case AUTH_REQ_SWAP:
         if (!signers_ok(r)) {
             return false;
@@ -651,6 +663,7 @@ static bool request_ok(const auth_request_t* r)
         return r->context && r->message;
     case AUTH_REQ_SHARE_KEY:
     case AUTH_REQ_REPLACE:
+    case AUTH_REQ_WAYS:
     case AUTH_REQ_PASSWORD:
     case AUTH_REQ_MOVE:
     case AUTH_REQ_PASSKEY_NEW:

@@ -12,6 +12,7 @@ ApplicationWindow {
     required property var accounts
     required property var hot
     required property var browsers
+    required property var ways
     property string tab: 'device'
     readonly property bool setup: !key.shown
     property int point: 0       // which of the step's points the drawing shows
@@ -132,6 +133,7 @@ ApplicationWindow {
         key: win.key
         hot: win.hot
         browsers: win.browsers
+        ways: win.ways
         listening: win.approvals.listening
         visible: !win.setup && win.tab === 'device' && !win.hot.here
         anchors { left: parent.left; right: parent.right; top: top.bottom; bottom: parent.bottom; leftMargin: 64; rightMargin: 64; bottomMargin: 32 }
@@ -148,6 +150,7 @@ ApplicationWindow {
         key: win.key
         hot: win.hot
         browsers: win.browsers
+        ways: win.ways
         inbox: win.inbox
         listening: win.approvals.listening
         visible: !win.setup && win.tab === 'device' && win.hot.here

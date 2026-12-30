@@ -655,6 +655,111 @@ class Replace(Base):
         self.assertEqual(thief.generation, 5)
 
 
+class Ways(Base):
+    """Whether the site may let in anybody without the owner's keys"""
+
+    def setUp(self):
+        super().setUp()
+        self.time, self.told = 1000000.0, []
+        self.rec = Recognizer(CTX, None, lambda: self.time, 30, lambda *a: self.told.append(a))
+
+    def set(self, none, sequence):
+        return self.rec.ways(self.h.set_ways(self.info(), CTX, none, sequence))
+
+    def found(self):
+        (a,) = self.rec.find({'curve': K.owner_pubkey(self.h.seeds[0], 0, CTX).hex()})['accounts']
+        return a['ways'], a['ways_sequence'], a.get('ways_from')
+
+    def test_the_statement(self):
+        self.assertEqual(P.ways_statement('none', 3), 'other ways in none sequence 3')
+        self.assertEqual(P.ways_statement('allowed', 0), 'other ways in allowed sequence 0')
+        for bad in ('None', '', 'none ', None, True, ['none']):
+            with self.assertRaises(P.ProtocolError):
+                P.ways_statement(bad, 1)
+        for text, start in (('other ways in', True), ('other ways in the city', True), ('other ways', False), ('other ways into', False)):
+            self.assertEqual(P.statement_start(text), start)
+
+    def test_story(self):
+        self.signup()
+        a = self.h._account_id(CTX)
+        self.assertEqual((self.info()['ways'], self.found(), self.rec.only_keys(a)), (30, ('allowed', 0, None), False))
+        self.assertTrue(self.set(True, 1)['ok'])
+        self.assertEqual((self.found(), self.rec.only_keys(a), self.told), (('none', 1, None), True, [(a, 'none')]))
+        self.refused(self.set(False, 1), 'grow')
+        self.refused(self.set(False, 1026), 'at most 1024')
+        # a new everyday key and new seeds leave it as it is
+        self.assertTrue(self.rec.replace(self.h.replace(self.info(), CTX, 1))['ok'])
+        to = SoftwareHolder(K.bip39_seed('legal winner thank year wave sausage worth useful legal winner thank yellow'))
+        moved = self.h.move(self.info(), CTX, to)
+        self.assertTrue(self.rec.move(moved)['ok'])
+        to.moved(CTX, moved)
+        self.assertTrue(self.rec.only_keys(a))
+        self.refused(self.set(False, 2))        # not by the seed that had it before
+        self.h = to
+        self.assertTrue(self.set(False, 1025)['ok'])
+        self.assertEqual((self.found(), self.rec.only_keys(a), self.told[1:]), (('allowed', 1025, None), False, [(a, 'allowed')]))
+        self.assertEqual(self.acct()['sequence'], 0)       # the contact address has a counter of its own
+
+    def test_tampered(self):
+        self.signup()
+        a = self.h._account_id(CTX)
+        body = self.h.set_ways(self.info(), CTX, False, 1)
+        sig = body['sigs'][0]
+        for bad in (dict(body, ways='none'), dict(body, ways='None'), dict(body, ways=None), dict(body, sequence=2), dict(body, sequence=True),
+                    dict(body, sigs=[]), dict(body, sigs=[sig, sig]), with_sig(body, sig=flip(sig['sig'])),
+                    with_sig(body, hash_sig=flip(sig['hash_sig'])), with_sig(body, hash_sig=None),
+                    {k: v for k, v in body.items() if k != 'ways'}):
+            self.refused(self.rec.ways(bad))
+        other = Recognizer('other.example', None, lambda: self.time, 30)
+        self.assertTrue(other.signup(self.h.signup(other.info(), 'other.example'))['ok'])
+        there = self.h.set_ways(other.info(), 'other.example', True, 1)
+        self.refused(self.rec.ways(dict(there, account=a)))
+        self.assertEqual((self.found()[0], self.told), ('allowed', []))
+
+    def test_everyday_key_and_free_text_cannot(self):
+        self.signup()
+        body = self.h.set_ways(self.info(), CTX, True, 1)
+        s, h = self.h.everyday_key(CTX).sign(message_hash(CTX, P.ways_statement('none', 1)))
+        self.refused(self.rec.ways(dict(body, sigs=[{'slot': 1, 'sig': s.hex(), 'hash_sig': h.hex()}])))
+        with self.assertRaisesRegex(HolderError, 'request of its own'):
+            self.h.approve(self.info(), CTX, 'other ways in none sequence 1')
+
+    def test_a_site_that_does_not_offer_it(self):
+        self.rec = Recognizer(CTX)
+        self.signup()
+        self.assertNotIn('ways', self.info())
+        with self.assertRaisesRegex(HolderError, 'does not offer'):
+            self.set(True, 1)
+        self.refused(self.rec.ways(self.h.set_ways({**self.info(), 'ways': 30}, CTX, True, 1)), 'has other ways in')
+        for bad in (29, 0, -1, True, '30', 30.0, None, [30], 10**9):
+            self.assertEqual(P.ways_offered({'ways': bad}), 0)
+        for bad in (29, 0, 10**9):
+            with self.assertRaises(ValueError):
+                Recognizer(CTX, trial_days=bad)
+
+    def test_on_trial(self):
+        body = self.h.signup(self.info(), CTX)
+        a = self.rec.signup(body, had_another_way=True)['account']
+        ends = 1000000 + 30 * 86400
+        self.assertEqual(self.found(), ('allowed', 0, ends))
+        self.time = ends - 1.0
+        self.refused(self.set(True, 1), 'on trial')
+        self.assertTrue(self.set(False, 1)['ok'])
+        self.time = float(ends)
+        self.assertEqual(self.found(), ('allowed', 1, None))
+        self.refused(self.rec.take_off(a), 'only the owner keys')
+        self.assertTrue(self.set(True, 2)['ok'])
+
+    def test_taken_off(self):
+        a = self.rec.signup(self.h.signup(self.info(), CTX), had_another_way=True)['account']
+        self.assertTrue(self.rec.take_off(a)['ok'])
+        self.assertEqual(self.rec.accounts, {})
+        self.refused(self.rec.take_off(a), 'unknown')
+        a = self.rec.signup(self.h.signup(self.info(), CTX))['account']         # one that began with the key has no trial
+        self.refused(self.rec.take_off(a), 'only the owner keys')
+        self.assertTrue(self.set(True, 1)['ok'])
+
+
 class Contact(Base):
     def test_contact_story(self):
         self.signup()
@@ -835,6 +940,9 @@ class OneHalf(Base):
         h.known[CTX]['generation'] = h.generation = 0
         yield 'contact', 'sigs', h.set_contact(info(), CTX, 'me@example.org', 1)
         yield 'contact', 'sigs', h.set_contact(info(), CTX, 'none', 1)
+        self.rec.trial_days = P.WAYS_TRIAL_MIN
+        yield 'ways', 'sigs', h.set_ways(info(), CTX, True, 1)
+        yield 'ways', 'sigs', h.set_ways(info(), CTX, False, 1)
         move = h.move(info(), CTX, SoftwareHolder([b'\x0b' * 64, b'\x0c' * 64], threshold=2), 1)
         yield 'move', 'sigs', move
         yield 'move', 'new_sigs', move

@@ -70,7 +70,7 @@ class DeviceStatements(unittest.TestCase):
             self.dev.sign(CTX, st)
         # nor any other statement of the protocol, or text that begins like one
         owner_tx = [P.contact_statement('attacker@evil.example', 1),
-                    P.signin_statement(bytes(16)), 'sign up', 'sign in', 'contact', 'chain',
+                    P.signin_statement(bytes(16)), 'sign up', 'sign in', 'contact', 'chain', 'other ways in none sequence 1', 'other ways in',
                     'contact none sequence 1', 'chain generation 0 series 1 anchor x length 3',
                     'sign up everyday', 'sign in challenge']
         for m in owner_tx:
@@ -166,6 +166,24 @@ class DeviceStatements(unittest.TestCase):
         with self.assertRaises(DeviceError) as e:
             self.dev.call('authority_chain', {'context': CTX, 'generation': 0, 'series': 1, 'length': 3, 'ae_host_commitment': bytes(32)})
         self.assertEqual(e.exception.code, -32601)
+
+    # -- other ways in -------------------------------------------------------------------------------
+
+    def test_other_ways_built_by_the_device(self):
+        for none, seq in ((True, 1), (False, 2), (True, 2**20), (False, 0)):
+            with self.subTest(none=none, seq=seq):
+                sig = self.dev.ways(CTX, none, seq, expect_pubkey=OWNER, expect_hash_pubkey=OWNER_HASH)
+                self.assertTrue(verify_owner_message(OWNER, OWNER_HASH, CTX, P.ways_statement('none' if none else 'allowed', seq), *sig))
+        with self.assertRaises(MessageError):
+            self.dev.ways(CTX, True, 2**20 + 1)
+
+    def test_other_ways_bad_input_refused(self):
+        good = {'context': CTX, 'none': True, 'sequence': 1, 'ae_host_commitment': ae_host_commit(os.urandom(32))}
+        for bad in ({'none': 'none'}, {'none': 1}, {'none': None}, {'sequence': 2**20 + 1}, {'sequence': -1}, {'context': 'BAD'}):
+            with self.subTest(bad):
+                self.refused('authority_ways', {**good, **bad})
+        for name in good:
+            self.refused('authority_ways', {k: v for k, v in good.items() if k != name})
 
     # -- contact -------------------------------------------------------------------------------------
 

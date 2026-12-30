@@ -852,6 +852,27 @@ class Page(A.Page):
         self.assertTrue(self.shown('text', self.hot.warning))
         self.picture('hot-page-end')
 
+    def test_no_other_way_in(self):
+        """The words are typed in here, and the password is asked for as well."""
+        self.begin_hot('a.example')
+        rec, ways = self.sites['a.example'], self.key.ways
+        rec.trial_days = 30
+        self.click('Other ways in')
+        self.click('Ask the site')
+        self.settle()
+        self.assertTrue(ways.needsWords)
+        self.assertFalse(ways.typed(E.LEGAL))
+        self.assertIn('another seed', ways.error)
+        self.picture('hot-ways')
+        self.assertTrue(ways.typed(E.ZOO))
+        self.nowhere_in_the_window(E.ZOO)
+        V.wait(80)                                  # the field for the words is gone, and the button is where that was
+        self.click('Allow no other way in')
+        self.password()
+        (account,) = rec.accounts
+        self.assertEqual((self.key.error, ways.only, rec.only_keys(account)), ('', True, True))
+        self.picture('hot-ways-none')
+
     def test_the_words_of_an_earlier_one(self):
         self.start()
         self.click('Start without a device')

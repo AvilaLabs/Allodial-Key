@@ -319,7 +319,7 @@ class RecScenario:
         if name != 'signin':
             self.reload_equal(name)
         # replay of the very same body must now be refused
-        if name in ('signup', 'signin', 'contact', 'replace', 'swap', 'move'):
+        if name in ('signup', 'signin', 'contact', 'replace', 'swap', 'move', 'ways'):
             self.attempt(name, body, 'replay', expect_refuse=True)
         return True
 
@@ -341,6 +341,9 @@ class RecScenario:
                                                                      '\\"\'<>{}%']), seq)
             self.fuzz_body('contact', body)
             self.commit('contact', body)
+            body = holder.set_ways(rec.info(), exp, True, 1)
+            self.fuzz_body('ways', body)
+            self.commit('ways', body)
         # clock: a challenge older than the ttl must be refused
         info = rec.info()
         body = holder.signin(info, exp)
@@ -431,6 +434,8 @@ def parse_statement(s):
             return ('signin', t[3])
         if t[0] == 'contact' and len(t) == 4 and t[2] == 'sequence':
             return ('contact', t[1], int(t[3]))
+        if t[:3] == ['other', 'ways', 'in'] and len(t) == 6 and t[3] in P.WAYS and t[4] == 'sequence':
+            return ('ways', t[3], int(t[5]))
     except (IndexError, ValueError):
         pass
     return None
@@ -460,7 +465,7 @@ def target_protocol(rng, seconds, fnd):
     while not d.over():
         # -- valid tuples: parse back and injectivity
         for _ in range(200):
-            kind = rng.choice(['signup', 'signin', 'contact', 'swap', 'move'])
+            kind = rng.choice(['signup', 'signin', 'contact', 'swap', 'move', 'ways'])
             b32 = lambda: rng.choice([bytes(32), b'\xff' * 32, rng.randbytes(32)])      # noqa: E731
             if kind == 'signup':
                 a, hk, g, c = b32(), b32() + b32(), rand_int(rng, P.SIGNUP_GENERATION_MAX), rng.randbytes(16)
@@ -474,6 +479,9 @@ def target_protocol(rng, seconds, fnd):
             elif kind == 'signin':
                 c = rng.randbytes(16)
                 tup, text = ('signin', c.hex()), P.signin_statement(c)
+            elif kind == 'ways':
+                a, s = rng.choice(P.WAYS), rand_int(rng, 2**63 - 1)
+                tup, text = ('ways', a, s), P.ways_statement(a, s)
             else:
                 a, s = rand_addr(rng), rand_int(rng, 2**63 - 1)
                 tup, text = ('contact', a, s), P.contact_statement(a, s)
@@ -494,6 +502,8 @@ def target_protocol(rng, seconds, fnd):
                 (P.signup_statement, lambda: (junk(rng), junk(rng), junk(rng), junk(rng))),
                 (P.signin_statement, lambda: (junk(rng),)),
                 (P.contact_statement, lambda: (junk(rng), junk(rng))),
+                (P.ways_statement, lambda: (rng.choice([junk(rng), 'none', 'None', 'none ']), junk(rng))),
+                (P.ways_offered, lambda: (rng.choice([junk(rng), {'ways': junk(rng)}]),)),
                 (P.swap_statement, lambda: (junk(rng), junk(rng), junk(rng), junk(rng))),
                 (P.swap_statement, lambda: (rng.choice([0, 1, 3, 4, -1]), rng.randbytes(rng.choice([31, 32, 33])), rng.randbytes(32),
                                             rand_int(rng, 2**64))),
