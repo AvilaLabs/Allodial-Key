@@ -2,7 +2,8 @@
 // (hex "-" for none); one JSON object per line out:
 //   {"ctx_ok":..,"msg_ok":..,"pages":[[title, body], ...] or null (invalid or refused)}
 // kind: 0 share key, 1 sign, 2 replace, 3 watch-only, 4 everyday, 5 sign-up, 6 contact, 7 swap, 8 password, 9 move,
-// 10 new passkey, 11 use a passkey, 14 the key of a locked file (the message is its label), 15 other ways in (a message: none)
+// 10 new passkey, 11 use a passkey, 14 the key of a locked file (the message is its label), 15 other ways in (a message: none),
+// 16 many contacts (the message is numbers: names, move, and for each wallet its number, generation, last, sequence, unseen)
 // slots/threshold: the key set (n, m); slot: the seed asked for or replaced a password or a file: how many it is made of; signers: slots that sign, comma-separated
 // ("-" for none); old: the slots whose old seed signs (or, for a share-key, whose old seed's key is shared), the same way;
 // for a move the slots that sign for the old keys
@@ -76,12 +77,31 @@ int main(void)
             .marks = with_marks ? (const uint8_t(*)[AUTH_MARK_LEN])marks : NULL,
             .origins = with_marks ? origins : NULL };
         memcpy(r.signers, signers, sizeof(r.signers));
-        const int needs_ctx = kind <= 2 || kind >= 5, needs_msg = kind == 1 || kind == 14;
+        auth_many_wallet_t mw[3] = { { 0 } };
+        auth_many_t many = { .wallet = mw };
+        if (kind == 16) {
+            unsigned v[2 + 3 * 5] = { 0 };
+            size_t n = 0;
+            msg[ml < sizeof(msg) ? ml : sizeof(msg) - 1] = '\0';
+            for (char* t = msg; n < 17 && *t; ++n) {
+                v[n] = (unsigned)strtoul(t, &t, 10);
+            }
+            many.names = (uint16_t)v[0];
+            many.move = v[1] != 0;
+            many.n_wallets = (uint8_t)((n - 2) / 5);
+            for (size_t i = 0; i < many.n_wallets; ++i) {
+                const unsigned* const x = v + 2 + 5 * i;
+                mw[i] = (auth_many_wallet_t) { .wallet = x[0], .generation = x[1], .last = x[2], .sequence = x[3], .unseen = x[4] != 0 };
+            }
+            r.many = &many;
+            r.message = NULL;
+        }
+        const int needs_ctx = kind <= 2 || (kind >= 5 && kind != 16), needs_msg = kind == 1 || kind == 14;
         const int counters_ok = kind < 5 || (generation <= AUTH_GENERATION_MAX && n1 <= AUTH_SEQUENCE_MAX
                                                 && (kind != 5 || ml == AUTH_CHALLENGE_LEN)
                                                 && (kind != 6 || !r.address || auth_address_valid(msg, ml)));
         printf("{\"ctx_ok\":%s,\"msg_ok\":%s,\"pages\":", cok ? "true" : "false", mok ? "true" : "false");
-        if ((kind <= 11 || kind == 15 || (kind == 14 && auth_label_valid(msg, ml))) && wallet <= AUTH_INDEX_MAX && generation <= AUTH_INDEX_MAX && counters_ok && (!needs_ctx || cok)
+        if ((kind <= 11 || kind == 15 || kind == 16 || (kind == 14 && auth_label_valid(msg, ml))) && wallet <= AUTH_INDEX_MAX && generation <= AUTH_INDEX_MAX && counters_ok && (!needs_ctx || cok)
             && (!needs_msg || mok)) {
             check_pages(&r, 1);
         } else {

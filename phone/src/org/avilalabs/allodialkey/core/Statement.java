@@ -1,6 +1,7 @@
 package org.avilalabs.allodialkey.core;
 
 import java.nio.ByteBuffer;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -45,6 +46,9 @@ public final class Statement {
         if (generation < 0 || generation > Sites.GENERATION_MAX) throw new Trouble(What.NOT_FOR_THIS);
         return new Statement(context, null, null, (int) generation);
     }
+
+    /** Whom it tells of which new everyday key. */
+    Map<String, Integer> replaced() { return isReplace() ? Map.of(context, generation) : Map.of(); }
 
     public boolean isReplace() { return about == null; }
 

@@ -115,6 +115,7 @@ typedef enum {
     BTN_AUTH_REJECT,
     BTN_AUTH_NEXT,
     BTN_AUTH_ACCEPT,
+    BTN_AUTH_NAMES,
 
     // NOTE: Always leave these ones last as keyboard buttons use
     // BTN_KEYBOARD_ASCII_OFFSET + <ascii-value>

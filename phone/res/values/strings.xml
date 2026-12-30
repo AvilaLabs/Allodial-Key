@@ -134,6 +134,7 @@
     <string name="sign_up_number">Everyday key number %1$d</string>
     <string name="sign_up_soon">The site waits five minutes for the answer.</string>
     <string name="sign_up_why">Plug in the device to approve the account.</string>
+    <string name="words_move">These are the words of the old seed that your contacts know. The phone forgets them again after that.</string>
     <string name="words_account">They make the account at %1$s. The phone forgets them again after that.</string>
     <string name="sign_in_yes">Sign in</string>
     <string name="sign_in_back">You\'ll go back to %1$s afterwards.</string>
@@ -155,6 +156,25 @@
     <string name="hand_device">%1$s needs your device</string>
     <string name="hand_watch">It asks for the public keys of your conversations. With them it can work out your public key for each contact, and sign nothing.</string>
     <string name="hand_everyday">It asks for the everyday key of your conversations, which writes and reads your messages. Your everyday key for sites and passwords is another one.</string>
+    <string name="hand_watch_pay">It asks for the public keys for your payments with people. With them it can work out your public key for each of them, and sign nothing.</string>
+    <string name="hand_watch_file">It asks for the public keys for the files you share. With them it can work out your public key for each person, and sign nothing.</string>
+    <string name="hand_everyday_pay">It asks for the everyday key for payments with people. Your everyday key for sites and passwords is another one.</string>
+    <string name="hand_everyday_file">It asks for the everyday key for the files you share. Your everyday key for sites and passwords is another one.</string>
+    <plurals name="hand_many">
+        <item quantity="one">It wants to tell %1$d person about your new everyday keys. The apps of this person will trust the new keys from now on, and no longer the old ones.</item>
+        <item quantity="other">It wants to tell %1$d people about your new everyday keys. Their apps will trust the new keys from now on, and no longer the old ones.</item>
+    </plurals>
+    <plurals name="hand_move">
+        <item quantity="one">It wants to move %1$d person from your old seed to the one on your device. The apps of this person will ask them about it, and then trust only the new seed.</item>
+        <item quantity="other">It wants to move %1$d people from your old seed to the one on your device. Their apps will ask them about it, and then trust only the new seed.</item>
+    </plurals>
+    <string name="hand_move_when">Do this only if you have a new seed. If you just lost a phone, a new everyday key is enough.</string>
+    <string name="hand_move_words">The old seed has to sign too, so you need to type in its words first.</string>
+    <string name="hand_many_chat">For messages: key number %1$d</string>
+    <string name="hand_many_pay">For payments: key number %1$d</string>
+    <string name="hand_many_file">For files: key number %1$d</string>
+    <string name="hand_many_compare">The device shows the same numbers. It can take a while, and the cable has to stay in until it\'s done.</string>
+    <string name="hand_many_names">Who they are</string>
     <string name="hand_seal">It asks for the key that opens the old messages you keep.</string>
     <string name="hand_replace">It wants to tell %1$s about your new everyday key for messages. The phone of %1$s will trust this phone from now on, and no longer the old one.</string>
     <string name="hand_replace_number">Number of the new key: %1$d</string>
@@ -331,12 +351,14 @@
     <string name="trouble_other_code">That code is for another seed than the one this phone knows. Nothing was taken from it. To use the other key, forget everything on this phone first.</string>
     <string name="trouble_words_missing">A seed has 12, 15, 18, 21 or 24 words.</string>
     <string name="trouble_words_wrong">These words don\'t belong together. One of them is wrong, or two have changed places.</string>
+    <string name="trouble_words_not_old">Your contacts don\'t know this seed, or you typed it in already.</string>
     <string name="trouble_words_other">These are the words of another seed than the one this phone knows.</string>
     <string name="trouble_no_device">Only a device can do that, and this phone isn\'t connected to one.</string>
     <string name="trouble_has_key">This device is already set up. To use it here, connect this phone with the computer. If you no longer need what is on it, erase it on the device first.</string>
     <string name="trouble_too_far">Those codes name an everyday key too far ahead of what this phone and the device have. Nothing was taken from them. On the computer, plug the device in and sync, then add the phone once more.</string>
     <string name="trouble_not_for_this">The app asked for something that it may not have. Nothing was given to it.</string>
     <string name="trouble_signers">The app counted on another number of seeds than your device needs for a signature. Nothing was signed.</string>
+    <string name="trouble_too_long_at_once">That\'s too much for one time. The app has to ask for fewer people. Nothing was signed.</string>
     <string name="trouble_used_random">The app used a random number again that it had used for something else. Nothing was signed. Ask again in that app.</string>
     <string name="trouble_old_number">This phone already had this key or a newer one signed for this contact. Nothing was signed now.</string>
     <string name="trouble_bad_signature">The device signed something else than what this phone showed, or not in the way it has to. The signature was thrown away. If it happens again, the software on the device may not be ours.</string>

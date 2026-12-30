@@ -1045,6 +1045,96 @@ public final class Main {
         trouble(What.INSIDE, () -> new Asked(folder));       // what cannot be read stops it
     }
 
+    static Object app(long wallet, long generation, int signers, Object... more) {
+        List<Object> keys = new ArrayList<>();
+        for (int i = 0; i < signers; i++) keys.add(List.of(new byte[32], pointOf(java.math.BigInteger.valueOf(7 + i)), new byte[32]));
+        Map<String, Object> m = new java.util.LinkedHashMap<>(map("wallet", wallet, "generation", generation, "keys", keys));
+        m.putAll(map(more));
+        return m;
+    }
+
+    static Errand many(Object names, Object wallets, Object random, Object signers, Object... more) throws Trouble {
+        Map<String, Object> p = new java.util.LinkedHashMap<>(map("names", names, "wallets", wallets, "random", random, "signers", signers));
+        p.putAll(map(more));
+        return Errand.read(Errand.DRIVE, 1, "device", null, null, Cbor.encode(map("method", "authority_replace_many", "params", p)));
+    }
+
+    /** What may be asked for many contacts at once.  The signatures are in OnDevice.java. */
+    static void manyContacts(Path repo) throws Exception {
+        List<Object> ana = List.of("ana/3sz27b3v", 1L), ben = List.of("ben/3sz27b3v", 3L), one = List.of(1L);
+        List<Object> chat = List.of(app(Many.CHAT, 2, 1)), both = List.of(app(Many.CHAT, 2, 1), app(Many.PAY, 9, 1));
+        byte[] random = new byte[32];
+        Errand e = many(List.of(ana, ben), both, random, one);
+        same(e.many.names, List.of("ana/3sz27b3v", "ben/3sz27b3v"), "the names");
+        same(e.many.contacts(), map("chat/ana/3sz27b3v", 2, "chat/ben/3sz27b3v", 2, "pay/ben/3sz27b3v", 9), "who hears of which key");
+        Map<String, Object> last = map("name", "ben/3sz27b3v", "generation", 4L, "key", new byte[64], "slot", 1L, "signature", new byte[64]);
+        many(List.of(ana), List.of(app(Many.CHAT, 12, 1, "last", last)), random, one);
+        many(List.of(List.of("3sz27b3v", 1L)), chat, random, one);
+        for (Object names : new Object[] {List.of(), List.of(ben, ana), List.of(ana, ana), List.of(List.of("ana/3sz27b3v", 0L)), List.of(List.of("ana/3sz27b3v", 8L)),
+            List.of(List.of("chat/ana/3sz27b3v", 1L)), List.of(List.of("Ana/3sz27b3v", 1L)), List.of(List.of("ana/3sz27b3l", 1L)), List.of(List.of("shop.example", 1L)),
+            List.of(List.of("a".repeat(31) + "/3sz27b3v", 1L)), List.of(List.of("ana/3sz27b3v", 1L, 1L)), List.of(List.of("ana/3sz27b3v")), List.of("ana"), "ana"})
+            trouble(What.NOT_FOR_THIS, () -> many(names, chat, random, one));
+        many(List.of(List.of("a".repeat(30) + "/3sz27b3v", 1L)), chat, random, one);
+        for (Object wallets : new Object[] {List.of(), both, List.of(app(Many.PAY, 2, 1)), List.of(app(0, 2, 1)), List.of(app(Many.CHAT, 0, 1)), List.of(app(Many.CHAT, 1024, 1)),
+            List.of(app(Many.CHAT, 2, 2)), List.of(app(Many.CHAT, 2, 0)), List.of(app(Many.CHAT, 2, 1, "sequence", 1L)), List.of(app(Many.CHAT, 2, 1, "keys", List.of(List.of(random, random, random)))),
+            List.of(app(Many.CHAT, 12, 1, "last", "x")), List.of(app(Many.CHAT, 12, 1, "last", map("name", "ben/3sz27b3v"))), "x"})
+            trouble(What.NOT_FOR_THIS, () -> many(List.of(ana), wallets, random, one));
+        for (Object[] w : new Object[][] {{"generation", 1024L}, {"slot", 0L}, {"slot", 16L}, {"key", new byte[63]}, {"signature", new byte[0]}, {"name", "shop.example"}, {"more", 1L}}) {
+            Map<String, Object> other = new java.util.LinkedHashMap<>(last);
+            other.put((String) w[0], w[1]);
+            trouble(What.NOT_FOR_THIS, () -> many(List.of(ana), List.of(app(Many.CHAT, 12, 1, "last", other)), random, one));
+        }
+        trouble(What.NOT_FOR_THIS, () -> many(List.of(ana), chat, new byte[31], one));
+        for (Object signers : new Object[] {List.of(), List.of(1L, 2L), List.of(0L), List.of(16L), 1L}) trouble(What.NOT_FOR_THIS, () -> many(List.of(ana), chat, random, signers));
+        trouble(What.NOT_FOR_THIS, () -> many(List.of(ana), chat, random, one, "move", true));
+        trouble(What.NOT_FOR_THIS, () -> many(List.of(ana), chat, random, one, "wallet", Many.CHAT));
+
+        // a move
+        List<Object> had = List.of(List.of(1L, List.of(List.of(new byte[32], new byte[32]))));
+        Object to = app(Many.CHAT, 1, 2, "sequence", 4L);
+        Errand moved = Errand.read(Errand.MESSAGES, 1, "device", null, null, request("authority_replace_many", "names", List.of(ana), "wallets", List.of(to), "random", random,
+            "move", true, "threshold", 2, "had", had));
+        check(moved.many.isMove() && moved.many.wants() == 1 && !e.many.isMove() && e.many.wants() == 0, "one seed has to be typed in");
+        try (Seed s = Seed.of(new int[] {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3}, Seed.list(Files.readAllBytes(repo.resolve("host/authority/bip39-english.txt"))))) {
+            trouble(What.WORDS_NOT_OLD, () -> moved.many.type(s));
+        }
+        Object[][] wrong = {{"move", false}, {"threshold", 3}, {"threshold", 0}, {"had", List.of()}, {"had", "x"}, {"had", List.of(had.get(0), had.get(0))},
+            {"had", List.of(List.of(2L, List.of(List.of(random, random))))}, {"had", List.of(List.of(0L, List.of(List.of(random, random))))},
+            {"had", List.of(List.of(1L, List.of(List.of(random, new byte[31]))))}, {"old_slots", List.of()}, {"old_slots", List.of(1, 2)}, {"old_slots", List.of(0)}, {"signers", List.of(1)},
+            {"wallets", List.of(app(Many.CHAT, 1, 2))}, {"wallets", List.of(app(Many.CHAT, 1, 2, "sequence", 0L))}, {"wallets", List.of(app(Many.CHAT, 1, 2, "sequence", 1L << 21))}};
+        for (Object[] w : wrong) {
+            Map<String, Object> p = new java.util.LinkedHashMap<>(map("names", List.of(ana), "wallets", List.of(to), "random", random, "move", true, "threshold", 2, "had", had));
+            p.put((String) w[0], w[1] instanceof Integer ? (Object) ((Integer) w[1]).longValue() : w[1]);
+            trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, Cbor.encode(map("method", "authority_replace_many", "params", p))));
+        }
+
+        // after a move the numbers begin again
+        Asked asked = new Asked(files.resolve("asked-moved").toFile());
+        asked.done(Map.of(BEN, 9), false);
+        asked.done(Map.of(BEN, 1), true);
+        trouble(What.OLD_NUMBER, () -> new Asked(files.resolve("asked-moved").toFile()).check(randoms(1), random, Map.of(BEN, 1)));
+        new Asked(files.resolve("asked-moved").toFile()).check(randoms(1), random, Map.of(BEN, 2));
+
+        // 128 people in one app always go, whoever signs, and in all three with a few seeds
+        List<Object> most = new ArrayList<>();
+        for (int i = 0; i < 128; i++) most.add(List.of(String.format("p%03d/3sz27b3v", i), 1L));
+        List<Object> all = new ArrayList<>(), fifteen = new ArrayList<>();
+        for (Object o : most) all.add(List.of(((List<?>) o).get(0), 7L));
+        for (long i = 1; i < 16; i++) fifteen.add(i);
+        many(most, List.of(app(Many.CHAT, 2, 15)), random, fifteen);
+        many(all, List.of(app(Many.CHAT, 2, 4), app(Many.PAY, 2, 4), app(Many.FILE, 2, 4)), random, List.of(1L, 2L, 3L, 4L));
+        trouble(What.TOO_LONG_AT_ONCE, () -> many(all, List.of(app(Many.CHAT, 2, 15), app(Many.PAY, 2, 15), app(Many.FILE, 2, 15)), random, fifteen));
+        most.add(List.of("p128/3sz27b3v", 1L));
+        trouble(What.NOT_FOR_THIS, () -> many(most, chat, random, one));
+
+        // the same as in host/authority/contacts.py
+        List<byte[]> changes = new ArrayList<>();
+        for (int i = 0; i < 7; i++) changes.add(Bytes.sha256(new byte[] {(byte) i}));
+        StringBuilder tops = new StringBuilder();
+        for (int n = 1; n < 8; n++) tops.append(Bytes.hex(Many.signed(Many.PAY, changes.subList(0, n)))).append('\n');
+        Files.write(files.resolve("tops.txt"), Bytes.ascii(tops.toString()));
+    }
+
     static void errands() throws Exception {
         java.util.Set<String> ours = java.util.Set.of("aa"), none = java.util.Set.of();
         for (String app : new String[] {Errand.DRIVE, Errand.MESSAGES}) {
@@ -1066,7 +1156,7 @@ public final class Main {
             request("authority_sign", "wallet", chat, "context", BEN, "message", PROVE, "signers", List.of(1, 3), "old", List.of(3), "entropies", two)};
         for (byte[] r : fine) {
             check(Errand.read(Errand.MESSAGES, 1, "device", null, null, r).isOfDevice(), "allowed");
-            trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.DRIVE, 1, "device", null, null, r));
+            if (r != fine[0] && r != fine[3]) trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.DRIVE, 1, "device", null, null, r));
             trouble(What.NOT_FOR_THIS, () -> Errand.read(null, 1, "device", null, null, r));
             trouble(What.NEWER_ASK, () -> Errand.read(Errand.MESSAGES, 2, "device", null, null, r));
         }
@@ -1097,14 +1187,22 @@ public final class Main {
             Cbor.encode(map("method", "authority_get_watchonly", "params", map("wallet", chat), "id", "1")), Cbor.encode("x"), {}, {1, 2, 3}};
         for (byte[] r : bad) trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, r));
         trouble(What.NOT_FOR_THIS, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, null));
+        // the public keys of every wallet with contacts for both, and of the everyday keys each app has its own
+        for (long wallet : new long[] {Many.CHAT, Many.PAY, Many.FILE}) for (String app : new String[] {Errand.DRIVE, Errand.MESSAGES}) {
+            Errand.read(app, 1, "device", null, null, request("authority_get_watchonly", "wallet", wallet));
+            byte[] r = request("authority_get_everyday", "wallet", wallet, "generation", 3);
+            if (app.equals(Errand.MESSAGES) == (wallet == Many.CHAT)) Errand.read(app, 1, "device", null, null, r);
+            else trouble(What.NOT_FOR_THIS, () -> Errand.read(app, 1, "device", null, null, r));
+        }
 
         // keys go back behind the marks, and nothing that was not asked for
         byte[] point = pointOf(java.math.BigInteger.valueOf(7)), chain = unhex("cd".repeat(32));
         Asked asked = new Asked(files.resolve("asked-keys").toFile());
-        Object[][] keys = {{0, map("chain_code", chain, "pubkey", point, "more", 1), map("chain_code", chain, "pubkey", point)},
+        Object[][] keys = {{0, map("chain_code", chain, "pubkey", point, "hash_owner", chain, "more", 1), map("chain_code", chain, "pubkey", point, "hash_owner", chain)},
             {1, map("chain_code", chain, "privkey", chain, "more", 1), map("branches", List.of(List.of(chain, chain)))},
             {2, map("branches", List.of(List.of(chain, chain), List.of(chain, chain))), map("branches", List.of(List.of(chain, chain), List.of(chain, chain)))},
-            {0, map("chain_code", chain, "pubkey", new byte[33]), null}, {0, map("pubkey", point), null}, {0, "x", null}, {1, map("chain_code", chain, "pubkey", point), null}};
+            {0, map("chain_code", chain, "pubkey", new byte[33], "hash_owner", chain), null}, {0, map("pubkey", point, "hash_owner", chain), null},
+            {0, map("chain_code", chain, "pubkey", point), null}, {0, "x", null}, {1, map("chain_code", chain, "pubkey", point), null}};
         for (Object[] k : keys) {
             Fake line = new Fake(m -> new Object[] {map("id", m.get("id"), "result", "authority_get_keyset".equals(m.get("method"))
                 ? map("slots", 1, "threshold", 1, "marks", List.of(new byte[] {1, 2, 3, 4, 5, 6, 7, 8}), "old", List.of(), "old_marks", List.of()) : k[1])});
@@ -1123,7 +1221,7 @@ public final class Main {
         for (Object[] s : said) {
             Fake line = new Fake(m -> new Object[] {map("id", m.get("id"), "result", "authority_get_keyset".equals(m.get("method"))
                 ? map("slots", 1, "threshold", 1, "marks", List.of(new byte[8]), "old", List.of(), "old_marks", List.of(), "origins", s[0], "old_origins", new byte[0])
-                : map("chain_code", chain, "pubkey", point))});
+                : map("chain_code", chain, "pubkey", point, "hash_owner", chain))});
             same((int) Errand.read(Errand.MESSAGES, 1, "device", null, null, fine[0]).ask(new Device(line), asked)[10], s[1], "where it comes from");
         }
 
@@ -2553,7 +2651,7 @@ public final class Main {
             "nist", (Act) () -> nist(repo.resolve("host/tests/vectors/slh_dsa_nist.json.gz")),
             "words", (Act) () -> words(repo.resolve("host/authority/bip39-english.txt")), "brought", (Act) Main::brought,
             "errands", (Act) Main::errands, "files", (Act) Main::files, "statements", (Act) Main::statements, "signatures", (Act) Main::signatures,
-            "random numbers once", (Act) Main::once, "a blank device", (Act) Main::blankDevice,
+            "random numbers once", (Act) Main::once, "many contacts", (Act) () -> manyContacts(repo), "a blank device", (Act) Main::blankDevice,
             "kept", (Act) () -> kept(repo.resolve("host/tests/kept")), "names", (Act)
             Main::names, "passwords", (Act) Main::passwords,
             "lists", (Act) Main::lists, "changes", (Act) Main::changes, "codes", (Act) Main::codes, "pairing", (Act)

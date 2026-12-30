@@ -24,11 +24,12 @@ from .secp import ae_host_commit, ae_host_verify, ecdsa_host_commit, ecdsa_host_
 from . import hashsig, locks, passkeys, passwords, plc, screen
 from . import protocol as P
 from .holder_store import HolderFileError, NotOurDevice, answer_key, masked, proof
-from .keys import INDEX_MAX, key_set, replace_hash
+from .keys import EVERYDAY_LEN, INDEX_MAX, key_set, replace_hash
 from .message import MessageError, check, context_valid, message_hash
 
 
 LIST_PART, LIST_MAX = 2048, 28608     # of the list of sites the device carries (main/list_store.h)
+MANY_AT_ONCE = 30     # rows of contacts, or curve signatures for them, in one message
 
 
 class DeviceError(Exception):
@@ -718,6 +719,16 @@ class Device:
 
     def get_watchonly(self, wallet: int = 0, slot: int = 1):
         """The watch-only key of the seed in a slot (default 1): (chain code, 33-byte public key)."""
+        return self._watchonly(wallet, slot)[:2]
+
+    def get_contacts_key(self, wallet: int, slot: int = 1):
+        """For a wallet with contacts (docs/PROTOCOL.md section 15): (chain code, 33-byte public key, hash_owner)."""
+        cc, pk, hash_owner = self._watchonly(wallet, slot)
+        if not isinstance(hash_owner, bytes) or len(hash_owner) != hashsig.PK_LEN:
+            raise DeviceError(0, 'bad watch-only reply')
+        return cc, pk, hash_owner
+
+    def _watchonly(self, wallet: int, slot: int):
         r = self.call('authority_get_watchonly', dict(self._base(wallet), **self._slot_params(slot)))
         try:
             cc, pk = r['chain_code'], r['pubkey']
@@ -726,7 +737,7 @@ class Device:
             raise DeviceError(0, 'bad watch-only reply')
         if not isinstance(cc, bytes) or len(cc) != 32:
             raise DeviceError(0, 'bad watch-only reply')
-        return cc, pk
+        return cc, pk, r.get('hash_owner')
 
     def get_everyday_branches(self, generation: int, wallet: int = 0):
         """The everyday branches of a generation, one per seed in slot order: [(chain code, private key)].
@@ -1006,6 +1017,92 @@ class Device:
                 raise SignatureWrong(e.code, "The signature didn't come out right, so nothing of it is used. Try again.") from None
             raise
         return reply, [OwnerSignature(s, h) for s, h in zip(sigs, hsigs)]
+
+    def replace_many(self, names, wallets, count, rows, slots=ONE_SEED, old=(), lists=None):
+        """Tell many contacts of new keys with one approval (docs/PROTOCOL.md section 15).  contacts.tell() works out what goes in
+        and makes the rows.  `names`: [name, which] in order, `wallets`: what the device is told of each, `count`: how many rows
+        that gives.  `rows` gets the new everyday key of each and says what has to be signed: for each wallet the message
+        of the hash-based signatures with the key of each signer, and for each row that of the curve signatures with those keys.
+        `lists`, for a move: the hash of what each contact has, and then `slots` are all of the device's and `old` those whose
+        old seed signs too.
+        Yields the hash-based signatures, a list for each wallet, and then the curve signatures of row after row.  Everything
+        is checked, and a row whose signatures came out counts even if the rest never comes."""
+        move = lists is not None
+        k = len(slots) + (len(old) if move else 0)
+        rhos = [os.urandom(32) for _ in range(k)]
+        params = dict(names=names, wallets=wallets, ae_host_commitments=[ae_host_commit(r) for r in rhos])
+        params.update({'move': True, 'old_slots': list(old)} if move else {'signers': list(slots), 'old': list(old)})
+        params = {n: v for n, v in params.items() if n not in ('old', 'old_slots') or v}
+        done = False
+        try:
+            r = self.call('authority_replace_many', params)
+            keys = []
+            if not isinstance(r, dict) or r.get('next') != 0:
+                raise DeviceError(0, 'bad reply')
+            while len(keys) < count:
+                at = len(keys)
+                r = self.call('authority_many_keys', dict({'from': at}, **({'lists': lists[at:at + MANY_AT_ONCE]} if move else {})))
+                some = r.get('keys') if isinstance(r, dict) else None
+                if not isinstance(some, list) or len(some) != min(MANY_AT_ONCE, count - at) or r.get('next') != at + len(some) \
+                        or not all(isinstance(x, bytes) and len(x) == EVERYDAY_LEN and is_xonly_pubkey(x[:32]) for x in some):
+                    raise DeviceError(0, 'bad everyday key')
+                keys += some
+            tops, rows = rows(keys)
+            r = self.call('authority_many_tops', {})
+            try:
+                parts = [[(d, h) for d, h in some] for some in r['tops']]
+            except (TypeError, KeyError, ValueError):
+                raise DeviceError(0, 'bad commitment reply') from None
+            if [[h for _, h in some] for some in parts] != [list(keys) for _, keys in tops] \
+                    or not all(isinstance(d, bytes) and len(d) == hashsig.N for some in parts for d, _ in some):
+                raise DeviceError(0, 'the device signs with other keys')
+            r = self.call('authority_signature', {'ae_host_entropies': rhos})
+            if not isinstance(r, dict) or r.get('hash_signatures') != k * len(tops) \
+                    or not isinstance(r.get('hash_signature_parts'), int) or not 1 <= r['hash_signature_parts'] <= 16:
+                raise DeviceError(0, 'bad signature reply')
+            out = []
+            for w, (message, keys) in enumerate(tops):
+                out.append([])
+                for i, key in enumerate(keys):
+                    chunks = [self.call('authority_hash_signature', {'signer': w * k + i, 'part': p})
+                              for p in range(r['hash_signature_parts'])]
+                    if not all(isinstance(c, bytes) for c in chunks):
+                        raise DeviceError(0, 'bad hash signature part')
+                    sig = b''.join(chunks)
+                    if sig[:hashsig.N] != hashsig.randomizer(parts[w][i][0], rhos[i]) or not hashsig.verify(key, message, sig):
+                        raise DeviceError(0, 'anti-exfil check failed: hash signature rejected')
+                    out[w].append(sig)
+            yield out
+            at = 0
+            while at < len(rows):
+                some = [(change, key) for change, keys in rows[at:at + MANY_AT_ONCE // k] for key in keys]
+                rhos = [os.urandom(32) for _ in some]
+                r = self.call('authority_many_rows', {'from': at, 'ae_host_commitments': [ae_host_commit(x) for x in rhos]})
+                commitments = r.get('signer_commitments') if isinstance(r, dict) and r.get('next') == at else None
+                try:
+                    if len(commitments) != len(some):
+                        raise ValueError
+                    for c in commitments:
+                        parse_compressed(c)
+                except (TypeError, ValueError):
+                    raise DeviceError(0, 'bad signer commitment: not revealing entropy') from None
+                r = self.call('authority_signature', {'ae_host_entropies': rhos})
+                sigs = r.get('signatures') if isinstance(r, dict) else None
+                if not isinstance(sigs, list) or len(sigs) != len(some) or r.get('next') != at + len(some) // k:
+                    raise DeviceError(0, 'bad signature reply')
+                for (change, key), sig, rho, c in zip(some, sigs, rhos, commitments):
+                    if not isinstance(sig, bytes) or not ae_host_verify(change, key, sig, rho, c):
+                        raise DeviceError(0, 'anti-exfil check failed: signature rejected')
+                at = r['next']
+                done = at == len(rows)
+                yield from (sigs[i:i + k] for i in range(0, len(sigs), k))
+        except DeviceError as e:
+            if e.message == hashsig.WRONG:
+                raise SignatureWrong(e.code, "The signature didn't come out right, so nothing of it is used. Try again.") from None
+            raise
+        finally:
+            if not done:
+                self._abort_exchange()
 
     def _abort_exchange(self):
         """End an exchange the device is waiting in (its answer to a message that is not the next one is an

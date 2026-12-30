@@ -17,7 +17,7 @@ from itertools import islice
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'host')
 sys.path.insert(0, HOST)
 
-from authority import aead, app as APP, asking, cbor, device, encryption, keys as K, secp, passwords as W, protocol as P, sites as S     # noqa: E402
+from authority import aead, app as APP, asking, cbor, contacts as C, device, encryption, hashsig, keys as K, secp, passwords as W, protocol as P, sites as S     # noqa: E402
 from authority.holder import SoftwareHolder     # noqa: E402
 from authority.recognizer import Recognizer     # noqa: E402
 from browser import address     # noqa: E402
@@ -27,6 +27,9 @@ from desktop import carry, computers, hot, phone, qr, replace      # noqa: E402
 WORDS = ['abandon ' * 11 + 'about', 'legal winner thank year wave sausage worth useful legal winner thank yellow',
          'zoo ' * 11 + 'wrong']
 SEEDS = [K.bip39_seed(m) for m in WORDS]
+OLD_WORDS = ['letter advice cage absurd amount doctor acoustic avoid letter advice cage above',
+             'ozone drill grab fiber curtain grace pudding thank cruise elder eight picnic']
+MOVED = [(67726584, 'chat/ana/3sz27b3v'), (67726584, 'chat/ben/3sz27b3v'), (70737669, 'file/ana/3sz27b3v')]
 P_LONGEST = 40000, 40000, 80000, 80000, 120000        # characters of the answers behind the "#"
 LOGINS = ['me@mail.example', '', 'J\u00fcrgen \u5c71\u7530', '\U0001f511 key "x" \\ /', 'a\u0301']
 TYPED = '''https://www.Shop.example/login?x=1#a|shop.example| Shop.Example. |http://me:pw@shop.example:8443/|www.com|localhost:3000
@@ -323,6 +326,9 @@ def check(d: str):
             assert s.seal(branches(2, SEEDS[:n]), 0, 2) == raw
         finally:
             os.urandom = real
+    changes = [hashlib.sha256(bytes([i])).digest() for i in range(7)]
+    with open(os.path.join(d, 'tops.txt')) as f:
+        assert f.read().split() == [C.signed(806589, C.tree(changes[:i])[0]).hex() for i in range(1, 8)]
     with open(os.path.join(d, 'answers.txt')) as f:
         answers = f.read().split('\n')
     assert len(answers) == 5
@@ -440,6 +446,13 @@ def again(d: str, port: str, seeds: str):
         assert carry.sync(dev, home, store) == 0 and carry.state(home) == (carry.SAME, 0)
         assert S.Sites.carried_generation(dev.get_list()[1]) == 2
         dev.call('logout')
+    # contacts who have two other seeds of this person (OnDevice.java moves them)
+    with open(os.path.join(d, 'old_words.txt'), 'w') as f:
+        f.write('\n'.join(OLD_WORDS))
+    shutil.copy(os.path.join(HOST, 'authority', 'bip39-english.txt'), os.path.join(d, 'list.txt'))
+    with open(os.path.join(d, 'had.txt'), 'w') as f:
+        for w, c in MOVED:
+            f.write(' '.join(x.hex() for e in C.entry([K.bip39_seed(s) for s in OLD_WORDS], w, c) for x in e) + '\n')
     with open(os.path.join(d, 'again.json'), 'w') as f:
         json.dump(S.Sites.open(S.read(home), branches(2, SEEDS[:n]), 0, 2).inside(), f, separators=(',', ':'))
 
@@ -457,6 +470,7 @@ def signed(d: str, seeds: str):
         answer = cbor.decode(raw[2 + 9 * n:])
         if q['method'] == 'authority_get_watchonly':
             assert (answer['chain_code'], answer['pubkey']) == K.watchonly_key(SEEDS[p['slot'] - 1], chat)
+            assert answer['hash_owner'] == C.hash_owner_key(SEEDS[p['slot'] - 1], chat).public
             continue
         assert set(answer) == ({'signatures'} if q['method'] == 'authority_sign' else {'signatures', 'everyday_pubkey', 'everyday_hash'})
         if q['method'] == 'authority_sign':
@@ -468,7 +482,61 @@ def signed(d: str, seeds: str):
         assert len(p['signers']) == len(answer['signatures'])
         for slot, rho, (key, commitment, sig) in zip(p['signers'], p['entropies'], answer['signatures']):
             assert key == K.owner_pubkey(SEEDS[slot - 1], chat, p['context']) and secp.ae_host_verify(h, key, sig, rho, commitment)
+    many(d, n)
+    moved(d, n)
     print('python checks what the device signed for the phone')
+
+
+def moved(d: str, n: int):
+    """A row 3 for each contact: the old seeds were typed into the phone, the new ones signed on the device"""
+    with open(os.path.join(d, 'moved.txt')) as f:
+        request, raw = [bytes.fromhex(x) for x in f.read().split()]
+    answer, old = cbor.decode(raw[2 + 9 * n:]), [K.bip39_seed(s) for s in OLD_WORDS]
+    assert set(answer) == {'keys', 'tops', 'rows', 'typed_tops', 'typed_rows'}
+    wallets, changes = [67726584, 70737669], []
+    for (w, c), key in zip(MOVED, answer['keys'], strict=True):
+        assert key == K.EverydayKey.of([K.everyday_branch(s, w, 1) for s in SEEDS[:n]], c).public
+        changes.append(C.move_hash(c, (2, C.entry(old, w, c)), (min(n, 2), C.entry(SEEDS[:n], w, c)), key, 1, 2))
+    ways = [way for w in wallets for way in C.tree([h for (x, _), h in zip(MOVED, changes) if x == w])[1]]
+    for (w, c), key, way, sigs, typed in zip(MOVED, answer['keys'], ways, answer['rows'], answer['typed_rows'], strict=True):
+        at, new = wallets.index(w), (min(n, 2), C.entry(SEEDS[:n], w, c))
+        by_new = [(C.hash_owner_key(s, w).public, C.blind(K.watchonly_key(s, w)[0], c), sig, top)
+                  for s, (_, sig), (_, top) in zip(SEEDS[:n], sigs, answer['tops'][at], strict=True)]
+        by_old = []
+        for s, sig, (chain, point, public, top) in zip(old, typed, answer['typed_tops'][at], strict=True):
+            assert (chain, point, public) == (*K.watchonly_key(s, w), C.hash_owner_key(s, w).public)
+            by_old.append((public, C.blind(chain, c), sig, top))
+        row = C.write_move(2, 1, key, new, (way, by_old), (way, by_new))
+        assert C.check(row, C.Contact(w, c, 2, C.entry(old, w, c), 30, 1)) == C.Contact(w, c, *new, 1, 2, key)
+
+
+def many(d: str, n: int):
+    """The rows for many contacts, put together from the answer (docs/PROTOCOL.md section 14) and read as a contact reads them"""
+    with open(os.path.join(d, 'many.txt')) as f:
+        request, raw = [bytes.fromhex(x) for x in f.read().split()]
+    p, answer = cbor.decode(request)['params'], cbor.decode(raw[2 + 9 * n:])
+    rows = [(w, a + name) for i, (w, a) in enumerate(C.NAMES.items()) for name, which in p['names'] if which >> i & 1]
+    assert set(answer) == {'keys', 'tops', 'rows'} and len(answer['keys']) == len(answer['rows']) == len(rows) > 60
+    k, threshold = len(p['signers']), 1 if n == 1 else 2
+
+    def rho(i):
+        return secp.tagged_hash('authority/v0/many-random', p['random'] + i.to_bytes(4, 'big'))
+
+    ways = {}
+    for w in C.NAMES:
+        some = [(c, K.replace_hash(c, 3, key)) for (wallet, c), key in zip(rows, answer['keys']) if wallet == w]
+        ways.update(zip([c for c, _ in some], C.tree([h for _, h in some])[1]))
+    for r, ((w, c), key, sigs) in enumerate(zip(rows, answer['keys'], answer['rows'])):
+        assert key == K.EverydayKey.of([K.everyday_branch(s, w, 3) for s in SEEDS[:n]], c).public
+        signers = []
+        for s, (slot, (commitment, sig)) in enumerate(zip(p['signers'], sigs)):
+            seed, (part, top) = SEEDS[slot - 1], answer['tops'][list(C.NAMES).index(w)][s]
+            assert top[:16] == hashsig.randomizer(part, rho(s))
+            assert secp.ae_host_verify(K.replace_hash(c, 3, key), K.owner_pubkey(seed, w, c), sig, rho((r + 1) * k + s), commitment)
+            signers.append((C.hash_owner_key(seed, w).public, C.blind(K.watchonly_key(seed, w)[0], c), sig, top))
+        if r % 9 == 0:
+            have = C.Contact(w, c, threshold, C.entry(SEEDS[:n], w, c))
+            assert C.check(C.write(3, key, ways[c], signers), have) == have._replace(generation=3, everyday=key)
 
 
 if __name__ == '__main__':

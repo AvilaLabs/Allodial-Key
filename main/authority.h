@@ -14,6 +14,7 @@
 //   m/P'/w'/4'/s0'/s1'/s2'/s3'    what the passkeys of site s are made from, never given away (authority_passkey.h)
 //   m/P'/w'/5'/d0'/d1'/d2'/d3'    this device's key for the public account d, a DID (docs/PUBLIC.md)
 //   m/P'/w'/6'/h0'/h1'/h2'/h3'    what the key of one locked file is made from, given one at a time (docs/LOCKS.md)
+//   m/P'/w'/7'                    hash-based owner key for all your contacts in wallet w (docs/PROTOCOL.md section 15)
 //
 //   ci = be32(h[4i..4i+3]) & 0x7fffffff, h = tagged_hash("authority/v0/context", context)
 //
@@ -36,6 +37,7 @@
 #define AUTH_BRANCH_PASSKEY 4u
 #define AUTH_BRANCH_PLC 5u
 #define AUTH_BRANCH_LOCK 6u
+#define AUTH_BRANCH_HASH_ALL 7u
 
 // Domain-separation strings.  Changing any of these changes every key and
 // signature: they carry a version so a later format can live beside this one.
@@ -43,6 +45,12 @@
 #define AUTH_TAG_MESSAGE "authority/v0/message"
 #define AUTH_TAG_REPLACE "authority/v0/replace"
 #define AUTH_TAG_KEYSET "authority/v0/keyset"
+#define AUTH_TAG_OWNER_LIST "authority/v0/owner-list"
+#define AUTH_TAG_OWNER_BLIND "authority/v0/owner-hash-blind"
+#define AUTH_TAG_OWNER_HASH "authority/v0/owner-hash"
+#define AUTH_TAG_ROWS "authority/v0/rows"
+#define AUTH_TAG_ROWS_LEAF "authority/v0/rows-leaf"
+#define AUTH_TAG_ROWS_NODE "authority/v0/rows-node"
 #define AUTH_TAG_EVERYDAY_MULTI "authority/v0/everyday-multi"
 #define AUTH_TAG_EVERYDAY_HASH "authority/v0/everyday-hash"
 #define AUTH_TAG_PASSWORD_SITE "authority/v0/password/site"
@@ -164,6 +172,17 @@ bool authority_plc_sign(const auth_plc_origin_t* origin, uint32_t wallet, const 
 // Caller must SENSITIVE_PUSH the key.
 bool authority_owner_hashkey(uint8_t slot, bool old, uint32_t wallet, const char* context, size_t context_len, auth_hs_key_t* key);
 
+// The one hash-based owner key of a wallet with contacts, and what the names there begin with: "chat/", "pay/" or "file/".
+// NULL for every other wallet.  Caller must SENSITIVE_PUSH the key.
+const char* authority_contact_names(uint32_t wallet);
+bool authority_contact_hashkey(uint8_t slot, bool old, uint32_t wallet, auth_hs_key_t* key);
+// What hides that key's public half from a contact until it has signed something, by the name that they have
+void authority_owner_hash(const uint8_t chain_code[AUTH_CHAIN_CODE_LEN], const char* context, size_t context_len,
+    const uint8_t hash_owner[AUTH_HS_PK_LEN], uint8_t out[AUTH_HASH_LEN]);
+// The tree with what every contact in a wallet is told, whose top that key signs
+void authority_rows_leaf(const uint8_t change[AUTH_HASH_LEN], uint8_t out[AUTH_HASH_LEN]);
+void authority_rows_node(const uint8_t a[AUTH_HASH_LEN], const uint8_t b[AUTH_HASH_LEN], uint8_t out[AUTH_HASH_LEN]);
+void authority_rows_signed(uint32_t wallet, const uint8_t top[AUTH_HASH_LEN], uint8_t out[AUTH_HASH_LEN]);
 
 // The slot's owner key pair for (wallet, context): the curve key and the public hash-based key
 bool authority_owner_slot_keys(uint8_t slot, bool old, uint32_t wallet, const char* context, size_t context_len,

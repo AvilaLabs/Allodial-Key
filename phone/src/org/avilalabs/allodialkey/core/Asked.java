@@ -28,6 +28,8 @@ public final class Asked {
                     requests.put(w[1], w[2]);
                 if (w.length == 4 && w[0].equals("replaced") && w[1].matches("[0-9a-f]{64}") && w[2].matches("[0-9]{1,4}")
                     && w[3].equals(".")) last.merge(w[1], Integer.parseInt(w[2]), Math::max);
+                if (w.length == 4 && w[0].equals("moved") && w[1].matches("[0-9a-f]{64}") && w[2].matches("[0-9]{1,4}")
+                    && w[3].equals(".")) last.put(w[1], Integer.parseInt(w[2]));
             }
         } catch (IOException e) {
             throw new Trouble(What.INSIDE, e.toString());
@@ -45,13 +47,13 @@ public final class Asked {
         }
     }
 
-    /** Whether it may be asked for.
+    /** Whether it may be asked for.  `replaced`: the contacts that hear of a new everyday key, and its number.
      *
      * The same random numbers may come again with the same request, and must: if the cable came out halfway, asking again
      * with new ones would let a dishonest device break off again and again until it likes the signature it gets, and hide
      * something in that choice.  With another request they are refused, because the device has heard them already and
      * could choose its own part to go with them. */
-    synchronized void check(List<?> randoms, byte[] request, Statement s) throws Trouble {
+    synchronized void check(List<?> randoms, byte[] request, Map<String, Integer> replaced) throws Trouble {
         String now = name(request);
         boolean again = false;
         for (Object r : randoms) {
@@ -59,14 +61,16 @@ public final class Asked {
             if (was != null && !was.equals(now)) throw new Trouble(What.USED_RANDOM);
             again |= was != null;
         }
-        Integer before = s.isReplace() ? last.get(name(Bytes.ascii(s.context))) : null;
-        if (before != null && (s.generation < before || s.generation == before && !again))
-            throw new Trouble(What.OLD_NUMBER);
+        for (Map.Entry<String, Integer> r : replaced.entrySet()) {
+            Integer before = last.get(name(Bytes.ascii(r.getKey())));
+            if (before != null && (r.getValue() < before || r.getValue().equals(before) && !again))
+                throw new Trouble(What.OLD_NUMBER);
+        }
     }
 
     /** Before the device hears of it. */
-    synchronized void take(List<?> randoms, byte[] request, Statement s) throws Trouble {
-        check(randoms, request, s);
+    synchronized void take(List<?> randoms, byte[] request, Map<String, Integer> replaced) throws Trouble {
+        check(randoms, request, replaced);
         String now = name(request);
         StringBuilder lines = new StringBuilder();
         for (Object r : randoms) {
@@ -77,11 +81,14 @@ public final class Asked {
         for (Object r : randoms) requests.put(name((byte[]) r), now);
     }
 
-    /** It was signed. */
-    synchronized void done(Statement s) throws Trouble {
-        if (!s.isReplace()) return;
-        String of = name(Bytes.ascii(s.context));
-        write("replaced " + of + " " + s.generation + " .\n");
-        last.merge(of, s.generation, Math::max);
+    /** It was signed.  `moved`: to other seeds, whose keys are counted from the start. */
+    synchronized void done(Map<String, Integer> replaced, boolean moved) throws Trouble {
+        if (replaced.isEmpty()) return;
+        StringBuilder lines = new StringBuilder();
+        for (Map.Entry<String, Integer> r : replaced.entrySet())
+            lines.append((moved ? "moved " : "replaced ") + name(Bytes.ascii(r.getKey())) + " " + r.getValue() + " .\n");
+        write(lines.toString());
+        for (Map.Entry<String, Integer> r : replaced.entrySet())
+            last.merge(name(Bytes.ascii(r.getKey())), r.getValue(), moved ? (a, b) -> b : Math::max);
     }
 }

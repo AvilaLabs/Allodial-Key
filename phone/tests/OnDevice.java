@@ -146,6 +146,78 @@ public final class OnDevice {
         }
     }
 
+    /** New keys for forty people in three apps.  python_side.py puts the rows together and reads them as a contact does. */
+    private static void many(Device d, int seeds, Path dir) throws Exception {
+        List<Object> signers = seeds == 1 ? List.of(1L) : List.of(3L, 1L), names = new ArrayList<>(), wallets = new ArrayList<>();
+        for (int i = 0; i < 40; i++) names.add(List.of(String.format("p%03d/3sz27b3v", i), 1L + i % 7));
+        java.io.File file = dir.resolve("asked-many").toFile();
+        for (long w : new long[] {Many.CHAT, Many.PAY, Many.FILE}) {
+            List<Object> keys = new ArrayList<>();
+            for (Object slot : signers) {
+                java.util.Map<?, ?> r = Device.map(d.call("authority_get_watchonly", java.util.Map.of("wallet", w, "slot", slot), Device.WAIT_MS));
+                keys.add(List.of(r.get("chain_code"), r.get("pubkey"), r.get("hash_owner")));
+            }
+            wallets.add(Main.map("wallet", w, "generation", 3L, "keys", keys));
+        }
+        byte[] request = Main.request("authority_replace_many", "names", names, "wallets", wallets, "random", Branch.random(), "signers", signers);
+        byte[] answer = Errand.read(Errand.MESSAGES, 1, "device", null, null, request).ask(d, new Asked(file));
+        Main.same(Bytes.hex(Errand.read(Errand.MESSAGES, 1, "device", null, null, request).ask(d, new Asked(file))), Bytes.hex(answer), "again");
+        Files.write(dir.resolve("many.txt"), List.of(Bytes.hex(request) + " " + Bytes.hex(answer)));
+        // the same random number for something else, and the same key for people who have it already
+        java.util.Map<?, ?> p = (java.util.Map<?, ?>) ((java.util.Map<?, ?>) Cbor.decode(request)).get("params");
+        Main.trouble(What.USED_RANDOM, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, Main.request("authority_replace_many", "names",
+            names.subList(0, 39), "wallets", wallets, "random", p.get("random"), "signers", signers)).check(new Asked(file)));
+        Main.trouble(What.OLD_NUMBER, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, Main.request("authority_replace_many", "names", names,
+            "wallets", wallets, "random", Branch.random(), "signers", signers)).check(new Asked(file)));
+        // keys that aren't the device's own
+        java.util.Map<String, Object> other = new java.util.LinkedHashMap<>();
+        ((java.util.Map<?, ?>) wallets.get(0)).forEach((k, v) -> other.put((String) k, v));
+        List<Object> changed = new ArrayList<>();
+        for (Object k : (List<?>) other.get("keys")) changed.add(List.of(((List<?>) k).get(0), ((List<?>) k).get(1), new byte[32]));
+        other.put("keys", changed);
+        other.put("generation", 4L);
+        Main.trouble(What.OTHER_SEED, () -> Errand.read(Errand.MESSAGES, 1, "device", null, null, Main.request("authority_replace_many", "names",
+            List.of(List.of("ben/3sz27b3v", 1L)), "wallets", List.of(other), "random", Branch.random(), "signers", signers)).ask(d, new Asked(file)));
+        Main.check(!d.marks().now.isEmpty(), "the device is free again");
+        moved(d, seeds, dir);
+    }
+
+    /** Contacts who have two other seeds, both of which have to sign.  Their words are typed into the phone. */
+    private static void moved(Device d, int seeds, Path dir) throws Exception {
+        List<Object> names = List.of(List.of("ana/3sz27b3v", 5L), List.of("ben/3sz27b3v", 1L)), wallets = new ArrayList<>(), had = new ArrayList<>();
+        for (long w : new long[] {Many.CHAT, Many.FILE}) {
+            List<Object> keys = new ArrayList<>();
+            for (long slot = 1; slot <= seeds; slot++) {
+                java.util.Map<?, ?> r = Device.map(d.call("authority_get_watchonly", java.util.Map.of("wallet", w, "slot", slot), Device.WAIT_MS));
+                keys.add(List.of(r.get("chain_code"), r.get("pubkey"), r.get("hash_owner")));
+            }
+            wallets.add(Main.map("wallet", w, "generation", 1L, "sequence", 2L, "keys", keys));
+        }
+        List<String> words = Seed.list(Files.readAllBytes(dir.resolve("list.txt")));
+        List<Seed> old = new ArrayList<>();
+        for (String line : Files.readAllLines(dir.resolve("old_words.txt"))) old.add(Seed.of(java.util.Arrays.stream(line.split(" ")).mapToInt(words::indexOf).toArray(), words));
+        for (String line : Files.readAllLines(dir.resolve("had.txt"))) {
+            List<Object> owners = new ArrayList<>();
+            String[] w = line.split(" ");
+            for (int i = 0; i < w.length; i += 2) owners.add(List.of(Bytes.unhex(w[i], 32), Bytes.unhex(w[i + 1], 32)));
+            had.add(List.of(2L, owners));
+        }
+        byte[] request = Main.request("authority_replace_many", "names", names, "wallets", wallets, "random", Branch.random(), "move", true,
+            "threshold", seeds == 1 ? 1L : 2L, "had", had);
+        Errand e = Errand.read(Errand.MESSAGES, 1, "device", null, null, request);
+        Asked asked = new Asked(dir.resolve("asked-moved").toFile());
+        Main.same(e.many.wants(), 2, "both have to be typed in");
+        Main.trouble(What.WORDS_MISSING, () -> e.ask(d, asked));
+        e.many.type(old.get(0));
+        Main.trouble(What.WORDS_NOT_OLD, () -> e.many.type(old.get(0)));
+        e.many.type(old.get(1));
+        for (Seed s : old) s.close();       // as the page does
+        byte[] answer = e.ask(d, asked);
+        Files.write(dir.resolve("moved.txt"), List.of(Bytes.hex(request) + " " + Bytes.hex(answer)));
+        e.many.forget();
+        Main.same(e.many.wants(), 2, "the words are forgotten");
+    }
+
     /** After the computer took in what the phones did, added to it and replaced the everyday key. */
     private static void second(Path dir, int port) throws Exception {
         String want = new String(Files.readAllBytes(dir.resolve("again.json")), StandardCharsets.UTF_8);
@@ -183,6 +255,7 @@ public final class OnDevice {
                 out.add(Bytes.hex(request) + " " + Bytes.hex(Errand.read(Errand.MESSAGES, 1, "device", null, null, request).ask(d, new Asked(file))));
             }
             Files.write(dir.resolve("signed.txt"), out);
+            many(d, seeds, dir);
         }
     }
 }

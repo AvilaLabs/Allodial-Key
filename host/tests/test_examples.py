@@ -15,6 +15,7 @@ import urllib.parse
 
 from authority import aead
 from authority import asking as Q
+from authority import contacts as C
 from authority import encryption as N
 from authority import hashsig, locks
 from authority import keys as K
@@ -208,6 +209,42 @@ def locked_file(words: list, name: str, file: bytes, label: str) -> dict:
             'answer': Q.seal_file_key(request, len(words), key, ours)['answer']}
 
 
+def contact_signers(seeds: list, wallet: int, name: str, change: bytes, message: bytes) -> list:
+    return [(k.public, C.blind(K.watchonly_key(s, wallet)[0], name), schnorr_sign(change, K.owner_seckey(s, wallet, name), AUX),
+             hashsig.sign(k, message, RANDOMIZER)) for s in seeds for k in [C.hash_owner_key(s, wallet)]]
+
+
+def contacts_told(words: list, threshold: int, wallet: int, names: list, generation: int) -> dict:
+    """docs/PROTOCOL.md section 15: a new everyday key for everybody in one wallet, signed by the first seeds"""
+    seeds = [K.bip39_seed(w) for w in words]
+    new = [K.EverydayKey.of([K.everyday_branch(s, wallet, generation) for s in seeds], n).public for n in names]
+    changes = [K.replace_hash(n, generation, key) for n, key in zip(names, new)]
+    top, ways = C.tree(changes)
+    message, out = C.signed(wallet, top), []
+    for name, key, change, way in zip(names, new, changes, ways):
+        row = C.write(generation, key, way, contact_signers(seeds[:threshold], wallet, name, change, message))
+        out.append({'name': name, 'owners': [[a.hex(), b.hex()] for a, b in C.entry(seeds, wallet, name)], **both(key), 'change': change.hex(),
+                    'way_up': [x.hex() for x in way], 'row_bytes': len(row), 'row_sha256': digest_of(row),
+                    'by_two_signers_sha256': [digest_of(p) for p in C.split(row)]})
+    return {'words': words, 'threshold': threshold, 'identity': wallet, 'generation': generation,
+            'hash_owners': [C.hash_owner_key(s, wallet).public.hex() for s in seeds], 'signed': message.hex(), 'contacts': out}
+
+
+def contact_moved(old: list, new: list, threshold: int, wallet: int, name: str, generation: int, sequence: int) -> dict:
+    """From one set of seeds, one of which signs, to another one, of which all do"""
+    before, after = ([K.bip39_seed(w) for w in some] for some in (old, new))
+    had, has = (1, C.entry(before, wallet, name)), (threshold, C.entry(after, wallet, name))
+    key = K.EverydayKey.of([K.everyday_branch(s, wallet, generation) for s in after], name).public
+    statement = P.move_statement(C.owner_list(*had), C.owner_list(*has), key, generation, sequence)
+    change = M.message_hash(name, statement)
+    top, (way,) = C.tree([change])
+    row = C.write_move(sequence, generation, key, has, (way, contact_signers(before[:1], wallet, name, change, C.signed(wallet, top))),
+                       (way, contact_signers(after, wallet, name, change, C.signed(wallet, top))))
+    return {'from_words': old, 'to_words': new, 'threshold': threshold, 'identity': wallet, 'name': name, 'generation': generation,
+            'sequence': sequence, 'owners': [[a.hex(), b.hex()] for a, b in has[1]], 'statement': statement, 'change': change.hex(),
+            'row_bytes': len(row), 'row_sha256': digest_of(row), 'by_two_signers_sha256': [digest_of(p) for p in C.split(row)]}
+
+
 def examples() -> dict:
     return {
         'about': 'Seeds and what they must give, by docs/DESIGN.md (the tree, the signature) and docs/PROTOCOL.md '
@@ -239,6 +276,10 @@ def examples() -> dict:
         'locked_files': [locked_file([ABANDON], 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf'),
                          locked_file([ABANDON, LEGAL, ZOO], 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf')],
         'sites_requests': [sites_request([ABANDON], 0), sites_request([ABANDON, LEGAL], 1)],
+        'contacts': [contacts_told([ABANDON], 1, 806589, ['pay/ana/m3x8p5tz', 'pay/ben/k7q2m4xa', 'pay/cem/r6w9n2hd'], 1),
+                     contacts_told([ABANDON, LEGAL, ZOO], 2, 67726584, ['chat/ben/k7q2m4xa'], 200)],
+        'contacts_moved': [contact_moved([ABANDON], [LEGAL], 1, 806589, 'pay/ben/k7q2m4xa', 1, 4),
+                           contact_moved([ABANDON, ZOO], [ZOO, LEGAL], 2, 70737669, 'file/ben/k7q2m4xa', 1, 300)],
     }
 
 

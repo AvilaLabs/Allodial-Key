@@ -182,6 +182,64 @@ bool authority_owner_hashkey(
     return ok;
 }
 
+const char* authority_contact_names(const uint32_t wallet)
+{
+    return wallet == 67726584u ? "chat/" : wallet == 806589u ? "pay/" : wallet == 70737669u ? "file/" : NULL;
+}
+
+bool authority_contact_hashkey(const uint8_t slot, const bool old, const uint32_t wallet, auth_hs_key_t* key)
+{
+    JADE_ASSERT(authority_contact_names(wallet));
+    JADE_ASSERT(key);
+    const uint32_t path[3] = { AUTH_PURPOSE | BIP32_INITIAL_HARDENED_CHILD, wallet | BIP32_INITIAL_HARDENED_CHILD,
+        AUTH_BRANCH_HASH_ALL | BIP32_INITIAL_HARDENED_CHILD };
+    struct ext_key derived;
+    SENSITIVE_PUSH(&derived, sizeof(derived));
+    const bool ok = derive_from_master(slot, old, path, 3, &derived);
+    if (ok) {
+        auth_hs_key(derived.priv_key + 1, key);
+    }
+    SENSITIVE_POP(&derived);
+    return ok;
+}
+
+void authority_owner_hash(const uint8_t chain_code[AUTH_CHAIN_CODE_LEN], const char* context, const size_t context_len,
+    const uint8_t hash_owner[AUTH_HS_PK_LEN], uint8_t out[AUTH_HASH_LEN])
+{
+    JADE_ASSERT(auth_context_valid(context, context_len));
+    uint8_t buf[AUTH_CHAIN_CODE_LEN + AUTH_CONTEXT_MAX_LEN], blind[AUTH_HASH_LEN + AUTH_HS_PK_LEN];
+    memcpy(buf, chain_code, AUTH_CHAIN_CODE_LEN);
+    memcpy(buf + AUTH_CHAIN_CODE_LEN, context, context_len);
+    JADE_WALLY_VERIFY(
+        wally_bip340_tagged_hash(buf, AUTH_CHAIN_CODE_LEN + context_len, AUTH_TAG_OWNER_BLIND, blind, AUTH_HASH_LEN));
+    memcpy(blind + AUTH_HASH_LEN, hash_owner, AUTH_HS_PK_LEN);
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash(blind, sizeof(blind), AUTH_TAG_OWNER_HASH, out, AUTH_HASH_LEN));
+}
+
+void authority_rows_leaf(const uint8_t change[AUTH_HASH_LEN], uint8_t out[AUTH_HASH_LEN])
+{
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash(change, AUTH_HASH_LEN, AUTH_TAG_ROWS_LEAF, out, AUTH_HASH_LEN));
+}
+
+void authority_rows_node(const uint8_t a[AUTH_HASH_LEN], const uint8_t b[AUTH_HASH_LEN], uint8_t out[AUTH_HASH_LEN])
+{
+    const bool turned = memcmp(a, b, AUTH_HASH_LEN) > 0;
+    uint8_t pair[2 * AUTH_HASH_LEN];
+    memcpy(pair, turned ? b : a, AUTH_HASH_LEN);
+    memcpy(pair + AUTH_HASH_LEN, turned ? a : b, AUTH_HASH_LEN);
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash(pair, sizeof(pair), AUTH_TAG_ROWS_NODE, out, AUTH_HASH_LEN));
+}
+
+void authority_rows_signed(const uint32_t wallet, const uint8_t top[AUTH_HASH_LEN], uint8_t out[AUTH_HASH_LEN])
+{
+    uint8_t buf[4 + AUTH_HASH_LEN];
+    for (size_t i = 0; i < 4; ++i) {
+        buf[i] = (uint8_t)(wallet >> (24 - 8 * i));
+    }
+    memcpy(buf + 4, top, AUTH_HASH_LEN);
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash(buf, sizeof(buf), AUTH_TAG_ROWS, out, AUTH_HASH_LEN));
+}
+
 static bool xonly_from_privkey(const uint8_t privkey[32], uint8_t pubkey[AUTH_PUBKEY_LEN])
 {
     const secp256k1_context* const ctx = wally_get_secp_context();

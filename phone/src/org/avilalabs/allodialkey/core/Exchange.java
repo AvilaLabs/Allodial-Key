@@ -24,6 +24,12 @@ final class Exchange {
 
     private Exchange() { }
 
+    /** Whether the device's own part and the random number are both in the signature, and nothing else. */
+    static boolean isHonest(byte[] point, byte[] random, byte[] signature) {
+        byte[] nonce = Native.added(point, Bytes.tagged("s2c/schnorr/point", point, random));
+        return nonce != null && Arrays.equals(Arrays.copyOfRange(nonce, 1, 33), Arrays.copyOf(signature, 32));
+    }
+
     /** `slots`: null for a request that is answered with the keys of the seeds that sign, and then the hash-based
      * signatures stay on the device.  Else it is answered with the keys of every seed, and these ones sign. */
     static Exchange run(Device d, String method, Map<String, Object> params, List<?> randoms, int[] slots, Hash hash)
@@ -60,9 +66,7 @@ final class Exchange {
             if (made.size() != randoms.size()) throw new Trouble(What.BAD_ANSWER);
             for (int i = 0; i < randoms.size(); i++) {
                 byte[] point = out.points.get(i), signature = Device.bytes(made.get(i), 64);
-                byte[] nonce = Native.added(point, Bytes.tagged("s2c/schnorr/point", point, (byte[]) randoms.get(i)));
-                if (nonce == null || !Arrays.equals(Arrays.copyOfRange(nonce, 1, 33), Arrays.copyOf(signature, 32))
-                    || !Native.verify(out.keys.get(i), h, signature)) throw new Trouble(What.BAD_SIGNATURE);
+                if (!isHonest(point, (byte[]) randoms.get(i), signature) || !Native.verify(out.keys.get(i), h, signature)) throw new Trouble(What.BAD_SIGNATURE);
                 out.signatures.add(signature);
             }
             if (slots != null) {

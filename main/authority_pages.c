@@ -423,6 +423,12 @@ static void emit_seeds(walk_t* w, const char* title, const auth_request_t* r)
     }
 }
 
+static const char* many_app(const uint32_t wallet, const bool first)
+{
+    return wallet == 67726584u ? (first ? "Messages" : "messages") : wallet == 806589u ? (first ? "Payments" : "payments")
+                                                                                         : (first ? "Files" : "files");
+}
+
 static void walk(walk_t* w, const auth_request_t* r)
 {
     char id[9] = "00000000";
@@ -458,6 +464,41 @@ static void walk(walk_t* w, const auth_request_t* r)
         emit_signers(w, "Signing", r);
         emit(w, "Confirm", "Replace the key?\nID %s", id);
         return;
+    case AUTH_REQ_MANY: {
+        const auth_many_t* const m = r->many;
+        for (size_t i = 0; i < m->n_wallets; ++i) {
+            const auth_many_wallet_t* const w1 = &m->wallet[i];
+            if (w1->unseen) {
+                emit(w, "Check First", "%s: key #%u?\nThis device can't see\nthat #%u to #%u\nwere in use. Skipped\nones are gone.",
+                    many_app(w1->wallet, true), (unsigned)w1->generation, (unsigned)w1->last + 1, (unsigned)w1->generation - 1);
+            }
+        }
+        for (size_t i = 0; i < m->n_wallets; ++i) {
+            const auth_many_wallet_t* const w1 = &m->wallet[i];
+            if (m->move) {
+                emit(w, "Move", "Everyday key #%u\nfor %s,\nmove #%u", (unsigned)w1->generation, many_app(w1->wallet, false),
+                    (unsigned)w1->sequence);
+            } else {
+                emit(w, "New Keys", "Everyday key #%u\nfor %s", (unsigned)w1->generation, many_app(w1->wallet, false));
+            }
+        }
+        if (m->move) {
+            emit(w, "Move", "The old keys can't\nbe checked here.");
+            if (r->slots > 1) {
+                emit(w, "Move", "New keys:\n%u seeds,\n%u needed.\nAll of them sign.", (unsigned)r->slots, (unsigned)r->threshold);
+            }
+        }
+        auth_request_t s = *r;
+        s.slots = m->move ? 1 : r->slots; // for a move only the page with the old seeds
+        emit_signers(w, "Signing", &s);
+        const char* const people = m->names == 1 ? "person" : "people";
+        if (m->move) {
+            emit(w, "Confirm", "Move %u %s from\nother keys to this\ndevice?", (unsigned)m->names, people);
+        } else {
+            emit(w, "Confirm", "Tell %u %s to\ntrust the new keys?", (unsigned)m->names, people);
+        }
+        return;
+    }
     case AUTH_REQ_SIGNUP: {
         char chal[2 * AUTH_CHALLENGE_LEN + 1] = "";
         for (size_t i = 0; r->challenge && i < AUTH_CHALLENGE_LEN; ++i) {
@@ -584,6 +625,15 @@ static void walk(walk_t* w, const auth_request_t* r)
 }
 
 // With a key set of more than one seed, a request that signs names exactly m distinct slots of 1 to n
+size_t auth_pages_careful(const auth_request_t* req)
+{
+    size_t n = 0;
+    for (size_t i = 0; req->kind == AUTH_REQ_MANY && i < req->many->n_wallets; ++i) {
+        n += req->many->wallet[i].unseen;
+    }
+    return n;
+}
+
 static bool signers_ok(const auth_request_t* r)
 {
     if (r->slots < 2) {
@@ -614,6 +664,13 @@ static bool request_ok(const auth_request_t* r)
     }
     switch (r->kind) {
     case AUTH_REQ_SIGN:
+    case AUTH_REQ_MANY:
+        if (r->many && r->many->move) { // every seed signs, and old ones may
+            if (r->slots < 1 || r->slots > AUTH_SLOTS_MAX || (r->old >> r->slots)) {
+                return false;
+            }
+            break;
+        } // fallthrough
     case AUTH_REQ_REPLACE:
     case AUTH_REQ_CONTACT:
     case AUTH_REQ_WAYS:
@@ -682,6 +739,8 @@ static bool request_ok(const auth_request_t* r)
     case AUTH_REQ_WATCHONLY:
     case AUTH_REQ_EVERYDAY:
         return true;
+    case AUTH_REQ_MANY:
+        return r->many && r->many->wallet && r->many->n_wallets >= 1 && r->many->n_wallets <= 3 && r->many->names >= 1;
     }
     return false;
 }

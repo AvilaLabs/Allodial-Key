@@ -13,7 +13,43 @@
 // As in Jade's own signing flows, the page activities are freed together when
 // the dashboard redisplays after the request.  (Freeing each page as soon as
 // it is left races the GUI task's queued repaints of that page.)
-static bool show_page(const char* title, const char* body, const bool last)
+typedef struct {
+    gui_activity_t* act;
+    gui_view_node_t* label;
+    gui_view_node_t* item;
+} names_t;
+
+// The names, one at a time on one screen that stays: there can be too many to keep a page for each.  A click goes back
+static void show_names(const auth_many_t* many, names_t* const names)
+{
+    if (!names->act) { // made once, however often somebody looks: nothing is freed before the request is over
+        names->act = make_carousel_activity("Names", &names->label, &names->item);
+    }
+    for (size_t i = 0, drawn = 0;;) {
+        char at[20], name[64];
+        const int ret = snprintf(at, sizeof(at), "%u of %u", (unsigned)(i + 1), (unsigned)many->names);
+        JADE_ASSERT(ret > 0 && (size_t)ret < sizeof(at));
+        many->name_at(many->ctx, i, name, sizeof(name));
+        gui_update_text(names->label, at);
+        gui_update_text(names->item, name);
+        if (!drawn++) {
+            gui_set_current_activity(names->act);
+        }
+        int32_t ev_id = 0;
+        while (!gui_activity_wait_event(names->act, GUI_EVENT, ESP_EVENT_ANY_ID, NULL, &ev_id, NULL, 0)) {
+        }
+        if (ev_id == GUI_WHEEL_LEFT_EVENT) {
+            i = i ? i - 1 : many->names - 1u;
+        } else if (ev_id == GUI_WHEEL_RIGHT_EVENT) {
+            i = (i + 1) % many->names;
+        } else if (ev_id == gui_get_click_event()) {
+            return;
+        }
+    }
+}
+
+// many: the names can be looked through from this page
+static bool show_page(const char* title, const char* body, const bool last, const bool careful, const auth_many_t* many)
 {
     // Reject is a plain "X", not Jade's back arrow: there is no going back a
     // page, and an arrow would invite a press meant as "previous page"
@@ -25,18 +61,23 @@ static bool show_page(const char* title, const char* body, const bool last)
         hdrbtns[1].ev_id = BTN_AUTH_ACCEPT;
     }
 
+    btn_data_t ftrbtn = { .txt = "Names", .font = GUI_DEFAULT_FONT, .ev_id = BTN_AUTH_NAMES };
     const char* message[] = { body };
-    gui_activity_t* const act = make_show_message_activity(message, 1, title, hdrbtns, 2, NULL, 0);
-    gui_set_activity_initial_selection(hdrbtns[last ? 0 : 1].btn);
+    gui_activity_t* const act = make_show_message_activity(message, 1, title, hdrbtns, 2, many ? &ftrbtn : NULL, many ? 1 : 0);
+    gui_set_activity_initial_selection(hdrbtns[last || careful ? 0 : 1].btn);
     gui_set_current_activity(act);
 
+    names_t names = { 0 };
     const int32_t ci_default = last ? BTN_AUTH_ACCEPT : BTN_AUTH_NEXT;
     while (true) {
         const int32_t ev_id = gui_activity_wait_button(act, ci_default);
         if (ev_id == BTN_AUTH_REJECT) {
             return false;
         }
-        if (ev_id == (last ? BTN_AUTH_ACCEPT : BTN_AUTH_NEXT)) {
+        if (many && ev_id == BTN_AUTH_NAMES) {
+            show_names(many, &names);
+            gui_set_current_activity(act);
+        } else if (ev_id == (last ? BTN_AUTH_ACCEPT : BTN_AUTH_NEXT)) {
             return true;
         }
     }
@@ -61,7 +102,8 @@ bool show_authority_request_activity(const auth_request_t* req)
         char numbered[AUTH_PAGE_TITLE_MAX + 12];
         JADE_ASSERT(auth_page(req, i, title, sizeof(title), body, sizeof(body)));
         JADE_ASSERT(numbered_title(title, i, n, numbered, sizeof(numbered)));
-        if (!show_page(numbered, body, i + 1 == n)) {
+        const bool last = i + 1 == n;
+        if (!show_page(numbered, body, last, i < auth_pages_careful(req), last && req->kind == AUTH_REQ_MANY ? req->many : NULL)) {
             return false;
         }
     }

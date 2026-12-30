@@ -47,6 +47,7 @@ public final class HandActivity extends MainActivity {
 
     @Override protected void onDestroy() {
         there--;
+        if (errand != null && errand.many != null) errand.many.forget();
         super.onDestroy();
     }
 

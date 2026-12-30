@@ -16,7 +16,7 @@ public final class Seed implements Giver, AutoCloseable {
     /** The first everyday key of a seed, and the one to go on with when nobody knows how far another computer had got
      * (host/desktop/replace.py). */
     public static final int FIRST = 0, AFTER_LOSS = 16;
-    private static final int PURPOSE = 75698983, OWNER = 0, EVERYDAY = 1, HASH = 2, HARD = 0x80000000;
+    private static final int PURPOSE = 75698983, OWNER = 0, EVERYDAY = 1, HASH = 2, HASH_ALL = 7, HARD = 0x80000000;
     private static final String MARK = "allodial-key.mark";     // the device's own (main/process/authority_rpc.c)
     private final byte[] seed;
 
@@ -85,6 +85,27 @@ public final class Seed implements Giver, AutoCloseable {
             b = next;
         }
         return b;
+    }
+
+    Seed copy() { return new Seed(seed.clone()); }
+
+    /** What this seed has for one contact (docs/PROTOCOL.md section 15): the chain code and point of the watch-only key, the
+     * public half of the wallet's hash-based key, and both private keys. */
+    byte[][] contact(long wallet, String context) throws Trouble {
+        int[] n = Branch.words("authority/v0/context", context);
+        int w = (int) wallet | HARD;
+        Branch watch = at(PURPOSE | HARD, w, OWNER | HARD), curve = watch.step(n[0]), hash = at(PURPOSE | HARD, w, HASH_ALL | HARD);
+        for (int i = 1; i < 4; i++) {
+            Branch next = curve.step(n[i]);
+            curve.wipe();
+            curve = next;
+        }
+        byte[] point = Native.point(watch.key, Branch.random()), other = Native.hashKey(hash.key);
+        byte[][] out = {watch.chain.clone(), point, other, curve.key, hash.key};
+        watch.wipe();
+        Bytes.wipe(curve.chain, hash.chain);
+        if (point == null || other == null) throw new Trouble(What.INSIDE, "key");
+        return out;
     }
 
     @Override public Device.Marks marks() {

@@ -156,6 +156,7 @@ void authority_plc_reply(const void* ctx, CborEncoder* container);
 void authority_keyset_reply(const void* ctx, CborEncoder* container);
 void authority_owner_keys_reply(const void* ctx, CborEncoder* container);
 void authority_signature_reply(const void* ctx, CborEncoder* container);
+void authority_many_reply(const void* ctx, CborEncoder* container);
 #ifdef CONFIG_LIBJADE
 void build_display_size_reply(const void* ctx, CborEncoder* container);
 #endif
@@ -166,7 +167,7 @@ static bool reply_fn_is_allowed(const cbor_encoder_fn_t fn)
         || fn == cbor_result_uint64_cb || fn == build_version_info_reply || fn == holder_request_reply
         || fn == holder_ids_reply || fn == holder_proof_reply || fn == sealed_answer_reply || fn == site_list_reply
         || fn == authority_commit_reply || fn == authority_branch_reply || fn == authority_branches_reply || fn == authority_password_reply || fn == authority_passkey_reply || fn == authority_plc_reply || fn == authority_keyset_reply || fn == authority_owner_keys_reply
-        || fn == authority_signature_reply
+        || fn == authority_signature_reply || fn == authority_many_reply
 #ifdef CONFIG_LIBJADE
         || fn == build_display_size_reply
 #endif

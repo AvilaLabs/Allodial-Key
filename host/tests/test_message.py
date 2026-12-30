@@ -368,6 +368,29 @@ class StatementScreens(unittest.TestCase):
             self.assertEqual(any(b.startswith('If you lose your\nseed words') for b in bodies), bool(none))
             self.assertEqual(py[-1], ('Confirm', ('Allow no other way?' if none else 'Allow other ways?') + '\nID deadbeef'))
 
+    def test_many_contacts(self):
+        apps = [(67726584, 1, 0, 0, 0), (806589, 1023, 923, 0, 1), (70737669, 40, 31, 0, 1)]
+        kinds = [(1, 1, 1, (1,), ()), (1, 1, 1, (1,), (1,)), (3, 2, 1, (3, 1), ()), (3, 2, 1, (1, 3), (3,)),
+                 (15, 15, 1, tuple(range(1, 16)), tuple(range(1, 16)))]
+        reqs, want = [], []
+        for move in False, True:
+            for some in apps[:1], apps[1:2], apps:
+                for names in 1, 2, 128:
+                    for n, m, slot, signers, old in kinds:
+                        some = [(w, g, last, 1048576 if move else 0, u) for w, g, last, _, u in some]
+                        text = ' '.join(str(x) for x in (names, int(move), *sum(some, ())))
+                        signers = tuple(range(1, n + 1)) if move else signers
+                        reqs.append((screen.MANY, 0, 0, None, text, 0, n, m, slot, signers, old))
+                        want.append(screen.pages(screen.MANY, slots=n, threshold=m, signers=signers, old=old, many=some,
+                                                 names=names, move=move))
+        for req, py, cv in zip(reqs, want, run_req_set(reqs)):
+            self.assertIsNotNone(py, req)
+            self.assertEqual(cv['pages'], [list(p) for p in py], req)
+            self.assertTrue(all(screen_lines(b) <= TEXT_LINES for _, b in py))
+        self.assertEqual(want[0], [('New Keys', 'Everyday key #1\nfor messages'),
+                                   ('Confirm', 'Tell 1 person to\ntrust the new keys?')])
+        self.assertEqual(len(want[-1]), 9)
+
     def test_contact(self):
         addrs = [None, 'a@b', 'me@example.org', 'x' * 256, 'W' * 256, '~!#$%^&*()' * 25, 'none-of-your-business']
         reqs = [(screen.CONTACT, w, 0, c, a, n)

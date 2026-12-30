@@ -922,6 +922,66 @@ class SetupUi(unittest.TestCase):
         self.assertEqual(self.origins(), ([19, 19, 19], []))
         self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], [owner_key(i) for i in range(3)])
 
+    def tell_people(self, names, generation=1):
+        """One request for new keys, in Messages, up to its first page"""
+        wallet = {'wallet': 67726584, 'generation': generation}
+        return self.ui.send('authority_replace_many', {'names': [[n, 1] for n in names], 'wallets': [wallet], 'signers': [1],
+                                                       'ae_host_commitments': [bytes(32)]})
+
+    def test_the_names_of_many_contacts(self):
+        """They can be looked through from the last page, round and round and as often as somebody likes, and the page is the same after it"""
+        self.one_seed_wallet()
+        for n in 1, 128:
+            names = [f'friend{i:03}/k7q2m4xa' for i in range(n)] if n < 128 else [f'n{i:03}/'.ljust(39, 'x') for i in range(n)]
+            rid = self.tell_people(names)
+            time.sleep(1.5)
+            self.ui.settled()
+            self.step(name=f'many-{n}-key')
+            last = self.ui.pixels()
+            self.ui.shot(f'many-{n}-last')
+            for again in range(12):
+                self.step('left')                           # from the X to the button at the bottom, the last one
+                button = self.ui.pixels()
+                self.step(name=f'many-{n}-first-name')
+                first = self.ui.pixels()
+                self.assertNotIn(first, (last, button))
+                self.step('left', name=f'many-{n}-last-name')
+                self.assertEqual(self.ui.pixels() == first, n == 1)
+                self.step('right', 1)
+                self.assertEqual(self.ui.pixels(), first)
+                if n > 1 and not again:
+                    self.step('right', 5)
+                    self.assertNotEqual(self.ui.pixels(), first)
+                    self.step('left', 5)
+                    self.assertEqual(self.ui.pixels(), first)
+                self.step()
+                self.assertEqual(self.ui.pixels(), button)
+                self.step('right')
+                self.assertEqual(self.ui.pixels(), last)
+            self.step()                                     # the X
+            with self.assertRaisesRegex(RuntimeError, 'User declined|cancel'):
+                self.ui.wait(rid, 10)
+            self.assertNotIn(rid, self.ui.pending)
+
+    def test_a_number_the_device_cannot_see(self):
+        """The page about it comes first and has No selected, so one press ends it"""
+        self.one_seed_wallet()
+        for generation, careful in (8, False), (9, True), (100, True):
+            rid = self.tell_people(['ben/k7q2m4xa'], generation=generation)
+            time.sleep(1.5)
+            self.ui.settled()
+            self.ui.shot(f'many-number-{generation}')
+            self.step()
+            if careful:
+                with self.assertRaises(RuntimeError):
+                    self.ui.wait(rid, 10)
+                continue
+            with self.assertRaises(TimeoutError):           # it went on to the next page
+                self.ui.wait(rid, 2)
+            self.step()
+            with self.assertRaises(RuntimeError):
+                self.ui.wait(rid, 10)
+
     def test_checking_a_paper_later(self):
         """Whatever is stored of a seed, its words are known, and no others; and nothing but that is written"""
         self.set_up_two_of_three(('ask', 'keep', 'none'))

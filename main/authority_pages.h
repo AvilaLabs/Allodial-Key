@@ -42,7 +42,24 @@ typedef enum {
     AUTH_REQ_PLC, // changing the record of a public account
     AUTH_REQ_LOCK, // the key of one locked file
     AUTH_REQ_WAYS, // owner signature that allows no other way in at context, or allows them again
+    AUTH_REQ_MANY, // owner signatures that tell many contacts of new keys at once
 } auth_req_kind_t;
+
+// MANY: a wallet, its new generation and the last one that this device can see was in use
+typedef struct {
+    uint32_t wallet, generation, last, sequence; // sequence: a move
+    bool unseen; // too far above the last one to go on without a page about it
+} auth_many_wallet_t;
+
+typedef struct {
+    uint8_t n_wallets;
+    const auth_many_wallet_t* wallet;
+    uint16_t names;
+    bool move;
+    // The names aren't pages, and are only shown when somebody wants to see them
+    void (*name_at)(const void* ctx, size_t i, char* out, size_t out_len);
+    const void* ctx;
+} auth_many_t;
 
 typedef struct {
     auth_req_kind_t kind;
@@ -84,7 +101,11 @@ typedef struct {
     const auth_plc_op_t* plc_to;
     auth_text_t plc_key_from;
     auth_text_t plc_key_to;
+    const auth_many_t* many; // MANY
 } auth_request_t;
+
+// How many of the pages, from the first, are warnings.  On those the answer that is selected at first is no
+size_t auth_pages_careful(const auth_request_t* req);
 
 // Number of pages, 0 if any page cannot be shown in full (the device then refuses)
 size_t auth_pages_count(const auth_request_t* req);

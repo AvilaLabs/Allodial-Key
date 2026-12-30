@@ -16,7 +16,7 @@ public final class Errand {
     static final String KEY = "key", ASK_DEVICE = "device", LOCK = "lock", GET_LOCK = "authority_get_lock";     // what may be asked for
     static final String NAME = "program:allodial-suite";
     static final int VERSION = 1, EARLIER_MAX = 8, KEYS_MAX = 300;
-    static final long CHAT = 67726584, SEAL = 83696576;     // the two wallets of the messages
+    static final long CHAT = Many.CHAT, SEAL = 83696576;     // the two wallets of the messages
     private static final String TAG = "authority/v0/";
 
     /** For Drive: the public key that the answer is sealed for, and the numbers of earlier keys it wants too. */
@@ -28,19 +28,22 @@ public final class Errand {
     /** For a signature: what is signed, or null, and one random number for each seed that signs. */
     public final Statement statement;
     private final List<?> randoms;
+    /** For many contacts at once, or null. */
+    public final Many many;
 
     private Errand(byte[] to, int[] earlier, String method, Map<String, Object> params) {
-        this(to, earlier, method, params, null, null);
+        this(to, earlier, method, params, null, null, null);
     }
 
     private Errand(byte[] to, int[] earlier, String method, Map<String, Object> params, Statement statement,
-        List<?> randoms) {
+        List<?> randoms, Many many) {
         this.to = to;
         this.earlier = earlier;
         this.method = method;
         this.params = params;
         this.statement = statement;
         this.randoms = randoms;
+        this.many = many;
     }
 
     /** Whether an app is one of ours: it has one of the two names, and exactly those who signed this app have signed it.
@@ -53,8 +56,8 @@ public final class Errand {
     public static Errand read(String app, int version, String action, byte[] to, int[] earlier, byte[] request) throws Trouble {
         if (version != VERSION) throw new Trouble(What.NEWER_ASK);
         if (DRIVE.equals(app) && KEY.equals(action) && request == null) return key(to, earlier == null ? new int[0] : earlier);
-        if (MESSAGES.equals(app) && ASK_DEVICE.equals(action) && to == null && earlier == null && request != null)
-            return device(request);
+        if ((MESSAGES.equals(app) || DRIVE.equals(app)) && ASK_DEVICE.equals(action) && to == null && earlier == null && request != null)
+            return device(MESSAGES.equals(app), request);
         throw new Trouble(What.NOT_FOR_THIS);
     }
 
@@ -87,14 +90,15 @@ public final class Errand {
         return new Errand(to.clone(), earlier.clone(), null, null);
     }
 
-    /** One of four requests of DESIGN.md section 7, for the two wallets of the messages.  Nothing else ever gets to the
-     * device, and what does is put together here from the parts that were understood. */
-    private static Errand device(byte[] request) throws Trouble {
+    /** One of the requests of DESIGN.md section 7 that the table in PROTOCOL.md section 14 has, for the wallets with contacts.
+     * Nothing else ever gets to the device, and what does is put together here from the parts that were understood. */
+    private static Errand device(boolean messages, byte[] request) throws Trouble {
         try {
             Map<?, ?> d = (Map<?, ?>) Cbor.decode(request);
             Map<?, ?> p = (Map<?, ?>) d.get("params");
             String method = (String) d.get("method");
             if (d.size() != 2 || method == null) throw new Cbor.Bad("request");
+            if (method.equals("authority_replace_many")) return many(p);
             long wallet = (Long) p.get("wallet");
             Map<String, Object> known = new java.util.LinkedHashMap<>();
             known.put("wallet", wallet);
@@ -102,27 +106,28 @@ public final class Errand {
             boolean ok;
             switch (method) {
                 case "authority_get_watchonly":
-                    ok = wallet == CHAT && has(p, Set.of("slot"), "wallet")
+                    ok = (wallet == CHAT || wallet == Many.PAY || wallet == Many.FILE) && has(p, Set.of("slot"), "wallet")
                         && (!p.containsKey("slot") || places(List.of(p.get("slot"))));
                     if (p.containsKey("slot")) known.put("slot", p.get("slot"));
                     break;
                 case "authority_get_everyday":
                     long g = (Long) p.get("generation");
-                    ok = (wallet == CHAT || wallet == SEAL) && g >= 0 && g <= Sites.GENERATION_MAX
+                    // each app has only its own keys that sign
+                    ok = (messages ? wallet == CHAT || wallet == SEAL : wallet == Many.PAY || wallet == Many.FILE) && g >= 0 && g <= Sites.GENERATION_MAX
                         && has(p, Set.of(), "wallet", "generation");
                     known.put("generation", g);
                     break;
                 // nobody but the owner has a key of the wallet SEAL, so there is nobody to tell of a new one
                 case "authority_replace":
                     s = Statement.replace((String) p.get("context"), (Long) p.get("generation"));
-                    ok = wallet == CHAT && signers(p)
+                    ok = messages && wallet == CHAT && signers(p)
                         && has(p, SIGNERS, "wallet", "context", "generation", "entropies");
                     known.put("context", s.context);
                     known.put("generation", (long) s.generation);
                     break;
                 case "authority_sign":
                     s = Statement.proof((String) p.get("context"), (String) p.get("message"));
-                    ok = wallet == CHAT && signers(p)
+                    ok = messages && wallet == CHAT && signers(p)
                         && has(p, SIGNERS, "wallet", "context", "message", "entropies");
                     known.put("context", s.context);
                     known.put("message", s.message());
@@ -132,10 +137,30 @@ public final class Errand {
             if (!ok) throw new Trouble(What.NOT_FOR_THIS);
             if (s == null) return new Errand(null, null, method, known);
             for (String k : SIGNERS) if (p.containsKey(k)) known.put(k, p.get(k));
-            return new Errand(null, null, method, known, s, (List<?>) p.get("entropies"));
-        } catch (Cbor.Bad | ClassCastException | NullPointerException e) {
+            return new Errand(null, null, method, known, s, (List<?>) p.get("entropies"), null);
+        } catch (Cbor.Bad | ClassCastException | NullPointerException | IndexOutOfBoundsException e) {
             throw new Trouble(What.NOT_FOR_THIS);
         }
+    }
+
+    /** The one request that is for all three wallets at once (section 15). */
+    private static Errand many(Map<?, ?> p) throws Trouble {
+        for (String k : SIGNERS) if (p.containsKey(k) && !places(p.get(k))) throw new Trouble(What.NOT_FOR_THIS);
+        Map<String, Object> who = new java.util.LinkedHashMap<>();
+        Many m;
+        if (p.containsKey("move")) {        // every seed of the device signs, and old ones that are still on it
+            boolean old = p.containsKey("old_slots");
+            if (!Boolean.TRUE.equals(p.get("move")) || old && !places(p.get("old_slots"))
+                || !has(p, Set.of("old_slots"), "names", "wallets", "random", "move", "threshold", "had")) throw new Trouble(What.NOT_FOR_THIS);
+            who.put("move", true);
+            if (old) who.put("old_slots", p.get("old_slots"));
+            m = Many.move(p, old ? ((List<?>) p.get("old_slots")).size() : 0);
+        } else {
+            if (!has(p, Set.of("old"), "names", "wallets", "random", "signers")) throw new Trouble(What.NOT_FOR_THIS);
+            for (String k : SIGNERS) if (p.containsKey(k)) who.put(k, p.get(k));
+            m = Many.read(p, ((List<?>) p.get("signers")).size());
+        }
+        return new Errand(null, null, "authority_replace_many", who, null, List.of(m.random), m);
     }
 
     private static final Set<String> SIGNERS = Set.of("signers", "old");
@@ -174,6 +199,11 @@ public final class Errand {
     /** Whether it is about the key that only opens old messages. */
     public boolean isSeal() { return (Long) params.get("wallet") == SEAL; }
 
+    /** Whether it is about the conversations, and else about payments or files that are shared. */
+    public boolean isChat() { return (Long) params.get("wallet") == CHAT; }
+
+    public boolean isPay() { return (Long) params.get("wallet") == Many.PAY; }
+
     // -- the answers: 01, then how many seeds there are, and for each its mark, as authority_get_keyset gives it, and one
     // byte for where it comes from
 
@@ -196,13 +226,19 @@ public final class Errand {
         Device.Marks seeds = d.marks();
         if (method.equals(GET_LOCK)) return lock(d, seeds.now.size());
         byte[] result;
-        if (statement != null) {
+        if (many != null) {
+            many.fits(seeds);
+            asked.take(randoms, request(), replaced());
+            result = Cbor.encode(many.run(d, params));
+            asked.done(many.contacts(), many.isMove());
+        } else if (statement != null) {
             result = Cbor.encode(signed(d, seeds.threshold, asked));
         } else if (method.equals("authority_get_watchonly")) {
             Map<?, ?> r = Device.map(d.call(method, params, Device.WAIT_MS));
             byte[] key = Device.bytes(r.get("pubkey"), 33);
             if (!isPoint(key)) throw new Trouble(What.BAD_ANSWER);
-            result = Cbor.encode(Map.of("chain_code", Device.bytes(r.get("chain_code"), 32), "pubkey", key));
+            result = Cbor.encode(Map.of("chain_code", Device.bytes(r.get("chain_code"), 32), "pubkey", key,
+                "hash_owner", Device.bytes(r.get("hash_owner"), 32)));
         } else {
             List<Branch> key = Device.branches(d.call(method, params, Device.WAIT_MS));
             List<Object> all = new ArrayList<>();
@@ -218,11 +254,13 @@ public final class Errand {
     }
 
     /** The whole request, by which it is known again. */
-    private byte[] request() { return Cbor.encode(List.of(method, params, randoms)); }
+    private byte[] request() { return Cbor.encode(List.of(method, params, randoms, many == null ? List.of() : many.all())); }
+
+    private Map<String, Integer> replaced() { return many == null ? statement.replaced() : many.isMove() ? Map.of() : many.contacts(); }
 
     /** Whether Messages may have this signed now, so that nobody gets the device out for nothing. */
     public void check(Asked asked) throws Trouble {
-        if (statement != null) asked.check(randoms, request(), statement);
+        if (randoms != null) asked.check(randoms, request(), replaced());
     }
 
     /** Nothing goes to Messages that was not checked here, against what this phone showed.  Messages checks it once more, and
@@ -230,7 +268,7 @@ public final class Errand {
     private Map<String, Object> signed(Device d, long threshold, Asked asked)
         throws java.io.IOException, Trouble, Device.Refusal {
         if (randoms.size() != threshold) throw new Trouble(What.SIGNERS);
-        asked.take(randoms, request(), statement);
+        asked.take(randoms, request(), replaced());
         Map<String, Object> answer = new java.util.LinkedHashMap<>();
         Exchange got = Exchange.run(d, method, params, randoms, null, first -> {
             if (!statement.isReplace()) return statement.hash(null);
@@ -249,7 +287,7 @@ public final class Errand {
         List<Object> out = new ArrayList<>();
         for (int i = 0; i < randoms.size(); i++) out.add(List.of(got.keys.get(i), got.points.get(i), got.signatures.get(i)));
         answer.put("signatures", out);
-        asked.done(statement);
+        asked.done(replaced(), false);
         return answer;
     }
 

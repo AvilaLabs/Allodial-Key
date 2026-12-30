@@ -3,6 +3,7 @@ package org.avilalabs.allodialkey;
 import org.avilalabs.allodialkey.core.Asked;
 import org.avilalabs.allodialkey.core.Errand;
 import org.avilalabs.allodialkey.core.Keep;
+import org.avilalabs.allodialkey.core.Many;
 import org.avilalabs.allodialkey.core.Statement;
 import org.avilalabs.allodialkey.core.Trouble;
 import org.avilalabs.allodialkey.core.Trouble.What;
@@ -12,6 +13,7 @@ final class Handed extends Page {
     private final HandActivity by;
     private final Errand errand;
     private final String app;
+    private boolean names;      // whether they are shown
 
     Handed(HandActivity on, Errand errand, String app) {
         super(on);
@@ -57,13 +59,25 @@ final class Handed extends Page {
     private void ofDevice(String name) {
         title(on.getString(R.string.hand_device, name));
         switch (errand.method) {
-            case "authority_get_watchonly": say(on.getText(R.string.hand_watch)); break;
-            case "authority_get_everyday": say(on.getText(errand.isSeal() ? R.string.hand_seal : R.string.hand_everyday)); break;
+            case "authority_get_watchonly": say(on.getText(errand.isChat() ? R.string.hand_watch : errand.isPay() ? R.string.hand_watch_pay : R.string.hand_watch_file)); break;
+            case "authority_get_everyday": say(on.getText(errand.isSeal() ? R.string.hand_seal : errand.isChat() ? R.string.hand_everyday
+                : errand.isPay() ? R.string.hand_everyday_pay : R.string.hand_everyday_file)); break;
+            case "authority_replace_many": many(errand.many); break;
             case "authority_get_lock": say(on.getString(R.string.hand_lock, errand.label())); break;
             default: signature(errand.statement);
         }
         if (!Vault.keep.hasDevice()) {
             say(on.getText(R.string.hand_no_device), R.color.ink, 16);
+            return;
+        }
+        try {
+            if (errand.many != null && errand.many.wants() > 0) {
+                say(on.getText(R.string.hand_move_words), R.color.ink, 16);
+                pill(Look.Pill.FULL, R.string.go_on, 28, () -> on.go(Without.Words.forMove(on, errand.many, this::redraw)));
+                return;
+            }
+        } catch (Trouble t) {
+            say(on.words(t), R.color.red, 16);
             return;
         }
         byte[][] got = {null};
@@ -77,6 +91,20 @@ final class Handed extends Page {
         pill(Look.Pill.FULL, R.string.go_on, 28, () -> on.go(new Cable(on, R.string.hand_why, R.string.hand_approve,
             (Keep k, org.avilalabs.allodialkey.core.Device d, boolean other, boolean over) -> { if (got[0] == null) got[0] = errand.ask(d, asked); },
             () -> by.answer(got[0]))));
+    }
+
+    /** The numbers can be compared with the device.  Nobody has to go through the names. */
+    private void many(Many m) {
+        say(on.getResources().getQuantityString(m.isMove() ? R.plurals.hand_move : R.plurals.hand_many, m.names.size(), m.names.size()));
+        if (m.isMove()) say(on.getText(R.string.hand_move_when), R.color.ink, 12);
+        for (Many.App a : m.apps)
+            say(on.getString(a.isChat() ? R.string.hand_many_chat : a.isPay() ? R.string.hand_many_pay : R.string.hand_many_file, a.generation), R.color.ink, 12);
+        say(on.getText(R.string.hand_many_compare), R.color.mid, 12);
+        if (names) say(String.join("\n", m.names), R.color.mid, 16);
+        else pill(Look.Pill.PLAIN, R.string.hand_many_names, 6, () -> {
+            names = true;
+            redraw();
+        });
     }
 
     /** Everything that will be signed, so that it can be compared with the device. */

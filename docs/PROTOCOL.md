@@ -915,20 +915,24 @@ the same as on a computer. It takes the device on the cable.
 **Messages** sends the action `device` and `request`, a CBOR map with `method` and `params`. It needs a
 device on the cable, and the device asks you each time as usual. The app takes the request apart and
 makes a new one for the device from the parts it understood. It refuses what it can't read, and every
-request, parameter and wallet that isn't in this table.
+request, parameter and wallet that isn't in this table. Drive can send the same action for payments and the
+files you share. It gets the rows that say so.
 
 | `method` | `params` | Result, in CBOR after the marks and origins |
 |---|---|---|
-| `authority_get_watchonly` | `wallet` 67726584, and `slot` if there are several seeds | `chain_code`, `pubkey` |
+| `authority_get_watchonly`, for both apps | `wallet` 67726584, 806589 or 70737669, and `slot` if there are several seeds | `chain_code`, `pubkey`, `hash_owner` (section 15) |
+| `authority_replace_many`, for both apps | below | below |
+| `authority_get_everyday`, for Drive | `wallet` 806589 or 70737669, `generation` | `branches`, a list with the chain code and private key of each seed |
 | `authority_get_everyday` | `wallet` 67726584 or 83696576, `generation` | `branches`, a list with the chain code and private key of each seed |
 | `authority_sign` | `wallet` 67726584, `context`, `message`, `entropies`, and `signers` and `old` if there are several seeds | `signatures` |
 | `authority_replace` | `wallet` 67726584, `context`, `generation`, `entropies`, and `signers` and `old` if there are several seeds | `everyday_pubkey`, `everyday_hash`, `signatures` |
 
 Wallet 67726584 has the conversations and 83696576 the key that opens old messages. Nobody else has a
-public key from the second one, so nothing is ever signed with it. Your accounts at sites are in wallet
+public key from the second one, so nothing is ever signed with it. 806589 is for payments and 70737669 for
+shared files. An app gets the everyday keys of its own wallets only. Your accounts at sites are in wallet
 0, and no app can reach that one this way.
 
-The last two are signatures of your owner key, for one contact. The `context` has to be
+`authority_sign` and `authority_replace` give signatures of your owner key, for one contact. The `context` has to be
 `chat/<name>/<random>`, or `chat/<random>` if the name has no letters or digits that fit. The name has
 up to 30 small letters and digits, with single hyphens inside it, and the random part has 8 signs out of
 `abcdefghjkmnpqrstuvwxyz023456789`. The only text that can be signed is this one, with up to 200 signs
@@ -956,6 +960,224 @@ With new numbers each time, dishonest software on the device could break off unt
 and hide something in that. So Messages should keep the numbers until it has the answer. The number of a
 new everyday key has to be higher than the last one signed for that contact on this phone.
 
-The device also makes a hash-based signature each time, but the app doesn't fetch it. Messages doesn't
-use it, and dishonest software could hide something in a part that nobody checks. If Messages needs it
-one day, the app has to check it as well.
+With these two requests the device also makes a hash-based signature each time, but the app doesn't
+fetch it. Messages doesn't use it, and dishonest software could hide something in a part that nobody
+checks.
+
+`authority_replace_many` tells many contacts of new keys with one approval, for all three wallets at
+once (section 15). Its `params` are
+
+    names     [[name, wallets], ..] as in section 15.  Each name is <name>/<random> or <random>, as above
+    wallets   [{wallet, generation, keys, last}, ..].  keys: [chain_code, pubkey, hash_owner] of each seed that signs,
+              in the order of signers.  last can be left out
+    random    32 bytes
+    signers   the seeds that sign, also if there's only one
+    old       as in the others, if there are any
+
+and the result has
+
+    keys      the new everyday key (64 bytes) of each row
+    tops      for each wallet and signer [the device's part (16 bytes), hash-based signature]
+    rows      for each row and signer [the device's commitment (33 bytes), curve signature]
+
+For a move the request has `move`, which is true, `threshold` for the new seeds, and `had`, a list with what
+each row's contact has, `[threshold, [[curve owner key, owner_hash], ..]]`. There's a `sequence` for each
+wallet, `keys` has all seeds of the device and then those of `old_slots`, and there are no `signers`. If
+there aren't enough of the old seeds on the device, the app asks you for their words. It looks if the
+contacts have that seed, signs with it, and forgets it when the page closes. The result then also has
+
+    typed_tops  for each wallet and typed seed [chain_code, pubkey, hash_owner, hash-based signature]
+    typed_rows  for each row and typed seed the curve signature
+
+The rows are in the order of section 15. The app checks every signature here, the hash-based ones too,
+against the `keys` that came with the request. The app that asked puts the rows for the contacts
+together and checks them once more. It hands the ones for the other wallets to the app they belong to,
+which compares the everyday keys in them with its own.
+
+All random numbers come from the one in `random`, so the request stays small, and the app that asked can
+work them out to check that they're in the signatures. The number for signature `i` is
+
+    TH("authority/v0/many-random", random || i (4 bytes))
+
+With `k` signers, the hash-based signature of signer `s` has the number `s`, in each wallet, and the
+curve signature of signer `s` for row `r` has `(r + 1) * k + s`. Rows, signers and wallets all count
+from 0. The same rule as above holds for `random`, so the same request can come again if the cable came
+out. You get everything or nothing. A request whose answer would be longer than 500,000 bytes is
+refused, because Android doesn't pass on much more. Then the app has to ask for one wallet at a time or
+for fewer people.
+
+
+## 15. Telling your contacts of new keys
+
+A site has one account for you, and `replace` and `move` change it (section 5). In the apps for people
+it's the other way round. Every contact keeps what they have of you, and when you replace a lost key you
+have to tell all of them. This section says what a contact keeps and what you send them. The reference
+is `authority/contacts.py`, with examples in [examples.json](examples.json) under `contacts` and `contacts_moved`.
+
+There are three wallets with contacts, and each has names of its own. The name of a contact is made
+by the app and has something random in it.
+
+| App | Wallet | Names begin with |
+|---|---|---|
+| Messages | 67726584 | `chat/` |
+| Pay | 806589 | `pay/` |
+| Drive, for files you share | 70737669 | `file/` |
+
+**What a contact keeps.** On the first day they get, for each of your seeds, the curve owner key for
+their name, and a hash that hides a hash-based key. They also get how many of the seeds have to sign.
+
+    hash_owner = public half of the hash-based key at m/75698983'/wallet'/7'
+    blind      = TH("authority/v0/owner-hash-blind", chain code of the watch-only key || name)
+    owner_hash = TH("authority/v0/owner-hash", blind || hash_owner)
+
+There's one hash-based key for the whole wallet, because an app can't make a new one for each contact
+without the device. The blind is there so that two contacts who compare what they have can't tell from
+it that they know the same person. They can once you've sent both of them a row, because that has
+`hash_owner` in it.
+
+**A new everyday key.** A contact gets one row, with a curve signature for them alone and a hash-based
+one that's the same for all contacts. That one is over the top of a tree that has every contact's change
+in it, so the device makes one of these for each seed and not one for each contact.
+
+    change = the hash that `replace` signs for this name (section 5)
+    leaf   = TH("authority/v0/rows-leaf", change)
+    node   = TH("authority/v0/rows-node", smaller child || larger child)
+    signed = TH("authority/v0/rows", wallet (4 bytes) || top of the tree)
+
+    row 2  2 || generation || new everyday key (64) || height (1) || way up (32 each)
+             || seeds (1) || for each: hash_owner (32) || blind (32) || curve signature (64)
+             || hash-based signature (17,088)
+
+A generation takes one byte below 128 and otherwise two, the lower 7 bits first with the highest bit
+set. A tree has up to 256 leaves. A leaf that's left over on its level goes up as it is.
+
+The one who reads a row takes the wallet, the name, the owners and their number from what they kept, and
+never from the row. The generation has to be higher than the last one, or the change has to win by the
+rule for equal numbers below. Each seed's `owner_hash` has to
+be in the list, and that entry says which curve key must have signed. The seeds can stand in any order,
+none of them twice. There have to be enough of them, both signatures of each have to be right, and
+nothing may stand behind the last. One wrong signature makes the whole row worthless, however many good
+ones there are.
+
+**Other seeds.** If you move to other seeds, the old ones and the new ones sign the sentence that `move`
+has for a site (section 5), over `message_hash` with the name of the contact. In place of the two key
+sets it has the hash of the list the contact has and the one of the new list.
+
+    list   = TH("authority/v0/owner-list", threshold (1) || n (1) || n times: curve owner key || owner_hash)
+
+    row 3  3 || sequence || generation || new everyday key (64) || threshold || n || n times (64)
+             || for the old seeds and then for the new ones: height || way up || seeds
+             || for each what a row 2 has
+
+The hash of that message takes the place of `change` in the tree. At least as many of the old seeds sign
+as the old list asks for, and all of the new ones do. The sequence has to be higher than the last one
+this contact took. The generation doesn't, or somebody with your old words could set it to 1,023 and you
+could never move. If one of the old seeds stays, take a generation above every one it has signed. A
+replacement doesn't name the list, so an old one would count again if all of its seeds are still there
+and its number is higher. A tree of changes can hold both kinds, since nobody can read one as the other.
+
+**A move can't be proved to be yours.** Somebody who has your old words can make one too, to seeds of
+their own, and nothing in a signature says which of the two is you. So an app must never take a row 3
+without a word. It has to say that you have new keys, that somebody with your old words could have done
+it, and that it's better to ask you some other way first. Until the person agrees, it keeps the old
+list and sends nothing to the new key. If you still have your words and only lost a phone, replace the
+everyday key and don't move.
+
+After that yes the old list is gone, and another move away from it can't be read any more. So somebody
+with several phones is asked on one of them, and the app carries the answer to the others. If each phone
+asked by itself, two different answers could leave them with different keys for you.
+
+**Two changes with the same number.** The higher number counts. If the numbers are equal, the one whose
+`change` is the smaller hash counts, and that's also so against a key the contact has taken already. So
+all phones of a contact come to the same key, whichever row arrives first. For a move this is about the
+ones that wait for an answer. Only somebody with enough of your seeds can make use of it, and they could
+take a higher number as well.
+
+An app never signs a second change with a number it has used. If you start again from your words and it
+doesn't know the number, it asks your contacts for the last curve signature of yours that they keep, with
+the generation and the key it was for. It checks each one with your own owner key for that name, so
+nobody can make up a number, and goes one above the highest. That signature is also the `last` that the
+device wants to see. Somebody who doesn't answer may have seen a higher one. So afterwards the app
+compares the key that each contact has with the new one, and if one of them has another key, it goes one
+number up and tells everybody again.
+
+**A row with many signers.** Each signer takes 17,216 bytes, and a record of these apps holds 40 KB. So
+a row with more than two signers is sent as several rows 2 or 3 for the same change, each with some of
+the signers. Every one of them can be read by itself, they can come in any order, and one can come again.
+For a move each has one of the old signers and one of the new, and an old signer stands in more than one
+of them if there are more new ones. Two signers always fit, with 15 seeds and 256 names too (35,980
+bytes).
+
+Whoever reads such a row checks it like any other. Nothing in it may be wrong, and at least one of its
+signers has to be a seed in the list they have. Otherwise nothing of it is noted. If the signers aren't
+enough yet, they note this and throw the row away:
+
+- For each seed in the list and each of the two kinds of row, the number and the `change` of the one that
+  counts among those this seed has signed, by the rule for equal numbers.
+- For a move, which of the new seeds have signed a `change` that is noted for one of the old ones.
+
+What was noted counts together with the signers of the next row for the same `change`. The row that makes
+it enough has the whole change in it, so no signature and no key has to be kept. With 15 seeds the
+notes take a little over 1 KB, whatever somebody sends. The same change may come under different tops, if
+you asked twice with other contacts beside this one. It's still the same change.
+
+Once a contact has something new of yours, notes that can't win against it go. After a move all notes of
+moves go too, and those of seeds that aren't in the new list.
+
+**What somebody can do who isn't you.** Whoever has only your everyday key can send rows in your name,
+but they can only repeat what your seeds signed. Whoever has one of your three seeds can sign a row with
+the highest number. That takes the note of this seed and no other. If your change needs that seed too,
+it counts as soon as this row comes after the others, so send your rows again until the contact has the
+new key. One stolen seed can't stop it for good. Two phones of a contact can be apart until then.
+
+**What it costs to read a row.** A hash-based signature takes about 6,200 hashes to check, so an app looks
+at everything else first: the numbers, whether the row says anything that isn't noted yet, and all of the
+curve signatures. A row that comes again costs no check. Somebody can still sign new ones without end
+with a seed of their own, or send a good curve signature with a bad hash-based one. So an app also has
+to limit how many it checks for one contact in an hour.
+
+### Asking the device
+
+One approval covers everybody. `authority_replace_many` takes 1 to 128 names in ascending order, each
+without its first part and with a number for the wallets it's in (1 for Messages, 2 for Pay, 4 for
+Drive, added up). For each wallet it takes the new generation, and for a move the sequence. The device
+puts `chat/`, `pay/` or `file/` in front of a name itself, so nothing here can ever be signed for a
+site.
+
+The screen shows the number of the new key for each app, which seeds sign, and then "Tell 128 people to
+trust the new keys?". You can look through the names there, but you don't have to. A name that's
+wrong only gives a signature that nobody can use, and the key in it is always one of your device's own.
+
+**A generation that's too high would lock you out**, because it can only grow. So the request may carry
+an earlier curve signature from one of your rows as `last`, and the device checks it with its own key.
+Without one it counts from 0. Up to 8 above that, it goes on as usual. From 9 to 100 above, a page of
+its own comes first, says which numbers it can't see were in use, and has "No" selected. More than 100
+above is refused. If you really are further ahead, ask for a single name 100 higher first, and use that
+signature as the next `last`.
+
+After your yes the device first gives the public half of each new everyday key. If the computer has the
+branches from an approval of their own, it compares them, and an app that has the branches of one wallet
+only leaves the others to the apps they belong to. Then come the hash-based signatures, one for each
+wallet and seed, and then the curve signatures, 30 at a time. Both kinds have the exchange of
+DESIGN.md section 8. The computer works out every row and the tree itself and checks each signature
+against that.
+
+    authority_replace_many {names: [[name, wallets], ..], wallets: [{wallet, generation, last}, ..], signers, old,
+                            ae_host_commitments}               -> {next: 0}
+    authority_many_keys {from}                                 -> {next, keys: [everyday key (64), ..]}
+    authority_many_tops {}                                     -> {tops: [[[device part, hash_owner], ..], ..]}
+    authority_signature {ae_host_entropies}                    -> {hash_signatures, hash_signature_parts}
+    authority_hash_signature {signer, part}                    -> that part, signer after signer and wallet after wallet
+    authority_many_rows {from, ae_host_commitments}            -> {next, signer_commitments}
+    authority_signature {ae_host_entropies}                    -> {next, signatures}
+
+The rows are the names of the first wallet and then those of the next. The second message repeats until
+all keys are there, and the last two until all rows are signed. If it breaks off after the hash-based
+signatures, every row whose curve signatures have arrived is complete, and you ask again for the rest
+only.
+
+For a move the request has `move` and a `sequence` for each wallet. All seeds of the device sign, and in
+`old_slots` you name those whose old seed is still there and signs too. Seeds that the device doesn't
+have sign on the computer, where you type in their words. The device doesn't know what your contacts
+have, and the screen says so. The computer sends the hash of each contact's list as `lists` with the
+messages that ask for the keys.

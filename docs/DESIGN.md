@@ -294,12 +294,13 @@ would have to come from the device, because the hash-based key has no public der
 |---|---|---|
 | `authority_get_keyset {}` | nothing; it needs an unlocked device and gives no whole key | number of seeds, threshold, which are on the device only, which slots have an old seed, for each seed and old seed a mark and where it comes from (section 6), and which seeds' words were typed back under "Check paper" since the device was unlocked |
 | `authority_prove {id, nonce}` | nothing; locked or unlocked | a nonce of its own, and the proof that it made the unlock secret with that id (below) |
-| `authority_get_watchonly {wallet, slot}` | "Share the watch-only key of identity #w?" | chain code and public key of `m/P'/w'/0'` from that seed |
+| `authority_get_watchonly {wallet, slot}` | "Share the watch-only key of identity #w?" | chain code and public key of `m/P'/w'/0'` from that seed, and for a wallet with contacts the public half of the hash-based key `m/P'/w'/7'` that signs for all of them ([PROTOCOL.md](PROTOCOL.md) section 15) |
 | `authority_get_everyday {wallet, generation}` | "Give this computer the everyday key...", each seed's mark and where it comes from, "It can sign as you until the key is replaced." | chain code and private key of `m/P'/w'/1'/g'`, one for each seed |
 | `authority_get_pubkey {wallet, context, slot, old}` | the context, and "old seed" if it is one | that seed's owner key pair |
 | `authority_sign {wallet, context, message, ae_host_commitment}` | context, full message on as many pages as needed, ID | commitments, then both signatures |
 | `authority_replace {wallet, context, generation, ae_host_commitment}` | context, generation, ID | both halves of the new everyday key, commitments, then both signatures |
 | `authority_signup {wallet, context, generation, challenge, ae_host_commitment}` | "Create an account at" the context, "Everyday key generation #g", the challenge, ID | every seed's owner key pair, the threshold, the key set, the everyday key, commitments, then the signatures |
+| `authority_replace_many {names, wallets, signers, old, ae_host_commitments}`, or with `move` and `old_slots` | the number of the new key for each app, a page of its own if that is far above the last one, "Tell 128 people to trust the new keys?" and the names if you want to see them | one hash-based signature for each app and signer, then a curve signature for each contact and signer (PROTOCOL.md section 15) |
 | `authority_contact {wallet, context, address, sequence, ae_host_commitment}` | "Set contact address at" the context, the address, "Sequence #n" (or "Remove contact address"), ID | commitments, then both signatures |
 | `authority_ways {wallet, context, none, sequence, ae_host_commitment}` | "Allow no other way in at" the context and "If you lose your seed words, this account is gone. The site can't give it back.", or "Allow other ways in again at" the context, then "Sequence #n", ID | commitments, then both signatures |
 | `authority_swap {wallet, context, slot, sequence, ae_host_commitment}` | "Replace seed #i at" the context, "Sequence #n", ID | the new owner key pair, commitments, then both signatures |
@@ -340,7 +341,7 @@ a list of one.
   otherwise it could ask for the same thing as free text. The host rebuilds each statement from what
   the device reports and checks it hashes to what was signed.
 - **Counters stay low.** The device signs no generation above 1023 (also for
-  `authority_get_everyday` and `authority_replace`) and no sequence above 2^20, so nobody
+  `authority_get_everyday`, `authority_replace` and `authority_replace_many`) and no sequence above 2^20, so nobody
   can push one so high that there's no next number. The app and the phone apply the same limits to
   numbers they read from lists and files. It shows each in words ("generation #g", "Sequence #n").
 - The device chooses every line break and never breaks next to a space, so every space is visible;

@@ -10,9 +10,9 @@ public class Trouble extends Exception {
         // codes from the computer
         NOT_A_PAIRING, TOO_FAR, CHARACTERS, NEWER_CODE, OLD_CODE, OTHER_CODE,
         // the words of a seed
-        WORDS_MISSING, WORDS_WRONG, WORDS_OTHER, NO_DEVICE, HAS_KEY,
+        WORDS_MISSING, WORDS_WRONG, WORDS_OTHER, WORDS_NOT_OLD, NO_DEVICE, HAS_KEY,
         // another app of ours
-        NOT_FOR_THIS, NEWER_ASK, LOCK_SEEDS, SIGNERS, USED_RANDOM, OLD_NUMBER, BAD_SIGNATURE,
+        NOT_FOR_THIS, NEWER_ASK, LOCK_SEEDS, SIGNERS, TOO_LONG_AT_ONCE, USED_RANDOM, OLD_NUMBER, BAD_SIGNATURE,
         // a link from a site
         NOT_A_LINK, ELSEWHERE, NO_BROWSER, LONG_ANSWER, SEVERAL_SEEDS,
         // the device

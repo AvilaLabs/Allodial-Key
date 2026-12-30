@@ -26,7 +26,8 @@ bool show_authority_request_activity(const auth_request_t* req);
 //                                                             origins: a byte per slot, old_origins: per old slot, checked: [slot, ...]}
 //   authority_get_pubkey     {wallet?, context, slot?, old?} -> {pubkey, hash_pubkey} of the seed in the slot
 //                                                             (old: of the slot's old seed)
-//   authority_get_watchonly  {wallet?, slot?}              -> {chain_code, pubkey}  (owner branch xpub)
+//   authority_get_watchonly  {wallet?, slot?}              -> {chain_code, pubkey}  (owner branch xpub), and for a wallet with
+//                                                             contacts {.., hash_owner} (docs/PROTOCOL.md section 15)
 //   authority_get_everyday   {wallet?, generation}         -> {chain_code, privkey} (everyday branch), or with
 //                                                             more than one seed {branches: [[chain_code, privkey], ...]}
 //                                                             one per seed in slot order
@@ -521,6 +522,8 @@ typedef struct {
     uint8_t key[AUTH_EC_PUBKEY_LEN];
     size_t key_len;
     const char* key_name;
+    bool has_hash_owner;
+    uint8_t hash_owner[AUTH_HS_PK_LEN];
 } branch_reply_t;
 
 void authority_branch_reply(const void* ctx, CborEncoder* container)
@@ -529,10 +532,13 @@ void authority_branch_reply(const void* ctx, CborEncoder* container)
     const branch_reply_t* const r = (const branch_reply_t*)ctx;
 
     CborEncoder map;
-    CborError cberr = cbor_encoder_create_map(container, &map, 2);
+    CborError cberr = cbor_encoder_create_map(container, &map, r->has_hash_owner ? 3 : 2);
     JADE_ASSERT(cberr == CborNoError);
     add_bytes_to_map(&map, "chain_code", r->chain_code, sizeof(r->chain_code));
     add_bytes_to_map(&map, r->key_name, r->key, r->key_len);
+    if (r->has_hash_owner) {
+        add_bytes_to_map(&map, "hash_owner", r->hash_owner, sizeof(r->hash_owner));
+    }
     cberr = cbor_encoder_close_container(container, &map);
     JADE_ASSERT(cberr == CborNoError);
 }
@@ -562,11 +568,20 @@ void authority_get_watchonly_process(void* process_ptr)
     }
 
     branch_reply_t reply = { .key_len = AUTH_EC_PUBKEY_LEN, .key_name = "pubkey" };
-    if (!authority_watchonly(slot, wallet, reply.chain_code, reply.key)) {
+    bool ok = authority_watchonly(slot, wallet, reply.chain_code, reply.key);
+    if (ok && authority_contact_names(wallet)) {
+        auth_hs_key_t hkey;
+        SENSITIVE_PUSH(&hkey, sizeof(hkey));
+        ok = authority_contact_hashkey(slot, false, wallet, &hkey);
+        auth_hs_public(&hkey, reply.hash_owner);
+        reply.has_hash_owner = true;
+        SENSITIVE_POP(&hkey);
+    }
+    if (!ok) {
         jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
         goto cleanup;
     }
-    uint8_t buf[160];
+    uint8_t buf[224];
     answer_seal_reply(process, &seal, "authority_get_watchonly", buf, sizeof(buf), &reply, authority_branch_reply);
     JADE_LOGI("Success");
 
@@ -1533,6 +1548,36 @@ static bool hash_sign_one(const signing_t* sg, const uint32_t wallet, const char
     return ok;
 }
 
+// Waits until the computer asks for this part of this signer's signature.  Anything else ends the exchange
+static bool hash_part_asked(
+    jade_process_t* process, const jade_msg_source_t source, const size_t part, const size_t signer, const bool multi)
+{
+    jade_process_load_in_message_from(process, source);
+    if (!IS_CURRENT_MESSAGE(process, "authority_hash_signature")) {
+        jade_process_reject_message(process, CBOR_RPC_PROTOCOL_ERROR, "Expecting 'authority_hash_signature'");
+        goto cleanup;
+    }
+    GET_MSG_PARAMS(process);
+    uint32_t asked = UINT32_MAX, which = 0;
+    if (rpc_get_uint32("part", &params, &asked) && asked == part
+        && (!multi || (rpc_get_uint32("signer", &params, &which) && which == signer))) {
+        return true;
+    }
+    jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Parts are sent in order");
+
+cleanup:
+    return false;
+}
+
+static void hash_part_reply(jade_process_t* process, signing_room_t* mem, const size_t part)
+{
+    const size_t off = part * HASH_SIG_PART_LEN;
+    const size_t len = AUTH_HS_SIG_LEN - off < HASH_SIG_PART_LEN ? AUTH_HS_SIG_LEN - off : HASH_SIG_PART_LEN;
+    auth_hs_read(&mem->hsig, off, len, mem->part);
+    const bytes_info_t bytes = { .data = mem->part, .size = len };
+    jade_process_reply_to_message_result(&process->ctx, mem->buf, mem->buf_len, &bytes, cbor_result_bytes_cb);
+}
+
 // Owner signatures by the request's signers on reply->id, after the request has been approved.  Two
 // signatures from each: BIP340 with anti-exfil, and the hash-based one,
 // whose randomizer mixes the device's part (sent with the commitment) with
@@ -1651,16 +1696,7 @@ static void owner_signature(jade_process_t* process, const uint32_t wallet, cons
 
     for (size_t signer = 0; signer < sg->count; ++signer) {
         for (size_t part = 0; part < HASH_SIG_PARTS; ++part) {
-            jade_process_load_in_message_from(process, source);
-            if (!IS_CURRENT_MESSAGE(process, "authority_hash_signature")) {
-                jade_process_reject_message(process, CBOR_RPC_PROTOCOL_ERROR, "Expecting 'authority_hash_signature'");
-                goto cleanup;
-            }
-            GET_MSG_PARAMS(process);
-            uint32_t asked = UINT32_MAX, which = 0;
-            if (!rpc_get_uint32("part", &params, &asked) || asked != part
-                || (sg->multi && (!rpc_get_uint32("signer", &params, &which) || which != signer))) {
-                jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Parts are sent in order");
+            if (!hash_part_asked(process, source, part, signer, sg->multi)) {
                 goto cleanup;
             }
             if (part == 0 && sg->count > 1
@@ -1669,11 +1705,7 @@ static void owner_signature(jade_process_t* process, const uint32_t wallet, cons
                 jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, HASH_SIG_WRONG);
                 goto cleanup;
             }
-            const size_t off = part * HASH_SIG_PART_LEN;
-            const size_t len = (AUTH_HS_SIG_LEN - off < HASH_SIG_PART_LEN) ? AUTH_HS_SIG_LEN - off : HASH_SIG_PART_LEN;
-            auth_hs_read(&mem->hsig, off, len, mem->part);
-            const bytes_info_t bytes = { .data = mem->part, .size = len };
-            jade_process_reply_to_message_result(&process->ctx, mem->buf, mem->buf_len, &bytes, cbor_result_bytes_cb);
+            hash_part_reply(process, mem, part);
         }
     }
     JADE_LOGI("Success");
@@ -2154,5 +2186,685 @@ cleanup:
     free(statement);
     free(reply);
     return;
+}
+
+// -- one approval for all your contacts (docs/PROTOCOL.md section 15) ---------------------------------------------------------
+//
+// authority_replace_many {names, wallets, signers?, old?, ae_host_commitments}, or for a move to this device's seeds
+//                        {names, wallets, move: true, old_slots?, ae_host_commitments}
+//   names    [[name, which], ..], strictly ascending.  'which' adds up 1 for Messages, 2 for Pay and 4 for Drive.  The device puts
+//            "chat/", "pay/" or "file/" in front, so none of this can be signed for a site
+//   wallets  one for each that a name uses, in that order: {wallet, generation, last?: {name, generation, key, slot, signature}, and
+//            for a move sequence}.  'last' is an earlier curve signature by a seed of this device, which shows that the generation
+//            isn't far above one that was there
+//   A move has one signer for each seed of this device, and then one for each of 'old_slots', whose old seed signs for the keys
+//   that the contacts have.
+//   -> {next: 0}
+//   The rows are the names of the first wallet, then those of the next.  First the new everyday key of each, up to MANY_AT_ONCE
+//   at a time, and for a move the computer gives the hash of what each contact has:
+// authority_many_keys   {from, lists?: [32 bytes, ..]}      -> {next, keys: [64 bytes, ..]}
+//   Then one hash-based signature for each wallet and signer:
+// authority_many_tops   {}
+//   -> {tops: [[[rdev, hash_owner] per signer] per wallet]}
+// authority_signature    {ae_host_entropies}                -> {hash_signatures, hash_signature_parts}
+// authority_hash_signature {signer, part}                   -> those bytes.  'signer' counts through the wallets
+//   and a curve signature for each row and signer:
+// authority_many_rows    {from, ae_host_commitments}        -> {next, signer_commitments}, up to MANY_AT_ONCE, for whole rows
+// authority_signature    {ae_host_entropies}                -> {next, signatures}
+#define MANY_NAMES 128
+#define MANY_NAME_LEN 39
+#define MANY_WALLETS 3
+#define MANY_AT_ONCE 30
+#define MANY_STEP 8 // generations above the last one that need no page of their own, and how many are refused
+#define MANY_STEP_MAX 100
+#define MANY_HASHES 32 // of rows in one block
+#define MANY_RUN 24 // on the bar: one time that a hash-based signature is made, where the key of a row is 1
+
+static const uint32_t MANY_WALLET[MANY_WALLETS] = { 67726584, 806589, 70737669 };
+
+typedef struct {
+    uint8_t len, which;
+    char s[MANY_NAME_LEN];
+} many_name_t;
+
+// What goes back and forth for the rows of one portion
+typedef struct {
+    uint8_t host[MANY_AT_ONCE][AUTH_COMMITMENT_LEN]; // or the lists that contacts have
+    uint8_t entropy[MANY_AT_ONCE][AUTH_ENTROPY_LEN];
+    uint8_t out[MANY_AT_ONCE][AUTH_SIG_LEN];
+} many_portion_t;
+
+typedef struct {
+    // the request
+    size_t n_names, n_wallets, n_rows, n_sigs; // rows: a name in a wallet
+    many_name_t* name; // blocks of their own, since a board without PSRAM has its memory in pieces
+    uint8_t bit[MANY_WALLETS]; // of 'which'
+    auth_many_wallet_t wallet[MANY_WALLETS];
+    uint32_t sequence[MANY_WALLETS];
+    bool move;
+    signing_t sg;
+    // what is signed
+    uint8_t* hashes[(MANY_NAMES * MANY_WALLETS + MANY_HASHES - 1) / MANY_HASHES];
+    uint8_t top[MANY_WALLETS][AUTH_HASH_LEN];
+    uint8_t rdev[MANY_WALLETS][AUTH_SLOTS_MAX][AUTH_HS_N];
+    uint8_t hash_owner[MANY_WALLETS][AUTH_SLOTS_MAX][AUTH_HS_PK_LEN];
+    uint8_t digest[MANY_WALLETS][AUTH_SLOTS_MAX][SHA256_LEN];
+    uint8_t chain_code[AUTH_SLOTS_MAX][AUTH_CHAIN_CODE_LEN]; // move: of the wallet at hand
+    char statement[AUTH_MESSAGE_MAX_LEN + 1];
+    many_portion_t* portion;
+    size_t out_len; // of each in it: an everyday key, a commitment or a signature
+    size_t from, rows;
+    enum { MANY_BEGIN, MANY_KEYS, MANY_TOPS, MANY_MADE, MANY_COMMITTED, MANY_SIGNED } what;
+    progress_bar_t bar;
+    size_t bar_of, bar_at;
+} many_t;
+
+void authority_many_reply(const void* ctx, CborEncoder* container)
+{
+    JADE_ASSERT(ctx);
+    const many_t* const m = ctx;
+    CborEncoder map, all, some, pair;
+    CborError cberr = cbor_encoder_create_map(container, &map, m->what == MANY_BEGIN || m->what == MANY_TOPS ? 1 : 2);
+    JADE_ASSERT(cberr == CborNoError);
+    if (m->what == MANY_TOPS) {
+        cberr = cbor_encode_text_stringz(&map, "tops");
+        JADE_ASSERT(cberr == CborNoError);
+        cberr = cbor_encoder_create_array(&map, &all, m->n_wallets);
+        JADE_ASSERT(cberr == CborNoError);
+        for (size_t w = 0; w < m->n_wallets; ++w) {
+            cberr = cbor_encoder_create_array(&all, &some, m->sg.count);
+            JADE_ASSERT(cberr == CborNoError);
+            for (size_t i = 0; i < m->sg.count; ++i) {
+                cberr = cbor_encoder_create_array(&some, &pair, 2);
+                JADE_ASSERT(cberr == CborNoError);
+                cberr = cbor_encode_byte_string(&pair, m->rdev[w][i], AUTH_HS_N);
+                JADE_ASSERT(cberr == CborNoError);
+                cberr = cbor_encode_byte_string(&pair, m->hash_owner[w][i], AUTH_HS_PK_LEN);
+                JADE_ASSERT(cberr == CborNoError);
+                cberr = cbor_encoder_close_container(&some, &pair);
+                JADE_ASSERT(cberr == CborNoError);
+            }
+            cberr = cbor_encoder_close_container(&all, &some);
+            JADE_ASSERT(cberr == CborNoError);
+        }
+        cberr = cbor_encoder_close_container(&map, &all);
+        JADE_ASSERT(cberr == CborNoError);
+    } else if (m->what == MANY_MADE) {
+        add_uint_to_map(&map, "hash_signatures", m->n_sigs);
+        add_uint_to_map(&map, "hash_signature_parts", HASH_SIG_PARTS);
+    } else {
+        const size_t count = m->rows * (m->what == MANY_KEYS ? 1 : m->sg.count);
+        add_uint_to_map(&map, "next", m->from + (m->what == MANY_COMMITTED ? 0 : m->rows));
+        if (m->what != MANY_BEGIN) {
+            cberr = cbor_encode_text_stringz(
+                &map, m->what == MANY_KEYS ? "keys" : m->what == MANY_SIGNED ? "signatures" : "signer_commitments");
+            JADE_ASSERT(cberr == CborNoError);
+            cberr = cbor_encoder_create_array(&map, &all, count);
+            JADE_ASSERT(cberr == CborNoError);
+            for (size_t i = 0; i < count; ++i) {
+                cberr = cbor_encode_byte_string(&all, m->portion->out[i], m->out_len);
+                JADE_ASSERT(cberr == CborNoError);
+            }
+            cberr = cbor_encoder_close_container(&map, &all);
+            JADE_ASSERT(cberr == CborNoError);
+        }
+    }
+    cberr = cbor_encoder_close_container(container, &map);
+    JADE_ASSERT(cberr == CborNoError);
+}
+
+// The name in a wallet as it is signed
+static bool many_context(const many_t* m, const size_t w, const char* name, const size_t len, char out[AUTH_CONTEXT_MAX_LEN + 1],
+    size_t* out_len)
+{
+    const char* const front = authority_contact_names(m->wallet[w].wallet);
+    const int ret = snprintf(out, AUTH_CONTEXT_MAX_LEN + 1, "%s%.*s", front, (int)len, name);
+    *out_len = ret > 0 ? (size_t)ret : 0;
+    return len && ret > 0 && ret <= AUTH_CONTEXT_MAX_LEN && auth_context_valid(out, *out_len);
+}
+
+// The wallet and the name of a row
+static size_t many_row(const many_t* m, size_t row, char context[AUTH_CONTEXT_MAX_LEN + 1], size_t* context_len)
+{
+    for (size_t w = 0; w < m->n_wallets; ++w) {
+        for (size_t i = 0; i < m->n_names; ++i) {
+            if ((m->name[i].which & m->bit[w]) && !row--) {
+                JADE_ASSERT(many_context(m, w, m->name[i].s, m->name[i].len, context, context_len));
+                return w;
+            }
+        }
+    }
+    JADE_ASSERT(false);
+    return 0;
+}
+
+static uint8_t* many_hash(many_t* m, const size_t row) { return m->hashes[row / MANY_HASHES] + (row % MANY_HASHES) * AUTH_HASH_LEN; }
+
+static bool get_many_names(const CborValue* params, many_t* m)
+{
+    CborValue arr, item, pair;
+    size_t len = 0, two = 0;
+    if (!rpc_get_array("names", params, &arr, &len) || !len || len > MANY_NAMES
+        || cbor_value_enter_container(&arr, &item) != CborNoError) {
+        return false;
+    }
+    for (; m->n_names < len; ++m->n_names) {
+        many_name_t* const n = &m->name[m->n_names];
+        char s[MANY_NAME_LEN + 1];
+        size_t size = 0, written = sizeof(s);
+        uint64_t which = 0;
+        if (!cbor_value_is_array(&item) || cbor_value_get_array_length(&item, &two) != CborNoError || two != 2
+            || cbor_value_enter_container(&item, &pair) != CborNoError || !cbor_value_is_text_string(&pair)
+            || cbor_value_calculate_string_length(&pair, &size) != CborNoError || !size || size > MANY_NAME_LEN
+            || cbor_value_copy_text_string(&pair, s, &written, &pair) != CborNoError || written != size || memchr(s, '\0', size)
+            || !cbor_value_is_unsigned_integer(&pair) || cbor_value_get_uint64(&pair, &which) != CborNoError || !which
+            || which >= 1u << MANY_WALLETS || cbor_value_advance(&pair) != CborNoError
+            || cbor_value_leave_container(&item, &pair) != CborNoError) {
+            return false;
+        }
+        memcpy(n->s, s, size);
+        n->len = (uint8_t)size;
+        n->which = (uint8_t)which;
+        if (m->n_names) { // in order, so none is there twice
+            const many_name_t* const p = n - 1;
+            const int cmp = memcmp(p->s, n->s, p->len < n->len ? p->len : n->len);
+            if (cmp > 0 || (!cmp && p->len >= n->len)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// An earlier signature by one of this device's seeds, on a replacement or on nothing else
+static bool many_last(const CborValue* entry, const many_t* m, const size_t w, uint32_t* generation)
+{
+    CborValue last;
+    char name[MANY_NAME_LEN + 1], context[AUTH_CONTEXT_MAX_LEN + 1];
+    size_t name_len = 0, context_len = 0;
+    uint32_t slot = 0;
+    uint8_t everyday[AUTH_EVERYDAY_LEN], sig[AUTH_SIG_LEN], hash[AUTH_HASH_LEN], pubkey[AUTH_PUBKEY_LEN];
+    secp256k1_xonly_pubkey key;
+    if (!rpc_get_map("last", entry, &last) || !get_text(&last, "name", name, MANY_NAME_LEN, &name_len)
+        || !many_context(m, w, name, name_len, context, &context_len) || !rpc_get_uint32("generation", &last, generation)
+        || *generation > AUTH_GENERATION_MAX || !rpc_get_uint32("slot", &last, &slot) || slot < 1 || slot > m->sg.n
+        || !rpc_get_n_bytes("key", &last, sizeof(everyday), everyday) || !rpc_get_n_bytes("signature", &last, sizeof(sig), sig)) {
+        return false;
+    }
+    authority_replace_hash(context, context_len, *generation, everyday, hash);
+    const secp256k1_context* const ctx = wally_get_secp_context();
+    return authority_owner_pubkey((uint8_t)slot, false, m->wallet[w].wallet, context, context_len, pubkey)
+        && secp256k1_xonly_pubkey_parse(ctx, &key, pubkey) && secp256k1_schnorrsig_verify(ctx, sig, hash, sizeof(hash), &key);
+}
+
+// NULL, or what is wrong
+static const char* get_many_wallets(const CborValue* params, many_t* m)
+{
+    uint8_t used = 0;
+    for (size_t i = 0; i < m->n_names; ++i) {
+        used |= m->name[i].which;
+    }
+    CborValue arr, item;
+    size_t len = 0;
+    if (!rpc_get_array("wallets", params, &arr, &len) || len > MANY_WALLETS || cbor_value_enter_container(&arr, &item) != CborNoError) {
+        return "Invalid wallets";
+    }
+    for (size_t b = 0; b < MANY_WALLETS; ++b) {
+        if (!(used >> b & 1)) {
+            continue;
+        }
+        const size_t w = m->n_wallets++;
+        auth_many_wallet_t* const mw = &m->wallet[w];
+        m->bit[w] = (uint8_t)(1u << b);
+        if (w >= len || !cbor_value_is_map(&item) || !rpc_get_uint32("wallet", &item, &mw->wallet) || mw->wallet != MANY_WALLET[b]) {
+            return "Invalid wallets";
+        }
+        if (!rpc_get_uint32("generation", &item, &mw->generation) || !mw->generation || mw->generation > AUTH_GENERATION_MAX) {
+            return "Invalid generation";
+        }
+        if (rpc_has_field_data("last", &item) && !many_last(&item, m, w, &mw->last)) {
+            return "Invalid last";
+        }
+        if (mw->generation <= mw->last) {
+            return "The generation has to be higher";
+        }
+        if (mw->generation - mw->last > MANY_STEP_MAX) {
+            return "The generation is too far above the last one";
+        }
+        mw->unseen = mw->generation - mw->last > MANY_STEP;
+        if (m->move != rpc_has_field_data("sequence", &item)
+            || (m->move
+                && (!rpc_get_uint32("sequence", &item, &m->sequence[w]) || !m->sequence[w] || m->sequence[w] > AUTH_SEQUENCE_MAX))) {
+            return "Invalid sequence";
+        }
+        mw->sequence = m->sequence[w];
+        for (size_t i = 0; i < m->n_names; ++i) {
+            char context[AUTH_CONTEXT_MAX_LEN + 1];
+            size_t context_len;
+            if ((m->name[i].which & m->bit[w]) && !many_context(m, w, m->name[i].s, m->name[i].len, context, &context_len)) {
+                return "Invalid names";
+            }
+            m->n_rows += (m->name[i].which & m->bit[w]) != 0;
+        }
+        if (cbor_value_advance(&item) != CborNoError) {
+            return "Invalid wallets";
+        }
+    }
+    return m->n_wallets == len ? NULL : "Invalid wallets";
+}
+
+static void many_name_at(const void* ctx, const size_t i, char* out, const size_t out_len)
+{
+    const many_t* const m = ctx;
+    snprintf(out, out_len, "%.*s", (int)m->name[i].len, m->name[i].s);
+}
+
+// 'count' byte strings of 32 bytes
+static bool get_hashes(const CborValue* params, const char* field, const size_t count, uint8_t (*out)[SHA256_LEN])
+{
+    CborValue arr, item;
+    size_t len = 0;
+    bool ok = rpc_get_array(field, params, &arr, &len) && len == count && cbor_value_enter_container(&arr, &item) == CborNoError;
+    for (size_t i = 0; ok && i < len; ++i) {
+        size_t n = SHA256_LEN;
+        ok = cbor_value_is_byte_string(&item) && cbor_value_get_string_length(&item, &n) == CborNoError && n == SHA256_LEN
+            && cbor_value_copy_byte_string(&item, out[i], &n, &item) == CborNoError && n == SHA256_LEN;
+    }
+    return ok;
+}
+
+static bool many_opens(const uint8_t entropy[AUTH_ENTROPY_LEN], const uint8_t commitment[AUTH_COMMITMENT_LEN])
+{
+    uint8_t check[AUTH_COMMITMENT_LEN];
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash(entropy, AUTH_ENTROPY_LEN, AUTH_TAG_S2C_DATA, check, sizeof(check)));
+    return !memcmp(check, commitment, sizeof(check));
+}
+
+static void many_step(void* ctx, const unsigned done, const unsigned of)
+{
+    many_t* const m = ctx;
+    update_progress_bar(&m->bar, m->bar_of, m->bar_at + MANY_RUN * done / of);
+}
+
+// What the contact has of these seeds from now on: a hash of the curve owner key and the hidden hash-based one of each
+static bool many_list(many_t* m, const size_t w, const char* context, const size_t context_len, uint8_t out[AUTH_HASH_LEN])
+{
+    uint8_t list[2 + AUTH_SLOTS_MAX * (AUTH_PUBKEY_LEN + AUTH_HASH_LEN)];
+    list[0] = m->sg.m;
+    list[1] = m->sg.n;
+    uint8_t* p = list + 2;
+    for (uint8_t slot = 1; slot <= m->sg.n; ++slot) {
+        if (!authority_owner_pubkey(slot, false, m->wallet[w].wallet, context, context_len, p)) {
+            return false;
+        }
+        authority_owner_hash(m->chain_code[slot - 1], context, context_len, m->hash_owner[w][slot - 1], p + AUTH_PUBKEY_LEN);
+        p += AUTH_PUBKEY_LEN + AUTH_HASH_LEN;
+    }
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash(list, (size_t)(p - list), AUTH_TAG_OWNER_LIST, out, AUTH_HASH_LEN));
+    return true;
+}
+
+// The new everyday key of each row in this portion, and the hash that is signed for it
+static bool many_changes(many_t* m)
+{
+    size_t at = SIZE_MAX;
+    for (size_t i = 0; i < m->rows; ++i) {
+        char context[AUTH_CONTEXT_MAX_LEN + 1];
+        size_t context_len;
+        const size_t w = many_row(m, m->from + i, context, &context_len);
+        const auth_many_wallet_t* const mw = &m->wallet[w];
+        uint8_t* const everyday = m->portion->out[i];
+        uint8_t* const hash = many_hash(m, m->from + i);
+        for (uint8_t s = 0; m->move && at != w && s < m->sg.n; ++s) {
+            uint8_t ec[AUTH_EC_PUBKEY_LEN];
+            if (!authority_watchonly(s + 1, mw->wallet, m->chain_code[s], ec)) {
+                return false;
+            }
+        }
+        at = w;
+        if (!authority_everyday_key(mw->wallet, mw->generation, context, context_len, everyday)) {
+            return false;
+        }
+        if (m->move) {
+            uint8_t list[AUTH_HASH_LEN];
+            if (!many_list(m, w, context, context_len, list)) {
+                return false;
+            }
+            const size_t len = auth_move_statement(m->statement, sizeof(m->statement), m->portion->host[i], list, everyday,
+                mw->generation, m->sequence[w]);
+            JADE_ASSERT(len);
+            authority_message_hash(context, context_len, m->statement, len, hash);
+        } else {
+            authority_replace_hash(context, context_len, mw->generation, everyday, hash);
+        }
+        update_progress_bar(&m->bar, m->bar_of, ++m->bar_at);
+    }
+    return true;
+}
+
+// The top of a wallet's tree.  Two and two together, and one that is left over goes up as it is
+static void many_top(many_t* m, const size_t w)
+{
+    uint8_t stack[9][AUTH_HASH_LEN], height[9];
+    size_t n = 0, row = 0;
+    for (size_t b = 0; b < w; ++b) {
+        for (size_t i = 0; i < m->n_names; ++i) {
+            row += (m->name[i].which & m->bit[b]) != 0;
+        }
+    }
+    for (size_t i = 0; i < m->n_names; ++i) {
+        if (m->name[i].which & m->bit[w]) {
+            authority_rows_leaf(many_hash(m, row++), stack[n]);
+            height[n++] = 0;
+            while (n > 1 && height[n - 1] == height[n - 2]) {
+                authority_rows_node(stack[n - 2], stack[n - 1], stack[n - 2]);
+                ++height[--n - 1];
+            }
+        }
+    }
+    while (n > 1) {
+        authority_rows_node(stack[n - 2], stack[n - 1], stack[n - 2]);
+        --n;
+    }
+    authority_rows_signed(m->wallet[w].wallet, stack[0], m->top[w]);
+}
+
+static bool many_sign_top(many_t* m, const size_t w, const size_t i, const uint8_t entropy[AUTH_ENTROPY_LEN],
+    const auth_hs_sig_t* hsig, const bool again)
+{
+    auth_hs_key_t hkey;
+    SENSITIVE_PUSH(&hkey, sizeof(hkey));
+    uint8_t r[AUTH_HS_N];
+    bool ok = authority_contact_hashkey(m->sg.slots[i], m->sg.old[i], m->wallet[w].wallet, &hkey);
+    if (ok) {
+        auth_hs_randomizer(m->rdev[w][i], entropy, r);
+        const auth_hs_progress_t progress = { .step = many_step, .ctx = m };
+        ok = again ? auth_hs_sign_again(&hkey, m->top[w], AUTH_HASH_LEN, r, hsig, m->digest[w][i], &progress)
+                   : auth_hs_sign_first(
+                         &hkey, m->hash_owner[w][i], m->top[w], AUTH_HASH_LEN, r, hsig, m->digest[w][i], &progress);
+        m->bar_at += MANY_RUN;
+    }
+    SENSITIVE_POP(&hkey);
+    return ok;
+}
+
+static void many_free(many_t* m)
+{
+    if (m) {
+        for (size_t i = 0; i < sizeof(m->hashes) / sizeof(m->hashes[0]); ++i) {
+            free(m->hashes[i]);
+        }
+        free(m->name);
+        free(m->portion);
+        free(m);
+    }
+}
+
+// Who signs.  NULL, or what is wrong
+static const char* get_many_signers(jade_process_t* process, const CborValue* params, many_t* m, bool* said)
+{
+    signing_t* const sg = &m->sg;
+    if (!m->move) {
+        *said = !get_signing(process, params, sg);
+        return *said ? "" : sg->multi ? NULL : "Invalid ae_host_commitments";
+    }
+    if (rpc_has_field_data("signers", params) || rpc_has_field_data("old", params)) {
+        return "Invalid signers"; // every new key signs, or somebody could name one that nobody has
+    }
+    // as for a move at a site
+    if (keychain_has_temporary()) {
+        return "Not with a temporary seed";
+    }
+    if (keychain_has_passphrase_once()) {
+        return "Not with a passphrase for one unlock";
+    }
+    memset(sg, 0, sizeof(*sg));
+    sg->n = sg->count = keychain_slot_count();
+    sg->m = keychain_threshold();
+    for (uint8_t i = 0; i < sg->n; ++i) {
+        sg->slots[i] = i + 1;
+    }
+    if (rpc_has_field_data("old_slots", params)) {
+        uint8_t old[AUTH_SLOTS_MAX], count;
+        if (!get_slots(params, "old_slots", AUTH_SLOTS_MAX - sg->n, old, &count)) {
+            return "Invalid old_slots";
+        }
+        for (uint8_t i = 0; i < count; ++i) {
+            if (!keychain_slot_has_old(old[i])) {
+                return "Invalid old_slots";
+            }
+            sg->old[sg->count] = true;
+            sg->slots[sg->count++] = old[i];
+        }
+    }
+    *said = !get_commitments(process, params, sg);
+    return *said ? "" : NULL;
+}
+
+void authority_replace_many_process(void* process_ptr)
+{
+    JADE_LOGI("Starting: %d", xPortGetFreeHeapSize());
+    jade_process_t* process = process_ptr;
+
+    ASSERT_CURRENT_MESSAGE(process, "authority_replace_many");
+    ASSERT_KEYCHAIN_UNLOCKED_BY_MESSAGE_SOURCE(process);
+    // The exchange belongs to the source that sent the request
+    const jade_msg_source_t source = process->ctx.source;
+    signing_room_t* mem = NULL;
+    uint8_t(*entropy)[AUTH_ENTROPY_LEN] = NULL; // of the hash-based signatures, one for each signer
+    many_t* const m = calloc(1, sizeof(many_t));
+    if (m) {
+        m->name = malloc(MANY_NAMES * sizeof(many_name_t));
+        m->portion = malloc(sizeof(many_portion_t));
+    }
+    GET_MSG_PARAMS(process);
+    if (!m || !m->name || !m->portion) {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Not enough memory to sign");
+        goto cleanup;
+    }
+
+    if (rpc_has_field_data("move", &params) && (!rpc_get_bool("move", &params, &m->move) || !m->move)) {
+        jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid move");
+        goto cleanup;
+    }
+    bool said = false; // whether it was refused already
+    const char* wrong = get_many_signers(process, &params, m, &said);
+    if (!wrong) {
+        wrong = get_many_names(&params, m) ? get_many_wallets(&params, m) : "Invalid names";
+    }
+    if (wrong) {
+        if (!said) {
+            jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, wrong);
+        }
+        goto cleanup;
+    }
+    m->n_sigs = m->n_wallets * m->sg.count;
+    const auth_many_t shown = { .n_wallets = (uint8_t)m->n_wallets,
+        .wallet = m->wallet,
+        .names = (uint16_t)m->n_names,
+        .move = m->move,
+        .name_at = many_name_at,
+        .ctx = m };
+    auth_request_t req = { .kind = AUTH_REQ_MANY, .many = &shown };
+    request_signers(&req, &m->sg);
+    req.signer_count = m->move ? m->sg.n : req.signer_count;
+    if (!approve(process, &req)) {
+        goto cleanup;
+    }
+
+    // Before anything goes out, so that the exchange cannot stop halfway for want of memory
+    mem = signing_room(MAX_OUTPUT_MSG_SIZE, false);
+    entropy = room(AUTH_SLOTS_MAX * AUTH_ENTROPY_LEN, false);
+    bool ok = mem && entropy;
+    for (size_t i = 0; ok && i * MANY_HASHES < m->n_rows; ++i) {
+        m->hashes[i] = room(MANY_HASHES * AUTH_HASH_LEN, false);
+        ok = m->hashes[i] != NULL;
+    }
+    if (!ok) {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Not enough memory to sign");
+        goto cleanup;
+    }
+
+    m->bar_of = m->n_rows + 2 * MANY_RUN * m->n_sigs;
+    gui_set_current_activity(make_progress_bar_activity("Signing", "Making it twice", &m->bar));
+    for (size_t w = 0; ok && w < m->n_wallets; ++w) {
+        for (size_t i = 0; ok && i < m->sg.count; ++i) {
+            auth_hs_key_t hkey;
+            SENSITIVE_PUSH(&hkey, sizeof(hkey));
+            ok = authority_contact_hashkey(m->sg.slots[i], m->sg.old[i], m->wallet[w].wallet, &hkey);
+            auth_hs_public(&hkey, m->hash_owner[w][i]);
+            SENSITIVE_POP(&hkey);
+        }
+    }
+    if (!ok) {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
+        goto cleanup;
+    }
+    m->what = MANY_BEGIN;
+    m->out_len = AUTH_EVERYDAY_LEN;
+    for (m->from = 0, m->rows = 0;; m->what = MANY_KEYS) {
+        jade_process_reply_to_message_result(&process->ctx, mem->buf, mem->buf_len, m, authority_many_reply);
+        m->from += m->rows;
+        jade_process_load_in_message_from(process, source);
+        const bool all = m->from == m->n_rows;
+        if (!IS_CURRENT_MESSAGE(process, all ? "authority_many_tops" : "authority_many_keys")) {
+            jade_process_reject_message(process, CBOR_RPC_PROTOCOL_ERROR,
+                all ? "Expecting 'authority_many_tops'" : "Expecting 'authority_many_keys'");
+            goto cleanup;
+        }
+        if (all) {
+            break;
+        }
+        GET_MSG_PARAMS(process);
+        const size_t left = m->n_rows - m->from;
+        m->rows = left < MANY_AT_ONCE ? left : MANY_AT_ONCE;
+        uint32_t from = 0;
+        if (!rpc_get_uint32("from", &params, &from) || from != m->from
+            || (m->move ? !get_hashes(&params, "lists", m->rows, m->portion->host) : rpc_has_field_data("lists", &params))) {
+            jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Rows come in order, and for a move with their lists");
+            goto cleanup;
+        }
+        if (!many_changes(m)) {
+            jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
+            goto cleanup;
+        }
+    }
+    for (size_t w = 0; ok && w < m->n_wallets; ++w) {
+        many_top(m, w);
+        for (size_t i = 0; ok && i < m->sg.count; ++i) {
+            auth_hs_key_t hkey;
+            SENSITIVE_PUSH(&hkey, sizeof(hkey));
+            ok = authority_contact_hashkey(m->sg.slots[i], m->sg.old[i], m->wallet[w].wallet, &hkey);
+            auth_hs_device_part(&hkey, m->top[w], AUTH_HASH_LEN, m->sg.host_commitment[i], m->rdev[w][i]);
+            SENSITIVE_POP(&hkey);
+        }
+    }
+    if (!ok) {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to commit");
+        goto cleanup;
+    }
+    m->what = MANY_TOPS;
+    jade_process_reply_to_message_result(&process->ctx, mem->buf, mem->buf_len, m, authority_many_reply);
+
+    jade_process_load_in_message_from(process, source);
+    if (!IS_CURRENT_MESSAGE(process, "authority_signature")) {
+        jade_process_reject_message(process, CBOR_RPC_PROTOCOL_ERROR, "Expecting 'authority_signature'");
+        goto cleanup;
+    }
+    {
+        GET_MSG_PARAMS(process);
+        ok = get_hashes(&params, "ae_host_entropies", m->sg.count, entropy);
+        for (size_t i = 0; ok && i < m->sg.count; ++i) {
+            ok = many_opens(entropy[i], m->sg.host_commitment[i]);
+        }
+        if (!ok) {
+            jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid ae_host_entropies");
+            goto cleanup;
+        }
+    }
+    // Each is made once and checked before any goes out, and made again before its own first byte
+    for (size_t n = 0; ok && n < m->n_sigs; ++n) {
+        ok = many_sign_top(m, n / m->sg.count, n % m->sg.count, entropy[n % m->sg.count], &mem->hsig, false);
+    }
+    if (!ok) {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, HASH_SIG_WRONG);
+        goto cleanup;
+    }
+    m->what = MANY_MADE;
+    jade_process_reply_to_message_result(&process->ctx, mem->buf, mem->buf_len, m, authority_many_reply);
+    for (size_t n = 0; n < m->n_sigs; ++n) {
+        for (size_t part = 0; part < HASH_SIG_PARTS; ++part) {
+            if (!hash_part_asked(process, source, part, n, true)) {
+                goto cleanup;
+            }
+            if (!part && !many_sign_top(m, n / m->sg.count, n % m->sg.count, entropy[n % m->sg.count], &mem->hsig, true)) {
+                jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, HASH_SIG_WRONG);
+                goto cleanup;
+            }
+            hash_part_reply(process, mem, part);
+        }
+    }
+
+    // From here on every row whose curve signatures have arrived is whole
+    for (m->from = 0; m->from < m->n_rows; m->from += m->rows) {
+        many_portion_t* const p = m->portion;
+        jade_process_load_in_message_from(process, source);
+        if (!IS_CURRENT_MESSAGE(process, "authority_many_rows")) {
+            jade_process_reject_message(process, CBOR_RPC_PROTOCOL_ERROR, "Expecting 'authority_many_rows'");
+            goto cleanup;
+        }
+        {
+            GET_MSG_PARAMS(process);
+            const size_t left = m->n_rows - m->from, most = MANY_AT_ONCE / m->sg.count;
+            m->rows = left < most ? left : most;
+            uint32_t from = 0;
+            if (!rpc_get_uint32("from", &params, &from) || from != m->from
+                || !get_hashes(&params, "ae_host_commitments", m->rows * m->sg.count, p->host)) {
+                jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Rows are signed in order");
+                goto cleanup;
+            }
+        }
+        for (int step = 0; step < 2; ++step) {
+            for (size_t i = 0; ok && i < m->rows * m->sg.count; ++i) {
+                const size_t s = i % m->sg.count;
+                char context[AUTH_CONTEXT_MAX_LEN + 1];
+                size_t context_len;
+                const size_t row = m->from + i / m->sg.count;
+                const uint32_t wallet = m->wallet[many_row(m, row, context, &context_len)].wallet;
+                const uint8_t* const hash = many_hash(m, row);
+                ok = step ? authority_sign(m->sg.slots[s], m->sg.old[s], wallet, context, context_len, hash, p->host[i],
+                         p->entropy[i], p->out[i])
+                          : authority_signer_commit(m->sg.slots[s], m->sg.old[s], wallet, context, context_len, hash, p->host[i],
+                              p->out[i]);
+            }
+            if (!ok) {
+                jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS,
+                    "Entropy does not match commitment, or signature check failed");
+                goto cleanup;
+            }
+            m->what = step ? MANY_SIGNED : MANY_COMMITTED;
+            m->out_len = step ? AUTH_SIG_LEN : AUTH_SIGNER_COMMITMENT_LEN;
+            jade_process_reply_to_message_result(&process->ctx, mem->buf, mem->buf_len, m, authority_many_reply);
+            if (step) {
+                break;
+            }
+            jade_process_load_in_message_from(process, source);
+            if (!IS_CURRENT_MESSAGE(process, "authority_signature")) {
+                jade_process_reject_message(process, CBOR_RPC_PROTOCOL_ERROR, "Expecting 'authority_signature'");
+                goto cleanup;
+            }
+            GET_MSG_PARAMS(process);
+            if (!get_hashes(&params, "ae_host_entropies", m->rows * m->sg.count, p->entropy)) {
+                jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Invalid ae_host_entropies");
+                goto cleanup;
+            }
+        }
+    }
+    JADE_LOGI("Success");
+
+cleanup:
+    signing_room_free(mem);
+    free(entropy);
+    many_free(m);
 }
 #endif // AMALGAMATED_BUILD

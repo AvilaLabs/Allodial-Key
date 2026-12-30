@@ -15,6 +15,7 @@ import java.util.List;
 import org.avilalabs.allodialkey.core.Brought;
 import org.avilalabs.allodialkey.core.Errand;
 import org.avilalabs.allodialkey.core.Keep;
+import org.avilalabs.allodialkey.core.Many;
 import org.avilalabs.allodialkey.core.Seed;
 import org.avilalabs.allodialkey.core.SignIn;
 import org.avilalabs.allodialkey.core.Trouble;
@@ -198,6 +199,13 @@ final class Without {
         static Words forAccount(MainActivity on, SignIn asked, String[] to, Runnable then) {
             Words w = new Words(on, s -> to[0] = Vault.keep.signUp(s, asked), then);
             w.why = on.getString(R.string.words_account, asked.context);
+            return w;
+        }
+
+        /** To move the contacts of an old seed to the device, which it signs too. */
+        static Words forMove(MainActivity on, Many many, Runnable then) {
+            Words w = new Words(on, many::type, then);
+            w.why = on.getText(R.string.words_move);
             return w;
         }
 
