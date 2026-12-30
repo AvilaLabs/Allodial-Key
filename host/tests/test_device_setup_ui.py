@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 
+from authority import cbor
 from authority import keys as K
 from authority.holder_store import HolderFile
 from tests.ui_driver import Screens, nvs_build, nvs_parse
@@ -197,6 +198,17 @@ class SetupUi(unittest.TestCase):
         self.back_on_options = True
 
     # -- tests -------------------------------------------------------------
+
+    def test_messages_that_arrive_together(self):
+        """On a busy computer the software device may read several at once.  Each still gets its own answer."""
+        version = {'method': 'get_version_info', 'params': {'nonblocking': True}}
+        screen = {'method': 'libjade_request', 'params': {'request': 'get_display_size'}}
+        for asked in ([version, screen], [screen, version], [screen, screen], [version, version, screen, version]):
+            with self.subTest([a['method'] for a in asked]):
+                self.ui.dev.t.write(b''.join(cbor.encode({'id': f'together-{i}', **a}) for i, a in enumerate(asked)))
+                for i, a in enumerate(asked):
+                    self.assertIn('JADE_STATE' if a is version else 'width', self.ui.wait(f'together-{i}', 5))
+                self.assertIn('width', self.ui.libjade('get_display_size'))
 
     def test_new_two_of_three_with_a_device_only_seed(self):
         self.begin()

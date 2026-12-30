@@ -239,7 +239,7 @@ static void* jade_fw_thread_fn(void* arg)
 // External API:
 static pthread_t _libjade_thread_id = 0; // Thread ID of the FW thread
 
-// set in libjade_send() to decide which ringbuffer to use
+// set in libjade_receive() for libjade_release(): which ringbuffer the message is from
 static __thread bool _libjade_is_internal_msg = false;
 
 void libjade_start(void)
@@ -295,27 +295,28 @@ bool libjade_send(const uint8_t* data, size_t len)
 {
     pthread_mutex_lock(&_libjade_send_mutex);
 
-    // Determine if this message is an internal libjade request, and if so
-    // route it to the libjade handler instead of the standard serial buffer.
-    // NOTE: This assumes that libjade internal messages are always fully sent in a
-    //       single write. If an internal message is sent in parts, later parts will
-    //       go through serial handling and be rejected.
-    const bool is_libjade_req = len > strlen(LIBJADE_REQUEST_METHOD)
-        && memmem(data, len, LIBJADE_REQUEST_METHOD, strlen(LIBJADE_REQUEST_METHOD)) != NULL;
-    _libjade_serial_data_in[0] = is_libjade_req ? SOURCE_LIBJADE : SOURCE_SERIAL;
-
     while (len) {
+        // One message at a time, as each may be for another place: an internal
+        // libjade request goes to the libjade handler instead of the standard
+        // serial buffer. Several can arrive together when the computer is busy.
+        // NOTE: This assumes that the start of an internal message, up to its
+        //       method, is always sent in a single write.
+        size_t part_len = len;
+        if (!_libjade_serial_read_ptr) {
+            cbor_msg_t ctx = { .source = SOURCE_NONE };
+            const size_t msg_len = get_msg_len(&ctx, data, len);
+            part_len = msg_len ? msg_len : len;
+            const bool is_libjade_req = part_len > strlen(LIBJADE_REQUEST_METHOD)
+                && memmem(data, part_len, LIBJADE_REQUEST_METHOD, strlen(LIBJADE_REQUEST_METHOD)) != NULL;
+            _libjade_serial_data_in[0] = is_libjade_req ? SOURCE_LIBJADE : SOURCE_SERIAL;
+        }
         const size_t remaining_bytes = MAX_INPUT_MSG_SIZE - _libjade_serial_read_ptr;
-        const size_t copy_len = len > remaining_bytes ? remaining_bytes : len;
+        const size_t copy_len = part_len > remaining_bytes ? remaining_bytes : part_len;
         JADE_ASSERT(_libjade_serial_read_ptr + copy_len <= MAX_INPUT_MSG_SIZE);
         memcpy(_libjade_serial_data_in + 1 + _libjade_serial_read_ptr, data, copy_len);
         handle_data(_libjade_serial_data_in, &_libjade_serial_read_ptr, copy_len, &_libjade_last_processing_time);
         data += copy_len;
         len -= copy_len;
-    }
-
-    if (is_libjade_req) {
-        _libjade_is_internal_msg = true;
     }
 
     pthread_mutex_unlock(&_libjade_send_mutex);
@@ -324,16 +325,15 @@ bool libjade_send(const uint8_t* data, size_t len)
 
 uint8_t* libjade_receive(const unsigned int timeout, size_t* len_out)
 {
-    const bool is_internal_msg = _libjade_is_internal_msg;
-    RingbufHandle_t ringbuf = is_internal_msg ? libjade_out : serial_out;
-
-    const unsigned int ms = timeout * 1000;
-    void* item = xRingbufferReceive(ringbuf, len_out, ms / portTICK_PERIOD_MS);
+    // A reply to an internal message is there as soon as libjade_send() returns
+    void* item = xRingbufferReceive(libjade_out, len_out, 0);
+    _libjade_is_internal_msg = item != NULL; // Mark internal msgs for libjade_release
+    if (!item) {
+        const unsigned int ms = timeout * 1000;
+        item = xRingbufferReceive(serial_out, len_out, ms / portTICK_PERIOD_MS);
+    }
     if (!item) {
         *len_out = 0; // No message available
-    }
-    if (is_internal_msg) {
-        _libjade_is_internal_msg = item != NULL; // Mark internal msgs for libjade_release
     }
     return item;
 }

@@ -178,6 +178,8 @@ class Screens:
             except TimeoutError:
                 pass
             raw = self.pixels()
+            if rid in self.pending:         # answered in the meantime: a press now would open something else
+                continue
             if sum(self.is_highlighted(raw, x, y) for x in range(0, 40) for y in range(0, 34)) > 300:
                 self.press('right')
             self.press()
