@@ -11,6 +11,8 @@ import webbrowser
 from http.server import ThreadingHTTPServer
 from socketserver import TCPServer
 
+from .waits import wait
+
 REST_MAX, REST_TIME = 1 << 21, 2       # bytes and seconds: of a request that was answered before all of it was read
 MOVE_ON = b'<!doctype html><title>Opening</title><meta http-equiv="refresh" content="0;url=%s">'
 
@@ -38,9 +40,8 @@ class Server(ThreadingHTTPServer):
         left, end = REST_MAX, time.monotonic() + REST_TIME
         with contextlib.suppress(OSError):      # too slow, or gone
             request.shutdown(socket.SHUT_WR)
-            while left > 0 and (wait := end - time.monotonic()) > 0:
-                request.settimeout(wait)
-                got = len(request.recv(min(left, 1 << 16)))
+            while left > 0 and (soon := end - time.monotonic()) > 0:
+                got = len(wait(request, lambda: request.recv(min(left, 1 << 16)), soon))
                 if not got:
                     return
                 left -= got

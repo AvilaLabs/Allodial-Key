@@ -29,6 +29,7 @@ from authority import transport
 from authority.browser import Server
 from authority.recognizer import Recognizer, Refuse
 from authority.system import sync_folder
+from authority.waits import wait
 
 from . import dkim, rules, seal
 from .lookup import Resolver
@@ -285,8 +286,7 @@ class _Until(io.RawIOBase):
         left = self.until - time.monotonic()
         if left <= 0:
             raise TimeoutError
-        self.sock.settimeout(left)
-        return self.sock.recv_into(into)
+        return wait(self.sock, lambda: self.sock.recv_into(into), left)
 
 
 class _Head:

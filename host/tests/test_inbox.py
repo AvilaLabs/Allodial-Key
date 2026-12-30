@@ -605,6 +605,12 @@ class Door(Running):
         time.sleep(0.3)
         return self.say(c, b'.\r\n')
 
+    def until(self, true):
+        end = time.monotonic() + 20
+        while not true():
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.01)
+
     def bodies(self):
         client.fetch(self.conn, self.local)
         return [self.local.read(i).split(b'\r\n\r\n', 1)[1] for i in self.local.ids()]
@@ -741,7 +747,8 @@ class Door(Running):
         self.dial('127.0.0.78')
         time.sleep(0.2)
         self.assertEqual(self.say(lines[-1], 'NOOP'), 250)          # the one that is alone in its network stays
-        self.say(lines[0], 'RSET')
+        with contextlib.suppress(ConnectionError):                  # and the first of the others had to go
+            self.assertEqual(lines[0][1].read(), b'')
         with self.smtp.lock:
             before = {s: s.useful for s in self.smtp.sessions}
         for x in ('MAIL FROM:<>', f'RCPT TO:<me@{DOMAIN}>'):
@@ -842,6 +849,30 @@ class Encrypted(Running):
         mid = client.fetch(self.conn, self.local)[0][0]
         self.assertIn(b'with ESMTPS;', self.local.read(mid))
 
+    def test_a_slow_start_of_tls(self):
+        """The door looks again and again meanwhile, as it does on Windows."""
+        with mock.patch('authority.waits.WAKE', 0.02), socket.create_connection(('127.0.0.1', self.smtp.address[1]), 10) as s:
+            s.recv(100)
+            s.sendall(b'STARTTLS\r\n')
+            self.assertTrue(s.recv(100).startswith(b'220'))
+            time.sleep(0.2)
+            context, come, go = ssl.create_default_context(cafile=self.cert), ssl.MemoryBIO(), ssl.MemoryBIO()
+            tls = context.wrap_bio(come, go, server_hostname=DOMAIN)
+
+            def until_done(do):
+                while True:
+                    try:
+                        return do()
+                    except ssl.SSLWantReadError:
+                        out = go.read()
+                        for i in range(0, len(out), 200):       # in pieces, slowly
+                            s.sendall(out[i:i + 200])
+                            time.sleep(0.05)
+                        come.write(s.recv(65536))
+            until_done(tls.do_handshake)
+            tls.write(b'EHLO x\r\n')
+            self.assertTrue(until_done(lambda: tls.read(1000)).startswith(b'250'))
+
     def test_nothing_sent_before_tls_counts(self):
         with socket.create_connection(('127.0.0.1', self.smtp.address[1]), 5) as s:
             s.recv(100)
@@ -863,7 +894,9 @@ class Encrypted(Running):
                 (session,) = self.smtp.sessions
                 self.smtp._end(session)
             self.assertEqual(s.recv(100), b'')
-            time.sleep(0.2)
+            until = time.monotonic() + 5
+            while self.smtp.peers and time.monotonic() < until:     # Windows needs a moment
+                time.sleep(0.02)
             self.assertEqual((self.smtp.sessions, self.smtp.peers), (set(), {}))
 
 

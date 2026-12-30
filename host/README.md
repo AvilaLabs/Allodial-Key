@@ -207,7 +207,7 @@ DEVICE=ble:AA:BB:CC:DD:EE:FF/public python3 -m unittest tests.test_device
 | `test_crypto`, `test_hashsig`, `test_message`, `test_examples` | the key tree, both signatures, the message rules and [examples.json](../docs/examples.json) |
 | `test_kept` | that this version can read what each released version wrote, and gives the same keys |
 | `test_protocol`, `test_threshold`, `test_web` | the protocol, sets of seeds, the browser flow |
-| `test_server` | how the servers here refuse a request that is still coming in |
+| `test_server` | how the servers here refuse a request that is still coming in, and how a connection is ended |
 | `test_device`, `test_device_*`, `test_holder` | the device: approvals, the proof before the PIN, unlocking, storage, sets of seeds, damaged and hostile messages |
 | `test_write_limit` | how often the list may be rewritten. Restart a board before this one, and before `test_device_list` and `test_device_hostile` |
 | `test_qr_airgap`, `test_webcam` | the QR codes, on an emulator built with `--camera` |

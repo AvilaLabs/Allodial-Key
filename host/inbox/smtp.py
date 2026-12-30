@@ -16,6 +16,8 @@ import threading
 import time
 from email.utils import formatdate
 
+from authority.waits import send, wait
+
 LINE_MAX = 4096                 # a command line; RFC 5321 asks for 512
 RECIPIENTS_MAX = 100
 IDLE = 300                      # seconds between commands (RFC 5321 section 4.5.3.2)
@@ -139,8 +141,7 @@ class Session:
         left = self.end - time.monotonic()
         if left <= 0 or self.ended:
             raise _Close
-        self.sock.settimeout(min(IDLE if self.named else IDLE_FIRST, left))
-        data = self.sock.recv(65536)
+        data = wait(self.sock, lambda: self.sock.recv(65536), min(IDLE if self.named else IDLE_FIRST, left))
         if not data:
             raise _Close
         return data
@@ -157,7 +158,7 @@ class Session:
 
     def reply(self, code: int, *lines: str):
         out = ''.join(f'{code}{"-" if i < len(lines) - 1 else " "}{t}\r\n' for i, t in enumerate(lines))
-        self.sock.sendall(out.encode('ascii', 'replace'))
+        send(self.sock, out.encode('ascii', 'replace'), IDLE)
 
     # -- the conversation ----------------------------------------------------------
 
@@ -203,12 +204,11 @@ class Session:
             raise _Close
         context = self.server.tls()
         self.reply(220, 'go ahead')
-        self.sock.settimeout(30)
         # taken over first, so that it can be ended from outside while the other side takes its time
         self.sock = context.wrap_socket(self.sock, server_side=True, do_handshake_on_connect=False)
         if self.ended:
             raise _Close
-        self.sock.do_handshake()
+        wait(self.sock, self.sock.do_handshake, 30)
         self.tls, self.helo = True, None
         self.reset()
 
