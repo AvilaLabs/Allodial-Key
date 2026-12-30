@@ -433,12 +433,14 @@ class SmtpServer:
             if self.budget.full(session.network, n) or time.monotonic() > until:
                 return False
             with self.lock:
-                slow = [s for s in self.sessions if s is not session and s.taken and not s.whole and not s.ended
-                        and time.monotonic() - s.began > QUIET and s.speed() < session.speed()]
-                if slow:
+                if not any(s.ended and s.taken for s in self.sessions):     # else one was given up, and gives its own back soon
+                    if self.budget.take(session.network, n):                # or just did
+                        return True
+                    slow = [s for s in self.sessions if s is not session and s.taken and not s.whole
+                            and time.monotonic() - s.began > QUIET and s.speed() < session.speed()]
+                    if not slow:
+                        return False
                     self._end(min(slow, key=lambda s: s.speed()))
-                elif not any(s.ended and s.taken for s in self.sessions):
-                    return False
             time.sleep(0.05)
         return True
 

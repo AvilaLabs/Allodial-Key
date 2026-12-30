@@ -34,7 +34,7 @@ from authority.secp import N, xonly_pubkey
 from authority import transport
 from inbox import app, client, dkim, mail, rules, seal, watch
 from inbox.server import Certificate, Inbox, http_server
-from inbox.smtp import SmtpServer
+from inbox.smtp import Session, SmtpServer
 from inbox.store import KEEP_DELETED, Full, MailStore, clean_domain
 from tests import FILE
 
@@ -733,7 +733,12 @@ class Door(Running):
         self.assertEqual(self.in_two(self.started()), 250)
 
     def test_the_slowest_makes_room(self):
-        with mock.patch('inbox.smtp.QUIET', 0.5):
+        """One of them, however long that one takes to give its memory back."""
+        def late(session, real=Session._give):
+            if session.ended:
+                time.sleep(0.5)
+            real(session)
+        with mock.patch('inbox.smtp.QUIET', 0.5), mock.patch.object(Session, '_give', late):
             busy = [self.started(f'127.0.0.{2 + i // 2}') for i in range(4)]
             for c in busy:
                 c[0].sendall(b'x' * 100)
