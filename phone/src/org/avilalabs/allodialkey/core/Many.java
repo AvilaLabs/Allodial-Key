@@ -323,7 +323,11 @@ public final class Many {
     }
 
     private static byte[] node(byte[] a, byte[] b) {
-        return Arrays.compareUnsigned(a, b) < 0 ? Bytes.tagged(TAG + "rows-node", a, b) : Bytes.tagged(TAG + "rows-node", b, a);
+        // The smaller one goes first. Arrays.compareUnsigned does this too, but only from Android 13 on.
+        int i = 0;
+        while (i < 31 && a[i] == b[i]) i++;
+        boolean first = (a[i] & 0xff) <= (b[i] & 0xff);
+        return Bytes.tagged(TAG + "rows-node", first ? a : b, first ? b : a);
     }
 
     /** What the hash-based signatures are over: the top of a tree with the changes of one wallet. */
