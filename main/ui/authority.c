@@ -19,11 +19,49 @@ typedef struct {
     gui_view_node_t* item;
 } names_t;
 
+// How many there are with an arrow on each side, and below it the whole name, on as many lines as it takes
+static gui_activity_t* make_names_activity(gui_view_node_t** at, gui_view_node_t** name)
+{
+    gui_activity_t* const act = gui_make_activity();
+    gui_view_node_t* const parent = add_title_bar(act, "Names", NULL, 0, NULL);
+    gui_view_node_t* vsplit;
+    gui_make_vsplit(&vsplit, GUI_SPLIT_RELATIVE, 2, 30, 70);
+    gui_set_parent(vsplit, parent);
+
+    gui_view_node_t* bar;
+    gui_make_fill(&bar, gui_get_highlight_color(), FILL_HIGHLIGHT, vsplit);
+#ifdef CONFIG_DISPLAY_TOUCH_DIRECT
+    gui_activity_set_touch_nav_area(act, bar);
+#endif
+    gui_view_node_t* hsplit;
+    gui_make_hsplit(&hsplit, GUI_SPLIT_RELATIVE, 3, 10, 80, 10);
+    gui_set_parent(hsplit, bar);
+
+    gui_view_node_t* node;
+    gui_make_text_font(&node, "H", TFT_WHITE, JADE_SYMBOLS_16x16_FONT);
+    gui_set_align(node, GUI_ALIGN_RIGHT, GUI_ALIGN_MIDDLE);
+    gui_set_parent(node, hsplit);
+    gui_make_fill(&node, gui_get_highlight_color(), FILL_HIGHLIGHT, hsplit);
+    gui_make_text(at, "", TFT_WHITE);
+    gui_set_align(*at, GUI_ALIGN_CENTER, GUI_ALIGN_MIDDLE);
+    gui_set_parent(*at, node);
+    gui_make_text_font(&node, "I", TFT_WHITE, JADE_SYMBOLS_16x16_FONT);
+    gui_set_align(node, GUI_ALIGN_LEFT, GUI_ALIGN_MIDDLE);
+    gui_set_parent(node, hsplit);
+
+    gui_make_fill(&node, TFT_BLACK, FILL_PLAIN, vsplit);
+    gui_make_text(name, "", TFT_WHITE);
+    gui_set_padding(*name, GUI_MARGIN_ALL_DIFFERENT, 8, 4, 0, 4);
+    gui_set_align(*name, GUI_ALIGN_LEFT, GUI_ALIGN_TOP);
+    gui_set_parent(*name, node);
+    return act;
+}
+
 // The names, one at a time on one screen that stays: there can be too many to keep a page for each.  A click goes back
 static void show_names(const auth_many_t* many, names_t* const names)
 {
     if (!names->act) { // made once, however often somebody looks: nothing is freed before the request is over
-        names->act = make_carousel_activity("Names", &names->label, &names->item);
+        names->act = make_names_activity(&names->label, &names->item);
     }
     for (size_t i = 0, drawn = 0;;) {
         char at[20], name[64];
