@@ -735,7 +735,9 @@ def main(argv=None):
                     print(f'seed {a.slot} of {n}: chain code {cc.hex()}  key {pk.hex()}  (only seed 1\'s is kept)')
             elif a.cmd == 'everyday':
                 n, m = dev.key_set_info()[:2]
-                show(screen.pages(screen.EVERYDAY, wallet=w, generation=a.generation, slots=n))
+                marks = [bytes.fromhex(m) for m in dev.seed_marks()[0]]
+                show(screen.pages(screen.EVERYDAY, wallet=w, generation=a.generation, slots=n, marks=marks,
+                                  origins=dev.seed_origins()[0]))
                 put_everyday(store(), w, secret_everyday_record(w, a.generation,
                                                                 dev.get_everyday_branches(a.generation, w)))
                 print(f'kept in {store().describe()}: everyday branch of identity {w}, generation {a.generation}')

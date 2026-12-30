@@ -145,7 +145,7 @@ public final class Main {
             }
             same(at, ((List<?>) d.get("keys")).size(), "all of them");
             Errand e = Errand.read(Errand.DRIVE, 1, "key", unhex((String) ((Map<?, ?>) d.get("asks")).get("to")), null, null);
-            same(Bytes.hex(e.seal(Errand.from(((Long) d.get("origin")).intValue(), marks), pairs.toByteArray(), unhex((String) ((Map<?, ?>) d.get("answers")).get("private_key")))), d.get("answer"), "the answer");
+            same(Bytes.hex(e.seal(Errand.from(unhex((String) d.get("origins")), marks), pairs.toByteArray(), unhex((String) ((Map<?, ?>) d.get("answers")).get("private_key")))), d.get("answer"), "the answer");
             n++;
         }
         check(n >= 10, "there are examples");
@@ -630,6 +630,20 @@ public final class Main {
                 byte[] seal = Bytes.tagged("authority/v0/key-answer-1", Native.shared(five, at33, new byte[32]), to, at33, Bytes.ascii(Errand.NAME));
                 byte[] plain = Aead.open(seal, new byte[12], new byte[0], Arrays.copyOfRange(raw, 34, raw.length));
                 same(Bytes.hex(Arrays.copyOf(plain, 10)), "01" + w[3] + "01", "its mark, and where it was");
+
+                // the same seed on a device later, which only knows that it was typed in: the phone still knows better
+                Object mark = s.marks().now.get(0);
+                Device typed = new Device(new Fake(m -> new Object[] {map("id", m.get("id"), "result", "authority_get_keyset".equals(m.get("method"))
+                    ? map("slots", 1, "marks", List.of(mark), "old", List.of(), "old_marks", List.of(), "origins", new byte[] {2})
+                    : map("chain_code", new byte[32], "privkey", mark32(1)))}));
+                again.pair(pairing(g));
+                again.fetchGiven(typed, Errand.read(Errand.DRIVE, 1, "key", to, new int[] {g == 0 ? 1 : g - 1}, null), true);
+                check(again.hasDevice(), "a device now");
+                raw = again.answer(Errand.read(Errand.DRIVE, 1, "key", to, null, null));
+                at33 = Arrays.copyOfRange(raw, 1, 34);
+                seal = Bytes.tagged("authority/v0/key-answer-1", Native.shared(five, at33, new byte[32]), to, at33, Bytes.ascii(Errand.NAME));
+                plain = Aead.open(seal, new byte[12], new byte[0], Arrays.copyOfRange(raw, 34, raw.length));
+                same(Bytes.hex(Arrays.copyOf(plain, 10)), "01" + w[3] + "01", "where it was");
             }
             // any other word in one place, but for the few that fit by chance
             int fit = 0;
@@ -720,7 +734,9 @@ public final class Main {
     static byte[] request(String method, Object... params) { return Cbor.encode(map("method", method, "params", map(params))); }
 
     /** A device with the first n of the seeds that python_side.py has. */
-    static Device real(int n) throws IOException {
+    static Device real(int n) throws IOException { return real(n, new byte[n]); }
+
+    static Device real(int n, byte[] origins) throws IOException {
         List<String> keys = lines("list" + n + ".keys");
         List<Object> marks = new ArrayList<>();
         for (String m : lines("marks.txt").subList(0, n)) marks.add(unhex(m));
@@ -729,7 +745,7 @@ public final class Main {
             Object r;
             if (((String) m.get("method")).endsWith("_list")) return new Object[] {list.reply(m)};
             if ("authority_get_keyset".equals(m.get("method"))) {
-                r = map("slots", n, "threshold", 1, "marks", marks, "old", List.of(), "old_marks", List.of());
+                r = map("slots", n, "threshold", 1, "marks", marks, "old", List.of(), "old_marks", List.of(), "origins", origins.clone());
             } else {
                 List<Object> all = new ArrayList<>();
                 for (Branch b : branches(keys.get(((Long) ((Map<?, ?>) m.get("params")).get("generation")).intValue()))) all.add(List.of(b.chain, b.key));
@@ -1022,6 +1038,16 @@ public final class Main {
             same(line.asked.get(1).get("params"), ((Map<?, ?>) Cbor.decode(fine[(Integer) k[0]])).get("params"), "what the device was asked");
         }
 
+        // where the seed comes from is what the device says, if it is something that is known
+        Object[][] said = {{new byte[] {3}, 3}, {new byte[] {19}, 19}, {new byte[] {2}, 2}, {new byte[] {18}, 18}, {new byte[] {16}, 16}, {new byte[] {0}, 0},
+            {new byte[] {1}, 0}, {new byte[] {17}, 0}, {new byte[] {4}, 0}, {new byte[] {-1}, 0}, {new byte[] {3, 3}, 0}, {new byte[0], 0}, {"3", 0}, {3, 0}, {List.of(3), 0}};
+        for (Object[] s : said) {
+            Fake line = new Fake(m -> new Object[] {map("id", m.get("id"), "result", "authority_get_keyset".equals(m.get("method"))
+                ? map("slots", 1, "threshold", 1, "marks", List.of(new byte[8]), "old", List.of(), "old_marks", List.of(), "origins", s[0], "old_origins", new byte[0])
+                : map("chain_code", chain, "pubkey", point))});
+            same((int) Errand.read(Errand.MESSAGES, 1, "device", null, null, fine[0]).ask(new Device(line), asked)[10], s[1], "where it comes from");
+        }
+
         // Drive: its key, sealed for it
         byte[] five = new byte[32];
         five[31] = 5;
@@ -1040,19 +1066,30 @@ public final class Main {
             k.fetchPaired(real(n), false, false);
             Errand plain = Errand.read(Errand.DRIVE, 1, "key", to, new int[0], null), more = Errand.read(Errand.DRIVE, 1, "key", to, new int[] {0, 1}, null);
             check(!k.lacks(plain) && k.lacks(more), "an earlier one is missing");
-            out.add(n + "||" + Bytes.hex(k.answer(plain)));
+            out.add(n + "||" + Bytes.hex(k.answer(plain)) + "|" + "00".repeat(n));
             k.kept();
             k.answer(plain);
             check(!k.unkept(), "nothing new to keep");
             k.fetchGiven(real(n), more, true);
             check(k.unkept() && k.generation() == 2, "to be kept");
             Keep again = Keep.read(k.secrets());        // the everyday keys of those are not kept, but what was given is
-            out.add(n + "|0,1|" + Bytes.hex(again.answer(more)));
+            out.add(n + "|0,1|" + Bytes.hex(again.answer(more)) + "|" + "00".repeat(n));
             again.kept();
             again.answer(more);
             check(!again.unkept(), "nothing new to keep");
             trouble(What.NOT_FOR_THIS, () -> k.answer(Errand.read(Errand.DRIVE, 1, "key", to, new int[] {3}, null)));
         }
+        // where the seeds come from is kept with the key, and told anew each time the device is asked
+        byte[] now = {3, 2, 0};
+        Device third = real(3, now);
+        Keep of = keep(2);
+        of.fetchPaired(third, false, false);
+        Errand plain = Errand.read(Errand.DRIVE, 1, "key", to, new int[0], null), earlier = Errand.read(Errand.DRIVE, 1, "key", to, new int[] {0}, null);
+        out.add("3||" + Bytes.hex(of.answer(plain)) + "|030200");
+        now[0] = 19;
+        of.fetchGiven(third, earlier, true);
+        Keep kept = Keep.read(of.secrets());
+        out.add("3|0|" + Bytes.hex(kept.answer(earlier)) + "|130200");
         Files.write(files.resolve("errand.txt"), Bytes.ascii(String.join("\n", out)));
         Keep k = keep(2);
         k.fetchPaired(device(1, null, new ArrayList<>()), false, false);

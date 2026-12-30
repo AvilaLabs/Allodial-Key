@@ -23,6 +23,7 @@ public final class Keep {
     // may not have heard of each other.  The one in use is the first of its number
     private final Map<Integer, List<List<Branch>>> keys = new TreeMap<>();
     private List<byte[]> seeds = new ArrayList<>();         // the marks of the device's seeds when the key came
+    private byte[] origins = {};        // and where each comes from, as far as it is known
     private final List<Errand.Key> given = new ArrayList<>();       // to Allodial Drive.  They outlast the keys they are made from
     private Sites.Now now;
     private final Map<String, String> apps = new TreeMap<>();       // an app and its certificate: the site it is of
@@ -73,6 +74,7 @@ public final class Keep {
             some.add(0, c.keys.get(i));
         }
         seeds = new ArrayList<>(c.seeds);
+        origins = new byte[seeds.size()];
         generation = wanted = c.generation;
         now = null;
         unkept = true;
@@ -156,6 +158,7 @@ public final class Keep {
         d.put("generation", generation);
         d.put("keys", all);
         d.put("seeds", seeds);
+        d.put("origins", origins);
         d.put("apps", apps);
         List<Object> out = new ArrayList<>();
         for (Errand.Key k : given) out.add(Arrays.asList(k.generation, k.key));
@@ -182,6 +185,7 @@ public final class Keep {
                 k.keys.computeIfAbsent(((Long) one.get(0)).intValue(), g -> new ArrayList<>()).add(branches);
             }
             for (Object m : (List<?>) d.get("seeds")) k.seeds.add((byte[]) m);
+            if (d.containsKey("origins")) k.origins = (byte[]) d.get("origins");
             for (Map.Entry<?, ?> e : ((Map<?, ?>) d.get("apps")).entrySet())
                 k.apps.put((String) e.getKey(), (String) e.getValue());
             if (d.containsKey("given")) for (Object g : (List<?>) d.get("given"))
@@ -423,7 +427,9 @@ public final class Keep {
         rest.removeIf(k -> k.isIn(first.subList(0, 1)));
         rest.sort((a, b) -> b.generation - a.generation);
         rest.add(0, first.get(0));
-        return e.seal(Errand.from(hasDevice() ? Errand.NOT_KNOWN : Errand.ON_A_COMPUTER, seeds), rest);
+        byte[] from = origins.clone();
+        if (!hasDevice()) Arrays.fill(from = new byte[seeds.size()], Errand.ON_A_COMPUTER);
+        return e.seal(Errand.from(from, seeds), rest);
     }
 
     // -- the device
@@ -433,7 +439,21 @@ public final class Keep {
         d.open(id, secret, unlocking);
     }
 
-    private Seeds compare(Device.Marks m) {
+    /** What the device says now of the first `n` seeds.  That one was typed into this phone the phone knows better. */
+    private byte[] learned(Device.Marks m, int n) {
+        byte[] out = Arrays.copyOf(m.origins, n);
+        for (int i = 0; i < Math.min(n, Math.min(seeds.size(), origins.length)); i++)
+            if (origins[i] == Errand.ON_A_COMPUTER && Arrays.equals(seeds.get(i), m.now.get(i))) out[i] = Errand.ON_A_COMPUTER;
+        return out;
+    }
+
+    private synchronized Seeds compare(Device.Marks m) {
+        Seeds out = compared(m);
+        if (out == Seeds.SAME || out == Seeds.MORE) origins = learned(m, seeds.size());
+        return out;
+    }
+
+    private Seeds compared(Device.Marks m) {
         if (seeds.isEmpty()) return Seeds.SAME;
         if (seeds.size() > m.now.size()) return Seeds.OTHER;
         Seeds out = Seeds.SAME;
@@ -502,7 +522,9 @@ public final class Keep {
         put(k, d, use);
         if (!use) return;
         generation = k.generation;
-        seeds = new ArrayList<>(k.marks.now.subList(0, Math.min(k.key.size(), k.marks.now.size())));
+        int n = Math.min(k.key.size(), k.marks.now.size());
+        origins = learned(k.marks, n);
+        seeds = new ArrayList<>(k.marks.now.subList(0, n));
         now = null;
     }
 

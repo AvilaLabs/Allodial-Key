@@ -66,6 +66,7 @@ void __wrap_abort(void);
 #include "./logging.c"
 #endif // ESP_PLATFORM
 #include "./main.c"
+#include "./origins.c"
 #include "./power.c"
 #include "./process.c"
 #include "./process/auth_user.c"

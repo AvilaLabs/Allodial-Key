@@ -1,4 +1,4 @@
-// Lines of "<kind> <wallet> <generation> <context hex> <message hex> [<n1> <n2> [<slots> <threshold> <slot> <signers> [<old>]]]" in
+// Lines of "<kind> <wallet> <generation> <context hex> <message hex> [<n1> <n2> [<slots> <threshold> <slot> <signers> [<old> [<seeds>]]]]" in
 // (hex "-" for none); one JSON object per line out:
 //   {"ctx_ok":..,"msg_ok":..,"pages":[[title, body], ...] or null (invalid or refused)}
 // kind: 0 share key, 1 sign, 2 replace, 3 watch-only, 4 everyday, 5 sign-up, 6 chain, 7 contact, 8 swap, 9 password, 10 move,
@@ -6,6 +6,7 @@
 // slots/threshold: the key set (n, m); slot: the seed asked for or replaced a password or a file: how many it is made of; signers: slots that sign, comma-separated
 // ("-" for none); old: the slots whose old seed signs (or, for a share-key, whose old seed's key is shared), the same way;
 // for a move the slots that sign for the old keys
+// seeds: for the everyday key 9 bytes each in hex, the mark and where the seed comes from ("-": not shown)
 // The message field is the challenge (16 bytes) for a sign-up and the address for a contact ("-": remove it);
 // n1 is the series (chain), the sequence (contact, swap, move) or the number (password), n2 the chain length.
 #include "common.h"
@@ -14,8 +15,8 @@ int main(void)
 {
     static char line[4096];
     while (fgets(line, sizeof(line), stdin)) {
-        char* f[12];
-        for (int i = 0; i < 12; ++i) {
+        char* f[13];
+        for (int i = 0; i < 13; ++i) {
             f[i] = strtok(i ? NULL : line, " \r\n");
             if (!f[i] && i < 5) {
                 abort();
@@ -41,6 +42,16 @@ int main(void)
                 old |= (x >= 1 && x <= AUTH_SLOTS_MAX) ? (uint16_t)(1u << (x - 1)) : 0;
             }
         }
+        uint8_t marks[AUTH_SLOTS_MAX][AUTH_MARK_LEN] = { 0 }, origins[AUTH_SLOTS_MAX] = { 0 };
+        const int with_marks = f[12] && strcmp(f[12], "-");
+        if (with_marks) {
+            char seeds[AUTH_SLOTS_MAX * (AUTH_MARK_LEN + 1)];
+            const size_t sl = unhex(f[12], strlen(f[12]), seeds, sizeof(seeds));
+            for (size_t i = 0; i < sl / (AUTH_MARK_LEN + 1); ++i) {
+                memcpy(marks[i], seeds + i * (AUTH_MARK_LEN + 1), AUTH_MARK_LEN);
+                origins[i] = (uint8_t)seeds[i * (AUTH_MARK_LEN + 1) + AUTH_MARK_LEN];
+            }
+        }
         const int cok = auth_context_valid(ctx, cl), mok = auth_message_valid(msg, ml);
         auth_request_t r = { .kind = (auth_req_kind_t)kind,
             .wallet = (uint32_t)wallet,
@@ -62,7 +73,9 @@ int main(void)
             .signer_count = (uint8_t)signer_count,
             .seeds = f[9] ? (uint8_t)strtoul(f[9], NULL, 10) : 1,
             .old = kind == 10 ? 0 : old,
-            .old_keys = kind == 10 ? old : 0 };
+            .old_keys = kind == 10 ? old : 0,
+            .marks = with_marks ? (const uint8_t(*)[AUTH_MARK_LEN])marks : NULL,
+            .origins = with_marks ? origins : NULL };
         memcpy(r.signers, signers, sizeof(r.signers));
         const int needs_ctx = kind <= 2 || kind >= 5, needs_msg = kind == 1 || kind == 15;
         const int counters_ok = kind < 5 || (generation <= AUTH_GENERATION_MAX && n1 <= AUTH_SEQUENCE_MAX

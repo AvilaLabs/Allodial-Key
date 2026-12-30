@@ -86,8 +86,28 @@ class Screens:
 
     def press(self, event: str = 'click', times: int = 1):
         for _ in range(times):
+            before = self.pixels()
             self.libjade('send_input', event=event)
-            time.sleep(0.25)
+            self.settled(before)
+
+    def settled(self, before: bytes = None, soon: float = 2, most: float = 10):
+        """Until what a press does has been drawn, however busy the computer is: the screen isn't `before` any more (or doesn't
+        change at all), stays the same, and has something on it to press.  One that says to wait has nothing."""
+        start, last = time.monotonic(), None
+        while time.monotonic() < start + most:
+            raw = self.pixels()
+            if raw == last and self.waits_for_a_press(raw) and (raw != before or time.monotonic() > start + soon):
+                return
+            last = raw
+            time.sleep(0.1)
+
+    def waits_for_a_press(self, raw: bytes) -> bool:
+        r, g, b = HIGHLIGHT
+        color, at = (r << 11 | g << 5 | b).to_bytes(2, 'big'), -1
+        while (at := raw.find(color, at + 1)) >= 0:
+            if at % 2 == 0:
+                return True
+        return False
 
     def pixels(self) -> bytes:
         return self.libjade('get_display_bytes')
@@ -147,22 +167,35 @@ class Screens:
             return None
         x0, x1 = xs[0], xs[-1]
         ys = [y for y in range(self.h) if self.is_highlighted(raw, x0, y) or self.is_highlighted(raw, x1, y)]
-        return b''.join(raw[2 * (y * self.w + x0): 2 * (y * self.w + x1 + 1)] for y in range(ys[0], ys[-1] + 1))
+        return x0, b''.join(raw[2 * (y * self.w + x0): 2 * (y * self.w + x1 + 1)] for y in range(ys[0], ys[-1] + 1))
+
+    def _next_cell(self, before):
+        """The selected digit once it is drawn and isn't `before` any more.  On a busy computer that takes a while."""
+        end, last = time.monotonic() + 10, None
+        while time.monotonic() < end:
+            cell = self._active_cell()
+            if cell and cell == last and cell != before:
+                return cell
+            last = cell
+            time.sleep(0.1)
+        raise RuntimeError('the next digit did not come')
 
     def pin(self, digits=None):
         """Enter six digits.  First time (no 'digits'): whatever the device starts on; the glyphs drawn are
         returned, to enter the same PIN again (to confirm it, or later to unlock)."""
-        got = []
+        got, cell = [], None
+        time.sleep(0.3)
         for k in range(6):
-            time.sleep(0.3)
+            cell = self._next_cell(cell)
             if digits is not None:
                 for _ in range(12):  # the digits (and one more state) come round
-                    if self._active_cell() == digits[k]:
+                    if cell == digits[k]:
                         break
                     self.press('right')
+                    cell = self._next_cell(cell)
                 else:
                     raise RuntimeError(f'digit {k} not found')
-            got.append(self._active_cell())
+            got.append(cell)
             self.press()
         return got
 

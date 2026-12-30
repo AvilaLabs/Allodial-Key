@@ -105,11 +105,11 @@ class OnTheDevice(unittest.TestCase):
         self.too_often(dev.put_list, b'x', was)
         self.assertEqual(dev.get_list(), (was, half))
 
-        # the app: nothing is lost on either side, and it tries again the next time
+        # the app, told to put its own list in the place of that one: nothing is lost on either side, and it tries again
         edit('b.example')
         ours = S.read(home)
         for _ in range(3):
-            self.assertEqual(carry.sync(dev, home, store), 0)
+            self.assertEqual(carry.sync(dev, home, store, over=True), 0)
             self.assertEqual(carry.state(home), (carry.LATER, 0))
             self.assertEqual((S.read(home), dev.get_list()), (ours, (was, half)))
 

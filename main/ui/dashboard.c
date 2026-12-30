@@ -227,16 +227,17 @@ gui_activity_t* make_unlocked_settings_activity(const bool has_old)
     return make_menu_activity("Options", hdrbtns, 2, menubtns, 4);
 }
 
-gui_activity_t* make_device_settings_activity(void)
+gui_activity_t* make_device_settings_activity(const bool has_seed)
 {
     btn_data_t hdrbtns[] = { { .txt = "=", .font = JADE_SYMBOLS_16x16_FONT, .ev_id = BTN_SETTINGS_DEVICE_EXIT },
         { .txt = NULL, .font = GUI_DEFAULT_FONT, .ev_id = GUI_BUTTON_EVENT_NONE } };
 
     btn_data_t menubtns[] = { { .txt = "Settings", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_PREFS },
         { .txt = "Factory Reset", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_RESET },
-        { .txt = "Info", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_INFO } };
+        { .txt = "Info", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_INFO },
+        { .txt = "Check paper", .font = GUI_DEFAULT_FONT, .ev_id = BTN_SETTINGS_CHECK_PAPER } };
 
-    return make_menu_activity("Device", hdrbtns, 2, menubtns, 3);
+    return make_menu_activity("Device", hdrbtns, 2, menubtns, has_seed ? 4 : 3);
 }
 
 gui_activity_t* make_prefs_settings_activity(const bool initialised_and_locked)

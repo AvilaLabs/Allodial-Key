@@ -2,6 +2,7 @@
 #define KEYCHAIN_H_
 
 #include "jade_assert.h"
+#include "origins.h"
 #include "utils/network.h"
 
 #include <stdbool.h>
@@ -155,6 +156,16 @@ typedef enum { KEYCHAIN_SEED_OK, KEYCHAIN_SEED_FAILED, KEYCHAIN_SEED_SAME } keyc
 // Derive that seed with the passphrase.  KEYCHAIN_SEED_SAME: it came out as another current seed, and
 // it stays waiting (ask again).  As in BIP39 any other passphrase gives some valid seed.
 keychain_seed_result_t keychain_slot_passphrase(uint8_t slot, bool old, const char* passphrase);
+
+// Where a seed comes from (origins.h).  What is noted for some words is kept in memory, and stored with the seed made
+// of them, whatever its passphrase.
+void keychain_note_origin(const char* mnemonic, uint8_t value);
+// Of every slot's current seed and old one.  Never fails: what cannot be read is not known
+void keychain_get_origins(uint8_t now[KEYCHAIN_SLOTS_MAX], uint8_t old[KEYCHAIN_SLOTS_MAX]);
+// Whether the seed of a slot is made of these words.  A passphrase kept on the device is part of what is stored, so there
+// the words alone do not tell: then it is to be asked for, and given here.  If they are, that is noted and stored.
+typedef enum { KEYCHAIN_WORDS_RIGHT, KEYCHAIN_WORDS_WRONG, KEYCHAIN_WORDS_PASSPHRASE } keychain_words_t;
+keychain_words_t keychain_check_words(uint8_t slot, const char* mnemonic, const char* passphrase);
 
 // The wallet key K: a random 32-byte key the keychain is stored under (see holder.c).
 // Each holder keeps K wrapped (AES and hmac, as the keychain blob) under its own key.

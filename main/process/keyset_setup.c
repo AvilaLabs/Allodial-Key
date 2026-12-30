@@ -30,7 +30,7 @@ gui_activity_t* make_keyset_passphrase_activity(const char* title);
 
 // main/process/mnemonic.c
 bool keyset_new_words(uint8_t index, char* mnemonic, size_t len);
-bool keyset_enter_words(uint8_t index, char* mnemonic, size_t len);
+bool keyset_enter_words(const char* title, uint8_t index, char* mnemonic, size_t len);
 void keyset_get_passphrase(uint8_t slot, const char* title, char* passphrase, size_t passphrase_len);
 
 // 'index' of a replacement seed in the words the emulator gives in place of the screens (slots use 0 to 14)
@@ -140,7 +140,11 @@ static bool slot_words(const uint8_t slot, const uint8_t n, const uint8_t m, con
     char line[48];
     switch (how) {
     case HOW_WORDS:
-        return keyset_enter_words(index, words, MNEMONIC_BUFLEN);
+        if (!keyset_enter_words("Restore Seed", index, words, MNEMONIC_BUFLEN)) {
+            return false;
+        }
+        keychain_note_origin(words, ORIGIN_TYPED_IN);
+        return true;
     case HOW_WRITTEN: {
         snprintf(line, sizeof(line), "Seed %u/%u, need %u", (unsigned)slot, (unsigned)n, (unsigned)m);
         const char* message[] = { line, "Write these words", "down: next screen" };
@@ -155,6 +159,7 @@ static bool slot_words(const uint8_t slot, const uint8_t n, const uint8_t m, con
         JADE_ASSERT(fresh && strlen(fresh) < MNEMONIC_BUFLEN);
         strcpy(words, fresh);
         JADE_WALLY_VERIFY(wally_free_string(fresh));
+        keychain_note_origin(words, ORIGIN_MADE_HERE);
         snprintf(line, sizeof(line), "Seed %u/%u, need %u", (unsigned)slot, (unsigned)n, (unsigned)m);
         const char* message[] = { line, "kept on this device", "only: no words" };
         await_message_3(message[0], message[1], message[2]);
@@ -687,8 +692,63 @@ cleanup:
     SENSITIVE_POP(passphrase);
     SENSITIVE_POP(words);
     if (done) {
-        await_message_3("Seeds added. Now move", "every account to them", "from the computer.");
+        await_message_3("Seeds added.", "Move each account to", "them on the computer.");
     }
+}
+
+// Type the words of a seed from its paper: they are compared with the seed on the device, and nothing is changed
+void keyset_check_paper(void)
+{
+    const uint8_t n = keychain_slot_count();
+    if (!keychain_get() || keychain_has_temporary() || !keychain_get_wallet_key()) {
+        await_error_2("No saved seed", "to check here");
+        return;
+    }
+    char labels[KEYCHAIN_SLOTS_MAX][24];
+    uint8_t slots[KEYCHAIN_SLOTS_MAX];
+    size_t count = 0;
+    for (uint8_t slot = 1; slot <= n; ++slot) {
+        if (!keychain_slot_device_only(slot)) {
+            snprintf(labels[count], sizeof(labels[count]), "Seed %u of %u", (unsigned)slot, (unsigned)n);
+            slots[count++] = slot;
+        }
+    }
+    if (!count) {
+        await_error_2("No seed here has", "words on paper");
+        return;
+    }
+    const size_t pick = n > 1 ? pick_item("Check which", labels, count, 0) : 0;
+    if (pick == count) {
+        return;
+    }
+    const uint8_t slot = slots[pick];
+
+    char words[MNEMONIC_BUFLEN];
+    SENSITIVE_PUSH(words, sizeof(words));
+    char passphrase[PASSPHRASE_MAX_LEN + 1];
+    SENSITIVE_PUSH(passphrase, sizeof(passphrase));
+    if (keyset_enter_words("Check Paper", (uint8_t)(slot - 1), words, sizeof(words))) {
+        display_processing_message_activity();
+        keychain_words_t ret = keychain_check_words(slot, words, NULL);
+        if (ret == KEYCHAIN_WORDS_PASSPHRASE) {
+            const char* message[] = { "Did you give this", "seed a passphrase", "too?" };
+            ret = KEYCHAIN_WORDS_WRONG;
+            if (await_yesno_activity("Check Paper", message, 3, false)) {
+                char title[24];
+                snprintf(title, sizeof(title), "Passphrase, seed %u", (unsigned)slot);
+                keyset_get_passphrase(slot, title, passphrase, sizeof(passphrase));
+                display_processing_message_activity();
+                ret = keychain_check_words(slot, words, passphrase);
+            }
+        }
+        if (ret == KEYCHAIN_WORDS_RIGHT) {
+            await_message_2("These are the words.", "Your paper is right.");
+        } else {
+            await_error_3("Not this seed's words.", "Is the paper wrong?", "Then replace the seed.");
+        }
+    }
+    SENSITIVE_POP(passphrase);
+    SENSITIVE_POP(words);
 }
 
 // Remove an old seed, kept since a replacement: what is at stake is said, and the default is not to

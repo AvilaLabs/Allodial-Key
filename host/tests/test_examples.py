@@ -144,7 +144,7 @@ def encryption_key(words: list, generation: int, name: str) -> dict:
             'answer': N.seal(to, name, keys, ours).hex()}
 
 
-def phone_answer(words: list, generation: int, origin: int) -> dict:
+def phone_answer(words: list, generation: int, origins: bytes) -> dict:
     """docs/PROTOCOL.md section 14, what Allodial Drive gets on a phone, with fixed key pairs"""
     seeds, name = [K.bip39_seed(w) for w in words], 'program:allodial-suite'
     keys = N.keys_for(name, [(generation, [K.everyday_branch(s, 0, generation) for s in seeds])])
@@ -152,8 +152,8 @@ def phone_answer(words: list, generation: int, origin: int) -> dict:
     to, at = ser_compressed(point_mul(G, asks)), ser_compressed(point_mul(G, ours))
     shared = hashlib.sha256(ser_compressed(point_mul(G, asks * ours))).digest()
     key = tagged_hash('authority/v0/key-answer-1', shared + to + at + name.encode())
-    plain = bytes([len(marks)]) + b''.join(m + bytes([origin]) for m in marks) + b''.join(g.to_bytes(4, 'big') + k for g, k in keys)
-    return {'words': words, 'generation': generation, 'marks': [m.hex() for m in marks], 'origin': origin, 'keys': [[g, k.hex()] for g, k in keys],
+    plain = bytes([len(marks)]) + b''.join(m + bytes([o]) for m, o in zip(marks, origins, strict=True)) + b''.join(g.to_bytes(4, 'big') + k for g, k in keys)
+    return {'words': words, 'generation': generation, 'marks': [m.hex() for m in marks], 'origins': origins.hex(), 'keys': [[g, k.hex()] for g, k in keys],
             'asks': {'private_key': asks.to_bytes(32, 'big').hex(), 'to': to.hex()}, 'answers': {'private_key': ours.to_bytes(32, 'big').hex()},
             'answer': (b'\1' + at + aead.encrypt(key, bytes(12), b'', plain)).hex()}
 
@@ -216,7 +216,7 @@ def examples() -> dict:
                             public_account([ABANDON, LEGAL, ZOO], 0, DID)],
         'encryption_keys': [encryption_key([ABANDON], 0, 'program:allodial-suite'), encryption_key([ABANDON], 1, CONTEXT),
                             encryption_key([ABANDON, LEGAL], 0, CONTEXT)],
-        'phone_answers': [phone_answer([ABANDON], 0, 1), phone_answer([ABANDON, LEGAL], 1, 0)],
+        'phone_answers': [phone_answer([ABANDON], 0, b'\1'), phone_answer([ABANDON, LEGAL], 1, b'\x13\2')],
         'locked_files': [locked_file([ABANDON], 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf'),
                          locked_file([ABANDON, LEGAL, ZOO], 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf')],
         'sites_requests': [sites_request([ABANDON], 0), sites_request([ABANDON, LEGAL], 1)],

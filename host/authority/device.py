@@ -569,11 +569,11 @@ class Device:
         self.t.write(framed({'id': str(self.next_id), 'method': 'cancel'}))
 
     def debug_set_mnemonic(self, mnemonic: str, passphrase=None, temporary=False, mnemonics=None, threshold=None,
-                           device_only=None, passphrases=None, old=None):
+                           device_only=None, passphrases=None, old=None, origin=None):
         """Debug builds only: load a test seed without PIN setup.  `mnemonics` (the words of slots 2 and up)
         with `threshold` loads a key set of n = 1 + len(mnemonics) seeds; `device_only` lists the slots kept
         on the device only; `passphrases` has a text for each of slots 2 and up ("" for none).  `old` is a list
-        of (slot, words): the old seed of a slot (also with one seed)."""
+        of (slot, words): the old seed of a slot (also with one seed).  `origin` is where the first seed comes from."""
         params = {'mnemonic': mnemonic, 'passphrase': passphrase, 'temporary_wallet': temporary}
         if mnemonics:
             params.update(mnemonics=list(mnemonics), threshold=threshold)
@@ -583,6 +583,8 @@ class Device:
                 params['passphrases'] = list(passphrases)
         if old:
             params['old'] = [[slot, words] for slot, words in old]
+        if origin:
+            params['origin'] = origin
         return self.call('debug_set_mnemonic', params)
 
     @staticmethod
@@ -599,6 +601,17 @@ class Device:
             if len(now) != r['slots'] or any(len(bytes(m)) != 8 for m in [*now, *old.values()]):
                 raise ValueError('marks')
             return [m.hex() for m in now], {slot: m.hex() for slot, m in old.items()}
+        except (TypeError, KeyError, ValueError, AttributeError):
+            raise DeviceError(0, 'bad key set reply') from None
+
+    def seed_origins(self):
+        """(where each seed comes from, {slot: the same of its old seed}), as numbers (docs/DESIGN.md, section 6).  Older
+        firmware does not say it, and what is not understood is not known either: 0."""
+        r = self.call('authority_get_keyset', timeout=10)
+        try:
+            now, old = ([v if v in (2, 3, 16, 18, 19) else 0 for v in bytes(r.get(k, b''))] for k in ('origins', 'old_origins'))
+            return (now if len(now) == r['slots'] else [0] * r['slots'],
+                    dict(zip(r['old'], old if len(old) == len(r['old']) else [0] * len(r['old']))))
         except (TypeError, KeyError, ValueError, AttributeError):
             raise DeviceError(0, 'bad key set reply') from None
 

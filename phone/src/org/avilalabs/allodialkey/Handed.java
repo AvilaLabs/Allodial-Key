@@ -24,7 +24,8 @@ final class Handed extends Page {
         String name = Apps.label(on, app);
         if (errand.isOfDevice()) ofDevice(name);
         else forDrive(name);
-        pill(Look.Pill.PLAIN, R.string.sign_in_no, 6, on::finish);
+        if (errand.isOfDevice() && !Vault.keep.hasDevice()) pill(Look.Pill.FULL, R.string.back, 28, on::finish);     // nothing to say no to
+        else pill(Look.Pill.PLAIN, R.string.sign_in_no, 6, on::finish);
     }
 
     private void forDrive(String name) {

@@ -10,5 +10,6 @@ for t in message_cli fuzz_message statement_cli plc_cli; do
     gcc $CFLAGS "$HERE/$t.c" "$MAIN/authority_message.c" "$MAIN/authority_pages.c" "$MAIN/authority_plc.c" -o "$OUT/$t"
 done
 gcc $CFLAGS "$HERE/hashsig_cli.c" "$MAIN/authority_hashsig.c" -o "$OUT/hashsig_cli"
+gcc $CFLAGS "$HERE/origins_cli.c" "$MAIN/origins.c" -o "$OUT/origins_cli"
 gcc $CFLAGS "$HERE/write_limit_cli.c" "$MAIN/write_limit.c" -o "$OUT/write_limit_cli"
 echo "built in $OUT"

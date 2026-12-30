@@ -96,6 +96,12 @@ void debug_set_mnemonic_process(void* process_ptr)
             p_passphrase = passphrase;
         }
 
+        // For tests of where a seed comes from (origins.h): 'origin' is noted for these words
+        uint32_t origin = 0;
+        if (rpc_get_uint32("origin", &params, &origin) && origin <= UINT8_MAX) {
+            keychain_note_origin(mnemonic, (uint8_t)origin);
+        }
+
         // Derive a keychain from the passed mnemonic and passphrase
         if (!keychain_derive_from_mnemonic(mnemonic, p_passphrase, &keydata)) {
             jade_process_reject_message(process, CBOR_RPC_BAD_PARAMETERS, "Failed to derive keychain from mnemonic");

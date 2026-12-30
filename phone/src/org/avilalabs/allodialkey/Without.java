@@ -213,7 +213,8 @@ final class Without {
             for (int i = 0; i < words.size(); i++) so.append(i == 0 ? "" : "   ").append(i + 1).append("\u00a0").append(all.get(words.get(i)));
             if (so.length() > 0) say(so, R.color.ink, 16);
             if (words.size() < 24) {
-                TextView now = say(on.getString(R.string.words_number, words.size() + 1, begun), R.color.ink, 16);
+                boolean whole = begun.isEmpty() && Seed.isLength(words.size());       // as many words as some seeds have
+                TextView now = say(on.getString(whole ? R.string.words_whole : R.string.words_number, words.size() + 1, begun), R.color.ink, 16);
                 Look.weight(now, 600);
                 now.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 int[] at = fits(all, begun);

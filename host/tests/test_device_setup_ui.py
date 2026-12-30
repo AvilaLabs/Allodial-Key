@@ -65,7 +65,7 @@ class SetupUi(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.holder = HolderFile(os.path.join(self.tmp.name, 'holder', 'holder-secrets.json'))
         self.pin = None
-        self.wait_pause = 0.8
+        self.wait_pause = 0.2
         self.back_on_options = False    # the dashboard keeps its last selection, the Options entry
 
     def tearDown(self):
@@ -171,6 +171,46 @@ class SetupUi(unittest.TestCase):
         self.step('right', {'none': 0, 'ask': 1, 'keep': 2}[how], name=f'passphrase-{how}')
         self.step()
 
+    def paper(self, back=False, wrong=0):
+        """"Check Paper", after the words of a new seed: not now, or typed back (here 12 fixed words, or 24 of another seed)"""
+        self.ui.shot('paper-question')
+        for n in range(wrong + 1 if back else 0):
+            self.step('right')                               # Yes
+            self.step(name='paper-how-many-words')
+            if n < wrong:
+                self.step('right')
+            self.step(name='paper-wrong' if n < wrong else 'paper-right')
+            self.step()
+        if not back:
+            self.step()                                      # No
+
+    def check_paper(self, slot=None, wrong=False, passphrase=None):
+        """Options, Device, Check paper.  `slot` counts the seeds that have words, None if there is one; `passphrase` answers
+        the question whether there is one."""
+        if not self.back_on_options:
+            self.step('right', 2)
+        self.step()
+        self.step('right')
+        self.step(name='device-menu')
+        self.step('right', 4, name='device-check-paper')     # back arrow, Settings, Factory Reset, Info, Check paper
+        self.step(name='check-which')
+        if slot is not None:
+            self.step('right', slot - 1)
+            self.step()
+        self.step('right' if wrong else 'left', 1 if wrong else 0)
+        self.step(name='check-answer')
+        if passphrase is not None:
+            self.step('right', 1 if passphrase else 0)
+            self.step(name='check-answer-passphrase')
+        self.step(name='check-done')
+        self.step('right')                                   # the back arrow follows the last entry
+        self.step()
+        self.leave_options(after_action=True)
+
+    def origins(self):
+        r = self.ui.call('authority_get_keyset', timeout=10)
+        return list(r['origins']), list(r['old_origins'])
+
     def one_seed_wallet(self):
         """A wallet of one seed, which is seed 0, with a PIN (the plain flow shows random words: the debug setter
         gives the same wallet)"""
@@ -218,7 +258,7 @@ class SetupUi(unittest.TestCase):
         self.step('right', name='06-seed2-device-only')
         self.step()                                          # seed 2: device only
         self.step(name='07-seed3-how')                       # seed 3: write down
-        for k in range(6):             # seed 1 words and passphrase, seed 2 note, seed 3 words and passphrase, summary
+        for k in range(8):   # seed 1 words, paper and passphrase, seed 2 note, seed 3 words, paper and passphrase, summary
             self.ui.shot(f'08-summary-{k}')
             self.step()
         # how the desktop app knows that the words are done (desktop/setup.py)
@@ -227,6 +267,7 @@ class SetupUi(unittest.TestCase):
         self.assertEqual(self.keyset(), (3, 2, [2], []))
         self.assertEqual(self.slot_key(1), owner_key(0))
         self.assertEqual(self.slot_key(3), owner_key(2))
+        self.assertEqual(self.origins(), ([3, 3, 3], []))
         # a seed made on the device and never shown: some seed, not any of the fixed ones
         self.assertNotIn(self.slot_key(2), [owner_key(i) for i in range(30)])
         # lock and unlock: the key set is read back from storage under the PIN
@@ -247,7 +288,7 @@ class SetupUi(unittest.TestCase):
         self.step()                                          # seed 1 written
         self.step()                                          # seed 2 written
         self.step()                                          # seed 3 written
-        for k in range(7):                                   # three words and passphrases, the summary
+        for k in range(10):                                  # words, paper and passphrase of three, the summary
             self.step()
         self.set_pin()
         self.assertEqual(self.keyset(), (3, 2, [], []))
@@ -264,7 +305,7 @@ class SetupUi(unittest.TestCase):
         self.step()                                          # new seeds
         for k in range(4):                                   # each of 4 seeds: written
             self.step()
-        for k in range(9):                                   # 4 word screens, 4 passphrases and the summary
+        for k in range(13):                                  # words, paper and passphrase of four, the summary
             self.step()
         self.set_pin()
         self.assertEqual(self.keyset(), (4, 3, [], []))
@@ -293,14 +334,18 @@ class SetupUi(unittest.TestCase):
         self.assertEqual(self.slot_key(1), owner_key(0))
         self.assertEqual(self.slot_key(3), owner_key(2))
         self.assertNotIn(self.slot_key(2), [owner_key(i) for i in range(30)])
+        self.assertEqual(self.origins(), ([2, 3, 2], []))
+        self.logout_and_unlock()
+        self.assertEqual(self.origins(), ([2, 3, 2], []))
 
-    def set_up_two_of_three(self, passes=('none', 'none', 'none')):
+    def set_up_two_of_three(self, passes=('none', 'none', 'none'), back=()):
         self.begin()
         self.choose_two_of_three()
         for k in range(3):                                   # seeds 1 to 3: written down
             self.step()
-        for how in passes:                                   # the words, then the passphrase of each seed
+        for i, how in enumerate(passes, 1):                  # the words, the paper, then the passphrase of each seed
             self.step()
+            self.paper(i in back)
             self.passphrase(how)
         self.step()                                          # the summary
         self.set_pin()
@@ -315,9 +360,9 @@ class SetupUi(unittest.TestCase):
         self.step()                                          # new seeds
         for k in range(2):                                   # both written down
             self.step()
-        for k in range(2):                                   # the words and the passphrase of each
-            self.step()
-            self.step()
+        for k in range(2):                                   # the words, the paper and the passphrase of each
+            for _ in range(3):
+                self.step()
         self.step()                                          # the summary
         self.set_pin()
 
@@ -566,6 +611,8 @@ class SetupUi(unittest.TestCase):
             if how == 'words24':
                 self.step('right')
             self.step()                                      # its words, or the note that there are none
+            if how == 'new':
+                self.paper()
             if how != 'device':
                 if upto == 'passphrase':
                     return
@@ -597,8 +644,9 @@ class SetupUi(unittest.TestCase):
         want = [owner_key(i) for i in range(3)]
         self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], want)
         self.assertEqual(key, want[0])
-        # two values were written, the other seeds and then a mark in the first one's that there are others
-        self.assertEqual({k for ns, k in after if before.get((ns, k)) != after[ns, k]}, {'seeds', 'blob'})
+        # three values were written, the other seeds, then a mark in the first one's that there are others, and where they
+        # come from
+        self.assertEqual({k for ns, k in after if before.get((ns, k)) != after[ns, k]}, {'seeds', 'blob', 'origins'})
         self.assertLessEqual(set(before), set(after))
         # the smaller set's part of the everyday key comes first
         grown = self.everyday(3)
@@ -829,12 +877,100 @@ class SetupUi(unittest.TestCase):
         self.assertEqual(self.slot_key(1), owner_key(15, 'pass1'))
         self.assertEqual(self.slot_key(1, old=True), owner_key(0, 'pass1'))
 
+    # -- where a seed comes from -------------------------------------------------------------------------------
+
+    def field_length(self):
+        length, = [len(v) for (_, k), v in self.storage().items() if k == 'origins']
+        return length
+
+    def test_where_the_seeds_come_from(self):
+        self.set_up_two_of_three(back=(1,))
+        self.assertEqual(self.origins(), ([19, 3, 3], []))
+        self.logout_and_unlock()
+        self.assertEqual(self.origins(), ([19, 3, 3], []))
+        length = self.field_length()
+        self.replace(2)                                      # with words that are typed in
+        self.finish_replace()
+        self.leave_options(after_action=True)
+        self.assertEqual(self.origins(), ([19, 2, 3], [3]))
+        self.replace(1, how='device')
+        self.step()
+        self.finish_replace()
+        self.leave_options(after_action=True)
+        self.assertEqual(self.origins(), ([3, 2, 3], [19, 3]))
+        self.logout_and_unlock()
+        self.assertEqual(self.origins(), ([3, 2, 3], [19, 3]))
+        self.removing()()                                    # the old seed 1
+        self.removing()()                                    # and the old seed 2
+        self.assertEqual(self.origins(), ([3, 2, 3], []))
+        self.logout_and_unlock()
+        self.assertEqual(self.origins(), ([3, 2, 3], []))
+        # nothing is left of those that went
+        self.assertEqual(self.field_length(), length)
+
+    def test_wrong_words_typed_back_in_setup(self):
+        self.begin()
+        self.choose_two_of_three()
+        for k in range(3):
+            self.step()
+        for wrong in 2, 1, 0:
+            self.step()
+            self.paper(True, wrong)
+            self.passphrase('none')
+        self.step()
+        self.set_pin()
+        self.assertEqual(self.origins(), ([19, 19, 19], []))
+        self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], [owner_key(i) for i in range(3)])
+
+    def test_checking_a_paper_later(self):
+        """Whatever is stored of a seed, its words are known, and no others; and nothing but that is written"""
+        self.set_up_two_of_three(('ask', 'keep', 'none'))
+        keys, storage = [self.slot_key(i) for i in (1, 2, 3)], self.storage()
+        self.check_paper(1, wrong=True)
+        self.check_paper(3, wrong=True, passphrase=False)
+        self.check_paper(2, passphrase=False)                # its words are right, but not without the passphrase
+        self.assertEqual((self.origins(), self.storage()), (([3, 3, 3], []), storage))
+        self.check_paper(1)
+        self.assertEqual(self.origins(), ([19, 3, 3], []))
+        self.check_paper(2, passphrase=True)
+        self.check_paper(3)
+        self.assertEqual(self.origins(), ([19, 19, 19], []))
+        self.logout_and_unlock()
+        self.assertEqual(self.origins(), ([19, 19, 19], []))
+        self.assertEqual([self.slot_key(i) for i in (1, 2, 3)], keys)
+        after = self.storage()
+        self.assertEqual({k for _, k in after if after[_, k] != storage[_, k]} - {'origins'}, set())
+
+    def test_checking_the_paper_of_a_seed_from_before(self):
+        """Nothing is known of it, and nothing more is said than that its words were typed"""
+        self.one_seed_wallet()
+        self.assertEqual(self.origins(), ([0], []))
+        self.assertNotIn('origins', [k for _, k in self.storage()])
+        self.check_paper(wrong=True)
+        self.assertEqual(self.origins(), ([0], []))
+        self.check_paper()
+        self.logout_and_unlock()
+        self.assertEqual(self.origins(), ([16], []))
+
+    def test_a_passphrase_for_one_unlock_does_not_tell(self):
+        """Another passphrase is another wallet, and what is said of the words is the same in each: nobody learns from it
+        which one is used"""
+        self.set_up_two_of_two()
+        self.once()
+        self.assertEqual(self.slot_key(1), owner_key(0, 'pass1'))
+        self.assertEqual(self.origins(), ([3, 3], []))
+
     # -- the power goes, or a write fails ----------------------------------------------------------------------
 
     def view(self):
         """What the device holds, as a holder sees it."""
         n, _, _, old = keyset = self.keyset()
         return keyset, [self.slot_key(i) for i in range(1, n + 1)], [self.slot_key(i, old=True) for i in old]
+
+    def said(self):
+        """Where each seed comes from, by its key."""
+        _, now, old = self.view()
+        return dict(zip(now + old, sum(self.origins(), []), strict=True))
 
     def from_storage(self, image):
         """The device after a cut that left this, unlocked."""
@@ -849,10 +985,18 @@ class SetupUi(unittest.TestCase):
     def everywhere(self, act, allowed=()):
         """`act` with the power cut after each write it makes, and then with each of them failing.  Whatever is left has
         to be what there was before it or after it (or one of the states in `allowed`), and still unlock with the same PIN."""
-        start, before = self.ui.libjade('get_nvs'), self.view()
+        start, before, known = self.ui.libjade('get_nvs'), self.view(), self.said()
         self.ui.libjade('watch_nvs')
         act()
         after, images = self.view(), []
+        for key, value in self.said().items():
+            self.assertIn(known.setdefault(key, value), (0, value))
+            known[key] = value
+
+        def not_wrong():
+            """Where a seed comes from can be lost by a cut, but it is never another seed's"""
+            for key, value in self.said().items():
+                self.assertIn(value, (0, known.get(key)))
         self.assertNotEqual(before, after)
         while True:
             try:
@@ -864,6 +1008,7 @@ class SetupUi(unittest.TestCase):
         for i, image in enumerate(images):
             with self.subTest(cut_after=i + 1, of=len(images)):
                 self.assertIn(self.from_storage(image), fine)
+                not_wrong()
         for i in range(len(images)):
             with self.subTest(failing=i + 1, of=len(images)):
                 self.assertEqual(self.from_storage(start), before)
@@ -873,6 +1018,7 @@ class SetupUi(unittest.TestCase):
                 now = self.view()
                 self.assertIn(now, fine)
                 self.assertEqual(self.from_storage(self.ui.libjade('get_nvs')), now)        # what it says is what it kept
+                not_wrong()
         return len(images)
 
     def test_cut_while_adding_seeds(self):
@@ -924,10 +1070,10 @@ class SetupUi(unittest.TestCase):
                 break
         seen = 0
         for turns in 1, 2:
-            for i, image in enumerate(images[-4:]):
+            for i, image in enumerate(images[-5:]):
                 if self.from_storage(image)[1] != [owner_key(15)]:
                     continue
-                with self.subTest(turns=turns, cut=i - 4):
+                with self.subTest(turns=turns, cut=i - 5):
                     seen += 1
                     self.ui.call('logout')
                     self.ui.libjade('set_nvs', bytes=image)
@@ -967,7 +1113,7 @@ class SetupUi(unittest.TestCase):
         self.begin()
         self.choose_two_of_three()
         self.step('right')
-        for _ in range(9):
+        for _ in range(11):
             self.step()
         self.set_pin()
         self.assertEqual(self.keyset(), (3, 2, [1], []))

@@ -17,7 +17,7 @@ from authority import keys as K
 from authority.holder_store import HolderFile
 from tests.test_device import connect
 from tests.test_device_keyset import MNEMONICS, fixed_words, pairs_of
-from tests.ui_driver import nvs_parse
+from tests.ui_driver import nvs_build, nvs_parse
 
 CTX = 'shop.example'
 VECTORS = os.path.join(os.path.dirname(__file__), 'vectors')
@@ -43,7 +43,11 @@ class Storage(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.holder = HolderFile(os.path.join(self.tmp.name, 'holder', 'holder-secrets.json'))
+        self.new_device()
+
+    def new_device(self):
+        """As it comes from its maker, and a computer that knows none yet"""
+        self.holder = HolderFile(os.path.join(tempfile.mkdtemp(dir=self.tmp.name), 'holder', 'holder-secrets.json'))
         self.dev.call('debug_clean_reset')
 
     def storage(self):
@@ -112,6 +116,49 @@ class Storage(unittest.TestCase):
         slots = tuple(range(1, 16))
         sigs = self.dev.sign(CTX, 'hello', slots=slots, old=slots)
         self.assertEqual(len(sigs), 15)
+
+    # -- where the seeds come from (docs/DESIGN.md section 6) ------------------------------------------------------------
+
+    def origins(self):
+        return self.dev.seed_origins()
+
+    def with_field(self, value):
+        """The device with this in place of what it stored of it (None: nothing), unlocked"""
+        self.dev.call('logout')
+        entries = [(ns, k, v if k != 'origins' else value) for ns, k, v in self.entries if k != 'origins' or value is not None]
+        self.dev.call('libjade_request', {'request': 'set_nvs', 'bytes': nvs_build(entries)})
+        self.assertTrue(self.dev.auth_user(holder=self.holder))
+
+    def test_where_a_seed_comes_from_is_never_in_the_way(self):
+        """Missing, cut short, damaged or somebody else's: it is not known then, and the seeds are there, for one try of the PIN"""
+        for origin in (2, 3, 18, 19, 16):
+            self.new_device()
+            self.dev.debug_set_mnemonic(MNEMONICS[0], mnemonics=MNEMONICS[1:3], threshold=2, old=[(1, MNEMONICS[3])], origin=origin)
+            self.assertTrue(self.dev.auth_user(holder=self.holder))
+            self.lock_and_unlock()
+            self.assertEqual(self.origins(), ([origin, 0, 0], {1: 0}))
+        self.entries = nvs_parse(self.dev.call('libjade_request', {'request': 'get_nvs'}))
+        good, keys = self.storage()['origins'], [self.dev.get_owner_keys(CTX, 0, s) for s in (1, 2, 3)]
+        self.with_field(good)
+        self.assertEqual(self.origins()[0], [16, 0, 0])
+        flipped = [good[:i] + bytes([good[i] ^ 1]) + good[i + 1:] for i in range(0, len(good), 7)]
+        for bad in [None, b'\0', good[:-1], good[1:], good + b'\0', good * 9, bytes(len(good)), self.storage()['seeds'], self.storage()['blob'],
+                    *(good[:n] for n in range(1, len(good), 11)), *flipped]:
+            self.with_field(bad)
+            self.assertEqual(self.origins(), ([0, 0, 0], {1: 0}))
+            self.assertEqual([self.dev.get_owner_keys(CTX, 0, s) for s in (1, 2, 3)], keys)
+            self.assertEqual(self.storage()['counter'], b'\3')
+            # it is left as it is until there is something to say
+            self.assertEqual(self.storage().get('origins'), bad)
+
+    def test_a_wipe_takes_it_along(self):
+        self.dev.debug_set_mnemonic(MNEMONICS[0], origin=3)
+        self.assertTrue(self.dev.auth_user(holder=self.holder))
+        self.assertIn('origins', self.storage())
+        self.dev.call('debug_clean_reset')
+        self.assertNotIn('origins', self.storage())
+        self.dev.debug_set_mnemonic(MNEMONICS[0])
+        self.assertEqual(self.origins(), ([0], {}))
 
 
 if __name__ == '__main__':

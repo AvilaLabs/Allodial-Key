@@ -9,6 +9,7 @@
 #include "authority_plc.h"
 
 #define AUTH_PAGE_TITLE_MAX 20
+#define AUTH_MARK_LEN 8
 #define AUTH_PAGE_BODY_MAX 100
 // More are refused.  Every page of a request stays in memory until it is answered, and on a T-Display with 66 kB free
 // that is enough for about 45.  A person would not read so many with care either
@@ -76,6 +77,9 @@ typedef struct {
     uint16_t old_keys;
     // PASSWORD, LOCK: how many of the seeds, from the first, it is made of.  Shown if that is not all of them.
     uint8_t seeds;
+    // EVERYDAY: the mark of each seed (AUTH_MARK_LEN bytes) and where it comes from (origins.h).  NULL: not shown
+    const uint8_t (*marks)[AUTH_MARK_LEN];
+    const uint8_t* origins;
     // PLC: the record as it is and as it would be, and this device's key in each.  Every difference is shown.
     const auth_plc_op_t* plc_from;
     const auth_plc_op_t* plc_to;

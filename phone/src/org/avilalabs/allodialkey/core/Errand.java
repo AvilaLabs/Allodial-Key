@@ -177,13 +177,13 @@ public final class Errand {
     // -- the answers: 01, then how many seeds there are, and for each its mark, as authority_get_keyset gives it, and one
     // byte for where it comes from
 
-    /** What is known of that.  A device does not say it yet.  A phone without one has the key from words that somebody typed
-     * into it, or from a computer that keeps the seed. */
-    static final int NOT_KNOWN = 0, ON_A_COMPUTER = 1;
+    /** The device says it, or it is 0, not known.  This one it cannot say: a phone without a device has the key from words
+     * that somebody typed into it, or from a computer that keeps the seed. */
+    static final byte ON_A_COMPUTER = 1;
 
-    static List<byte[]> from(int origin, List<byte[]> marks) {
+    static List<byte[]> from(byte[] origins, List<byte[]> marks) {
         List<byte[]> out = new ArrayList<>();
-        for (byte[] m : marks) out.add(Bytes.join(m, new byte[] {(byte) origin}));
+        for (byte[] m : marks) out.add(Bytes.join(m, new byte[] {out.size() < origins.length ? origins[out.size()] : 0}));
         return out;
     }
 
@@ -211,7 +211,7 @@ public final class Errand {
             for (Branch b : key) b.wipe();
         }
         try {
-            return Bytes.join(new byte[] {VERSION}, marked(from(NOT_KNOWN, seeds.now), result));
+            return Bytes.join(new byte[] {VERSION}, marked(from(seeds.origins, seeds.now), result));
         } finally {
             Bytes.wipe(result);
         }

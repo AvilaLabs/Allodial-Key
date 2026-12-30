@@ -54,6 +54,7 @@
     <string name="words_text">Only do this if no computer has your key. Whoever sees these words can take every account for good. The phone makes the everyday key from them and then forgets them. If your seed has a passphrase too, this doesn\'t work.</string>
     <string name="words_again">This needs an earlier everyday key, and only the words of your seed can bring it back. The phone forgets them again after that.</string>
     <string name="words_number">Word %1$d: %2$s</string>
+    <string name="words_whole">If these are all your words, continue. If your seed has more, go on with word %1$d.</string>
     <string name="words_back">Take the last one back</string>
     <string name="used">Is this key in use somewhere?</string>
     <string name="used_text">The words don\'t say how often you\'ve replaced the everyday key. If this phone guesses wrong, it makes other passwords and no site knows it.</string>

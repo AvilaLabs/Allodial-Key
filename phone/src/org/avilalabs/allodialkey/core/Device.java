@@ -408,8 +408,12 @@ public final class Device implements Giver, AutoCloseable {
     static final class Marks {
         final List<byte[]> now = new ArrayList<>();
         final Map<Long, byte[]> old = new LinkedHashMap<>();
+        byte[] origins = {};        // where each of `now` comes from (docs/DESIGN.md section 6)
         long threshold;     // how many seeds sign, 0 if it does not say
     }
+
+    /** Typed in, or made on the device, and 16 more if the words were typed back. */
+    private static final java.util.Set<Integer> ORIGINS = java.util.Set.of(2, 3, 16, 18, 19);
 
     @Override public Marks marks() throws IOException, Trouble, Refusal {
         Map<?, ?> r = map(call("authority_get_keyset", null, 10_000));
@@ -424,6 +428,12 @@ public final class Device implements Giver, AutoCloseable {
         for (int i = 0; i < slots.size(); i++) {
             if (!(slots.get(i) instanceof Long)) throw new Trouble(What.BAD_ANSWER);
             out.old.put((Long) slots.get(i), bytes(marks.get(i), 8));
+        }
+        // older firmware does not say it, and what is not understood is not known either
+        out.origins = new byte[out.now.size()];
+        if (r.get("origins") instanceof byte[] && ((byte[]) r.get("origins")).length == out.origins.length) {
+            byte[] said = (byte[]) r.get("origins");
+            for (int i = 0; i < said.length; i++) if (ORIGINS.contains((int) said[i])) out.origins[i] = said[i];
         }
         return out;
     }

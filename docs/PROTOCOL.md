@@ -826,10 +826,14 @@ app can tell if they've changed, and behind each mark one byte for where that se
 
 | `origin` | Meaning |
 |---|---|
-| 0 | not known. That's so for every seed on a device, since a device doesn't say it yet |
-| 1 | the seed was on a phone or computer. The app says this if it has no device |
+| 0 | not known, for example because the device's firmware is older or had the seed before it kept track |
+| 1 | the seed was on a phone or computer. The app says this if it has no device, or if you typed the words into it before |
+| 2 | the words were typed into the device. They may have been on a phone or computer before |
+| 3 | the device made the seed |
+| 16 more | all its words were typed back into the device later, so there's a paper that is right |
 
-A value that an app doesn't know counts as "not known". The byte helps against a mistake, such as moving your files
+The device gives these for its seeds in `authority_get_keyset`, as the bytes `origins` and `old_origins`, one for
+each mark in the same order (DESIGN.md section 6). A value that an app doesn't know counts as "not known". The byte helps against a mistake, such as moving your files
 to a seed that was on a computer before. It's no proof, since a hacked phone can put in any value.
 
 **Drive** sends the action `key`, `to`, a new public key of 33 bytes, and in `earlier` the numbers of up to 8 earlier

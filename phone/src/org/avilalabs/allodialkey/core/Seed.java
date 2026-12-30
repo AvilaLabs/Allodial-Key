@@ -92,6 +92,7 @@ public final class Seed implements Giver, AutoCloseable {
         Branch b = at(PURPOSE | HARD, HARD, OWNER | HARD, name[0], name[1], name[2], name[3]);
         Device.Marks out = new Device.Marks();
         out.now.add(Arrays.copyOfRange(Native.point(b.key, Branch.random()), 1, 9));
+        out.origins = new byte[] {Errand.ON_A_COMPUTER};
         b.wipe();
         return out;
     }

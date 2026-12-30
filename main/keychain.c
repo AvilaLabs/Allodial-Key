@@ -91,6 +91,11 @@ static slots_t kset = { .n = 1, .m = 1 };
 
 static void clear_keychain(void);
 static void clear_slots(void);
+static void save_origins(const uint8_t* aeskey, size_t aeslen);
+static void note_derived(const char* mnemonic, const struct ext_key* master);
+
+// Where the seeds come from that were made, typed in or checked since the keychain was last cleared
+static origins_t* noted = NULL;
 
 void keychain_set(const keychain_t* src, const uint8_t userdata, const bool temporary)
 {
@@ -126,6 +131,8 @@ void keychain_clear(void)
     clear_keychain();
     clear_slots();
     keychain_clear_wallet_key();
+    free(noted);
+    noted = NULL;
 }
 
 static void clear_slots(void)
@@ -387,6 +394,7 @@ bool keychain_derive_from_mnemonic(const char* mnemonic, const char* passphrase,
     JADE_ASSERT_MSG(written == sizeof(seed), "Unexpected seed length: %u", written);
 
     keychain_derive_from_seed(seed, sizeof(seed), keydata);
+    note_derived(mnemonic, &keydata->xpriv);
 
     SENSITIVE_POP(seed);
     return true;
@@ -1035,6 +1043,7 @@ bool keychain_replace_slot(const uint8_t slot, const keychain_seed_t* seed, cons
         return false;
     }
     slots_discard(snap);
+    save_origins(aeskey, aeslen);
     return true;
 }
 
@@ -1069,6 +1078,7 @@ bool keychain_add_slots(const keychain_seed_t* seeds, const uint8_t extra, const
         return false;
     }
     slots_discard(snap);
+    save_origins(aeskey, aeslen);
     return true;
 }
 
@@ -1084,7 +1094,237 @@ bool keychain_remove_old(const uint8_t slot, const uint8_t* aeskey, const size_t
         return false;
     }
     slots_discard(snap);
+    save_origins(aeskey, aeslen);
     return true;
+}
+
+// -- where the seeds come from (origins.h)
+//
+// A seed is known by a hash of what is stored of it, the entropy of its words, or its master key if that is what is
+// there.  So a passphrase that is asked for at unlock changes nothing, and the device does not tell a wrong one, or one
+// that opens another wallet on purpose, from the one the seed was set up with.
+#define ORIGIN_TAG "authority/v0/seed-origin"
+#define ORIGINS_CLEAR_LEN AES_PADDED_LEN(ORIGINS_LEN_MAX)
+
+static void origin_id(const uint8_t* bytes, const size_t len, uint8_t* id)
+{
+    uint8_t hash[SHA256_LEN];
+    JADE_WALLY_VERIFY(wally_bip340_tagged_hash(bytes, len, ORIGIN_TAG, hash, sizeof(hash)));
+    memcpy(id, hash, ORIGIN_ID_LEN);
+}
+
+static void origin_id_of_master(const struct ext_key* master, uint8_t* id)
+{
+    uint8_t bytes[64];
+    SENSITIVE_PUSH(bytes, sizeof(bytes));
+    memcpy(bytes, master->priv_key + 1, 32);
+    memcpy(bytes + 32, master->chain_code, 32);
+    origin_id(bytes, sizeof(bytes), id);
+    SENSITIVE_POP(bytes);
+}
+
+static bool origin_id_of_words(const char* mnemonic, uint8_t* id)
+{
+    uint8_t entropy[BIP39_ENTROPY_LEN_256];
+    size_t len = 0;
+    SENSITIVE_PUSH(entropy, sizeof(entropy));
+    const bool ok = bip39_mnemonic_to_bytes(NULL, mnemonic, entropy, sizeof(entropy), &len) == WALLY_OK
+        && (len == BIP39_ENTROPY_LEN_128 || len == BIP39_ENTROPY_LEN_256);
+    if (ok) {
+        origin_id(entropy, len, id);
+    }
+    SENSITIVE_POP(entropy);
+    return ok;
+}
+
+// Of slot 1, from the stored blob (read under the wallet key, so no PIN attempt is counted), or for a wallet that is not
+// stored from its master key.  'words' says whether it is the id of its words
+static bool origin_id_of_first(uint8_t* id, bool* words)
+{
+    if (!keychain_data) {
+        return false;
+    }
+    if (keychain_temporary || !has_wallet_key || !has_encrypted_blob) {
+        origin_id_of_master(&keychain_data->xpriv, id);
+        return true;
+    }
+    uint8_t enc[ENCRYPTED_DATA_LEN(MAIN_BLOB_MAX_LEN)];
+    uint8_t clear[AES_PADDED_LEN(MAIN_BLOB_MAX_LEN)];
+    size_t enc_len = 0, len = 0;
+    SENSITIVE_PUSH(clear, sizeof(clear));
+    bool ok = storage_get_encrypted_blob(enc, sizeof(enc), &enc_len) && enc_len > HMAC_SHA256_LEN
+        && get_decrypted_payload(wallet_key, sizeof(wallet_key), enc, enc_len, clear, sizeof(clear), &len);
+    if (ok) {
+        main_mark(clear, &len);
+        *words = len == BIP39_ENTROPY_LEN_128 || len == BIP39_ENTROPY_LEN_256;
+        if (*words) {
+            origin_id(clear, len, id);
+        } else {
+            origin_id_of_master(&keychain_data->xpriv, id);
+        }
+    }
+    SENSITIVE_POP(clear);
+    return ok;
+}
+
+static bool origin_id_of_slot(const uint8_t slot, const bool old, uint8_t* id, bool* words)
+{
+    *words = false;
+    if (slot < 1 || slot > kset.n) {
+        return false;
+    }
+    if (!old && slot == 1) {
+        return origin_id_of_first(id, words);
+    }
+    keychain_seed_t* const s = old ? &kset.old[slot - 1] : &kset.cur[slot - 2];
+    if (!s->present) {
+        return false;
+    }
+    if (s->entropy_len) {
+        origin_id(s->entropy, s->entropy_len, id);
+        *words = true;
+        return true;
+    }
+    struct ext_key master;
+    SENSITIVE_PUSH(&master, sizeof(master));
+    const bool ok = seed_master(s, &master);
+    if (ok) {
+        origin_id_of_master(&master, id);
+    }
+    SENSITIVE_POP(&master);
+    return ok;
+}
+
+// What is stored, none if it is missing or cannot be read
+static void load_origins(const uint8_t* aeskey, const size_t aeslen, origins_t* out)
+{
+    uint8_t* const enc = JADE_MALLOC(ENCRYPTED_DATA_LEN(ORIGINS_LEN_MAX));
+    uint8_t* const clear = JADE_MALLOC(ORIGINS_CLEAR_LEN);
+    size_t enc_len = 0, len = 0;
+    memset(out, 0, sizeof(*out));
+    if (storage_get_origins_blob(enc, ENCRYPTED_DATA_LEN(ORIGINS_LEN_MAX), &enc_len)
+        && !(enc_len > HMAC_SHA256_LEN
+            && get_decrypted_payload(aeskey, aeslen, enc, enc_len, clear, ORIGINS_CLEAR_LEN, &len)
+            && origins_read(clear, len, out))) {
+        JADE_LOGW("Where the seeds come from cannot be read");
+    }
+    free(clear);
+    free(enc);
+}
+
+static uint8_t find_origin(const origins_t* stored, const uint8_t* id)
+{
+    const uint8_t value = noted ? origins_find(noted, id) : ORIGIN_NOT_KNOWN;
+    return value ? value : origins_find(stored, id);
+}
+
+// Store it for the seeds that are there, and only for those.  Last, after the seeds themselves: if this fails, or the
+// power goes before it, nothing else is lost.
+static void save_origins(const uint8_t* aeskey, const size_t aeslen)
+{
+    origins_t* const stored = JADE_MALLOC(sizeof(origins_t));
+    origins_t* const next = JADE_CALLOC(1, sizeof(origins_t));
+    load_origins(aeskey, aeslen, stored);
+    for (uint8_t i = 0; i < 2 * kset.n; ++i) {
+        uint8_t id[ORIGIN_ID_LEN];
+        bool words;
+        if (origin_id_of_slot(i / 2 + 1, i % 2, id, &words)) {
+            origins_put(next, id, find_origin(stored, id));
+        }
+    }
+    bool ok = true;
+    if (!next->count) {
+        ok = storage_erase_origins_blob(); // (true if there is none)
+    } else if (next->count != stored->count || memcmp(next->at, stored->at, next->count * sizeof(origin_t))) {
+        uint8_t* const clear = JADE_MALLOC(ORIGINS_LEN_MAX);
+        const size_t len = origins_write(next, clear);
+        const size_t enc_len = ENCRYPTED_DATA_LEN(len);
+        uint8_t* const enc = JADE_MALLOC(enc_len);
+        ok = get_encrypted_blob(aeskey, aeslen, clear, len, enc, enc_len) && storage_set_origins_blob(enc, enc_len);
+        free(enc);
+        free(clear);
+    }
+    if (!ok) {
+        JADE_LOGE("Failed to store where the seeds come from");
+    }
+    free(next);
+    free(stored);
+}
+
+static void note(const uint8_t* id, const uint8_t value)
+{
+    if (!noted) {
+        noted = JADE_CALLOC(1, sizeof(origins_t));
+    }
+    origins_put(noted, id, value);
+}
+
+void keychain_note_origin(const char* mnemonic, const uint8_t value)
+{
+    uint8_t id[ORIGIN_ID_LEN];
+    if (!mnemonic || !origin_id_of_words(mnemonic, id)) {
+        return;
+    }
+    const uint8_t before = noted ? origins_find(noted, id) : ORIGIN_NOT_KNOWN;
+    // (a seed made here whose words are then typed in is still one that was made here)
+    note(id, value == ORIGIN_TYPED_IN && (before & ORIGIN_MADE_HERE) == ORIGIN_MADE_HERE ? before | ORIGIN_TYPED_BACK : value);
+}
+
+// A seed of words with a note, with some passphrase: if its passphrase is kept, the master key is what is stored
+static void note_derived(const char* mnemonic, const struct ext_key* master)
+{
+    uint8_t id[ORIGIN_ID_LEN];
+    const uint8_t value = noted && origin_id_of_words(mnemonic, id) ? origins_find(noted, id) : ORIGIN_NOT_KNOWN;
+    if (value) {
+        origin_id_of_master(master, id);
+        note(id, value);
+    }
+}
+
+void keychain_get_origins(uint8_t now[KEYCHAIN_SLOTS_MAX], uint8_t old[KEYCHAIN_SLOTS_MAX])
+{
+    origins_t* const stored = JADE_CALLOC(1, sizeof(origins_t));
+    if (has_wallet_key && !keychain_temporary) {
+        load_origins(wallet_key, sizeof(wallet_key), stored);
+    }
+    for (uint8_t slot = 1; slot <= KEYCHAIN_SLOTS_MAX; ++slot) {
+        uint8_t id[ORIGIN_ID_LEN];
+        bool words;
+        now[slot - 1] = origin_id_of_slot(slot, false, id, &words) ? find_origin(stored, id) : ORIGIN_NOT_KNOWN;
+        old[slot - 1] = origin_id_of_slot(slot, true, id, &words) ? find_origin(stored, id) : ORIGIN_NOT_KNOWN;
+    }
+    free(stored);
+}
+
+keychain_words_t keychain_check_words(const uint8_t slot, const char* mnemonic, const char* passphrase)
+{
+    uint8_t want[ORIGIN_ID_LEN], id[ORIGIN_ID_LEN];
+    bool of_words;
+    if (!keychain_data || keychain_temporary || !has_wallet_key || !origin_id_of_slot(slot, false, want, &of_words)
+        || !origin_id_of_words(mnemonic, id)) {
+        return KEYCHAIN_WORDS_WRONG;
+    }
+    if (of_words && sodium_memcmp(id, want, sizeof(id))) {
+        return KEYCHAIN_WORDS_WRONG;
+    }
+    if (!of_words) {
+        keychain_t keydata = { 0 };
+        SENSITIVE_PUSH(&keydata, sizeof(keydata));
+        const bool ok = keychain_derive_from_mnemonic(mnemonic, passphrase, &keydata);
+        if (ok) {
+            origin_id_of_master(&keydata.xpriv, id);
+        }
+        SENSITIVE_POP(&keydata);
+        if (!ok || sodium_memcmp(id, want, sizeof(id))) {
+            return passphrase ? KEYCHAIN_WORDS_WRONG : KEYCHAIN_WORDS_PASSPHRASE;
+        }
+    }
+    origins_t* const stored = JADE_MALLOC(sizeof(origins_t));
+    load_origins(wallet_key, sizeof(wallet_key), stored);
+    note(want, find_origin(stored, want) | ORIGIN_TYPED_BACK);
+    free(stored);
+    save_origins(wallet_key, sizeof(wallet_key));
+    return KEYCHAIN_WORDS_RIGHT;
 }
 
 bool keychain_passphrase_wanted(uint8_t* slot, bool* old)
@@ -1204,6 +1444,7 @@ bool keychain_store(const uint8_t* aeskey, const size_t aeslen)
     // 3. Clear main/test network restriction and cache that we have encrypted keys
     keychain_clear_network_type_restriction();
     has_encrypted_blob = true;
+    save_origins(aeskey, aeslen);
 
     return true;
 }
@@ -1267,6 +1508,7 @@ bool keychain_replace_first(const keychain_t* keydata, const char* mnemonic, con
             JADE_LOGE("The passphrase setting is not stored yet"); // the next unlock tries again
         }
         keychain_set(keychain_get(), userdata, false); // (drops the cached entropy)
+        save_origins(aeskey, aeslen);
     }
     SENSITIVE_POP(old_keydata);
     free(old_keydata);

@@ -71,6 +71,8 @@ HELP = {
                                           'change the passwords the app marks.'),
         ('I want another seed', 'Choose Replace seed in the device\'s Options. This page then notices it and goes through '
                                 'the rest. The device keeps the old seed until it is removed there too.'),
+        ('Is my paper right?', 'Choose Device and then Check paper in the device\'s Options, and type in the words from the paper. It '
+                               'tells you if they are the ones it has. Never type them into a computer for that.'),
         ('This computer lost its secret', 'Connect it again from another connected computer. If there is none, set '
                                           'the device up again from its seed words.'),
         ('Is new software safe to install?', 'What comes from GitHub has to be signed with the key this app knows, or it '
@@ -180,7 +182,7 @@ STEPS = {
              'The rest happens on its own screen, so this computer never sees the [[seed words]] or the [[PIN]]. '
              'On the T-Display the two buttons move, and both together select.',
              ['Choose One seed, or [[2 of 3]]', 'Choose Begin Setup, then Create New Seed',
-              'Write the words down in order, then pick the ones it asks for', 'Choose a [[PIN]] and enter it twice']),
+              'Write the words down in order, pick the ones it asks for, then type them back if you like', 'Choose a [[PIN]] and enter it twice']),
     'done': ('The key is ready',
              'This computer now holds an [[unlock secret]] for the device, in its [[keyring]].',
              ['Put the paper somewhere safe, and think about an [[emergency copy]]',

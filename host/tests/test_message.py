@@ -88,7 +88,7 @@ def run_req_ext(reqs):
 def run_req_set(reqs):
     """reqs: [(kind, wallet, generation, context, message or None, n1, n2, slots, threshold, slot, signers[, old])]"""
     lines = [f'{k} {w} {g} {_hex(c)} {_hex(m)} {n1} {n2} {n} {t} {sl} {",".join(map(str, sg)) or "-"}'
-             f'{" " + (",".join(map(str, o[0])) or "-") if o else ""}\n'
+             f'{" " + (",".join(map(str, o[0])) or "-") if o else ""}{" " + (o[1].hex() or "-") if len(o) > 1 else ""}\n'
              for k, w, g, c, m, n1, n2, n, t, sl, sg, *o in reqs]
     r = subprocess.run([CLI], input=''.join(lines), capture_output=True, text=True)
     if r.returncode:
@@ -607,6 +607,23 @@ class OldSeedScreens(KeySetScreens):
         self.assertIn(['Share Key', 'Key of the old\nseed #2 of 3'], run_req_set([req])[0]['pages'])
         req = (screen.SHARE_KEY, 0, 0, 'a', None, 0, 0, 1, 1, 1, (), (1,))
         self.assertIn(['Share Key', 'Key of the old\nseed'], run_req_set([req])[0]['pages'])
+
+    def test_the_seeds_of_an_everyday_key(self):
+        """Each seed's mark and where it comes from, in words that fit, for every value there can be"""
+        for n in 1, 2, 3, 15:
+            for value in (0, 2, 3, 16, 18, 19):
+                marks = [bytes([0xcd] * 7 + [i]) for i in range(n)]
+                origins = bytes([value] + [3] * (n - 1))
+                got = run_req_set([(screen.EVERYDAY, 1, 5, None, None, 0, 0, n, 1, 1, (), (),
+                                    b''.join(m + bytes([o]) for m, o in zip(marks, origins)))])[0]['pages']
+                want = screen.pages(screen.EVERYDAY, wallet=1, generation=5, slots=n, marks=marks, origins=origins)
+                self.assertEqual(got, [list(p) for p in want])
+                seeds = [b for _, b in got if 'cdcd cdcd cdcd cd' in b]
+                self.assertEqual(len(seeds), n)
+                self.assertEqual('Words typed back.' in seeds[0], value >= 16)
+                self.assertEqual('Made on this device.' in seeds[0], value & 15 == 3)
+                self.assertTrue(all(len(b) < 100 and screen_lines(b) <= TEXT_LINES
+                                    and all(screen_lines(x) == 1 for x in b.split('\n')) for b in seeds))
 
     def test_no_old_seed_reads_as_before(self):
         for n, m, sg in KeySetScreens.SETS:

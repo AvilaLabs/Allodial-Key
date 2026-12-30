@@ -1,5 +1,6 @@
 #ifndef AMALGAMATED_BUILD
 #include "authority_pages.h"
+#include "origins.h"
 #include "authority_font.h"
 
 #include <stdarg.h>
@@ -402,6 +403,26 @@ static void emit_origin(walk_t* w, const char* title, const auth_request_t* r)
     }
 }
 
+// Each seed by its mark, which the apps show too, and where it comes from.  This page is the one to believe: a computer
+// can say anything of it.  Nobody here can know whether the words were typed into a phone later.
+static void emit_seeds(walk_t* w, const char* title, const auth_request_t* r)
+{
+    for (uint8_t i = 0; r->marks && r->origins && i < (r->slots ? r->slots : 1); ++i) {
+        const uint8_t* const m = r->marks[i];
+        const uint8_t from = r->origins[i] & ~ORIGIN_TYPED_BACK;
+        char seed[24] = "Your seed:";
+        if (r->slots > 1) {
+            snprintf(seed, sizeof(seed), "Seed #%u of %u:", (unsigned)(i + 1), (unsigned)r->slots);
+        }
+        emit(w, title, "%s\n%02x%02x %02x%02x %02x%02x %02x%02x\n%s%s", seed, m[0], m[1], m[2], m[3], m[4], m[5], m[6],
+            m[7],
+            from == ORIGIN_MADE_HERE      ? "Made on this device."
+                : from == ORIGIN_TYPED_IN ? "Typed in as words."
+                                          : "Origin not known.",
+            r->origins[i] & ORIGIN_TYPED_BACK ? "\nWords typed back." : "");
+    }
+}
+
 static void walk(walk_t* w, const auth_request_t* r)
 {
     char id[9] = "00000000";
@@ -509,6 +530,7 @@ static void walk(walk_t* w, const auth_request_t* r)
         if (r->slots > 1) {
             emit(w, "Everyday Key", "%u keys, one for\neach seed: all\nare needed to\nsign as you", (unsigned)r->slots);
         }
+        emit_seeds(w, "Everyday Key", r);
         emit(w, "Confirm", "It can sign as you\nuntil the key is\nreplaced.\nGive it?");
         return;
     case AUTH_REQ_PASSWORD:

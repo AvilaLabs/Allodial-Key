@@ -145,7 +145,7 @@ gui_activity_t* make_uninitialised_settings_activity(void);
 gui_activity_t* make_locked_settings_activity(void);
 gui_activity_t* make_unlocked_settings_activity(bool has_old);
 
-gui_activity_t* make_device_settings_activity(void);
+gui_activity_t* make_device_settings_activity(bool has_seed);
 gui_activity_t* make_prefs_settings_activity(bool initialised_and_locked);
 gui_activity_t* make_display_settings_activity(void);
 gui_activity_t* make_info_activity(const char* fw_version);
@@ -169,6 +169,7 @@ void initialise_with_mnemonic(bool temporary_restore);
 void keyset_replace_seed(void);
 void keyset_add_seeds(void);
 void keyset_remove_old_seed(void);
+void keyset_check_paper(void);
 
 // Version info reply
 void build_version_info_reply(const void* ctx, CborEncoder* container);
@@ -1128,12 +1129,12 @@ static void handle_settings(const bool startup_menu)
         case BTN_SETTINGS_DEVICE:
         case BTN_SETTINGS_INFO_EXIT:
             // Change to 'Device' menu
-            act = make_device_settings_activity();
+            act = make_device_settings_activity(keychain_get() && !keychain_has_temporary());
             break;
 
         case BTN_SETTINGS_PREFS_EXIT:
             // Change to 'Device' menu (or 'uninitialised options' menu)
-            act = hw_locked_uninitialised ? make_uninitialised_settings_activity() : make_device_settings_activity();
+            act = hw_locked_uninitialised ? make_uninitialised_settings_activity() : make_device_settings_activity(keychain_get() && !keychain_has_temporary());
             break;
 
         case BTN_SETTINGS_INFO:
@@ -1227,6 +1228,10 @@ static void handle_settings(const bool startup_menu)
         case BTN_SETTINGS_REMOVE_OLD_SEED:
             keyset_remove_old_seed();
             act = create_settings_menu(false);
+            break;
+
+        case BTN_SETTINGS_CHECK_PAPER:
+            keyset_check_paper();
             break;
 
         case BTN_SETTINGS_RESET:

@@ -36,7 +36,7 @@ void keyset_discard(void);
 gui_activity_t* make_mnemonic_setup_type_activity(void);
 gui_activity_t* make_mnemonic_setup_method_activity(bool advanced);
 gui_activity_t* make_new_mnemonic_activity(void);
-gui_activity_t* make_restore_mnemonic_activity(bool temporary_restore);
+gui_activity_t* make_restore_mnemonic_activity(const char* title, bool temporary_restore);
 gui_activity_t* make_restore_mnemonic_method_activity(size_t nwords);
 
 void make_show_mnemonic_activities(gui_activity_t** first_activity_ptr, gui_activity_t** last_activity_ptr,
@@ -259,6 +259,36 @@ static bool mix_in_dice(const size_t nwords)
     return num == enough;
 }
 
+static size_t get_wordlist_words(wordlist_purpose_t purpose, size_t nwords, char* output, size_t output_len);
+
+// Once new words are on paper they can be typed back from it, which shows that the paper is right.  True unless other
+// words were typed: then the paper is wrong, and has to be written again.
+static bool words_typed_back(const uint8_t index, const size_t nwords, const char* mnemonic)
+{
+    const char* question[] = { "Type the words back", "from your paper now?", "Or later, in Options." };
+    while (await_yesno_activity("Check Paper", question, 3, false)) {
+        char typed[MNEMONIC_BUFLEN];
+        SENSITIVE_PUSH(typed, sizeof(typed));
+#ifdef CONFIG_LIBJADE
+        const bool entered = keyset_enter_words("Check Paper", index, typed, sizeof(typed)); // (as many as chosen)
+#else
+        const bool entered = get_wordlist_words(MNEMONIC_SIMPLE, nwords, typed, sizeof(typed)) == nwords;
+#endif
+        const bool same = entered && !strcmp(typed, mnemonic);
+        SENSITIVE_POP(typed);
+        if (same) {
+            keychain_note_origin(mnemonic, ORIGIN_MADE_HERE | ORIGIN_TYPED_BACK);
+            await_message_2("These are the words.", "Your paper is right.");
+            return true;
+        }
+        if (entered) {
+            await_error_3("Not the same words.", "Compare your paper", "with the next pages.");
+            return false;
+        }
+    }
+    return true;
+}
+
 // NOTE: only the English wordlist is supported.
 static bool mnemonic_new(const size_t nwords, const bool offer_dice, char* mnemonic, const size_t mnemonic_len)
 {
@@ -286,8 +316,13 @@ static bool mnemonic_new(const size_t nwords, const bool offer_dice, char* mnemo
     // Copy into output buffer
     strcpy(mnemonic, new_mnemonic);
 
-    // Have user view and confirm mnemonic words
-    const bool mnemonic_confirmed = display_confirm_mnemonic(nwords, new_mnemonic, new_mnemonic_len);
+    // Have user view and confirm mnemonic words, and type them back if they want to
+    keychain_note_origin(mnemonic, ORIGIN_MADE_HERE);
+    bool mnemonic_confirmed;
+    do {
+        strcpy(new_mnemonic, mnemonic); // (the display takes it apart)
+        mnemonic_confirmed = display_confirm_mnemonic(nwords, new_mnemonic, new_mnemonic_len);
+    } while (mnemonic_confirmed && !words_typed_back(0, nwords, mnemonic));
 
     SENSITIVE_POP(new_mnemonic);
     JADE_WALLY_VERIFY(wally_free_string(new_mnemonic));
@@ -1270,15 +1305,22 @@ static bool keyset_fixed_words(const uint8_t index, const size_t nwords, char* m
 bool keyset_new_words(const uint8_t index, char* mnemonic, const size_t len)
 {
 #ifdef CONFIG_LIBJADE
-    return keyset_fixed_words(index, 12, mnemonic, len);
+    if (!keyset_fixed_words(index, 12, mnemonic, len)) {
+        return false;
+    }
+    keychain_note_origin(mnemonic, ORIGIN_MADE_HERE);
+    while (!words_typed_back(index, 12, mnemonic)) {
+        // (here a board shows the words again)
+    }
+    return true;
 #else
     return mnemonic_new(12, true, mnemonic, len);
 #endif
 }
 
-bool keyset_enter_words(const uint8_t index, char* mnemonic, const size_t len)
+bool keyset_enter_words(const char* title, const uint8_t index, char* mnemonic, const size_t len)
 {
-    gui_activity_t* const act = make_restore_mnemonic_activity(false);
+    gui_activity_t* const act = make_restore_mnemonic_activity(title, false);
     gui_set_current_activity(act);
     const int32_t ev_id = gui_activity_wait_button(act, BTN_RESTORE_MNEMONIC_12);
     if (ev_id != BTN_RESTORE_MNEMONIC_12 && ev_id != BTN_RESTORE_MNEMONIC_24) {
@@ -1310,7 +1352,7 @@ void initialise_with_mnemonic(const bool temporary_restore)
     gui_activity_t* act = NULL;
     // Initial welcome screen, or straight to 'recovery' screen if doing temporary restore
     if (temporary_restore) {
-        act = make_restore_mnemonic_activity(temporary_restore);
+        act = make_restore_mnemonic_activity("Restore Seed", temporary_restore);
     } else {
         const char* message[] = { "Welcome to", "Allodial Key" };
         if (await_continueback_activity(NULL, message, 2, true)) {
@@ -1329,6 +1371,7 @@ void initialise_with_mnemonic(const bool temporary_restore)
     }
 
     bool got_mnemonic = key_set;
+    bool typed_in = false;
     while (!got_mnemonic) {
         gui_set_current_activity_ex(act, true);
 
@@ -1376,7 +1419,7 @@ void initialise_with_mnemonic(const bool temporary_restore)
             continue;
 
         case BTN_RESTORE_MNEMONIC:
-            act = make_restore_mnemonic_activity(temporary_restore);
+            act = make_restore_mnemonic_activity("Restore Seed", temporary_restore);
             continue;
 
         // Await user mnemonic entry/confirmation
@@ -1393,7 +1436,7 @@ void initialise_with_mnemonic(const bool temporary_restore)
                 act = make_restore_mnemonic_method_activity(12);
                 continue;
             }
-            got_mnemonic = mnemonic_recover(12, advanced_mode, RECOVERY_WORDS, mnemonic, sizeof(mnemonic));
+            typed_in = got_mnemonic = mnemonic_recover(12, advanced_mode, RECOVERY_WORDS, mnemonic, sizeof(mnemonic));
             break;
 
         case BTN_RESTORE_MNEMONIC_24:
@@ -1401,23 +1444,25 @@ void initialise_with_mnemonic(const bool temporary_restore)
                 act = make_restore_mnemonic_method_activity(24);
                 continue;
             }
-            got_mnemonic = mnemonic_recover(24, advanced_mode, RECOVERY_WORDS, mnemonic, sizeof(mnemonic));
+            typed_in = got_mnemonic = mnemonic_recover(24, advanced_mode, RECOVERY_WORDS, mnemonic, sizeof(mnemonic));
             break;
 
         case BTN_RESTORE_MNEMONIC_WORDS_12:
-            got_mnemonic = mnemonic_recover(12, advanced_mode, RECOVERY_WORDS, mnemonic, sizeof(mnemonic));
+            typed_in = got_mnemonic = mnemonic_recover(12, advanced_mode, RECOVERY_WORDS, mnemonic, sizeof(mnemonic));
             break;
 
         case BTN_RESTORE_MNEMONIC_WORDS_24:
-            got_mnemonic = mnemonic_recover(24, advanced_mode, RECOVERY_WORDS, mnemonic, sizeof(mnemonic));
+            typed_in = got_mnemonic = mnemonic_recover(24, advanced_mode, RECOVERY_WORDS, mnemonic, sizeof(mnemonic));
             break;
 
         case BTN_RESTORE_MNEMONIC_WORD_NUMBERS_12:
-            got_mnemonic = mnemonic_recover(12, advanced_mode, RECOVERY_WORD_NUMBERS, mnemonic, sizeof(mnemonic));
+            typed_in = got_mnemonic
+                = mnemonic_recover(12, advanced_mode, RECOVERY_WORD_NUMBERS, mnemonic, sizeof(mnemonic));
             break;
 
         case BTN_RESTORE_MNEMONIC_WORD_NUMBERS_24:
-            got_mnemonic = mnemonic_recover(24, advanced_mode, RECOVERY_WORD_NUMBERS, mnemonic, sizeof(mnemonic));
+            typed_in = got_mnemonic
+                = mnemonic_recover(24, advanced_mode, RECOVERY_WORD_NUMBERS, mnemonic, sizeof(mnemonic));
             break;
 
         default:
@@ -1433,6 +1478,10 @@ void initialise_with_mnemonic(const bool temporary_restore)
         JADE_LOGE("Invalid mnemonic unexpected");
         await_error("Invalid seed words");
         goto cleanup;
+    }
+
+    if (typed_in) {
+        keychain_note_origin(mnemonic, ORIGIN_TYPED_IN);
     }
 
     // (a key set has its passphrases already, slot 1's among them)

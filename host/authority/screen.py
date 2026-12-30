@@ -125,16 +125,29 @@ def _signers_ok(slots: int, threshold: int, signers, old=()) -> bool:
             and old <= set(signers))
 
 
+def origin_text(value: int) -> str:
+    """Where a seed comes from, in the words of the device (main/origins.h)"""
+    return {2: 'Typed in as words.', 3: 'Made on this device.'}.get(value & ~16, 'Origin not known.') \
+        + ('\nWords typed back.' if value & 16 else '')
+
+
+def _seeds(slots: int, marks, origins: bytes) -> list:
+    return [('Everyday Key', (f'Seed #{i} of {slots}:' if slots > 1 else 'Your seed:') + '\n'
+             + ' '.join(m[j:j + 2].hex() for j in range(0, 8, 2)) + '\n' + origin_text(o))
+            for i, (m, o) in enumerate(zip(marks or [], origins), 1)]
+
+
 def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, message: str = None,
           hash32: bytes = None, challenge: bytes = None, series: int = 0, length: int = 0, sequence: int = 0,
           address: str = None, slots: int = 1, threshold: int = 1, slot: int = 1,
-          signers=(), old=(), seeds: int = None) -> Optional[List[Tuple[str, str]]]:
+          signers=(), old=(), seeds: int = None, marks=None, origins=b'') -> Optional[List[Tuple[str, str]]]:
     """The pages the device shows for a request, or None if it would refuse
     to show them (main/authority_pages.c, walk()).  `address` None removes the contact address.  `slots` (n),
     `threshold` (m), `slot` and `signers` are the key set: with one seed they are left out and nothing changes.
     `old` are the signers (or, for SHARE_KEY, the slot) whose old seed is used.  For PASSWORD, `context` is the
     site, `sequence` the number and `seeds` how many of them it is made of, from the first (all).  For PASSKEY_*, `context` is the site.
-    For LOCK, `context` is the program, `message` the label of the file, and `seeds` is as for a password.  For MOVE, `old` are the slots that sign for the keys the account has now."""
+    For LOCK, `context` is the program, `message` the label of the file, and `seeds` is as for a password.  For MOVE, `old` are the slots that sign for the keys the account has now.
+    For EVERYDAY, `marks` (8 bytes each) and `origins` are the seeds, as the device knows them."""
     ident = hash32[:4].hex() if hash32 else '00000000'
     old = tuple(old)
     if kind in (SIGN, REPLACE, CHAIN, CONTACT, SWAP) and not _signers_ok(slots, threshold, signers, old):
@@ -206,6 +219,7 @@ def pages(kind: int, wallet: int = 0, generation: int = 0, context: str = None, 
                                     f'generation:\n#{generation}?'),
                    *([('Everyday Key', f'{slots} keys, one for\neach seed: all\nare needed to\nsign as you')]
                      if slots > 1 else []),
+                   *_seeds(slots, marks, origins),
                    ('Confirm', 'It can sign as you\nuntil the key is\nreplaced.\nGive it?')]
         elif kind == PASSWORD:
             out = _value_pages('Site Password', 'Password for', context) + _wallet(wallet, 'Site Password') \

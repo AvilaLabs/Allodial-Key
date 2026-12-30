@@ -152,6 +152,23 @@ has to stay on the device until they're done. If the marks don't match anything 
 either loaded other words or mistyped a passphrase, and it says so before making a password from
 them.
 
+**Where a seed comes from.** A seed that was on a computer once is not as good as one that never was, and
+they look the same. So the device remembers of each seed whether it was made there or typed in as words, and
+whether all its words were typed back from the paper later. It says so on the page that gives the everyday
+key, next to the seed's mark, and tells the computer too. An app can then ask before you move your files to
+a seed that was typed in, since the device can't know if those words were on a phone or a computer before.
+
+This helps against a mistake and nothing else. A hacked computer can tell you what it likes about it, so the
+device's own screen is the one to believe, and even that can't know whether you typed the words in
+somewhere else afterwards. That's why nothing is ever refused because of it.
+
+It's stored apart from the seeds, under the same key, and each value stands beside a hash of the seed it
+belongs to. Older firmware doesn't know about it. It unlocks as before, with all of your seeds, and if you replace
+one there the value doesn't fit the new one. If it's missing, damaged or doesn't fit, the device
+says that the origin isn't known. A seed from before this was stored says that too. A passphrase you
+enter at every unlock makes no difference to it, so the device doesn't give away whether you've entered
+the usual one.
+
 
 ### Bitcoin's arrangements
 
@@ -277,10 +294,10 @@ would have to come from the device, because the hash-based key has no public der
 
 | Request | Shows | Returns |
 |---|---|---|
-| `authority_get_keyset {}` | nothing; it needs an unlocked device and gives no whole key | number of seeds, threshold, which are on the device only, which slots have an old seed, and a mark for each seed and old seed (section 6) |
+| `authority_get_keyset {}` | nothing; it needs an unlocked device and gives no whole key | number of seeds, threshold, which are on the device only, which slots have an old seed, and for each seed and old seed a mark and where it comes from (section 6) |
 | `authority_prove {id, nonce}` | nothing; locked or unlocked | a nonce of its own, and the proof that it made the unlock secret with that id (below) |
 | `authority_get_watchonly {wallet, slot}` | "Share the watch-only key of identity #w?" | chain code and public key of `m/P'/w'/0'` from that seed |
-| `authority_get_everyday {wallet, generation}` | "Give this computer the everyday key...", "It can sign as you until the key is replaced." | chain code and private key of `m/P'/w'/1'/g'`, one for each seed |
+| `authority_get_everyday {wallet, generation}` | "Give this computer the everyday key...", each seed's mark and where it comes from, "It can sign as you until the key is replaced." | chain code and private key of `m/P'/w'/1'/g'`, one for each seed |
 | `authority_get_pubkey {wallet, context, slot, old}` | the context, and "old seed" if it is one | that seed's owner key pair |
 | `authority_sign {wallet, context, message, ae_host_commitment}` | context, full message on as many pages as needed, ID | commitments, then both signatures |
 | `authority_replace {wallet, context, generation, ae_host_commitment}` | context, generation, ID | new everyday key, commitments, then both signatures |
@@ -420,6 +437,12 @@ end up anywhere else, the build fails. A release also fails if a debug setting w
 You can use dice if you'd rather not depend on any of that. Under Advanced Setup you roll a die 50
 times for 12 words or 100 times for 24. The rolls are mixed in with the rest and are enough by
 themselves.
+
+After you've written the words down, you pick a few of them out of a list. That shows that you've read them,
+not that the paper is right. So the device offers to have you type them all back from the paper, and if
+they're not the same it shows them again. You can also do that later, under Options, Device, Check paper.
+It compares them with the seed it has and only tells you if they're the same. If you find out then that the
+paper is wrong, replace the seed while the device still has it, because it never shows the words again.
 
 
 ### The serial line

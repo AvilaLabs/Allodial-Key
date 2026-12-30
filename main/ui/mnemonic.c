@@ -61,7 +61,7 @@ gui_activity_t* make_new_mnemonic_activity(void)
     return act;
 }
 
-gui_activity_t* make_restore_mnemonic_activity(const bool temporary_restore)
+gui_activity_t* make_restore_mnemonic_activity(const char* title, const bool temporary_restore)
 {
     // If temporary restore this is the root so 'back' becomes 'exit'
     btn_data_t hdrbtns[] = { { .txt = "=",
@@ -72,7 +72,7 @@ gui_activity_t* make_restore_mnemonic_activity(const bool temporary_restore)
     btn_data_t menubtns[] = { { .txt = "12 Words", .font = GUI_DEFAULT_FONT, .ev_id = BTN_RESTORE_MNEMONIC_12 },
         { .txt = "24 Words", .font = GUI_DEFAULT_FONT, .ev_id = BTN_RESTORE_MNEMONIC_24 } };
 
-    gui_activity_t* const act = make_menu_activity("Restore Seed", hdrbtns, 2, menubtns, 2);
+    gui_activity_t* const act = make_menu_activity(title, hdrbtns, 2, menubtns, 2);
 
     // Set the initially selected item to the '12 words' button
     gui_set_activity_initial_selection(menubtns[0].btn);

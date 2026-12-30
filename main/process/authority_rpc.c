@@ -22,7 +22,8 @@ bool show_authority_request_activity(const auth_request_t* req);
 // Requests (docs/DESIGN.md, section "What the device does"):
 //
 //   authority_get_keyset     {}                            -> {slots, threshold, device_only: [slots], old: [slots],
-//                                                             marks: [8 bytes per slot], old_marks: [per old slot]}
+//                                                             marks: [8 bytes per slot], old_marks: [per old slot],
+//                                                             origins: a byte per slot, old_origins: per old slot}
 //   authority_get_pubkey     {wallet?, context, slot?, old?} -> {pubkey, hash_pubkey} of the seed in the slot
 //                                                             (old: of the slot's old seed)
 //   authority_get_watchonly  {wallet?, slot?}              -> {chain_code, pubkey}  (owner branch xpub)
@@ -295,22 +296,29 @@ static bool approve(jade_process_t* process, const auth_request_t* req)
 // A mark is the start of a public key of the seed's, at a context that is no recognizer's: a computer that saw it
 // before knows the seed again, and notices when it was replaced or when other words were restored.
 #define SEED_MARK_CONTEXT "allodial-key.mark"
-#define SEED_MARK_LEN 8
 typedef struct {
-    uint8_t now[KEYCHAIN_SLOTS_MAX][AUTH_PUBKEY_LEN];
-    uint8_t old[KEYCHAIN_SLOTS_MAX][AUTH_PUBKEY_LEN];
+    uint8_t now[KEYCHAIN_SLOTS_MAX][AUTH_MARK_LEN];
+    uint8_t old[KEYCHAIN_SLOTS_MAX][AUTH_MARK_LEN];
+    // and where each comes from (origins.h)
+    uint8_t now_origin[KEYCHAIN_SLOTS_MAX];
+    uint8_t old_origin[KEYCHAIN_SLOTS_MAX];
 } seed_marks_t;
 
 static bool get_seed_marks(seed_marks_t* const marks)
 {
-    const size_t len = sizeof(SEED_MARK_CONTEXT) - 1;
-    for (uint8_t slot = 1; slot <= keychain_slot_count(); ++slot) {
-        if (!authority_owner_pubkey(slot, false, 0, SEED_MARK_CONTEXT, len, marks->now[slot - 1])
-            || (keychain_slot_has_old(slot)
-                && !authority_owner_pubkey(slot, true, 0, SEED_MARK_CONTEXT, len, marks->old[slot - 1]))) {
+    for (uint8_t i = 0; i < 2 * keychain_slot_count(); ++i) {
+        const uint8_t slot = i / 2 + 1;
+        const bool old = i % 2;
+        uint8_t key[AUTH_PUBKEY_LEN];
+        if (old && !keychain_slot_has_old(slot)) {
+            continue;
+        }
+        if (!authority_owner_pubkey(slot, old, 0, SEED_MARK_CONTEXT, sizeof(SEED_MARK_CONTEXT) - 1, key)) {
             return false;
         }
+        memcpy(old ? marks->old[slot - 1] : marks->now[slot - 1], key, AUTH_MARK_LEN);
     }
+    keychain_get_origins(marks->now_origin, marks->old_origin);
     return true;
 }
 
@@ -327,7 +335,7 @@ static void add_marks(CborEncoder* const map, const char* const name, const seed
     JADE_ASSERT(cberr == CborNoError);
     for (uint8_t slot = 1; slot <= keychain_slot_count(); ++slot) {
         if (!old || keychain_slot_has_old(slot)) {
-            cberr = cbor_encode_byte_string(&arr, old ? marks->old[slot - 1] : marks->now[slot - 1], SEED_MARK_LEN);
+            cberr = cbor_encode_byte_string(&arr, old ? marks->old[slot - 1] : marks->now[slot - 1], AUTH_MARK_LEN);
             JADE_ASSERT(cberr == CborNoError);
         }
     }
@@ -335,13 +343,26 @@ static void add_marks(CborEncoder* const map, const char* const name, const seed
     JADE_ASSERT(cberr == CborNoError);
 }
 
-// {slots, threshold, device_only: [slot, ...], old: [slot, ...], marks: [mark, ...], old_marks: [mark, ...]}: what the
-// key set is, no whole key and nothing to approve
+// One byte for each mark, in the same order
+static void add_origins(CborEncoder* const map, const char* const name, const seed_marks_t* const marks, const bool old)
+{
+    uint8_t bytes[KEYCHAIN_SLOTS_MAX];
+    size_t count = 0;
+    for (uint8_t slot = 1; slot <= keychain_slot_count(); ++slot) {
+        if (!old || keychain_slot_has_old(slot)) {
+            bytes[count++] = old ? marks->old_origin[slot - 1] : marks->now_origin[slot - 1];
+        }
+    }
+    add_bytes_to_map(map, name, bytes, count);
+}
+
+// {slots, threshold, device_only: [slot, ...], old: [slot, ...], marks: [mark, ...], old_marks: [mark, ...],
+// origins: bytes, old_origins: bytes}: what the key set is, no whole key and nothing to approve
 void authority_keyset_reply(const void* ctx, CborEncoder* container)
 {
     JADE_ASSERT(ctx);
     CborEncoder map, arr;
-    CborError cberr = cbor_encoder_create_map(container, &map, 6);
+    CborError cberr = cbor_encoder_create_map(container, &map, 8);
     JADE_ASSERT(cberr == CborNoError);
     add_uint_to_map(&map, "slots", keychain_slot_count());
     add_uint_to_map(&map, "threshold", keychain_threshold());
@@ -379,6 +400,8 @@ void authority_keyset_reply(const void* ctx, CborEncoder* container)
     JADE_ASSERT(cberr == CborNoError);
     add_marks(&map, "marks", (const seed_marks_t*)ctx, false);
     add_marks(&map, "old_marks", (const seed_marks_t*)ctx, true);
+    add_origins(&map, "origins", (const seed_marks_t*)ctx, false);
+    add_origins(&map, "old_origins", (const seed_marks_t*)ctx, true);
     cberr = cbor_encoder_close_container(container, &map);
     JADE_ASSERT(cberr == CborNoError);
 }
@@ -396,7 +419,7 @@ void authority_get_keyset_process(void* process_ptr)
         jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
         return;
     }
-    uint8_t buf[512];
+    uint8_t buf[576];
     jade_process_reply_to_message_result(&process->ctx, buf, sizeof(buf), marks, authority_keyset_reply);
     JADE_LOGI("Success");
 }
@@ -572,8 +595,18 @@ void authority_get_everyday_process(void* process_ptr)
         goto cleanup;
     }
     const uint8_t n = keychain_slot_count();
-    const auth_request_t req
-        = { .kind = AUTH_REQ_EVERYDAY, .wallet = wallet, .generation = generation, .slots = n };
+    seed_marks_t* const marks = JADE_CALLOC(1, sizeof(seed_marks_t));
+    jade_process_free_on_exit(process, marks);
+    if (!get_seed_marks(marks)) {
+        jade_process_reject_message(process, CBOR_RPC_INTERNAL_ERROR, "Failed to derive key");
+        goto cleanup;
+    }
+    const auth_request_t req = { .kind = AUTH_REQ_EVERYDAY,
+        .wallet = wallet,
+        .generation = generation,
+        .slots = n,
+        .marks = (const uint8_t(*)[AUTH_MARK_LEN])marks->now,
+        .origins = marks->now_origin };
     if (!approve(process, &req)) {
         goto cleanup;
     }

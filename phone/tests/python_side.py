@@ -339,14 +339,15 @@ def check(d: str):
                 assert rec.signin(body) == {'ok': False, 'error': 'bad signature'}
     with open(os.path.join(d, 'errand.txt')) as f:      # what Allodial Drive gets, opened as it would
         for line in f.read().split('\n'):
-            n, asked, answer = line.split('|')
+            n, asked, answer, origins = line.split('|')
             n, asked, raw = int(n), [int(g) for g in asked.split(',') if g], bytes.fromhex(answer)
             secret = 5
             to, theirs, name = secp.ser_compressed(secp.point_mul(secp.G, secret)), raw[1:34], 'program:allodial-suite'
             shared = hashlib.sha256(secp.ser_compressed(secp.point_mul(secp.parse_compressed(theirs), secret))).digest()
             seal = secp.tagged_hash('authority/v0/key-answer-1', shared + to + theirs + name.encode())
             plain = aead.decrypt(seal, bytes(12), b'', raw[34:])
-            assert raw[0] == 1 and plain[0] == n and plain[1:1 + 9 * n].hex() == ''.join(hot.mark_of(s) + '00' for s in SEEDS[:n])
+            assert raw[0] == 1 and plain[0] == n and plain[1:1 + 9 * n].hex() == ''.join(
+                hot.mark_of(s) + origins[2 * i:2 * i + 2] for i, s in enumerate(SEEDS[:n]))
             pairs = plain[1 + 9 * n:]
             got = [(int.from_bytes(pairs[i:i + 4], 'big'), pairs[i + 4:i + 36]) for i in range(0, len(pairs), 36)]
             want = [k for g in (2, *sorted(asked, reverse=True)) for k in encryption.keys_for(name, [(g, branches(g, SEEDS[:n]))])]

@@ -22,6 +22,8 @@ static const char* const DEFAULT_NAMESPACE = "PIN";
 static const char* PIN_COUNTER_FIELD = "counter";
 static const char* BLOB_FIELD = "blob";
 static const char* SEEDS_FIELD = "seeds"; // the seeds of slots 2 and up (keychain.c), under the same key as the blob
+// where those seeds come from, under the same key.  Older firmware does not know it, and leaves it alone
+static const char* ORIGINS_FIELD = "origins";
 static const char* KEY_FLAGS_FIELD = "keyflags";
 static const char* WALLET_ERASE_PIN = "walleterasepin";
 
@@ -505,11 +507,25 @@ bool storage_get_seeds_blob(uint8_t* encrypted, const size_t encrypted_len, size
 
 bool storage_erase_seeds_blob(void) { return erase_key(DEFAULT_NAMESPACE, SEEDS_FIELD); }
 
+bool storage_set_origins_blob(const uint8_t* encrypted, const size_t encrypted_len)
+{
+    JADE_ASSERT(encrypted);
+    return store_blob(DEFAULT_NAMESPACE, ORIGINS_FIELD, encrypted, encrypted_len);
+}
+
+bool storage_get_origins_blob(uint8_t* encrypted, const size_t encrypted_len, size_t* written)
+{
+    return read_blob(DEFAULT_NAMESPACE, ORIGINS_FIELD, encrypted, encrypted_len, written);
+}
+
+bool storage_erase_origins_blob(void) { return erase_key(DEFAULT_NAMESPACE, ORIGINS_FIELD); }
+
 bool storage_erase_encrypted_blob(void)
 {
     // Try to erase the counter, and the other seeds of the key set
     erase_key(DEFAULT_NAMESPACE, PIN_COUNTER_FIELD);
     erase_key(DEFAULT_NAMESPACE, SEEDS_FIELD);
+    erase_key(DEFAULT_NAMESPACE, ORIGINS_FIELD);
 
     const bool ok = erase_key(DEFAULT_NAMESPACE, BLOB_FIELD);
 
