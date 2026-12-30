@@ -35,7 +35,7 @@ def crypt(what: str, data: bytes, label: str) -> bytes:
 
 
 class DpapiStore:
-    _FILE = re.compile(r'(everyday|holder|earlier|seed|given)-([0-9a-f-]+)\.dpapi')
+    _FILE = re.compile(fr'({"|".join(KINDS)})-([0-9a-f-]+)\.dpapi')
 
     def __init__(self, directory: str):
         self.dir = directory

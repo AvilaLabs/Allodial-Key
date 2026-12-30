@@ -1,9 +1,10 @@
 """A key for a site or a program that encrypts what it keeps for you (docs/PROTOCOL.md section 12).
 
-A signature shows who somebody is, but encrypting takes a key.  This one is made from the everyday key for the name that
-asks and tells nothing about it, so it signs in nowhere and says nothing about the key any other name gets:
+A signature shows who somebody is, but encrypting takes a key.  This one is made from the everyday secret for the name that
+asks (docs/DESIGN.md section 3) and tells nothing about it.  So it signs in nowhere and says nothing about the key any other
+name gets, and nobody has it who only broke the curve:
 
-    key_g    TH("authority/v0/encryption-key", everyday key of generation g for that name)
+    key_g    TH("authority/v0/encryption-key-2", everyday secret of generation g for that name)
 
 The one who asks makes a key pair for one use and sends the public key `to` along.  The answer is sealed for it:
 
@@ -27,7 +28,7 @@ PROGRAM = re.compile(r'program:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?')       # no
 RETURN = re.compile(r'http://(?:127\.0\.0\.1|localhost):([1-9][0-9]{3,4})/')
 EARLIER_MAX = 8
 KEYS_MAX = 300          # in one answer, which has to fit in an address
-TAG = 'authority/v0/encryption-key'
+TAG = 'authority/v0/encryption-key-2'
 ANSWER_TAG = 'authority/v0/key-answer'
 
 
@@ -61,7 +62,7 @@ def fields(q: dict) -> dict:
 
 
 def key_for(branches, name: str) -> bytes:
-    return secp.tagged_hash(TAG, K.everyday_seckey_from_branches(branches, name))
+    return secp.tagged_hash(TAG, K.everyday_secret(branches, name))
 
 
 def keys_for(name: str, found) -> list:

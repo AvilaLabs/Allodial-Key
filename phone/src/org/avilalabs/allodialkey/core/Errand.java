@@ -325,8 +325,8 @@ public final class Errand {
     static List<Key> keys(int generation, List<Branch> branches) {
         List<Key> out = new ArrayList<>();
         for (int n = branches.size(); n > 0; n--) {
-            byte[] k = SignIn.key(branches.subList(0, n), NAME);
-            out.add(new Key(generation, Bytes.tagged(TAG + "encryption-key", k)));
+            byte[] k = SignIn.secret(branches.subList(0, n), NAME);
+            out.add(new Key(generation, Bytes.tagged(TAG + "encryption-key-2", k)));
             Bytes.wipe(k);
         }
         return out;

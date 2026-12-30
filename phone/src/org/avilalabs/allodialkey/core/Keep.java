@@ -25,6 +25,7 @@ public final class Keep {
     private List<byte[]> seeds = new ArrayList<>();         // the marks of the device's seeds when the key came
     private byte[] origins = {};        // and where each comes from, as far as it is known
     private final List<Errand.Key> given = new ArrayList<>();       // to Allodial Drive.  They outlast the keys they are made from
+    private Object givenBefore;     // those of the kind before, which nobody gets any more.  They stay as they are
     private Sites.Now now;
     private final Map<String, String> apps = new TreeMap<>();       // an app and its certificate: the site it is of
     private Sites sites;
@@ -162,7 +163,8 @@ public final class Keep {
         d.put("apps", apps);
         List<Object> out = new ArrayList<>();
         for (Errand.Key k : given) out.add(Arrays.asList(k.generation, k.key));
-        d.put("given", out);
+        d.put("issued", out);
+        if (givenBefore != null) d.put("given", givenBefore);
         return Cbor.encode(d);
     }
 
@@ -188,7 +190,8 @@ public final class Keep {
             if (d.containsKey("origins")) k.origins = (byte[]) d.get("origins");
             for (Map.Entry<?, ?> e : ((Map<?, ?>) d.get("apps")).entrySet())
                 k.apps.put((String) e.getKey(), (String) e.getValue());
-            if (d.containsKey("given")) for (Object g : (List<?>) d.get("given"))
+            k.givenBefore = d.get("given");
+            if (d.containsKey("issued")) for (Object g : (List<?>) d.get("issued"))
                 k.given.add(new Errand.Key(((Long) ((List<?>) g).get(0)).intValue(), (byte[]) ((List<?>) g).get(1)));
             return k;
         } catch (Cbor.Bad | ClassCastException | NullPointerException | IndexOutOfBoundsException e) {

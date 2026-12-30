@@ -16,6 +16,7 @@ from . import hot, replace, telling, words
 from .setup import SetupError
 
 IDENTITY = 0
+GIVEN = 'issued'       # made from the everyday secret.  'given' has those of the kind before, which nobody gets any more
 
 
 def sign(home: str, store, request: dict, dev=None) -> dict:
@@ -69,14 +70,14 @@ def _key(store, request: dict, device) -> dict:
         return have + [device().get_everyday_branches(generation, IDENTITY)]
     try:
         with replace.STATE:
-            raw = store.get('given', name) or b'[]'
+            raw = store.get(GIVEN, name) or b'[]'
             try:
                 given = [(int(g), bytes.fromhex(k)) for g, k in json.loads(raw)]
             except (ValueError, TypeError):     # damaged: set aside, as perhaps somebody can still read it
-                store.put('given', hashlib.sha256(raw).hexdigest()[:32], raw)
+                store.put(GIVEN, hashlib.sha256(raw).hexdigest()[:32], raw)
             keys = encryption.keys_asked(request, get_everyday(store, IDENTITY)['generation'], branches_of, given)
             if set(keys) - set(given):
-                store.put('given', name, json.dumps([(g, k.hex()) for g, k in keys]).encode())
+                store.put(GIVEN, name, json.dumps([(g, k.hex()) for g, k in keys]).encode())
             return encryption.answer(request, keys)
     except ProtocolError as e:
         raise SetupError(f'It could not be given: {e}.') from None

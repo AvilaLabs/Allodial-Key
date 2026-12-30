@@ -5,6 +5,7 @@
 
 import hashlib
 import html
+import json
 import re
 import tempfile
 import types
@@ -20,6 +21,7 @@ from authority import protocol as P
 from authority import secp
 from authority import sites as S
 from authority.holder import DeviceUnavailable
+from authority.secp import tagged_hash
 from authority.secret_store import FileStore, everyday_record, put_everyday
 from desktop import replace, signing
 from tests import test_web as T
@@ -41,9 +43,14 @@ def site(context) -> str:
 
 def own_key(name, generation=0, seeds=(SEED,)) -> bytes:
     """Worked out from the document alone"""
-    everyday = K.everyday_seckey_from_branches([K.everyday_branch(s, 0, generation) for s in seeds], name)
-    tag = hashlib.sha256(b'authority/v0/encryption-key').digest()
-    return hashlib.sha256(tag + tag + everyday).digest()
+    def tagged(tag, data):
+        tag = hashlib.sha256(tag).digest()
+        return hashlib.sha256(tag + tag + data).digest()
+    ends = b''
+    for s in seeds:
+        k, c = K.derive(s, [*K.everyday_branch_path(0, generation), *K.everyday_subpath(name)])
+        ends += k.to_bytes(32, 'big') + c
+    return tagged(b'authority/v0/encryption-key-2', tagged(b'authority/v0/everyday-hash', ends))
 
 
 class Asking(unittest.TestCase):
@@ -90,7 +97,10 @@ class Asking(unittest.TestCase):
         # made before the second seed was added, it is needed to open what is there
         self.assertEqual(N.keys_for('shop.example', [(4, branches), (4, branches[:1])]), [(4, own_key('shop.example', 4, two)), (4, own_key('shop.example', 4))])
         everyday = K.everyday_seckey_from_branches(branches, 'shop.example')
-        self.assertNotIn(everyday, [k for _, k in N.keys_for('shop.example', [(4, branches)])])
+        given = [k for _, k in N.keys_for('shop.example', [(4, branches)])]
+        self.assertFalse({everyday, K.everyday_secret(branches, 'shop.example')} & set(given))
+        # the one that programs got before came from the curve key alone
+        self.assertNotIn(tagged_hash('authority/v0/encryption-key', everyday), given)
         with self.assertRaises(P.ProtocolError):
             N.keys_asked({'context': PROGRAM, 'to': TO, 'earlier': [2]}, 1, lambda g: [])
 
@@ -104,7 +114,9 @@ class Asking(unittest.TestCase):
             store = FileStore(home)
             put_everyday(store, 0, everyday_record(0, 0, [K.everyday_branch(SEED, 0, 0)]))
             old = [(0, own_key(PROGRAM))]
-            self.assertEqual([ask(PROGRAM), ask(PROGRAM)], [old, old])
+            store.put('given', hashlib.sha256(PROGRAM.encode()).hexdigest()[:32], before := json.dumps([(0, 'ab' * 32)]).encode())
+            self.assertEqual([ask(PROGRAM), ask(PROGRAM)], [old, old])      # and none of an earlier kind, which stay as they are
+            self.assertEqual([store.get('given', n) for n in store.names('given')], [before])
             replace.keep(store, 0, [K.everyday_branch(SEED, 0, 0)])
             put_everyday(store, 0, everyday_record(0, 1, [K.everyday_branch(new, 0, 1)]))
             replace.prune(store, S.Sites())
@@ -124,11 +136,11 @@ class Asking(unittest.TestCase):
             self.assertEqual(ask(PROGRAM)[0], (0, own_key(PROGRAM, 0, [new])))
             put_everyday(store, 0, everyday_record(0, 1, [K.everyday_branch(new, 0, 1)]))
             name, other = (hashlib.sha256(n.encode()).hexdigest()[:32] for n in (PROGRAM, 'shop.example'))
-            store.put('given', name, b'{')
+            store.put(signing.GIVEN, name, b'{')
             self.assertEqual(ask(PROGRAM), now[:1])
-            self.assertIn(b'{', [store.get('given', n) for n in store.names('given')])       # set aside
+            self.assertIn(b'{', [store.get(signing.GIVEN, n) for n in store.names(signing.GIVEN)])       # set aside
             with mock.patch.object(store, 'put', side_effect=OSError), self.assertRaises(OSError):      # not written down, not given
-                store.delete('given', other)
+                store.delete(signing.GIVEN, other)
                 ask('shop.example')
 
 

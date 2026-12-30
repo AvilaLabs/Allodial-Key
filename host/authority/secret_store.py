@@ -9,8 +9,9 @@ bytes each, by holder id).  A store keeps them by (kind, name):
   kind 'holder'    name 32 hex characters  the holder id; the value is the 32 secret bytes
   kind 'seed'      name '0'                a seed that is on this computer and on no device, sealed with a password
                                            (desktop/hot.py)
-  kind 'given'     name 32 hex characters  the encryption keys that a site or a program was given (desktop/signing.py),
+  kind 'issued'    name 32 hex characters  the encryption keys that a site or a program was given (desktop/signing.py),
                                            by the start of the SHA256 of its name
+  kind 'given'     the same                those of the kind before, which nobody gets any more.  They stay as they are
 
   put(kind, name, data)     durable: returns only when the value can be read back
   get(kind, name)           the bytes, or None
@@ -50,7 +51,8 @@ from .holder_store import HolderFile, HolderFileError
 from .system import sync_folder, write
 
 APPLICATION = 'allodial-key'
-KINDS = ('everyday', 'holder', 'earlier', 'seed', 'given')     # earlier: everyday keys since replaced, for the passwords made with them
+KINDS = ('everyday', 'holder', 'earlier', 'seed', 'given', 'issued')     # earlier: everyday keys since replaced, for the passwords made with them
+IN_FILES = tuple(k for k in KINDS if k != 'holder')      # each in a file of its own; those are all in one
 HINT = 'use --store files (or AUTHORITY_STORE=files) to keep the secrets in --home instead'
 
 
@@ -506,14 +508,15 @@ class SecretService:
 
 _NAME = {'everyday': re.compile(r'[0-9]{1,10}(-[0-9]{1,10})?'), 'holder': re.compile(r'[0-9a-f]{32}'),
          'earlier': re.compile(r'[0-9]{1,10}-[0-9]{1,10}-[0-9a-f]{12}'), 'seed': re.compile(r'[0-9]{1,10}'),
-         'given': re.compile(r'[0-9a-f]{32}')}
+         'given': re.compile(r'[0-9a-f]{32}'), 'issued': re.compile(r'[0-9a-f]{32}')}
 
 
 def label(kind: str, name: str) -> str:
     """What the person sees it called in their keyring"""
     return {'everyday': f'Allodial Key everyday key (wallet {name})',
             'seed': 'Allodial Key SEED. Deleting it can lose every account',
-            'given': f'Allodial Key encryption keys {name[:8]}. Deleting them can lose files'}.get(
+            'given': f'Allodial Key earlier encryption keys {name[:8]}. Deleting them can lose files',
+            'issued': f'Allodial Key encryption keys {name[:8]}. Deleting them can lose files'}.get(
                 kind, f'Allodial Key holder secret {name[:8]}')
 
 
@@ -651,7 +654,7 @@ class FileStore:
     """Files in a directory, byte for byte as before: everyday-N.json, and holder-secrets.json."""
 
     HOLDERS = 'holder-secrets.json'
-    _KEYS = re.compile(r'(everyday|earlier|seed|given)-([0-9a-f]{32}|[0-9]{1,10}(?:-[0-9]{1,10}(?:-[0-9a-f]{12})?)?)\.json')
+    _KEYS = re.compile(f'({"|".join(IN_FILES)})-' r'([0-9a-f]{32}|[0-9]{1,10}(?:-[0-9]{1,10}(?:-[0-9a-f]{12})?)?)\.json')
 
     @staticmethod
     def _plain(name: str) -> str:
@@ -725,7 +728,7 @@ class FileStore:
 
     def secret_files(self) -> list:
         """The files in this directory that hold secrets."""
-        out = [self._file(f'{k}-{n}.json') for k in ('everyday', 'earlier', 'seed', 'given') for n in self.names(k)]
+        out = [self._file(f'{k}-{n}.json') for k in IN_FILES for n in self.names(k)]
         if os.path.exists(self._file(self.HOLDERS)):
             out.append(self._file(self.HOLDERS))
         return out
@@ -739,7 +742,7 @@ class FileStore:
 
     def erase(self):
         """Overwrite every secret file with zeros, fsync, unlink, fsync the directory."""
-        begun = [self._file(n) for n in os.listdir(self.dir) if n.startswith(('.everyday-', '.earlier-', '.seed-', '.given-', '.holder-'))]
+        begun = [self._file(n) for n in os.listdir(self.dir) if n.startswith(tuple(f'.{k}-' for k in KINDS))]
         for path in self.secret_files() + begun:        # those that a crash left half written too (system.write)
             self._zero(path)
             os.unlink(path)

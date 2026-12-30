@@ -597,11 +597,13 @@ A signature shows a site who you are, but a site that encrypts your files before
 needs a key as well. Any site can ask the app for one, and so can a program on your computer. Each
 gets a key of its own, and you're asked first.
 
-    key_g = TH("authority/v0/encryption-key", k_g)
+    key_g = TH("authority/v0/encryption-key-2", secret_g)
 
-`k_g` is your everyday key of generation `g` for the name that asks. It never leaves the app, and you
-can't work it out from `key_g`. So whoever gets the encryption key can't sign in with it, and it says
-nothing about the key that another name gets.
+`secret_g` is your everyday secret of generation `g` for the name that asks
+([DESIGN.md](DESIGN.md) section 3). It never leaves the app, and you can't work it out from `key_g`.
+So whoever gets the encryption key can't sign in with it, and it says nothing about the key that
+another name gets. Somebody who breaks the curve can't make it either. But they could open the
+answer below if they have a copy, because that is sealed on the curve.
 
 1. The one who asks makes a key pair for this one time, and links to the app with the public key as
    66 hex digits.

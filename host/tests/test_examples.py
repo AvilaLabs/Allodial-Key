@@ -222,8 +222,8 @@ def examples() -> dict:
                      passkey([ABANDON, LEGAL, ZOO], 0, CONTEXT)],
         'public_accounts': [public_account([ABANDON], 0, DID), public_account([ABANDON], 1, 'did:plc:' + 'a' * 24),
                             public_account([ABANDON, LEGAL, ZOO], 0, DID)],
-        'encryption_keys': [encryption_key([ABANDON], 0, 'program:allodial-suite'), encryption_key([ABANDON], 1, CONTEXT),
-                            encryption_key([ABANDON, LEGAL], 0, CONTEXT)],
+        'encryption_keys': [encryption_key(w, g, 'program:allodial-suite') for w in ([ABANDON], [ABANDON, LEGAL]) for g in (0, 1)]
+                           + [encryption_key([ABANDON], 1, CONTEXT), encryption_key([ABANDON, LEGAL], 0, CONTEXT)],
         'phone_answers': [phone_answer([ABANDON], 0, b'\1'), phone_answer([ABANDON, LEGAL], 1, b'\x13\2')],
         'locked_files': [locked_file([ABANDON], 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf'),
                          locked_file([ABANDON, LEGAL, ZOO], 'program:allodial-suite', bytes(range(16)), 'Taxes 2026.pdf')],

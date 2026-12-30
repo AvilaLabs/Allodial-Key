@@ -1098,6 +1098,13 @@ public final class Main {
         of.fetchGiven(third, earlier, true);
         Keep kept = Keep.read(of.secrets());
         out.add("3|0|" + Bytes.hex(kept.answer(earlier)) + "|130200");
+        // those of the kind before stay in the file as they are, and nobody gets them
+        Map<Object, Object> file = new java.util.TreeMap<>((Map<?, ?>) Cbor.decode(kept.secrets()));
+        List<Object> before = List.of(List.of(0L, unhex("ab".repeat(32))));
+        file.put("given", before);
+        Keep older = Keep.read(Cbor.encode(file));
+        out.add("3|0|" + Bytes.hex(older.answer(earlier)) + "|130200");
+        same(Bytes.hex(Cbor.encode(((Map<?, ?>) Cbor.decode(older.secrets())).get("given"))), Bytes.hex(Cbor.encode(before)), "as they were");
         Files.write(files.resolve("errand.txt"), Bytes.ascii(String.join("\n", out)));
         Keep k = keep(2);
         k.fetchPaired(device(1, null, new ArrayList<>()), false, false);
