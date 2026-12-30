@@ -101,8 +101,9 @@ sign as you. The screen says so.
 The desktop app can make the 24 words itself and keep the seed on your computer, like a hot wallet
 does. You can start right away like that, but there's nothing to protect the seed from malware
 ([THREATS.md](THREATS.md) section 4). The keys are the same as a device would make from those words.
-You need a device for device-only passwords, for passkeys, and for connecting a second computer. A
-phone can get the everyday key from this computer instead ([PHONE.md](PHONE.md) section 1).
+You need a device for device-only passwords and for connecting a second computer. Passkeys work without
+one ([PASSKEYS.md](PASSKEYS.md) section 6). A phone can get the everyday key from this computer
+instead ([PHONE.md](PHONE.md) section 1).
 
 The seed is encrypted with ChaCha20-Poly1305, under a key made from your password with 1.2 million
 rounds of PBKDF2-HMAC-SHA512, in the same store as the computer's other secrets. That slows down

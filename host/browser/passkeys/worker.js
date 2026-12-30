@@ -1,5 +1,5 @@
 // Answers for the browser when a page asks for a passkey.  What a page asks goes to the helper, with the address the
-// browser names, and the device makes or uses the passkey.  A small window says what to do meanwhile (window.js).
+// browser names, and the device makes or uses the passkey, or the seed on this computer in a window of the app.  A small window says what to do meanwhile (window.js).
 // The page is told no more than the browser would tell it, in the browser's own words, or every site could tell who uses this.
 const HELPER = 'org.avilalabs.allodial_key'
 const ASIDE = 2         // minutes that the browser answers by itself after "Use something else"
@@ -118,7 +118,7 @@ function arrive(which) {
 
 function start(which) {
   now = which
-  if (now.other) fail('This site takes only a kind of passkey that the device does not make.')
+  if (now.other) fail('This site takes only a kind of passkey that Allodial Key does not make.')
   else if (now.none) say({ is: 'none', maybe: false })
   else send(now.ask)
   openWindow(now)

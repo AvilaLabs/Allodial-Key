@@ -15,8 +15,9 @@ import re
 import secrets
 import unicodedata
 
-from authority import aead, cli, locks
+from authority import aead, cli, locks, p256
 from authority import keys as K
+from authority import passkeys as PK
 from authority import sites as S
 from authority.device import DeviceError
 from authority.protocol import NO_CONTACT
@@ -58,12 +59,40 @@ class Seed:
             raise DeviceError(BAD_PARAMETERS, 'Invalid seeds')
         return locks.file_key([self.seed], wallet, name, file, label)
 
+    # -- passkeys, the same ones that a device with this seed makes (docs/PASSKEYS.md)
+
+    def new_passkey(self, site: str, exclude=(), wallet: int = IDENTITY) -> tuple:
+        """(id, public key), or (id, None) if one of `exclude` is of this seed."""
+        b = PK.secret([self.seed], wallet, site)
+        for i in exclude:
+            if _ours(b, i):
+                return i, None
+        while True:
+            passkey_id = PK.id_of(b, os.urandom(PK.SALT))
+            try:
+                return passkey_id, p256.public(PK.key_of(b, passkey_id))
+            except ValueError:
+                pass            # one salt in four thousand million gives no key
+
+    def use_passkey(self, site: str, ids, client_hash: bytes, wallet: int = IDENTITY) -> tuple:
+        """(the id that was used, the authenticator data, the signature)"""
+        b = PK.secret([self.seed], wallet, site)
+        mine = next((i for i in ids if _ours(b, i)), None)
+        if mine is None or len(client_hash) != 32:
+            raise DeviceError(BAD_PARAMETERS, 'No passkey of this seed')
+        data = PK.use_data(site)
+        return mine, data, p256.sign(PK.key_of(b, mine), data + client_hash)
+
     def get_list(self, unless=None):
         raise DeviceError(S.UNKNOWN_METHOD, 'no list is carried here')
 
     def owns(self, context: str, record: dict) -> bool:
         """Whether an account answers to this seed, by what is known of it here."""
         return [k['curve'] for k in record['keys']] == [K.owner_pubkey(self.seed, IDENTITY, context).hex()]
+
+
+def _ours(b: bytes, passkey_id: bytes) -> bool:
+    return len(passkey_id) == PK.ID and PK.id_of(b, passkey_id[:PK.SALT]) == passkey_id
 
 
 def mark_of(seed: bytes) -> str:
@@ -269,8 +298,26 @@ def leave_behind(home: str, context: str):
             cli.Home(home).save(MOVING, {'places': places, 'behind': sorted({*behind, context})})
 
 
+def passkeys_left(home: str, store):
+    """The passkeys in the list that only the seed on this computer can use, or None if the list cannot be opened now.  At
+    its site each has to be replaced by one that the device makes, or it is taken out of the list and given up."""
+    from . import replace
+    mark = state(home, store)[1]
+    try:
+        raw = S.read(home)
+        sites = S.Sites() if raw is None else replace.open_list(store, raw)
+    except (S.SitesError, OSError):
+        return None
+    return None if sites is None or not mark else [e for e in sites.shown_passkeys() if of_seed(e, mark)]
+
+
+def of_seed(passkey: dict, mark: str) -> bool:
+    return passkey['of'] == S.seeds_id([mark])
+
+
 def may_erase(home: str, store) -> bool:
-    return state(home, store)[0] == LEAVING and os.path.exists(os.path.join(home, MOVING)) and not left(home)[0]
+    return state(home, store)[0] == LEAVING and os.path.exists(os.path.join(home, MOVING)) and not left(home)[0] \
+        and passkeys_left(home, store) == []
 
 
 def erase(home: str, store):
@@ -279,7 +326,7 @@ def erase(home: str, store):
         if store.get('seed', NAME) is None:
             return
         if not may_erase(home, store):
-            raise SetupError('Some places still need the seed on this computer. Nothing was erased.')
+            raise SetupError('Some places still need the seed on this computer, or a passkey does. Nothing was erased.')
         store.delete('seed', NAME)
         if store.get('seed', NAME) is not None:
             raise SetupError('The seed could not be erased.')
@@ -300,6 +347,13 @@ def shows_request(request: dict, generation: int) -> list:
     gone = request['address'] == NO_CONTACT
     return [('Remove contact address at' if gone else 'Set contact address at', site),
             *([] if gone else [('Address', request['address'])]), ('Sequence', f'#{request["sequence"]}')]
+
+
+def shows_passkey(making: bool, site: str, login: str = '') -> list:
+    """`login` was written by the page."""
+    login = ' '.join(''.join(c if c.isprintable() else ' ' for c in login).split())
+    return [('Make a passkey for' if making else 'Sign in with your passkey at', site),
+            *([('Account name from the page' if making else 'Account', login[:60] + '\u2026' * (len(login) > 60))] if login else [])]
 
 
 def shows_text(context: str, message: str) -> list:

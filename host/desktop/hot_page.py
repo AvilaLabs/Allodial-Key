@@ -33,7 +33,7 @@ class Hot(QObject, Worker):
         self._key, self._home, self._store_kind = key, home, store
         self._step, self._words, self._places = '', [], []
         self._asked, self._leaving = None, False
-        self._now = {'state': hot.NONE, 'left': [], 'behind': [], 'erasable': False, 'twin': False}
+        self._now = {'state': hot.NONE, 'left': [], 'behind': [], 'passkeys': [], 'erasable': False, 'twin': False}
         try:
             self._now = self.look(self._store())
         except (SecretStoreError, FileDamaged, OSError):
@@ -50,8 +50,15 @@ class Hot(QObject, Worker):
         state, mark = hot.state(self._home, store)
         moved = state == hot.LEAVING or state == hot.NONE and os.path.exists(os.path.join(self._home, hot.MOVING))
         left, behind = hot.left(self._home) if moved else ([], [])
-        return {'state': state, 'left': left, 'behind': behind, 'erasable': hot.may_erase(self._home, store),
+        return {'state': state, 'left': left, 'behind': behind, 'passkeys': self._passkeys(store, state),
+                'erasable': hot.may_erase(self._home, store),
                 'twin': bool(mark and marks and mark in marks)}
+
+    def _passkeys(self, store, state: str) -> list:
+        """Those that still need the seed here, in words, or one that says that the list cannot be opened."""
+        found = hot.passkeys_left(self._home, store) if state == hot.LEAVING else []
+        return ['The list of sites cannot be opened now'] if found is None else [
+            e['site'] + (f' ({e["login"]})' if e['login'] else '') for e in found]
 
     def stands(self, now: dict):
         self._now = now
@@ -63,7 +70,9 @@ class Hot(QObject, Worker):
         """Some accounts may have moved, or been left behind, while the seed stays."""
         if self.state == hot.LEAVING:
             left, behind = hot.left(self._home)
-            self._now |= {'left': left, 'behind': behind, 'erasable': not left}
+            store = self._store()
+            self._now |= {'left': left, 'behind': behind, 'passkeys': self._passkeys(store, self.state),
+                          'erasable': hot.may_erase(self._home, store)}
             self.changed.emit()
 
     @property
@@ -81,6 +90,8 @@ class Hot(QObject, Worker):
     moving = Property(bool, lambda self: self.state == hot.LEAVING, notify=changed)
     left = Property('QVariantList', lambda self: self._now['left'], notify=changed)
     behind = Property('QVariantList', lambda self: self._now['behind'], notify=changed)
+    passkeys = Property('QVariantList', lambda self: self._now['passkeys'], notify=changed)
+    passkeysText = Property('QVariantList', lambda self: shown(words.HOT_PASSKEYS), constant=True)
     erasable = Property(bool, lambda self: self._now['erasable'], notify=changed)
     twin = Property(bool, lambda self: self._now['twin'], notify=changed)
     damaged = Property(bool, lambda self: self.state == hot.DAMAGED, notify=changed)

@@ -29,15 +29,17 @@ from authority.holder import DeviceHolder, SoftwareHolder
 from authority.recognizer import Recognizer
 from authority.secret_store import FileStore, everyday_record, get_everyday, put_everyday
 from browser import address, helper, install, vault
-from desktop import hot, signing
+from desktop import asking, hot, replace, setup, signing
 from tests import p256
 from tests.listed import now, seen
 from tests.test_device import MNEMONIC
+from tests import test_examples as E
 from tests.test_examples import LEGAL
 
 SEED = K.bip39_seed(MNEMONIC)
 OLD = K.bip39_seed(LEGAL)       # which the device had before
 BRANCH = K.everyday_branch(SEED, 0, 0)
+WORDS = 'four rather plain words'        # the password of a seed on this computer
 CHROMIUM = f'chrome-extension://{helper.CHROMIUM_ID}/'
 
 
@@ -602,6 +604,90 @@ class Passkeys(Talking):
             site = Site()
             site.challenge = lambda: challenge
             self.assertEqual([m['is'] for m in self.make(site) + self.use(site)], ['error', 'error'])
+
+    # -- with a seed on this computer
+
+    def hot(self, typed=None):
+        """The device's place is taken by the seed here, and its window by somebody who types `typed`."""
+        self.asked = []
+
+        def window(home, store, request):
+            self.asked.append(request)
+            if typed == '':
+                return {'no': asking.STOPPED}
+            return asking.do(hot.open_it(FileStore(home), typed or WORDS), json.loads(json.dumps(request)))
+        self.home = tempfile.mkdtemp(dir=self.home)
+        self.store = FileStore(self.home)
+        with mock.patch.object(hot, 'ROUNDS', hot.ROUNDS // 100):
+            seed = hot.keep(self.home, self.store, E.ZOO.split(), WORDS)
+        replace.move(seed, self.home, self.store)
+        self.vault = lambda say=lambda phase: None: vault.Vault(self.home, 'files', say, lambda: list(self.found), self.open_device, window)
+        return seed
+
+    def kept(self):
+        return replace.open_list(self.store, S.read(self.home)).shown_passkeys()
+
+    def test_the_seed_here_makes_them_too(self):
+        seed, site = self.hot(), Site()
+        out = self.make(site)
+        self.assertEqual(out[0], {'is': 'device', 'phase': 'seed'})
+        site.made(out[1]['passkey'])
+        self.assertEqual(site.signs_in(self.use(site)[-1]['passkey']), b'\x01\xff')
+        self.assertEqual(site.signs_in(self.use(site, ['AA', out[1]['passkey']['id']])[-1]['passkey']), b'\x01\xff')
+        self.assertEqual([(a['do'], a['site'], a['login']) for a in self.asked],
+                         [('make', 'shop.example', 'me'), ('use', 'shop.example', 'me'), ('use', 'shop.example', 'me')])   # asked each time
+        self.assertEqual(self.make(site, exclude=[out[1]['passkey']['id']]), [{'is': 'have'}])
+        self.assertEqual(self.devices, [])
+        # the words on a device give the same passkey
+        passkey_id = PK.unb64(out[1]['passkey']['id'])
+        b = PK.secret([seed.seed], 0, 'shop.example')
+        self.assertEqual(site.keys[out[1]['passkey']['id']], p256.public(PK.key_of(b, passkey_id)))
+        with open(os.path.join(self.home, S.NAME), 'rb') as f:
+            self.assertNotIn(passkey_id.hex().encode(), f.read())
+        self.assertEqual({e['id'] for e in self.kept()}, {passkey_id.hex()})
+        for origin, name in (('https://evil.example', 'shop.example'), ('https://a.github.io', 'github.io')):
+            self.assertEqual([m['is'] for m in self.make(Site(origin, name)) + self.use(Site(origin, name))], ['error', 'error'])
+        self.assertEqual(len(self.asked), 3)
+
+    def test_a_no_or_another_seed(self):
+        self.hot('')
+        self.assertIn('Nothing was signed', self.make(Site())[-1]['text'])
+        self.assertIsNone(S.read(self.home))
+        self.hot('not the right password')
+        self.assertIn('not the password', self.make(Site())[-1]['text'])
+        self.hot()
+        self.assertIn('was made with the seed on this computer', self.use(Site(), [PK.b64(bytes(32))], sure=True)[-1]['text'])
+
+    def test_after_a_move_the_old_ones_still_need_the_seed(self):
+        seed, site, other = self.hot(), Site(), Site('https://bank.example', 'bank.example')
+        site.made(first := self.make(site)[-1]['passkey'])
+        other.made(self.make(other)[-1]['passkey'])
+        hot.begin(self.home)
+        self.assertIn('not finished', self.make(Site('https://x.example', 'x.example'))[-1]['text'])
+        site.signs_in(self.use(site)[-1]['passkey'])
+        # the device's key is here, and the list goes over to it
+        sites = replace.open_list(self.store, S.read(self.home))
+        put_everyday(self.store, 0, everyday_record(0, 1, [K.everyday_branch(SEED, 0, 1)]))
+        seen(self.home)
+        S.write(os.path.join(self.home, S.NAME), sites.seal([K.everyday_branch(SEED, 0, 1)], 0, 1))
+        self.assertEqual(hot.state(self.home, self.store)[0], hot.LEAVING)
+        self.assertEqual([e['site'] for e in hot.passkeys_left(self.home, self.store)], ['bank.example', 'shop.example'])
+        self.assertFalse(hot.may_erase(self.home, self.store))
+        n = len(self.asked)
+        site.signs_in(self.use(site, [first['id']])[-1]['passkey'])
+        self.assertEqual((len(self.asked), self.devices), (n + 1, []))
+        site.made(new := self.make(site, exclude=[first['id']])[-1]['passkey'])         # by the device, in the place of the old one
+        site.signs_in(self.use(site, [first['id'], new['id']])[-1]['passkey'])
+        self.assertEqual((len(self.asked), len(self.devices)), (n + 1, 2))
+        (left,) = hot.passkeys_left(self.home, self.store)
+        self.assertRaises(setup.SetupError, hot.erase, self.home, self.store)
+        sites = replace.open_list(self.store, S.read(self.home))
+        sites.remove_passkey(left['id'])                                                # given up
+        S.write(os.path.join(self.home, S.NAME), sites.seal([K.everyday_branch(SEED, 0, 1)], 0, 1))
+        self.assertTrue(hot.may_erase(self.home, self.store))
+        S.write(os.path.join(self.home, S.NAME), b'{}')
+        self.assertFalse(hot.may_erase(self.home, self.store))                          # nobody can tell
+        self.assertEqual(seed.seed_marks()[0], [hot.mark_of(seed.seed)])
 
     def test_each_extension_asks_its_own(self):
         look = {'ask': 'look', 'address': 'https://shop.example'}

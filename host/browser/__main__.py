@@ -29,7 +29,7 @@ def main():
         print(f'\nThe extension is in {install.EXTENSION}\n'
               'Chrome, Chromium, Brave, Edge, Vivaldi: open the page chrome://extensions, turn on Developer mode, '
               'choose Load unpacked, and pick that folder.\n'
-              f'The same browsers can keep passkeys on the device, with a second extension: {install.PASSKEYS}\n'
+              f'The same browsers can use passkeys made from your seed, with a second extension: {install.PASSKEYS}\n'
               'Firefox: open about:debugging, choose This Firefox, then Load Temporary Add-on, and pick manifest.json '
               'there. Firefox forgets it when it closes, until the extension is signed by Mozilla.')
         if install.TOR in done:

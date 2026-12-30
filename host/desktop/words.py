@@ -17,7 +17,7 @@ TERMS = {
            'seed words bring it back.',
     'unlock secret': 'A random secret the device gives this computer. The device needs it and the PIN together, so a '
                      'thief with the device alone cannot try PINs.',
-    'passkey': 'A key for one site, which the site asks for in place of a password. The device makes it and signs with it.',
+    'passkey': 'A key for one site, which the site asks for in place of a password. The device makes it and signs with it, or the seed on this computer does.',
     'everyday key': 'A key this computer keeps for ordinary sign-ins, so the device can stay in a drawer. It can be '
                     'replaced at any time with the device.',
     'public record': 'A public list that says which server an account is at and which keys control it. Every change to it is '
@@ -232,11 +232,11 @@ TO_MOVE = 'It still has its old password, which is in your old app.'
 MOVING = ('Sign in with the old password, change it there to this one, and then say so here. If the change page does not open, look for '
           'it in the settings of your account.')
 ADDED = 'For a new account, sign up with this password. If the account is there already, change its password at the site to this one.'
-PASSKEY = 'A [[passkey]]. The site keeps no secret of it, and the device signs in there. Removing it here does not remove it at the site.'
+PASSKEY = 'A [[passkey]]. The site keeps no secret of it, and only your seed can sign in there. Removing it here does not remove it at the site.'
 PASSKEY_OLD = 'It was made from a seed that has been replaced. Make a new [[passkey]] at the site, and take this one away there.'
 BROWSER = 'An extension fills the passwords in, or signs in with the key where a site takes it, and only at the right address.'
 BROWSER_FOLDER = 'It is added in the browser itself, once, from this folder:'
-BROWSER_PASSKEYS = ('A second extension keeps passkeys on the device, for sites that take one. It answers in the place of the browser for '
+BROWSER_PASSKEYS = ('A second extension makes passkeys from your seed, for sites that take one. It answers in the place of the browser for '
                     'every site, and never sees a page.')
 BROWSER_STEPS = {       # by kind of browser
     'chromium': 'Open chrome://extensions, turn on Developer mode, choose Load unpacked, and pick the folder.',
@@ -404,6 +404,8 @@ HOT_TWIN = ('This device has the same [[seed]] as this computer, where it may ha
             'words, made on the device itself.')
 HOT_MOVING = ('Some accounts still answer to the [[seed]] on this computer. Move them soon: a thief who copied that seed earlier '
               'can move them first, and nobody can undo that.')
+HOT_PASSKEYS = ('These [[passkey]]s were made with the old [[seed]], and it stays here until none is left. Sign in at each site with the old one, '
+                'make a new one there, and take the old one away. If you don\'t need one any more, remove it on the Passwords page.')
 HOT_ERASE = ('Every place listed here has moved or was left behind. An account that is not in the list, such as one made before the '
              'words were entered here, still needs the old [[seed]]. So does a file that you locked in Allodial Suite before, until you unlock it there and lock it again. '
              'After erasing the seed, only the words on paper bring it back.')

@@ -7,11 +7,13 @@ Rectangle {
     id: page
     required property var hot
     property bool seen: false
+    property bool mayForget: true
     visible: hot.asking
     color: Theme.main
     onVisibleChanged: { seen = false; password.clear(); scroll.contentY = 0; if (visible) pause.restart(); ready = false }
     property bool ready: false      // in view long enough to be read
     Timer { id: pause; interval: 700; onTriggered: page.ready = true }
+    Component.onCompleted: if (visible) pause.restart()     // in a window of its own it is there from the start
     MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = true }
 
     ColumnLayout {
@@ -92,7 +94,7 @@ Rectangle {
             }
             Pill { plain: true; text: 'Cancel'; enabled: !page.hot.busy; onClicked: page.hot.refuse() }
             Item { Layout.fillWidth: true }
-            Pill { visible: page.seen; plain: true; text: 'I forgot it'; enabled: !page.hot.busy; onClicked: page.hot.enterWords() }
+            Pill { visible: page.seen && page.mayForget; plain: true; text: 'I forgot it'; enabled: !page.hot.busy; onClicked: page.hot.enterWords() }
         }
     }
 }

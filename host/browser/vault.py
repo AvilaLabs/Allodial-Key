@@ -15,7 +15,7 @@ from authority.holder import DeviceUnavailable
 from authority.holder_store import HolderFileError, NotOurDevice
 from authority.protocol import ProtocolError
 from authority.secret_store import SecretStoreError, StoreHolder, make_store
-from desktop import carry, copies, hot, replace, setup, signing
+from desktop import asking, carry, copies, hot, replace, setup, signing
 
 from . import address
 
@@ -25,10 +25,12 @@ HW_LOCKED = -32002
 
 class Vault:
     """`say` hears what the person has to do on the device: 'unlock', then 'password', 'site', 'make',
-    'use' or 'earlier'."""
+    'use', 'earlier' or 'seed', when a window of the app asks for the password of the seed on this computer."""
 
-    def __init__(self, home: str, store: str, say=lambda phase: None, ports=setup.ports, open_device=Device.serial):
+    def __init__(self, home: str, store: str, say=lambda phase: None, ports=setup.ports, open_device=Device.serial,
+                 ask_seed=asking.ask):
         self._home, self._store_kind, self._say, self._ports, self._open = home, store, say, ports, open_device
+        self._ask_seed = ask_seed
 
     def accounts(self, name: str) -> list:
         """The entries for this host, and no word of any other."""
@@ -112,12 +114,14 @@ class Vault:
                 sites.add_passkey(passkey_id, site, user, login, S.Now(now.generation, now.branches, marks))
                 raw = self._save(sites, now)
             self._copy(sites, raw, now)
+            if isinstance(dev, _Window):
+                return {'is': 'passkey', 'passkey': PK.created(site, passkey_id, pubkey, client, usb, props)}
             try:        # the device carries the account's number, which its seed cannot give again
                 carry.sync(dev, self._home, self._store())
             except (DeviceError, OSError, S.SitesError, SecretStoreError, setup.SetupError):
                 pass    # the app does it the next time the device is here
             return {'is': 'passkey', 'passkey': PK.created(site, passkey_id, pubkey, client, usb, props)}
-        return self._ask('make', make)
+        return self._ask('make', make, self._window(login))
 
     def use_passkey(self, address: str, site: str, challenge: str, crossed: bool, ids: list, sure: bool) -> dict:
         """Sign in with one of the passkeys the page names, or if it names none, with one of those in the list."""
@@ -140,7 +144,12 @@ class Vault:
             return {'is': 'none', 'maybe': False}
         else:
             ids = list(users)
-        used, data, signature = self._ask('use', lambda dev: dev.use_passkey(site, ids, hashlib.sha256(client).digest(), IDENTITY))
+        state, mark = hot.state(self._home, self._store())
+        # after a move to a device, those that the seed here made still need it, until each is replaced at its site
+        old = state == hot.LEAVING and any(hot.of_seed(e, mark) for e in listed if bytes.fromhex(e['id']) in ids)
+        login = next((e['login'] for e in listed if bytes.fromhex(e['id']) == ids[0]), '')
+        used, data, signature = self._ask('use', lambda dev: dev.use_passkey(site, ids, hashlib.sha256(client).digest(), IDENTITY),
+                                          self._window(login), old)
         return {'is': 'passkey', 'passkey': PK.signed(used, data, signature, client, users.get(used, b''))}
 
     # -- underneath
@@ -172,11 +181,21 @@ class Vault:
     def _store(self):
         return make_store(self._store_kind, self._home)
 
-    def _ask(self, phase: str, act):
-        """Do something with the device, unlocking it first if need be."""
-        if hot.state(self._home, self._store())[0] in (hot.HERE, hot.BEGUN, hot.DAMAGED):
-            if phase in ('make', 'use'):
-                raise S.SitesError('Passkeys need the device, and the seed is on this computer.')
+    def _window(self, login: str):
+        return _Window(self._home, self._store_kind, login, self._ask_seed)
+
+    def _ask(self, phase: str, act, window=None, old: bool = False):
+        """Do something with the device, unlocking it first if need be.  Or with the seed on this computer, if it is a passkey
+        and `window` can ask for it.  `old`: the device is here, and this still needs that seed."""
+        state = hot.state(self._home, self._store())[0]
+        if state in (hot.HERE, hot.BEGUN, hot.DAMAGED) or old:
+            if window:
+                if state == hot.DAMAGED:
+                    raise S.SitesError('The seed kept on this computer is damaged. Open the app, where its words bring it back.')
+                if state == hot.BEGUN and phase == 'make':
+                    raise S.SitesError('The move to the device is not finished. Finish it in the app, and then make the passkey.')
+                self._say('seed')
+                return act(window)
             raise S.SitesError('The seed is on this computer, and only the app asks for its password. Open the app and '
                                'choose the key on the page itself.')
         found = self._ports()
@@ -193,6 +212,31 @@ class Vault:
                 replace.known(dev, self._home, (replace.SAME,) if phase == 'make' else (replace.SAME, replace.GROWN))
             self._say(phase)
             return act(dev)
+
+
+class _Window:
+    """In the place of a device, for passkeys of the seed on this computer: a window of the app asks for the password of the
+    seed, each time, and does what is asked there.  Neither the password nor the seed gets here, and the browser has no part in it."""
+    def __init__(self, home: str, store: str, login: str, ask):
+        self._ask, self._home, self._store, self._login = ask, home, store, login
+
+    def seed_marks(self) -> tuple:
+        return [hot.state(self._home, make_store(self._store, self._home))[1]], {}
+
+    def _do(self, what: str, site: str, ids, client_hash: bytes = b'') -> dict:
+        out = self._ask(self._home, self._store, {'do': what, 'site': site, 'login': self._login, 'ids': [i.hex() for i in ids],
+                                                  'client': client_hash.hex()})
+        if 'no' in out:
+            raise S.SitesError(out['no'])
+        return out
+
+    def new_passkey(self, site: str, exclude=(), wallet: int = IDENTITY) -> tuple:
+        out = self._do('make', site, exclude)
+        return bytes.fromhex(out['id']), bytes.fromhex(out['key']) if out['key'] else None
+
+    def use_passkey(self, site: str, ids, client_hash: bytes, wallet: int = IDENTITY) -> tuple:
+        out = self._do('use', site, ids, client_hash)
+        return tuple(bytes.fromhex(out[k]) for k in ('id', 'data', 'signature'))
 
 
 def _client(kind: str, origin: str, site: str, challenge: str, crossed: bool) -> bytes:

@@ -29,17 +29,19 @@ function show(title, parts, ...buttons) {
 
 const SAYS = {
   wait: () => ['One moment', [], other()],
-  device: m => m.phase === 'unlock' ? ['Unlock the device', ['Enter the PIN on it.'], other()]
+  device: m => m.phase === 'seed' ? ['Look at the other window', [element('p', m.site, { className: 'address' }),
+      'The Allodial Key app asks for the password of your seed there. Never type it into a page or into this window.'], other()]
+    : m.phase === 'unlock' ? ['Unlock the device', ['Enter the PIN on it.'], other()]
     : [m.make ? 'Make a passkey?' : 'Sign in?', [element('p', m.site, { className: 'address' }),
       ...(m.login ? ['Account name from the page: ' + short(m.login)] : []), 'The device shows the same name. Approve it there.'], other()],
   which: m => ['Which account?', [element('p', m.site, { className: 'address' })],
     ...m.accounts.map(a => button(short(a.login) || 'No name', tell('choose', { id: a.id }), 'soft')), other()],
   none: m => ['No passkey in the list', [element('p', m.site, { className: 'address' }), m.maybe
-    ? 'The list on this computer has none of those the site knows. If one was made on another computer, the device ' +
-      'still knows it.' : 'There is none here that this site knows.'],
-    ...(m.maybe ? [button('Ask the device', tell('sure'))] : []), other()],
+    ? 'The list on this computer has none of those the site knows. If one was made on another computer, your ' +
+      'key still knows it.' : 'There is none here that this site knows.'],
+    ...(m.maybe ? [button('Ask my key', tell('sure'))] : []), other()],
   have: m => ['Already there', [element('p', m.site, { className: 'address' }),
-    'This account has a passkey on the device. It needs no second one.'], button('Close', tell('have')), other()],
+    'This account has one of your passkeys. It needs no second one.'], button('Close', tell('have')), other()],
   aside: m => ['Now ask again', ['Go back to the page and choose the passkey there once more. For ' + m.minutes +
     ' minutes the browser answers by itself.'], done()],
   error: m => ['That did not work', [element('p', m.text, { className: 'error' })], done(), other()],

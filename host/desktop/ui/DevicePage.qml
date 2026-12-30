@@ -288,6 +288,12 @@ Item {
                                 }
                             }
                         }
+                        Words { visible: page.hot.passkeys.length > 0; words: page.hot.passkeysText; Layout.fillWidth: true; Layout.topMargin: 12 }
+                        Said {
+                            visible: page.hot.passkeys.length > 0
+                            text: page.hot.passkeys.join('\n')
+                            color: Theme.ink; Layout.topMargin: 6
+                        }
                         Said {
                             visible: page.hot.behind.length > 0
                             text: 'Left behind: ' + page.hot.behind.join(', ')

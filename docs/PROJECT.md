@@ -100,7 +100,7 @@ and one site, so that site's own record is enough.
 | A seed on the computer until there's a device, and the move to one | Built. New, and only tested against the reference site |
 | Desktop app | Built. Used on Linux. Tested automatically on macOS and Windows |
 | Passwords from the seed, with a browser extension that also signs in with the key | Built ([PASSWORDS.md](PASSWORDS.md)) |
-| Passkeys on the device, with a second browser extension | Built. New, and only tested against a site made for the test ([PASSKEYS.md](PASSKEYS.md)) |
+| Passkeys from the device or from a seed on the computer, with a second browser extension | Built. New, and only tested against a site made for the test ([PASSKEYS.md](PASSKEYS.md)) |
 | The device as the top key of a Bluesky account | Built. New, and only tested with made-up accounts ([PUBLIC.md](PUBLIC.md)) |
 | A key for one locked file, from the seed | Built. New, and only tested on the emulator ([LOCKS.md](LOCKS.md)) |
 | Android app | Built, no release yet. It also works without a device, and gives Allodial Drive and Messages what they need from the key. New, and only tried with the emulator ([PHONE.md](PHONE.md)) |

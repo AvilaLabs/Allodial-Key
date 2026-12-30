@@ -1,7 +1,8 @@
 # Passkeys
 
 A lot of sites accept passkeys, and most of them will never support [the protocol](PROTOCOL.md). So
-the device can make passkeys too. The device is the small board that holds your seed.
+your key can make passkeys too. If you have a signing device, the small board that holds your seed, the
+device makes them. If your seed is still on your computer, the app does it there (section 6).
 
 When you make a passkey for a site, the device creates a key for that site and gives it the public
 half. To sign in, the site sends something to sign and the device signs it after you approve. You
@@ -9,7 +10,8 @@ can't be tricked into using it at a fake site, and there's nothing worth stealin
 database. What it doesn't fix is recovery, because most sites will still let somebody back in by
 email.
 
-The code is in `main/authority_passkey.c`, `host/authority/passkeys.py` and `host/browser/`.
+The code is in `main/authority_passkey.c`, `host/authority/passkeys.py`, `host/desktop/asking.py` and
+`host/browser/`.
 
 
 ## 1. The curve
@@ -17,7 +19,8 @@ The code is in `main/authority_passkey.c`, `host/authority/passkeys.py` and `hos
 Nearly every site wants signatures on NIST's P-256, which we don't use for anything else
 ([PROJECT.md](PROJECT.md) section 3). In case that curve is broken some day, passkeys have a branch
 of the seed to themselves. There are hardened steps and a hash between them and the seed, so you'd
-lose the passkeys and nothing else. The arithmetic is done by mbedTLS, which comes with ESP-IDF.
+lose the passkeys and nothing else. On the device the arithmetic is done by mbedTLS, which comes with
+ESP-IDF, and on a computer by OpenSSL.
 
 
 ## 2. How one is made
@@ -112,9 +115,28 @@ Only Chrome and browsers based on it let an extension do this. Firefox and Tor B
 app's Device page tells you how to add it, and the folder is `host/browser/passkeys`.
 
 
-## 6. What it does not do
+## 6. With a seed on your computer
 
-It doesn't work on the phone yet, or with a seed that's kept on the computer.
+If you started without a device, passkeys work too. They're the same ones that a device with your
+words would make. When a site asks, a window of the app opens, shows you the site and the account
+name, and asks for the password of your seed. It asks each time, for making a passkey and for every
+sign-in, because the answer tells the site that you were checked. The window belongs to the app and
+not to the browser, so you never type that password into anything the browser shows. If you close the
+browser's window, the app's window goes away too.
+
+This is weaker than a device, as everything is with a seed on a computer. Whoever breaks into it and
+gets your password has your passkeys as well ([THREATS.md](THREATS.md) section 4).
+
+A device that you move to later has new words, so it can't use these passkeys, and a passkey can't
+name the one that comes after it. You have to replace each one at its site: sign in with the old one,
+make a new one with the device, and take the old one away. The Device page lists the ones that are
+left. The seed on your computer can't be erased before that list is empty. If you don't need a
+passkey any more, remove it on the Passwords page, and it no longer counts.
+
+
+## 7. What it does not do
+
+It doesn't work on the phone yet.
 
 While the extension is on, you won't see passkeys suggested in the sign-in field, and sites show a
 button for it. Some sites use one passkey under several of their own names, with the standard's list

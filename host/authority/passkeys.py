@@ -1,12 +1,13 @@
 """Passkeys (WebAuthn) for sites that take one and do not know this key (docs/PASSKEYS.md).  The device makes the keys
-and signs; here is what stands around that, as browsers and sites expect it.
+and signs, or a seed that is kept on this computer does (desktop/hot.py); here is also what stands around that, as
+browsers and sites expect it.
 
   m/P'/w'/4'/s0'/s1'/s2'/s3'      b, what the passkeys of a site are made from
   id  = salt || TH("authority/v0/passkey/id", b || salt)[:16]
   key = TH("authority/v0/passkey/key", b || salt), on NIST's P-256
 
-With several seeds b is TH("authority/v0/passkey/multi", k1 || ... || kn).  Only the device does this: secret() and
-key_of() are here so that the tests can check it, and for whoever writes their own."""
+With several seeds b is TH("authority/v0/passkey/multi", k1 || ... || kn).  The device does this by
+itself, and secret() and key_of() are for a seed on this computer, and so that the tests can check the device."""
 
 import base64
 import hashlib
@@ -15,6 +16,7 @@ import re
 
 from . import keys as K
 from .message import context_valid
+from .p256 import ORDER
 from .secp import tagged_hash
 
 SITE_TAG = 'authority/v0/passkey/site'
@@ -24,7 +26,6 @@ KEY_TAG = 'authority/v0/passkey/key'
 BRANCH = 4
 SALT, ID, DATA = 16, 32, 37
 IDS_MAX = 32                # that the device looks at in one request
-ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551      # of P-256
 ES256 = -7                  # the one kind of signature made here, by the number sites ask for it with
 FLAGS = 0x1d                # present, verified by the PIN, can be backed up and is.  With a new key also 0x40
 CREATE, GET = 'webauthn.create', 'webauthn.get'
@@ -70,6 +71,11 @@ def client_data(kind: str, challenge: str, origin: str, crossed: bool) -> bytes:
     unb64(challenge)
     return json.dumps({'type': kind, 'challenge': challenge, 'origin': origin, 'crossOrigin': crossed},
                       separators=(',', ':')).encode()
+
+
+def use_data(site: str) -> bytes:
+    """The authenticator data of a sign-in.  Nobody counts them, so the number is 0."""
+    return hashlib.sha256(site.encode()).digest() + bytes([FLAGS]) + bytes(4)
 
 
 def _public(pubkey: bytes) -> bytes:
