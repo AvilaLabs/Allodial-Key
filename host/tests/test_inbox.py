@@ -240,11 +240,15 @@ class Running(unittest.TestCase):
                                memory=4 << 20)
         self.http = http_server(self.inbox)
         self.url = f'http://127.0.0.1:{self.http.server_address[1]}'
+        self.opened()
         for s in (self.smtp, self.http):
             threading.Thread(target=s.serve_forever, daemon=True).start()
         self.addCleanup(self.http.server_close)
         self.addCleanup(self.http.shutdown)
         self.addCleanup(self.smtp.close)
+
+    def opened(self):
+        """Before the first connection"""
 
     def claimed(self, **addresses):
         self.conn.claim(self.code)
@@ -570,6 +574,21 @@ class Answers(unittest.TestCase):
         self.assertLess(len(sent), 30)          # what the system itself holds for a connection
 
 
+class Callers:
+    """The door's socket, which says that a connection comes from where a test wants it to.  Linux and Windows would let one call
+    from any address of 127.0.0.0/8, but macOS has only the first."""
+
+    def __init__(self, sock):
+        self.sock, self.names = sock, {}
+
+    def accept(self):
+        conn, addr = self.sock.accept()
+        return conn, (self.names.get(addr[1], addr[0]), addr[1])
+
+    def __getattr__(self, name):
+        return getattr(self.sock, name)
+
+
 class Door(Running):
     """The SMTP side by hand."""
 
@@ -577,9 +596,16 @@ class Door(Running):
         super().setUp()
         self.claimed(me='open')
 
+    def opened(self):
+        self.smtp.sock = Callers(self.smtp.sock)
+
     def dial(self, source='127.0.0.1'):
-        s = socket.create_connection(('127.0.0.1', self.smtp.address[1]), 10, (source, 0))
+        s = socket.socket()
         self.addCleanup(s.close)
+        s.settimeout(10)
+        s.bind(('127.0.0.1', 0))
+        self.smtp.sock.names[s.getsockname()[1]] = source
+        s.connect(('127.0.0.1', self.smtp.address[1]))
         f = s.makefile('rb')
         self.addCleanup(f.close)
         self.assertTrue(f.readline().startswith(b'220 '))
@@ -724,21 +750,27 @@ class Door(Running):
                     return time.sleep(0.05)
                 time.sleep(0.05)
             self.fail('it did not come')
+
+        def ago(seconds):
+            with self.smtp.lock:
+                going = [s for s in self.smtp.sessions if not s.ended]
+                for s in going:
+                    s.began, s.useful = s.began - 100, s.useful - seconds
+            return going
         for c in busy:
             c[0].sendall(b'x' * 900000)
         came(900000)
-        now = time.monotonic
-        with mock.patch('inbox.smtp.time.monotonic', lambda: now() + 6):       # much of it, a while ago
-            self.assertEqual(self.in_two(self.started()), 250)
+        ago(6)                                  # much of it, a while ago
+        self.assertEqual(self.in_two(self.started()), 250)
         busy.append(self.started('127.0.0.2'))
-        time.sleep(0.2)     # it is told to go on just before its time begins
-        with self.smtp.lock:
-            for s in self.smtp.sessions:        # or a little now and then
-                s.began, s.useful = s.began - 100, s.useful - 4
+        self.until(lambda: all(s.began for s in list(self.smtp.sessions)))      # it is told to go on just before its time begins
+        going = ago(4)                          # or a little now and then
+        before, all_came = time.monotonic(), sum(s.came for s in going) + 20000 * (len(going) - 1)      # one of them is done
         for c in busy:
-            c[0].sendall(b'x' * 20000)
-        came(20000)
-        self.assertLess(max(s.speed() for s in self.smtp.sessions if s.taken), 20000)
+            with contextlib.suppress(OSError):  # one was given up
+                c[0].sendall(b'x' * 20000)
+        self.until(lambda: sum(s.came for s in going) == all_came and all(s.useful >= before for s in going if s.taken))
+        self.assertLess(max(s.speed() for s in going if s.taken), 20000)
 
     def test_naming_somebody_again_and_again_keeps_no_line(self):
         lines = [self.dial(f'127.0.0.{2 + i // 10}') for i in range(self.smtp.connections - 1)] + [self.dial('127.0.0.77')]

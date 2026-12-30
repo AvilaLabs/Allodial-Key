@@ -310,6 +310,8 @@ class Paper(unittest.TestCase):
             f.write('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>')
         with self.assertRaisesRegex(paper.PaperError, 'can be read'):
             paper.read([self.path('a.jpg')])
+        if not hasattr(os, 'mkfifo'):       # on Windows a pipe is never in a folder
+            return
         os.mkfifo(self.path('b.jpg'))
         with self.assertRaisesRegex(OSError, 'not a file'):
             paper.content(self.path('b.jpg'), 9)
@@ -379,7 +381,7 @@ class Page(T.Page):
         self.page.openCopy([self.url(os.path.join(stick, name))])
         self.ready()
         self.assertEqual([e['site'] for e in self.page.sites], ['a.example', 'b.example'])
-        self.page.saveCopy(self.url('/proc/nowhere/x.sealed'))
+        self.page.saveCopy(self.url(os.path.join(stick, name, 'x.sealed')))         # in a file, as if that were a folder
         self.ready()
         self.assertIn('cannot be used', self.page.error)
 
@@ -396,7 +398,8 @@ class Page(T.Page):
         self.page.add('b.example', '', False)
         self.ready()
         self.assertEqual((bool(self.page.error), os.path.getsize(path)), (True, 200))       # nothing is written over it
-        os.mkfifo(os.path.join(self.home, 'pipe'))
+        if hasattr(os, 'mkfifo'):           # on Windows a pipe is never in a folder, and there "pipe" is one more that is missing
+            os.mkfifo(os.path.join(self.home, 'pipe'))
         for bad in 'pipe', S.NAME, 'nowhere':
             self.page.openCopy([self.url(os.path.join(self.home, bad))])
             self.ready()
@@ -408,9 +411,11 @@ class Page(T.Page):
         V.wait(80)
         self.picture('passwords-aside')
         self.click('Delete that file')
-        V.wait(700)
-        self.click('Delete it for good')
-        V.wait(80)
+        end = time.monotonic() + 20
+        while self.page.aside and time.monotonic() < end:       # it takes no second click at once, and how long that is depends on the load
+            V.wait(700)
+            self.click('Delete it for good')
+            V.wait(80)
         self.assertEqual((self.page.aside, os.path.exists(os.path.join(self.home, 'sites.damaged'))), (False, False))
 
     def test_paper_opens_on_another_computer(self):

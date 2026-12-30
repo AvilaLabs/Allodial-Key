@@ -214,7 +214,8 @@ class Page(D.Page):
         """The whole program, with a home of its own and nothing of the person's.  It looks for no board, whatever is plugged in."""
         begin = ('from desktop import setup\ndef ports(): raise SystemExit("it looked for a board")\nsetup.ports = ports\n'
                  'from desktop.__main__ import main\nmain()')
-        env = {k: v for k, v in os.environ.items() if not k.startswith('XDG_')} | {'HOME': self.home, 'QT_QPA_PLATFORM': 'offscreen'}
+        env = {k: v for k, v in os.environ.items() if not k.startswith('XDG_')} | {
+            'HOME': self.home, 'APPDATA': self.home, 'LOCALAPPDATA': self.home, 'QT_QPA_PLATFORM': 'offscreen'}
 
         own = '--home', os.path.join(self.home, 'second'), '--store', 'files'
 

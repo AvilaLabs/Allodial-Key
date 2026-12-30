@@ -533,7 +533,8 @@ class Page(Somewhere, V.Window):
         self.dev.no = DeviceError(USER_CANCELLED, 'no')
         self.click('Continue')
         self.step('key')
-        self.assertIn('Stopped on the device', self.key.error)
+        self.until(lambda: 'Stopped on the device' in self.key.error)       # the device is asked a moment after the page has changed
+        self.step('key')
         self.picture('accounts-key')
         self.dev.no = None
         self.click('Ask the device')
