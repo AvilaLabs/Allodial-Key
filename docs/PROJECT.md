@@ -48,8 +48,9 @@ back to email.
 Passkeys are easy to use. The ones that sync are kept in your Apple or Google account or in a
 password manager, so if you lose everything you have to get that account back first.
 
-A Trezor can be used as a security key. It's open source and restores from the seed, but you need
-the device every time you sign in, and the site still resets accounts by email.
+A Trezor can be used as a security key. It's open source and restores from the seed, except that for
+passkeys you have to save a list as well. You need the device every time you sign in, and the site
+still resets accounts by email.
 
 SQRL came closest to this. It made an identity for each site from one secret, and had a rescue code
 for replacing it. It was only software, and very few sites added it.
