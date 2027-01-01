@@ -724,10 +724,6 @@ it signs any below that ([THREATS.md](THREATS.md) section 4). It could remember 
 gave out and refuse one that's far above it. That takes a change of the firmware, and a device
 restored from its words wouldn't remember.
 
-**Programs that sign in all the time.** The hash-based key is made for about a million signatures, and
-nothing counts them. A person never gets there. A program that signs in every second does in twelve
-days. It should keep its session and sign in again only when that ends.
-
 **Bluetooth.** It's off until it is turned on in the device's settings, and every device then gives
 the same name, *Allodial Key*. Secrets cross it only under a seal of our own (section 7). We might
 still take it out altogether.
