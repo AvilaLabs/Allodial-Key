@@ -21,7 +21,7 @@ Most of the names are Bitcoin's.
 
 | Bitcoin | Here | Meaning |
 |---|---|---|
-| seed | **seed** | 12 or 24 BIP39 words. The only backup. |
+| seed | **seed** | 12 or 24 BIP39 words. The only backup. The software on a computer also opens one of 15, 18 or 21. |
 | account | **wallet** | A separate branch, called an identity on the screens. Wallets can't be linked to each other, and you can have as many as you need. |
 | address | **address** | The keys for one relationship, such as your account at a site, named by a short **context** string. No relationship sees another's keys. |
 | xpub, watch-only wallet | **watch-only key** | Can make every owner public key of a wallet and recognize its signatures. Can't sign. |
@@ -43,7 +43,8 @@ m / P' / w'                                wallet w
          ├── 3'                            passwords only the device makes (PASSWORDS.md)
          ├── 4'                            passkeys, on another curve (PASSKEYS.md)
          ├── 5'                            Bluesky accounts (PUBLIC.md)
-         └── 6'                            keys of single locked files (LOCKS.md)
+         ├── 6'                            keys of single locked files (LOCKS.md)
+         └── 7'                            hash-based owner key for all contacts (PROTOCOL.md section 15)
 ```
 
 - **P'** is a purpose number of our own, so that the tree never uses the same keys as a Bitcoin
@@ -427,7 +428,7 @@ key, `m` the hash that is signed, `G` the generator and `n` the order of the cur
 3. The computer checks that `R0` is a point and sends `rho`. The device checks it against `hc` and
    signs as BIP340 says, with this nonce.
 
-       k = k0 + TH("s2c/schnorr/point", R0 || rho)
+       k = k0 + TH("s2c/schnorr/point", R0 || rho) mod n
 
 4. The computer checks the signature, and that its nonce point has the x of `R0 + (k - k0) * G`. It
    knows `R0` and `rho`, so it can work out that point itself.
